@@ -51,6 +51,7 @@ const _expected = <String, StorageNeed>{
   'PUT /admin/clients/<clientId>': StorageNeed.none,
   'DELETE /admin/clients/<clientId>': StorageNeed.none,
   'GET /admin/sync-peers': StorageNeed.none,
+  'GET /admin/search-parameters': StorageNeed.none,
   'GET /': StorageNeed.none,
   'GET /favicon.ico': StorageNeed.none,
   'GET /health': StorageNeed.none,
@@ -168,8 +169,9 @@ void main() {
       // 2026-11-02, then `/auth/claim` and `/admin/users/<userId>/approve`);
       // 93 on 2026-11-19 with `POST /$sync` and `GET /$sync-status`; 96 on
       // 2026-11-22 with the three `/admin/clients` routes; 97 with
-      // `GET /admin/sync-peers`.
-      expect(registered.length, 97);
+      // `GET /admin/sync-peers`; 98 with `GET /admin/search-parameters`
+      // (2026-11-28).
+      expect(registered.length, 98);
       expect(
         registered.difference(_expected.keys.toSet()),
         isEmpty,

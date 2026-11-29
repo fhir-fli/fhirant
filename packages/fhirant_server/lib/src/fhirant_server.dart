@@ -587,6 +587,12 @@ class FhirAntServer {
         '/admin/sync-peers',
         (Request req) => syncPeersHandler(req, dbInterface),
       )
+      // Every stored SearchParameter and the store's indexing by it, for
+      // the Administration screen's Search index tab.
+      ..get(
+        '/admin/search-parameters',
+        (Request req) => searchParametersHandler(req, dbInterface),
+      )
       ..get(
         r'/$sync-status',
         (Request req) => syncStatusHandler(req, syncJobs, dbInterface),
