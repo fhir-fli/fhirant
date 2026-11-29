@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant/src/screens/administration_screen.dart';
+import 'package:fhirant/src/widgets/search_index_view.dart';
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/fhirant_server.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -373,5 +374,154 @@ void main() {
       findsOneWidget,
     );
     await finish(tester);
+  });
+
+  testWidgets(
+      'the Search index tab lists each uploaded parameter and how its '
+      'indexing stands', (tester) async {
+    const raceUrl =
+        'http://hl7.org/fhir/us/core/StructureDefinition/us-core-race';
+    Map<String, dynamic> parameter(
+      String id, {
+      String type = 'token',
+      String status = 'active',
+      String expression =
+          "Patient.extension.where(url = '$raceUrl').extension.value.code",
+    }) =>
+        {
+          'resourceType': 'SearchParameter',
+          'id': id,
+          'url': 'http://example.org/SearchParameter/$id',
+          'name': id,
+          'status': status,
+          'description': 'test',
+          'code': id,
+          'base': ['Patient'],
+          'type': type,
+          'expression': expression,
+        };
+    await tester.runAsync(() async {
+      await db.saveResource(
+        fhir.Patient.fromJson({
+          'resourceType': 'Patient',
+          'id': 'two',
+          'name': [
+            {'family': 'Shaw'},
+            {'family': 'Okello'},
+          ],
+        }),
+      );
+      await db.saveResource(fhir.SearchParameter.fromJson(parameter('race')));
+      // `single()` over two family names fails (fhir_r4_db
+      // search_parameter_change_test).
+      await db.saveResource(
+        fhir.SearchParameter.fromJson(
+          parameter(
+            'family-one',
+            type: 'string',
+            expression: 'Patient.name.family.single()',
+          ),
+        ),
+      );
+      await db.saveResource(
+        fhir.SearchParameter.fromJson(parameter('draft', status: 'draft')),
+      );
+      await db.searchParameterIndexing.idle;
+    });
+
+    await pumpScreen(tester);
+    await signIn(tester, adminName, adminPassword);
+    await until(tester, find.byKey(const Key('tab-search-index')));
+    await tester.tap(find.byKey(const Key('tab-search-index')));
+    await until(tester, find.byKey(const Key('search-parameter-race')));
+    await tester.pumpAndSettle();
+
+    String subtitle(String id) {
+      final tile = tester.widget<ListTile>(
+        find.byKey(Key('search-parameter-$id')),
+      );
+      return (tile.subtitle! as Text).data!;
+    }
+
+    expect(subtitle('race'), contains('token on Patient'));
+    expect(subtitle('race'), contains('Indexed: read 1 records, finished '));
+    expect(subtitle('family-one'), contains('Indexing failed at '));
+    expect(
+      subtitle('draft'),
+      'Not used: its status is draft, not active.',
+    );
+    // 24-hour clock: a time is HH:MM with no AM/PM.
+    expect(subtitle('race'), matches(RegExp(r'\d{4}-\d\d-\d\d \d\d:\d\d$')));
+    expect(
+      subtitle('race'),
+      isNot(matches(RegExp('[AP]M', caseSensitive: false))),
+    );
+    await finish(tester);
+  });
+
+  testWidgets('a parameter waiting, running or cut off says so',
+      (tester) async {
+    final at = DateTime(2026, 11, 28, 14, 5);
+    StoredSearchParameter p(String state, {bool interrupted = false}) =>
+        StoredSearchParameter(
+          id: state,
+          code: state,
+          use: 'indexed',
+          type: 'token',
+          bases: const ['Patient'],
+          expression: 'Patient.gender',
+          indexing: IndexingRecord(
+            state: state,
+            interrupted: interrupted,
+            queued: at,
+            runningSince: state == 'running' || interrupted ? at : null,
+          ),
+        );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ListView(
+            children: [
+              SearchParameterTile(parameter: p('waiting')),
+              SearchParameterTile(parameter: p('running')),
+              SearchParameterTile(
+                parameter: p('waiting', interrupted: true),
+                key: const Key('cut'),
+              ),
+              const SearchParameterTile(
+                parameter: StoredSearchParameter(
+                  id: 'old',
+                  code: 'old',
+                  use: 'rejected',
+                  reason:
+                      'SearchParameter.base NotAType is not a resource type',
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(
+      find.textContaining('Waiting to be indexed, since 2026-11-28 14:05'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('Indexing now, since 2026-11-28 14:05'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining(
+        'Indexing that began 2026-11-28 14:05 stopped before it finished; '
+        'it starts again by itself',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        'Not used: SearchParameter.base NotAType is not a resource type',
+      ),
+      findsOneWidget,
+    );
   });
 }

@@ -319,6 +319,19 @@ class DeviceConsole {
         ),
       );
 
+  // ── Search index ────────────────────────────────────────────────────────
+
+  /// Every stored `SearchParameter` and where the store's indexing by it
+  /// stands (`GET /admin/search-parameters`).
+  Future<ConsoleResult<SearchIndexReport>> searchParameters(
+    DeviceSession session,
+  ) async {
+    final r =
+        await send('GET', '/admin/search-parameters', token: session.token);
+    if (r.status != 200) return ConsoleResult.failed(r);
+    return ConsoleResult.ok(SearchIndexReport.fromJson(r.json));
+  }
+
   // ── Sync ────────────────────────────────────────────────────────────────
 
   /// The servers a sync completed with, newest first
@@ -656,6 +669,131 @@ class SyncedPeer {
 
   /// When the last sync with it completed.
   final DateTime? lastRun;
+}
+
+/// `GET /admin/search-parameters`: the stored search parameters, and the
+/// codes still in the store's indexing record that no stored one has.
+class SearchIndexReport {
+  const SearchIndexReport({required this.parameters, required this.removed});
+
+  factory SearchIndexReport.fromJson(Map<String, dynamic> j) =>
+      SearchIndexReport(
+        parameters: (j['parameters'] as List? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(StoredSearchParameter.fromJson)
+            .toList(),
+        removed: (j['removed'] as List? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(
+              (m) => (
+                code: m['code'] as String,
+                indexing: IndexingRecord.fromJson(m),
+              ),
+            )
+            .toList(),
+      );
+
+  final List<StoredSearchParameter> parameters;
+
+  /// Codes queued for a parameter no longer stored: their index rows are
+  /// being, or were, dropped.
+  final List<({String code, IndexingRecord indexing})> removed;
+
+  /// Whether any indexing is waiting or running, so the screen asks again.
+  bool get busy => [
+        for (final p in parameters)
+          if (p.indexing != null) p.indexing!,
+        for (final r in removed) r.indexing,
+      ].any((i) => i.state == 'waiting' || i.state == 'running');
+}
+
+/// One stored `SearchParameter` of [SearchIndexReport].
+class StoredSearchParameter {
+  const StoredSearchParameter({
+    required this.id,
+    required this.use,
+    this.code,
+    this.name,
+    this.url,
+    this.status,
+    this.reason,
+    this.type,
+    this.bases = const [],
+    this.expression,
+    this.indexing,
+  });
+
+  factory StoredSearchParameter.fromJson(Map<String, dynamic> j) =>
+      StoredSearchParameter(
+        id: j['id'] as String,
+        use: j['use'] as String,
+        code: j['code'] as String?,
+        name: j['name'] as String?,
+        url: j['url'] as String?,
+        status: j['status'] as String?,
+        reason: j['reason'] as String?,
+        type: j['type'] as String?,
+        bases: (j['bases'] as List? ?? const []).cast<String>(),
+        expression: j['expression'] as String?,
+        indexing: j['indexing'] is Map<String, dynamic>
+            ? IndexingRecord.fromJson(j['indexing'] as Map<String, dynamic>)
+            : null,
+      );
+
+  final String id;
+
+  /// `indexed`, `inactive` (its status is not active) or `rejected`.
+  final String use;
+  final String? code;
+  final String? name;
+  final String? url;
+  final String? status;
+
+  /// Why the store could not register it, when [use] is `rejected`.
+  final String? reason;
+  final String? type;
+  final List<String> bases;
+  final String? expression;
+
+  /// The store's record of indexing by its code; null when none was queued.
+  final IndexingRecord? indexing;
+}
+
+/// The store's record of re-indexing one code.
+class IndexingRecord {
+  const IndexingRecord({
+    required this.state,
+    required this.interrupted,
+    required this.queued,
+    this.runningSince,
+    this.started,
+    this.finished,
+    this.resourcesRead,
+    this.error,
+  });
+
+  factory IndexingRecord.fromJson(Map<String, dynamic> j) => IndexingRecord(
+        state: j['state'] as String,
+        interrupted: j['interrupted'] as bool? ?? false,
+        queued: DateTime.parse(j['queued'] as String),
+        runningSince: DateTime.tryParse(j['running_since'] as String? ?? ''),
+        started: DateTime.tryParse(j['started'] as String? ?? ''),
+        finished: DateTime.tryParse(j['finished'] as String? ?? ''),
+        resourcesRead: j['resources_read'] as int?,
+        error: j['error'] as String?,
+      );
+
+  /// `waiting`, `running`, `done` or `failed`.
+  final String state;
+
+  /// A run took it and its process ended first; it runs again.
+  final bool interrupted;
+  final DateTime queued;
+  final DateTime? runningSince;
+  final DateTime? started;
+  final DateTime? finished;
+  final int? resourcesRead;
+  final String? error;
 }
 
 /// Where the sync stands, from `GET /$sync-status`.

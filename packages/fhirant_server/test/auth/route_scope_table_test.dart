@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:fhirant_server/src/utils/smart_scopes.dart';
 import 'package:test/test.dart';
 
-/// The per-route table of what each of the 97 routes asks a caller for
+/// The per-route table of what each of the 98 routes asks a caller for
 /// (REVIEW-2026-09-17 ST2b): the SMART permission `authorizeRequest`
 /// derives from the method and path, the resource type it derives it on,
 /// and the class of rule that applies before the scope check. The list is
@@ -71,6 +71,7 @@ void main() {
     ('PUT', '/admin/clients/<clientId>', 'u', 'admin', '-'),
     ('DELETE', '/admin/clients/<clientId>', 'd', 'admin', '-'),
     ('GET', '/admin/sync-peers', 'r', 'admin', '-'),
+    ('GET', '/admin/search-parameters', 'r', 'admin', '-'),
     ('GET', '/', '-', '-', '-'),
     ('GET', '/favicon.ico', '-', '-', '-'),
     ('GET', '/health', 's', 'health', '-'),
@@ -190,7 +191,7 @@ void main() {
     final rows = table.map((r) => '${r.$1} ${r.$2}').toSet();
     expect(routes.difference(rows), isEmpty, reason: 'routes with no row');
     expect(rows.difference(routes), isEmpty, reason: 'rows with no route');
-    expect(table, hasLength(97));
+    expect(table, hasLength(98));
   });
 
   test('each row says what authorizeRequest derives for its route', () {

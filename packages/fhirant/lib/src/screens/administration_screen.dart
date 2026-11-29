@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:fhirant/src/state/admin_session.dart';
 import 'package:fhirant/src/widgets/accounts_view.dart';
 import 'package:fhirant/src/widgets/apps_view.dart';
+import 'package:fhirant/src/widgets/search_index_view.dart';
 import 'package:fhirant/src/widgets/sync_view.dart';
 import 'package:fhirant_server/fhirant_server.dart'
     show ConsoleResult, DeviceConsole;
@@ -104,14 +105,14 @@ class _AdministrationScreenState extends State<AdministrationScreen> {
 }
 
 /// What an administrator manages: the accounts, the apps allowed to sign
-/// people in, and syncing with another server.
+/// people in, syncing with another server, and the search index.
 class _AdminTabs extends StatelessWidget {
   const _AdminTabs({required this.session});
   final AdminSession session;
 
   @override
   Widget build(BuildContext context) => DefaultTabController(
-        length: 3,
+        length: 4,
         child: Column(
           children: [
             const TabBar(
@@ -119,6 +120,7 @@ class _AdminTabs extends StatelessWidget {
                 Tab(key: Key('tab-accounts'), text: 'Accounts'),
                 Tab(key: Key('tab-apps'), text: 'Apps'),
                 Tab(key: Key('tab-sync'), text: 'Sync'),
+                Tab(key: Key('tab-search-index'), text: 'Search index'),
               ],
             ),
             Expanded(
@@ -127,6 +129,7 @@ class _AdminTabs extends StatelessWidget {
                   AccountsView(session: session),
                   AppsView(session: session),
                   SyncView(session: session),
+                  SearchIndexView(session: session),
                 ],
               ),
             ),
