@@ -1,0 +1,4 @@
+1414 failures; by type: [('SearchParameter', 1414)]
+1360 Bundle entry N: SearchParameter.code 'X' on T is defined by the specification; an upload cannot redefine it
+46 Bundle entry N: SearchParameter.type composite is not one the store indexes (string, token, reference, date, quantity, number, uri, special)
+8 Bundle entry N: SearchParameter.expression T required: the store indexes by evaluating it
