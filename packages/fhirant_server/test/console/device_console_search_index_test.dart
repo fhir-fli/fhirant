@@ -5,8 +5,6 @@ library;
 import 'dart:convert';
 
 import 'package:drift/native.dart';
-import 'package:fhir_db/fhir_db.dart'
-    show SearchParameterIndexState, SearchParameterIndexStatus;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/fhirant_server.dart';
 import 'package:test/test.dart';

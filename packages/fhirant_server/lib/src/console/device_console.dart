@@ -21,9 +21,14 @@ import 'package:shelf/shelf.dart';
 /// administrator check, the last-administrator rules, the password policy
 /// and breach check, and the audit trail. Nothing here decides anything a
 /// route already decides; each method is one request. The pipeline is
-/// built without listening on a port, so it works whether the phone's
-/// server is started or not, and whether this process or the foreground
-/// service runs it: both share the store and the signing secret.
+/// While this process's server is running ([running]), each request goes
+/// through that server's own pipeline, so a write here reaches the
+/// websockets and rest-hooks bound to it and counts against its limits like
+/// a client's. Otherwise the console uses a pipeline of its own, built
+/// without listening on a port, over the same store and signing secret: a
+/// second pipeline holds its own subscriptions, so a write through it while
+/// the server ran pinged none of the server's websockets (measured
+/// 2026-11-29, console_write_reaches_subscribers_test.dart).
 ///
 /// The requests carry the loopback address, which is what the audit trail
 /// records as where they came from.
@@ -33,7 +38,10 @@ class DeviceConsole {
   /// and lets every write through. [syncJobs] is the app's one record of
   /// the running sync, shared by every console it opens, so a sync started
   /// here outlives this console's session. [peerClient] makes the requests
-  /// to a peer server's sign-in.
+  /// to a peer server's sign-in. [running] answers the server this process
+  /// runs, or null; it is asked at every request, so a server started or
+  /// stopped during a session is followed. The app passes the same
+  /// [syncJobs] to that server.
   DeviceConsole(
     FhirAntDb db, {
     required String jwtSecret,
@@ -41,7 +49,9 @@ class DeviceConsole {
     SyncJobs? syncJobs,
     BreachedPasswordLookup? breachedPasswords = hibpBreachLookup,
     http.Client Function()? peerClient,
+    FhirAntServer? Function()? running,
   })  : _peerClient = peerClient ?? http.Client.new,
+        _running = running,
         _server = FhirAntServer(
           db,
           jwtSecret: jwtSecret,
@@ -54,7 +64,17 @@ class DeviceConsole {
 
   final FhirAntServer _server;
   final http.Client Function() _peerClient;
+  final FhirAntServer? Function()? _running;
   late final Handler _handler;
+
+  /// The server a request goes to now, and its pipeline.
+  (FhirAntServer, Handler) get _target {
+    final live = _running?.call();
+    final handler = live?.handler;
+    return live != null && handler != null
+        ? (live, handler)
+        : (_server, _handler);
+  }
 
   /// The roles an account can have.
   static const Set<String> roles = rules.validRoles;
@@ -69,7 +89,7 @@ class DeviceConsole {
     String? token,
     Map<String, dynamic>? body,
   }) async {
-    final response = await _handler(
+    final response = await _target.$2(
       Request(
         method,
         Uri.parse('http://localhost$path'),
@@ -395,7 +415,7 @@ class DeviceConsole {
         ],
       },
     );
-    final job = _server.syncJobs.current;
+    final job = _target.$1.syncJobs.current;
     if (r.status != 202 || job == null) {
       if (username != null) await _peerSignOut(base, runToken!, peerRefresh);
       return ConsoleResult.failed(r);
@@ -503,7 +523,10 @@ class DeviceConsole {
   }
 
   /// Writes what the calls queued for the audit trail.
-  Future<void> close() => _server.auditQueue.drain();
+  Future<void> close() async {
+    await _server.auditQueue.drain();
+    await _running?.call()?.auditQueue.drain();
+  }
 
   static Future<ConsoleResult<void>> _done(Future<ConsoleReply> reply) async {
     final r = await reply;

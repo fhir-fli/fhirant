@@ -1,8 +1,7 @@
 import 'package:fhirant/src/screens/administration_screen.dart';
 import 'package:fhirant/src/services/server_service.dart';
 import 'package:fhirant/src/state/server_state.dart';
-import 'package:fhirant_server/fhirant_server.dart'
-    show DeviceConsole, SyncJobs;
+import 'package:fhirant_server/fhirant_server.dart' show DeviceConsole;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -10,11 +9,6 @@ import 'package:provider/provider.dart';
 /// Experimentation mode authentication is off and there are no accounts.
 class AdministrationCard extends StatelessWidget {
   const AdministrationCard({super.key});
-
-  /// The one record of the running sync in this app: every console the
-  /// section opens shares it, so a sync outlives the sign-in that started
-  /// it. The store's lease keeps it the only sync on the phone.
-  static final SyncJobs syncJobs = SyncJobs();
 
   @override
   Widget build(BuildContext context) {
@@ -26,8 +20,8 @@ class AdministrationCard extends StatelessWidget {
         leading: const Icon(Icons.admin_panel_settings),
         title: const Text('Administration'),
         subtitle: const Text(
-          'Accounts, the apps allowed to sign in, and sync with another '
-          'server',
+          'Accounts, the apps allowed to sign in, sync with another server, '
+          'and the search index',
         ),
         trailing: const Icon(Icons.chevron_right),
         onTap: () => Navigator.of(context).push(
@@ -37,7 +31,11 @@ class AdministrationCard extends StatelessWidget {
                 state.db,
                 jwtSecret: await loadJwtSecret(),
                 exportDir: await state.exportDir(),
-                syncJobs: syncJobs,
+                syncJobs: state.syncJobs,
+                // While this screen runs the server, the section's requests
+                // go through it, so its writes reach the server's
+                // subscribers.
+                running: () => state.runningServer,
               ),
             ),
           ),

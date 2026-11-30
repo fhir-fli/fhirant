@@ -243,6 +243,16 @@ class FhirAntServer {
   bool get isRunning => _isRunning;
   int? get port => _server?.port;
 
+  /// The pipeline the listening socket serves, while it serves: null
+  /// before a start and from the moment a stop begins. The phone's
+  /// Administration screen sends its requests here when the server runs
+  /// in the same process (`DeviceConsole`), so they reach the same
+  /// subscriptions, rate limits, jobs and audit queue as a client's; a
+  /// second pipeline over the store bound none of the running server's
+  /// websockets (console_write_reaches_subscribers_test.dart).
+  Handler? get handler => _handler;
+  Handler? _handler;
+
   /// Stream of request log entries for live monitoring.
   Stream<RequestLogEntry> get requestLog => _requestLogController.stream;
 
@@ -1030,6 +1040,7 @@ class FhirAntServer {
     );
 
     _isRunning = true;
+    _handler = handler;
     _startCleanupTimer();
     FhirantLogging().logInfo(
       'Server started at http://${_server!.address.address}:${_server!.port}',
@@ -1063,6 +1074,7 @@ class FhirAntServer {
     );
 
     _isRunning = true;
+    _handler = handler;
     _startCleanupTimer();
     FhirantLogging().logInfo(
       'Server started at https://${_server!.address.address}:${_server!.port}',
@@ -1077,6 +1089,7 @@ class FhirAntServer {
   Future<void> stop() async {
     if (!_isRunning) return;
 
+    _handler = null;
     _cleanupTimer?.cancel();
     _cleanupTimer = null;
     // Queued notifications get a moment to go out; what a dead subscriber

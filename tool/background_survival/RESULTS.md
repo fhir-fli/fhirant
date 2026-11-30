@@ -55,3 +55,28 @@ Defects seen:
 The iPhone was not tested: Apple suspends an app about 5 s after it leaves
 the screen, and no background mode covers serving network requests; the app
 stops its server on pause.
+
+## Handover after a restart (2026-11-29)
+
+OnePlus CPH2749, installed release build 1.0.0 of 2026-10-29 (the restart
+and open-the-app code has not changed in behaviour since), Experimentation
+mode, plugged in. `poll_fast.sh` polled GET /health every ~0.6 s through
+`adb forward`; raw polls and event times in `runs/handover-2026-11-29/`.
+The process was ended with `adb shell am crash` (exit-info reason 4, APP
+CRASH), standing in for the system's kill.
+
+| Trial | Crash → serving again | App opened → server | Failed polls at the open |
+|---|---|---|---|
+| 1 | 2 failed polls; uptime 0 at +2.0 s | uptime reset to 0 within one poll | 0 |
+| 2 | 2 failed polls; uptime 0 at +1.7 s | uptime reset to 0 at +0.85 s after the launch command | 0 |
+
+- Android restarted the service ("The service has been restarted by Android
+  OS") and `serverTaskCallback` served again within 2 s.
+- Opening the app did NOT adopt the service's server, though CLAUDE.md says
+  it does: the uptime went back to 0, one socket listened on 8080, and the
+  dashboard's request log listed the polls, so the screen's engine was the
+  one serving. Why the adopt branch did not run is not known: the release
+  build logs nothing from Dart.
+- The "Keep fhirant running" dialog was on screen after each open; the code
+  shows it only after a tap on Start or its own button. Not explained.
+- Not measured: whether the service's engine closed its store connection.
