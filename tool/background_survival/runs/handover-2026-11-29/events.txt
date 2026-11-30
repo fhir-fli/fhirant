@@ -1,0 +1,9 @@
+tap-start 1795996929467
+pid-before 17927
+crash 1795996951484
+open-app 1795996987679
+crash2 1795997032523
+listeners-before-open2 1
+open2 1795997052574
+listeners-after-open2 1
+poll-stopped 1795997203900
