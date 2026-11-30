@@ -24,6 +24,16 @@ class ServerService {
   final DatabaseService _dbService;
   FhirAntServer? _server;
 
+  /// The one record of the running sync in this app: the server and every
+  /// console the Administration section opens share it, so a sync started
+  /// on either is seen by both and outlives the sign-in that started it.
+  /// The store's lease keeps it the only sync on the phone.
+  final SyncJobs syncJobs = SyncJobs();
+
+  /// The server this process runs, while it runs: the Administration
+  /// section sends its requests through it (`DeviceConsole.running`).
+  FhirAntServer? get running => isRunning ? _server : null;
+
   /// SHA-256 fingerprint of the certificate the running server presents.
   ///
   /// The certificate is self-signed and issued for `localhost`, so a client
@@ -59,6 +69,7 @@ class ServerService {
       jwtSecret: jwtSecret,
       exportDir: exportDir,
       devMode: devMode,
+      syncJobs: syncJobs,
     );
 
     // HTTPS, not HTTP. Everything this server carries is patient data, and

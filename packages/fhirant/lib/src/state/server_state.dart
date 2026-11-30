@@ -9,7 +9,8 @@ import 'package:fhirant/src/services/server_service.dart';
 import 'package:fhirant/src/services/server_task.dart';
 import 'package:fhirant_db/fhirant_db.dart' show FhirAntDb;
 import 'package:fhirant_secure_storage/fhirant_secure_storage.dart';
-import 'package:fhirant_server/fhirant_server.dart' show RequestLogEntry;
+import 'package:fhirant_server/fhirant_server.dart'
+    show FhirAntServer, RequestLogEntry, SyncJobs;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:network_info_plus/network_info_plus.dart';
@@ -136,6 +137,14 @@ class ServerState extends ChangeNotifier {
   StreamSubscription<RequestLogEntry>? _logSubscription;
 
   FhirAntDb get db => _dbService.db;
+
+  /// The server this screen runs, while it runs; null when stopped or
+  /// when the server answering on the port is one the foreground service
+  /// started, which lives in another engine.
+  FhirAntServer? get runningServer => _serverService.running;
+
+  /// The sync record the server and the Administration section share.
+  SyncJobs get syncJobs => _serverService.syncJobs;
 
   /// The export directory: the disk the storage floor measures.
   Future<String> exportDir() => _dbService.getExportDir();
