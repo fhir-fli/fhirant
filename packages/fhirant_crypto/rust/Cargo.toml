@@ -1,0 +1,21 @@
+[package]
+name = "fhirant_crypto"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# X.509 certificate writer (rustls project). Its default backend is ring,
+# which generates ECDSA P-256 keys.
+rcgen = "0.14.10"
+ring = "0.17.14"
+time = "0.3"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

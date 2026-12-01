@@ -1,0 +1,19 @@
+[toolchain]
+# A fixed version, so a build is the same on every machine
+# (native_toolchain_rust refuses `stable` alone).
+channel = "1.100.1"
+profile = "minimal"
+# The platforms fhirant ships on: Android, iOS (device and simulator),
+# Linux (the desktop app and tests), macOS.
+targets = [
+  "armv7-linux-androideabi",
+  "aarch64-linux-android",
+  "x86_64-linux-android",
+  "aarch64-apple-ios",
+  "aarch64-apple-ios-sim",
+  "x86_64-apple-ios",
+  "aarch64-unknown-linux-gnu",
+  "x86_64-unknown-linux-gnu",
+  "aarch64-apple-darwin",
+  "x86_64-apple-darwin",
+]
