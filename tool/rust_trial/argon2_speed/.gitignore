@@ -1,0 +1,5 @@
+# Build output of the speed probes.
+argon2_speed_dart.exe
+rust/target/
+dart/.dart_tool/
+dart/pubspec.lock

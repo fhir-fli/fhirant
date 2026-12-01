@@ -1,0 +1,6 @@
+name: argon2_speed
+publish_to: 'none'
+environment:
+  sdk: ^3.10.0
+dependencies:
+  pointycastle: ^4.0.0
