@@ -1,0 +1,17 @@
+name: fhirant_crypto
+description: Cryptography for fhirant, written in Rust and called through dart:ffi.
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.10.0
+
+dependencies:
+  code_assets: ^2.2.0
+  ffi: ^2.1.4
+  hooks: ^2.2.0
+  native_toolchain_rust: ^1.1.1
+
+dev_dependencies:
+  test: ^1.25.0
+  very_good_analysis: ^10.0.0

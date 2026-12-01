@@ -1,0 +1,2 @@
+Preparing worktree (detached HEAD be514db)
+HEAD is now at be514db Make the phone server's TLS certificate with rcgen (Rust) so Dart clients can read it

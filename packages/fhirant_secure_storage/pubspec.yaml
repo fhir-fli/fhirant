@@ -6,8 +6,9 @@ environment:
   sdk: ^3.6.2
 
 dependencies:
-  basic_utils: ^5.8.2
   crypto: ^3.0.3
+  fhirant_crypto:
+    path: ../fhirant_crypto
   fhirant_logging:
     path: ../fhirant_logging
   flutter:

@@ -1,0 +1,1 @@
+2026-11-30T22:17:34.151826	HandshakeException: Handshake error in client (OS Error: CANNOT_PARSE_LEAF_CERT(ssl_cert.cc:392))

@@ -1,0 +1,20 @@
+Archive:  /home/grey/.cache/claude-tmp/fhirant-buildtime-base/packages/fhirant/build/app/outputs/flutter-apk/app-release.apk
+  Length      Date    Time    Name
+---------  ---------- -----   ----
+ 66257800  1981-01-01 01:01   lib/arm64-v8a/libapp.so
+   131248  1981-01-01 01:01   lib/arm64-v8a/libdartjni.so
+     7112  1981-01-01 01:01   lib/arm64-v8a/libdatastore_shared_counter.so
+ 11747528  1981-01-01 01:01   lib/arm64-v8a/libflutter.so
+  2001152  1981-01-01 01:01   lib/arm64-v8a/libsqlite3mc.so
+ 74236488  1981-01-01 01:01   lib/armeabi-v7a/libapp.so
+    81444  1981-01-01 01:01   lib/armeabi-v7a/libdartjni.so
+     4416  1981-01-01 01:01   lib/armeabi-v7a/libdatastore_shared_counter.so
+  8615468  1981-01-01 01:01   lib/armeabi-v7a/libflutter.so
+  2051348  1981-01-01 01:01   lib/armeabi-v7a/libsqlite3mc.so
+ 70910856  1981-01-01 01:01   lib/x86_64/libapp.so
+   116640  1981-01-01 01:01   lib/x86_64/libdartjni.so
+     6224  1981-01-01 01:01   lib/x86_64/libdatastore_shared_counter.so
+ 13051040  1981-01-01 01:01   lib/x86_64/libflutter.so
+  2144744  1981-01-01 01:01   lib/x86_64/libsqlite3mc.so
+---------                     -------
+251363508                     15 files

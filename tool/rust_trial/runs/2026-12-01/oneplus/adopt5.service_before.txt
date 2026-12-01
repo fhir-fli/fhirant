@@ -1,0 +1,1 @@
+    restartCount=1 restartDelay=-38d8h26m15s887ms nextRestartTime=+50m15s476ms crashCount=3

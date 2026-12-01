@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'dart:math';
 
-import 'package:basic_utils/basic_utils.dart';
 import 'package:crypto/crypto.dart';
+import 'package:fhirant_crypto/fhirant_crypto.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -69,16 +69,20 @@ class SecureStorageService {
 
   /// The server's TLS identity, generated once and reused thereafter.
   ///
-  /// Returns the stored key and certificate if there is a complete pair, and
-  /// generates one otherwise. Reuse matters: clients cannot validate a
-  /// self-signed certificate by name — it is issued for `localhost` while the
-  /// server is reached at whatever address the phone has on this network — so
-  /// they pin its fingerprint instead. Regenerating on every start would
-  /// change the fingerprint and break every device that had already been
-  /// paired.
+  /// Returns the stored key and certificate if there is a complete pair a
+  /// Dart client can read, and generates one otherwise. Reuse matters:
+  /// clients cannot validate a self-signed certificate by name (it is issued
+  /// for `localhost` while the server is reached at whatever address the
+  /// phone has on this network), so they pin its fingerprint instead.
+  /// Regenerating on every start would change the fingerprint and break
+  /// every device that had already been paired.
   ///
-  /// Generating an RSA key pair takes a few seconds on a phone, which is why
-  /// it happens once rather than per start.
+  /// A certificate made before 2026-11-30 (basic_utils 5.8.2) encodes its key
+  /// usage outside DER, and a Dart client refuses it before any
+  /// `badCertificateCallback` runs (`CANNOT_PARSE_LEAF_CERT`), so the app's
+  /// own check for a server already answering could never succeed. Such a
+  /// certificate is replaced once, here; its fingerprint changes, and paired
+  /// clients pin the new one.
   Future<({String privateKey, String certificate})>
       loadOrCreateTlsIdentity() async {
     final existingKey = await getPrivateKey();
@@ -87,7 +91,14 @@ class SecureStorageService {
         existingKey.isNotEmpty &&
         existingCert != null &&
         existingCert.isNotEmpty) {
-      return (privateKey: existingKey, certificate: existingCert);
+      if (!_keyUsageBreaksDer(existingCert)) {
+        return (privateKey: existingKey, certificate: existingCert);
+      }
+      FhirantLogging().logWarning(
+        'Stored TLS certificate encodes key usage outside DER, which Dart '
+        'clients refuse; generating a new one. Paired clients must pin the '
+        'new fingerprint.',
+      );
     }
 
     final generated = await generateSelfSignedCertificate();
@@ -95,6 +106,16 @@ class SecureStorageService {
       privateKey: generated['privateKey']!,
       certificate: generated['certificate']!,
     );
+  }
+
+  static bool _keyUsageBreaksDer(String certificatePem) {
+    try {
+      return keyUsageEncoding(certificateDer(certificatePem)) ==
+          KeyUsageEncoding.notDer;
+    } on FormatException {
+      // Not a certificate this can read: a TLS stack cannot either.
+      return true;
+    }
   }
 
   /// The SHA-256 fingerprint of [certificatePem], lowercase hex, colon
@@ -116,48 +137,25 @@ class SecureStorageService {
         .join(':');
   }
 
-  /// Generate a self-signed certificate
+  /// Generates a key and self-signed certificate (fhirant_crypto: ECDSA
+  /// P-256, CN and DNS name `localhost`, serverAuth) and stores both.
+  ///
+  /// Ten years. Paired clients pin this certificate's fingerprint, so a new
+  /// certificate is a re-pair of every client; a one-year certificate forced
+  /// that yearly and was never rotated in the app anyway (REVIEW-2026-09-06
+  /// section 6). Ten years outlives the device.
   Future<Map<String, String>> generateSelfSignedCertificate() async {
     try {
-      FhirantLogging().logInfo('Generating RSA key pair...');
-      final keyPair = CryptoUtils.generateRSAKeyPair();
-
-      FhirantLogging().logInfo('Encoding private key in PEM format...');
-      final privateKeyPem = CryptoUtils.encodeRSAPrivateKeyToPem(
-        keyPair.privateKey as RSAPrivateKey,
-      );
-
-      FhirantLogging().logInfo('Generating CSR...');
-      final csr = X509Utils.generateRsaCsrPem(
-        {'CN': 'localhost'},
-        keyPair.privateKey as RSAPrivateKey,
-        keyPair.publicKey as RSAPublicKey,
-      );
-
-      FhirantLogging().logInfo('Generating self-signed certificate...');
-      // Ten years. Paired clients pin this certificate's fingerprint, so a
-      // new certificate is a re-pair of every client; a one-year certificate
-      // forced that yearly and was never rotated in the app anyway
-      // (REVIEW-2026-09-06 section 6). Ten years outlives the device.
-      final certificatePem = X509Utils.generateSelfSignedCertificate(
-        keyPair.privateKey as RSAPrivateKey,
-        csr,
-        3650,
-        sans: ['localhost'],
-        keyUsage: [KeyUsage.DIGITAL_SIGNATURE, KeyUsage.KEY_ENCIPHERMENT],
-        extKeyUsage: [ExtendedKeyUsage.SERVER_AUTH],
-      );
-
-      await savePrivateKey(privateKeyPem);
-      await saveCertificate(certificatePem);
-
+      FhirantLogging().logInfo('Generating TLS key and certificate...');
+      final identity = generateTlsIdentity();
+      await savePrivateKey(identity.privateKeyPem);
+      await saveCertificate(identity.certificatePem);
       FhirantLogging().logInfo(
         'Self-signed certificate generated successfully.',
       );
       return {
-        'privateKey': privateKeyPem,
-        'certificate': certificatePem,
-        'csr': csr,
+        'privateKey': identity.privateKeyPem,
+        'certificate': identity.certificatePem,
       };
     } catch (e) {
       FhirantLogging().logError(
