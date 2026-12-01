@@ -25,10 +25,13 @@ fhirant/
     ├── fhirant_server/        # Shelf-based HTTP server, routing, handlers
     ├── fhirant_db/            # Drift/SQLite database with search indexing
     ├── fhirant_logging/       # Singleton JSON logging service
-    └── fhirant_secure_storage/  # Encrypted credential/key storage
+    ├── fhirant_secure_storage/  # Encrypted credential/key storage
+    └── fhirant_crypto/        # Rust crate (rust/) + dart:ffi bindings: the TLS certificate
 ```
 
-**Dependency graph:** `fhirant (Flutter app) → fhirant_server → fhirant_db → fhirant_secure_storage → fhirant_logging`
+**Dependency graph:** `fhirant (Flutter app) → fhirant_server → fhirant_db → fhirant_secure_storage → fhirant_crypto, fhirant_logging`
+
+**Building needs Rust.** fhirant_crypto's build hook (`hook/build.dart`, `native_toolchain_rust`) runs `rustup` and builds `rust/` for each target; `rust/rust-toolchain.toml` fixes the version (1.100.1) and targets, which rustup downloads on first use. `rustup` must be on the PATH (installed here 2026-12-01 with `--no-modify-path`: `~/.cargo/bin`). GitHub's ubuntu runners have rustup. The server and its Docker image do not depend on it yet.
 
 ## How changes land
 
@@ -251,7 +254,7 @@ Drift ORM over SQLite with SQLCipher encryption. The main database class is `Fhi
 
 ### Secure Storage (`fhirant_secure_storage`)
 
-Wraps `flutter_secure_storage` for encryption keys, SSL certificates, and passkeys. Can auto-generate self-signed certificates and 256-bit encryption keys.
+Wraps `flutter_secure_storage` for encryption keys, the TLS identity, and passkeys; generates 256-bit encryption keys. The TLS identity comes from fhirant_crypto (rcgen, Rust): ECDSA P-256, self-signed, CN and DNS name `localhost`, ten years, keyUsage digitalSignature, serverAuth. Until 2026-11-30 it came from basic_utils 5.8.2, whose key usage BIT STRING (`03 03 01 A0 01`, an unused bit set, X.690 11.2.1) a Dart client refuses with `CANNOT_PARSE_LEAF_CERT`; `loadOrCreateTlsIdentity` replaces such a stored certificate once (`keyUsageEncoding`), so that phone's fingerprint changes.
 
 ### Logging (`fhirant_logging`)
 
