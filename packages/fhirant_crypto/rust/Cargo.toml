@@ -8,9 +8,14 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
+# Argon2id password hashing (RustCrypto). Only `alloc`, which
+# hash_password_into needs; no PHC string format, no OS randomness (the salt
+# comes from Dart).
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "zeroize"] }
 # X.509 certificate writer (rustls project). Its default backend is ring,
 # which generates ECDSA P-256 keys.
 rcgen = "0.14.10"
+# ECDSA keys and randomness for the certificate; AES-256-GCM.
 ring = "0.17.14"
 time = "0.3"
 

@@ -1,0 +1,52 @@
+# Argon2id and AES-256-GCM move from pointycastle to fhirant_crypto (2026-12-03)
+
+Base = main 863d7f8 (pointycastle 4.0.0). New = branch `rust-argon2-aes-gcm`
+(fhirant_crypto: RustCrypto `argon2` 0.6.0, ring 0.17.14 AES-256-GCM; Rust
+1.100.1). Laptop, x86_64.
+
+## Same answers
+
+- RFC 9106 section 5.3 Argon2id vector: matches (Rust test and Dart test).
+- NIST CAVP gcmEncryptExtIV256.rsp + gcmDecrypt256.rsp, every case with a
+  96-bit IV and 128-bit tag: 750 cases, 559 seal to the listed ciphertext
+  and tag, all 750 open as listed (191 refused as marked FAIL).
+  `packages/fhirant_crypto/tool/nist_gcm_vectors.py`.
+- What pointycastle made on 863d7f8 (`make_fixtures.dart`, committed
+  before the change): 8 stored password hashes (4 parameter sets incl.
+  p=2 and p=4) all verify, and the production-parameter ones are
+  re-made byte for byte; a backup envelope restores; 4 export files
+  (0, 1,000, 65,536, 132,072 bytes) decrypt, and encrypting again writes
+  the same bytes.
+- Mutations caught: Argon2 version 0x10 (2 tests), seal ignoring
+  associated data (3), hasher ignoring lanes (2 fixtures).
+
+## Speed (`bench.dart`, AOT `dart build cli`, runs base, new, new, base; `bench.tsv`)
+
+| Job | Base median ms (min-max) | New median ms (min-max) | Runs each |
+|---|---|---|---|
+| Password hash, m=19456 t=2 p=1 | 153.7 (130.3-189.0) | 20.4 (16.7-32.3) | 40 |
+| Backup 8 MiB, encrypt + decrypt (includes PBKDF2 210,000 x2, unchanged) | 13,799.6 (12,161.6-14,003.8) | 1,256.7 (1,240.7-1,271.4) | 10 |
+| Export file 64 MiB, encrypt + decrypt, 64 KiB frames | 97,330.9 (87,880.6-117,838.4) | 280.1 (266.7-304.7) | 10 |
+
+On a phone: unmeasured.
+
+## Docker image (`docker_build.sh`, `--no-cache`, `docker.tsv`)
+
+| Build | Seconds | Image bytes |
+|---|---|---|
+| base1 | 208.9 | 1,531,561,800 |
+| new1 | 289.5 | 1,533,963,016 |
+| new2 | 254.6 | 1,533,963,011 |
+| base2 | 191.1 | 1,531,561,808 |
+
+Build +46 to +98 s: rustup, the pinned toolchain and the crate (the build
+hook prints nothing, so how the time splits, and whether rustup fetched all
+ten targets the toolchain file names, is unmeasured). Image +2.4 MB (`lib/libfhirant_crypto.so`, 794,840 bytes).
+`test_docker.sh` against the new image: 56 passed, 0 failed
+(`test_docker.new.log`).
+
+## Not moved
+
+`dart_jsonwebtoken` 3.4.1 signs and checks the server's HS256 tokens with
+pointycastle's HMAC (`lib/src/algorithms.dart`, `pc.Mac('SHA-256/HMAC')`),
+so pointycastle is still in the server's dependencies through it.

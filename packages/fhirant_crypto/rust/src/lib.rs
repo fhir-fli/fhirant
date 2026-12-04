@@ -2,7 +2,11 @@
 //!
 //! Every string crossing the boundary is a NUL-terminated UTF-8 C string.
 //! A string this library returns is owned by it; the caller hands it back to
-//! [`fhirant_string_free`] once it has copied it.
+//! [`fhirant_string_free`] once it has copied it. Bytes cross as a pointer
+//! and a length; the caller owns every byte buffer.
+
+mod aead;
+mod password;
 
 use std::ffi::{CStr, CString, c_char};
 use std::ptr;
@@ -68,8 +72,7 @@ pub unsafe extern "C" fn fhirant_tls_identity_generate(
 
 fn generate(name: &str, valid_days: u32) -> Result<(String, String), String> {
     let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).map_err(|e| e.to_string())?;
-    let mut params =
-        CertificateParams::new(vec![name.to_owned()]).map_err(|e| e.to_string())?;
+    let mut params = CertificateParams::new(vec![name.to_owned()]).map_err(|e| e.to_string())?;
     let mut dn = DistinguishedName::new();
     dn.push(DnType::CommonName, name);
     params.distinguished_name = dn;
@@ -94,9 +97,31 @@ fn failure(message: &str) -> FhirantTlsIdentity {
     FhirantTlsIdentity {
         certificate_pem: ptr::null_mut(),
         private_key_pem: ptr::null_mut(),
-        error: CString::new(message.replace('\0', " "))
-            .map(CString::into_raw)
-            .unwrap_or(ptr::null_mut()),
+        error: error_string(message),
+    }
+}
+
+/// `message` as a string the caller frees with [`fhirant_string_free`].
+pub(crate) fn error_string(message: &str) -> *mut c_char {
+    CString::new(message.replace('\0', " "))
+        .map(CString::into_raw)
+        .unwrap_or(ptr::null_mut())
+}
+
+/// The `len` bytes at `p`; empty when `len` is 0, whatever `p` is. A null
+/// `p` with a length is an error, never read as empty.
+///
+/// # Safety
+/// When `len` is not 0, `p` must be valid for reading `len` bytes for the
+/// lifetime the caller gives the slice.
+pub(crate) unsafe fn bytes<'a>(p: *const u8, len: usize) -> Result<&'a [u8], &'static str> {
+    if len == 0 {
+        Ok(&[])
+    } else if p.is_null() {
+        Err("a null pointer was given a length")
+    } else {
+        // SAFETY: the caller promises `p` is valid for `len` bytes.
+        Ok(unsafe { std::slice::from_raw_parts(p, len) })
     }
 }
 

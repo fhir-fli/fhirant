@@ -1,0 +1,65 @@
+Resolving dependencies...
+Downloading packages...
+  native_toolchain_rust 1.1.1 (1.1.2 available)
+  petitparser 7.1.0 (7.2.0 available)
+  very_good_analysis 10.3.0 (11.1.0 available)
+Got dependencies!
+3 packages have newer versions incompatible with dependency constraints.
+Try `dart pub outdated` for more information.
+Formatted 10 files (0 changed) in 0.02 seconds.
+Analyzing fhirant_crypto...
+No issues found!
+Running build hooks...Running build hooks...00:00 +0: loading test/argon2id_test.dart
+00:00 +0: test/argon2id_test.dart: RFC 9106 section 5.3, the Argon2id test vector
+00:00 +1: test/tls_identity_test.dart: (setUpAll)
+00:00 +1: test/argon2id_test.dart: fhirant's parameters give pointycastle's digest
+00:00 +2: test/argon2id_test.dart: fhirant's parameters give pointycastle's digest
+00:00 +3: test/argon2id_test.dart: fhirant's parameters give pointycastle's digest
+00:00 +4: test/aes_gcm_test.dart: every NIST case that must pass seals to its ciphertext and tag
+00:00 +5: test/aes_gcm_test.dart: every NIST case that must pass seals to its ciphertext and tag
+00:00 +6: test/aes_gcm_test.dart: every NIST case that must pass seals to its ciphertext and tag
+00:00 +7: test/aes_gcm_test.dart: every NIST case that must pass seals to its ciphertext and tag
+00:00 +8: test/tls_identity_test.dart: the generated certificate reads back through OpenSSL as asked
+00:00 +9: test/aes_gcm_test.dart: every NIST case opens to its plaintext, or is refused when marked FAIL
+00:00 +10: test/tls_identity_test.dart: the generated certificate the key is PKCS #8 and belongs to the certificate
+00:00 +11: test/tls_identity_test.dart: the generated certificate the key is PKCS #8 and belongs to the certificate
+00:00 +12: test/tls_identity_test.dart: the generated certificate the key is PKCS #8 and belongs to the certificate
+00:00 +13: test/tls_identity_test.dart: the generated certificate the key is PKCS #8 and belongs to the certificate
+00:00 +14: test/tls_identity_test.dart: the generated certificate the key is PKCS #8 and belongs to the certificate
+00:00 +15: test/tls_identity_test.dart: the generated certificate the key is PKCS #8 and belongs to the certificate
+00:00 +16: test/tls_identity_test.dart: the generated certificate the key is PKCS #8 and belongs to the certificate
+00:00 +17: test/tls_identity_test.dart: the generated certificate the key is PKCS #8 and belongs to the certificate
+00:00 +18: test/tls_identity_test.dart: the generated certificate the key is PKCS #8 and belongs to the certificate
+00:00 +19: test/tls_identity_test.dart: the generated certificate the key is PKCS #8 and belongs to the certificate
+00:00 +20: test/tls_identity_test.dart: the generated certificate the key is PKCS #8 and belongs to the certificate
+00:00 +21: test/tls_identity_test.dart: the generated certificate the key is PKCS #8 and belongs to the certificate
+00:00 +22: test/tls_identity_test.dart: the generated certificate the key is PKCS #8 and belongs to the certificate
+00:00 +23: test/tls_identity_test.dart: the generated certificate the key is PKCS #8 and belongs to the certificate
+00:00 +24: test/tls_identity_test.dart: the generated certificate the key is PKCS #8 and belongs to the certificate
+00:00 +25: test/tls_identity_test.dart: the generated certificate the key is PKCS #8 and belongs to the certificate
+00:00 +26: test/tls_identity_test.dart: the generated certificate the key is PKCS #8 and belongs to the certificate
+00:00 +27: test/tls_identity_test.dart: the generated certificate the key is PKCS #8 and belongs to the certificate
+00:00 +28: test/tls_identity_test.dart: the generated certificate the key is PKCS #8 and belongs to the certificate
+00:00 +29: test/tls_identity_test.dart: the generated certificate the key is PKCS #8 and belongs to the certificate
+00:00 +30: test/tls_identity_test.dart: the generated certificate the key is PKCS #8 and belongs to the certificate
+00:00 +31: test/tls_identity_test.dart: the generated certificate the key is PKCS #8 and belongs to the certificate
+00:00 +32: test/tls_identity_test.dart: the generated certificate the key is PKCS #8 and belongs to the certificate
+00:00 +33: test/tls_identity_test.dart: the generated certificate the key is PKCS #8 and belongs to the certificate
+00:00 +34: test/tls_identity_test.dart: the generated certificate the key is PKCS #8 and belongs to the certificate
+00:00 +35: test/tls_identity_test.dart: the generated certificate the key is PKCS #8 and belongs to the certificate
+00:00 +36: test/tls_identity_test.dart: the generated certificate the key is PKCS #8 and belongs to the certificate
+00:00 +37: test/tls_identity_test.dart: the generated certificate the key is PKCS #8 and belongs to the certificate
+00:00 +38: test/tls_identity_test.dart: the generated certificate the key is PKCS #8 and belongs to the certificate
+00:00 +39: test/tls_identity_test.dart: the generated certificate the key is PKCS #8 and belongs to the certificate
+00:00 +40: test/tls_identity_test.dart: the generated certificate the key is PKCS #8 and belongs to the certificate
+00:00 +41: test/tls_identity_test.dart: the generated certificate each call makes a new key and a new serial
+00:00 +42: test/tls_identity_test.dart: a Dart HTTPS client connects to a server using the generated identity
+00:00 +43: test/tls_identity_test.dart: a Dart HTTPS client cannot connect to one using a basic_utils certificate
+00:00 +44: test/tls_identity_test.dart: a Dart HTTPS client connects to the same certificate made without key usage
+00:00 +45: test/tls_identity_test.dart: keyUsageEncoding basic_utils 03 03 01 A0 01 is not DER
+00:00 +46: test/tls_identity_test.dart: keyUsageEncoding OpenSSL's 03 02 05 A0 is DER
+00:00 +47: test/tls_identity_test.dart: keyUsageEncoding a certificate without key usage is absent
+00:00 +48: test/tls_identity_test.dart: keyUsageEncoding each DER rule on its own
+00:00 +49: test/tls_identity_test.dart: keyUsageEncoding bytes that are not a certificate are a FormatException
+00:00 +50: test/tls_identity_test.dart: (tearDownAll)
+00:00 +50: All tests passed!

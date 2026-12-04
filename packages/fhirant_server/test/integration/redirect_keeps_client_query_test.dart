@@ -29,8 +29,8 @@ void main() {
     );
     await db.createUser(
       username: 'pat',
-      passwordHash: PasswordHasher.hashPasswordSync(password, 'salt'),
-      salt: 'salt',
+      passwordHash: PasswordHasher.hashPasswordSync(password, 'test-salt'),
+      salt: 'test-salt',
       role: 'readonly',
       scopes: '["patient/*.rs"]',
       patientId: 'p1',

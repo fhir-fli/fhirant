@@ -1,0 +1,80 @@
+Resolving dependencies...
+Downloading packages...
+  _fe_analyzer_shared 105.0.0 (111.0.0 available)
+  analyzer 14.1.0 (14.7.0 available)
+  coverage 1.15.1 (1.16.2 available)
+  crypto 3.0.7 (3.0.8 available)
+  frontend_server_client 4.0.0 (4.2.0 available)
+  http_multi_server 3.2.2 (3.2.3 available)
+  shelf 1.4.2 (1.4.3 available)
+  shelf_static 1.1.3 (1.2.0 available)
+  test 1.31.2 (1.33.0 available)
+  test_api 0.7.13 (0.7.15 available)
+  test_core 0.6.19 (0.6.21 available)
+  very_good_analysis 10.3.0 (11.1.0 available)
+  vm_service 15.3.0 (15.4.0 available)
+  web 1.1.1 (1.1.2 available)
+Got dependencies!
+14 packages have newer versions incompatible with dependency constraints.
+Try `dart pub outdated` for more information.
+Formatted 2 files (0 changed) in 0.01 seconds.
+Analyzing fhirant_logging...
+No issues found!
+00:00 +0: loading test/fhirant_logging_test.dart
+00:00 +0: test/fhirant_logging_test.dart: the file is capped: past maxBytes it rotates to .1 and starts over
+{"timestamp":"2026-12-03T21:41:14.839588","level":"INFO","message":"line 0 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.846027","level":"INFO","message":"line 1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.846214","level":"INFO","message":"line 2 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.846320","level":"INFO","message":"line 3 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.846404","level":"INFO","message":"line 4 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.846489","level":"INFO","message":"line 5 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.846562","level":"INFO","message":"line 6 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.846654","level":"INFO","message":"line 7 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.846819","level":"INFO","message":"line 8 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.846948","level":"INFO","message":"line 9 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.847865","level":"INFO","message":"line 10 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.848002","level":"INFO","message":"line 11 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.848124","level":"INFO","message":"line 12 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.848233","level":"INFO","message":"line 13 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.848420","level":"INFO","message":"line 14 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.848491","level":"INFO","message":"line 15 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.848541","level":"INFO","message":"line 16 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.848596","level":"INFO","message":"line 17 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.848671","level":"INFO","message":"line 18 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.848998","level":"INFO","message":"line 19 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.849066","level":"INFO","message":"line 20 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.849114","level":"INFO","message":"line 21 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.849157","level":"INFO","message":"line 22 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.849196","level":"INFO","message":"line 23 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.849238","level":"INFO","message":"line 24 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.849280","level":"INFO","message":"line 25 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.849321","level":"INFO","message":"line 26 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.849361","level":"INFO","message":"line 27 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.849465","level":"INFO","message":"line 28 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.849527","level":"INFO","message":"line 29 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.849567","level":"INFO","message":"line 30 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.849624","level":"INFO","message":"line 31 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.849696","level":"INFO","message":"line 32 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.849770","level":"INFO","message":"line 33 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.849839","level":"INFO","message":"line 34 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.849914","level":"INFO","message":"line 35 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.849984","level":"INFO","message":"line 36 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.850154","level":"INFO","message":"line 37 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.850250","level":"INFO","message":"line 38 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.850330","level":"INFO","message":"line 39 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","error":null,"stackTrace":null}
+00:00 +1: test/fhirant_logging_test.dart: the cap counts what the file already held
+{"timestamp":"2026-12-03T21:41:14.864108","level":"INFO","message":"a line longer than the hundred bytes left","error":null,"stackTrace":null}
+00:00 +2: test/fhirant_logging_test.dart: logInfo writes one INFO record carrying the message
+{"timestamp":"2026-12-03T21:41:14.866236","level":"INFO","message":"server started","error":null,"stackTrace":null}
+00:00 +3: test/fhirant_logging_test.dart: logWarning writes WARNING and logError writes SEVERE
+{"timestamp":"2026-12-03T21:41:14.869740","level":"WARNING","message":"disk is nearly full","error":null,"stackTrace":null}
+{"timestamp":"2026-12-03T21:41:14.869951","level":"SEVERE","message":"write failed","error":null,"stackTrace":null}
+00:00 +4: test/fhirant_logging_test.dart: logError carries the error and the stack trace
+{"timestamp":"2026-12-03T21:41:14.871325","level":"SEVERE","message":"save failed","error":"FormatException: bad","stackTrace":"#0  frame one\n#1  frame two"}
+00:00 +5: test/fhirant_logging_test.dart: a null log file path writes no file
+{"timestamp":"2026-12-03T21:41:14.873649","level":"INFO","message":"goes to stdout only","error":null,"stackTrace":null}
+00:00 +6: test/fhirant_logging_test.dart: initializing twice still writes each message once
+{"timestamp":"2026-12-03T21:41:14.874452","level":"INFO","message":"said once","error":null,"stackTrace":null}
+00:00 +7: test/fhirant_logging_test.dart: after re-initializing, the earlier file stops receiving records
+{"timestamp":"2026-12-03T21:41:14.875981","level":"INFO","message":"after the switch","error":null,"stackTrace":null}
+00:00 +8: All tests passed!

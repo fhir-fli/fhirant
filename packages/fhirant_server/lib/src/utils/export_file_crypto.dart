@@ -3,8 +3,9 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:fhirant_crypto/fhirant_crypto.dart'
+    show aes256GcmOpen, aes256GcmSeal, aesGcmTagLength;
 import 'package:meta/meta.dart';
-import 'package:pointycastle/export.dart';
 
 /// Encryption at rest for the files a bulk export writes.
 ///
@@ -38,6 +39,10 @@ import 'package:pointycastle/export.dart';
 /// V11.3.4). The associated data of every frame is the header plus a byte
 /// saying whether the frame is the last, so a file cut short after a frame
 /// boundary, or with frames reordered, fails too.
+///
+/// AES-256-GCM is fhirant_crypto's (ring, in Rust; NIST CAVP's vectors in
+/// its tests). It was pointycastle's until 2026-12-03; for the same key and
+/// file number the bytes are the same (`test/fixtures/crypto_before_rust/`).
 class ExportFileCrypto {
   ExportFileCrypto._();
 
@@ -46,8 +51,7 @@ class ExportFileCrypto {
 
   static const int _keyLength = 32;
   static const int _prefixLength = 8;
-  static const int _tagBits = 128;
-  static const int _tagLength = _tagBits ~/ 8;
+  static const int _tagLength = aesGcmTagLength;
   static const List<int> _magic = [0x46, 0x48, 0x58, 0x50]; // FHXP
   static const int _version = 1;
   static final int headerLength = _magic.length + 1 + _prefixLength;
@@ -71,17 +75,12 @@ class ExportFileCrypto {
     final buffer = BytesBuilder(copy: false);
     var counter = 0;
     void emit(Uint8List chunk, {required bool last}) {
-      final cipher = GCMBlockCipher(AESEngine())
-        ..init(
-          true,
-          AEADParameters(
-            KeyParameter(key),
-            _tagBits,
-            _nonce(prefix, counter),
-            _associated(header, last: last),
-          ),
-        );
-      final body = cipher.process(chunk);
+      final body = aes256GcmSeal(
+        key: key,
+        nonce: _nonce(prefix, counter),
+        plaintext: chunk,
+        aad: _associated(header, last: last),
+      );
       out
         ..add(_length(body.length))
         ..add(body);
@@ -134,20 +133,13 @@ class ExportFileCrypto {
       // Whether this is the last frame is what the tag authenticates; it is
       // tried as the last only when the file has nothing after it.
       final last = await reader.atEnd;
-      final cipher = GCMBlockCipher(AESEngine())
-        ..init(
-          false,
-          AEADParameters(
-            KeyParameter(key),
-            _tagBits,
-            _nonce(prefix, counter),
-            _associated(header, last: last),
-          ),
-        );
-      final Uint8List plain;
-      try {
-        plain = cipher.process(body);
-      } on InvalidCipherTextException {
+      final plain = aes256GcmOpen(
+        key: key,
+        nonce: _nonce(prefix, counter),
+        ciphertext: body,
+        aad: _associated(header, last: last),
+      );
+      if (plain == null) {
         throw const ExportFileCorrupt('a frame fails its authentication tag');
       }
       counter++;

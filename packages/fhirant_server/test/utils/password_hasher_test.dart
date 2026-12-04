@@ -48,9 +48,23 @@ void main() {
     });
 
     test('the salt changes the derived hash', () async {
-      final hashA = await PasswordHasher.hashPassword('same-password', 'a');
-      final hashB = await PasswordHasher.hashPassword('same-password', 'b');
+      final hashA =
+          await PasswordHasher.hashPassword('same-password', 'salt-aaa');
+      final hashB =
+          await PasswordHasher.hashPassword('same-password', 'salt-aab');
       expect(hashA, isNot(hashB));
+    });
+
+    test('a salt under 8 bytes is refused, not hashed', () {
+      // The RustCrypto argon2 crate's MIN_SALT_LEN, after the reference
+      // implementation; pointycastle took any length. generateSalt's are
+      // 44 bytes, and every account's salt comes from it.
+      expect(PasswordHasher.generateSalt(), hasLength(44));
+      expect(
+        () => PasswordHasher.hashPasswordSync('p', 'salt-12'),
+        throwsArgumentError,
+      );
+      expect(PasswordHasher.hashPasswordSync('p', 'salt-123'), isNotEmpty);
     });
 
     test('the hash is computed off the calling isolate', () async {
@@ -62,7 +76,7 @@ void main() {
       // hash time was 0.013-0.084 off the isolate, and 0.998-1.000 with
       // hashPasswordSync run on it.
       final sw = Stopwatch()..start();
-      final hashing = PasswordHasher.hashPassword('p', 'salt');
+      final hashing = PasswordHasher.hashPassword('p', 'salt-for-timer');
       await Future<void>.delayed(const Duration(milliseconds: 5));
       final timerFiredAt = sw.elapsedMicroseconds;
       await hashing;

@@ -1,0 +1,26 @@
+package	step	exit
+fhirant	pub get	0
+fhirant	format	0
+fhirant	analyze	0
+fhirant	test	0
+fhirant_crypto	pub get	0
+fhirant_crypto	format	0
+fhirant_crypto	analyze	0
+fhirant_crypto	test	0
+fhirant_db	pub get	0
+fhirant_db	format	0
+fhirant_db	analyze	0
+fhirant_db	test	0
+fhirant_logging	pub get	0
+fhirant_logging	format	0
+fhirant_logging	analyze	0
+fhirant_logging	test	0
+fhirant_secure_storage	pub get	0
+fhirant_secure_storage	format	0
+fhirant_secure_storage	analyze	0
+fhirant_secure_storage	test	0
+fhirant_server	pub get	0
+fhirant_server	format	0
+fhirant_server	analyze	0
+fhirant_server	test	0
+gates-done

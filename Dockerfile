@@ -12,11 +12,21 @@ FROM dart:stable AS build
 # The sqlite3 build hook compiles SQLite from the sqlite3mc source
 # (SQLite3 Multiple Ciphers — SQLCipher-compatible encryption), which
 # needs a C toolchain. git is needed to fetch the cicada dependency.
-RUN apt-get update && apt-get install -y --no-install-recommends clang git && \
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends clang curl git && \
     rm -rf /var/lib/apt/lists/*
+
+# fhirant_crypto (Argon2id, AES-256-GCM) is a Rust crate its build hook
+# compiles: rustup, with no toolchain of its own; the hook's first cargo
+# call installs the one packages/fhirant_crypto/rust/rust-toolchain.toml
+# pins, as on a developer's machine and in CI.
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | \
+    sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
 
 WORKDIR /app
 
+COPY packages/fhirant_crypto/ /app/packages/fhirant_crypto/
 COPY packages/fhirant_logging/ /app/packages/fhirant_logging/
 COPY packages/fhirant_db/ /app/packages/fhirant_db/
 COPY packages/fhirant_server/ /app/packages/fhirant_server/
@@ -32,8 +42,8 @@ RUN cd /app/packages/fhirant_server && \
 # --- Runtime stage ---
 FROM dart:stable
 
-# bundle/ contains bin/server plus lib/libsqlite3mc.so, which the
-# executable resolves relative to itself
+# bundle/ contains bin/server plus lib/libsqlite3mc.so and
+# lib/libfhirant_crypto.so, which the executable resolves relative to itself
 COPY --from=build /app/out/bundle/ /app/
 COPY --from=build /app/packages/fhirant_server/assets/fhir_spec/ /app/fhir_spec/
 COPY --from=build /app/packages/fhirant_server/assets/terminology_fixtures/ /app/terminology_fixtures/
