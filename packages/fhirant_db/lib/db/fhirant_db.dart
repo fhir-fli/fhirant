@@ -1,15 +1,15 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:drift/drift.dart';
 import 'package:drift/isolate.dart' show DriftRemoteException;
-import 'package:drift/native.dart';
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhir_r4_db/fhir_r4_db.dart';
+import 'package:fhirant_db/db/backup_files_web.dart'
+    if (dart.library.io) 'package:fhirant_db/db/backup_files_io.dart';
 import 'package:fhirant_db/db/server_types.dart';
 import 'package:fhirant_db/db/spec_tag.dart';
 import 'package:fhirant_db/db/store_cipher.dart';
-import 'package:sqlite3/sqlite3.dart' show Database, sqlite3;
+import 'package:sqlite3/common.dart' show CommonDatabase, SqliteException;
 
 /// FHIR ANT server database.
 ///
@@ -874,6 +874,9 @@ class FhirAntDb extends FhirDb {
   /// finds no CodeSystems (REVIEW-2026-09-06 §6.1).
   ///
   /// [path] must not exist. [passphrase] must not be empty.
+  ///
+  /// Native only: a web build has no file and no cipher, and this throws
+  /// [UnsupportedError] there.
   Future<void> copyEncrypted(
     String path,
     String passphrase, {
@@ -882,7 +885,7 @@ class FhirAntDb extends FhirDb {
     if (passphrase.isEmpty) {
       throw ArgumentError.value(passphrase, 'passphrase', 'must not be empty');
     }
-    if (File(path).existsSync()) {
+    if (backupFileExists(path)) {
       throw ArgumentError.value(path, 'path', 'already exists');
     }
     await _requireCipher();
@@ -994,6 +997,9 @@ class FhirAntDb extends FhirDb {
   /// exception from [admit] ends the restore with nothing written. The rows
   /// are read outside the merge's transaction: [admit] may wait on the
   /// network.
+  ///
+  /// Native only: a web build has no file and no cipher, and this throws
+  /// [UnsupportedError] there.
   Future<int> restoreEncrypted(
     String path,
     String passphrase, {
@@ -1003,7 +1009,7 @@ class FhirAntDb extends FhirDb {
     if (passphrase.isEmpty) {
       throw ArgumentError.value(passphrase, 'passphrase', 'must not be empty');
     }
-    if (!File(path).existsSync()) {
+    if (!backupFileExists(path)) {
       throw ArgumentError.value(path, 'path', 'does not exist');
     }
     await _requireCipher();
@@ -1020,20 +1026,18 @@ class FhirAntDb extends FhirDb {
     Object? failure;
     for (final candidate in const [storeCipherLegacy, 0]) {
       try {
-        final raw = sqlite3.open(path);
-        try {
+        version = readBackupFile(path, (raw) {
           _configureBackup(raw, passphrase, candidate);
-          version =
+          final v =
               raw.select('PRAGMA user_version').first.values.first! as int;
           // `user_version` alone reads as 0 from a file the key does not
           // open; the schema read is what fails.
           raw.select('SELECT count(*) FROM sqlite_master');
-          legacy = candidate;
-          failure = null;
-          break;
-        } finally {
-          raw.close();
-        }
+          return v;
+        });
+        legacy = candidate;
+        failure = null;
+        break;
       } catch (e) {
         version = null;
         failure ??= e;
@@ -1048,9 +1052,9 @@ class FhirAntDb extends FhirDb {
     if (version < schemaVersion) {
       // Upgrade the backup to this schema, in place, before merging it.
       final backup = FhirAntDb(
-        NativeDatabase(
-          File(path),
-          setup: (raw) => _configureBackup(raw, passphrase, legacy),
+        openBackupFile(
+          path,
+          (raw) => _configureBackup(raw, passphrase, legacy),
         ),
       );
       try {
@@ -1209,7 +1213,11 @@ class FhirAntDb extends FhirDb {
 
   /// Configures [raw], a connection just opened on a backup file, to read
   /// it under [passphrase] with the cipher's `legacy` parameter at [legacy].
-  static void _configureBackup(Database raw, String passphrase, int legacy) {
+  static void _configureBackup(
+    CommonDatabase raw,
+    String passphrase,
+    int legacy,
+  ) {
     raw
       ..execute("PRAGMA cipher = '$cipherScheme'")
       ..execute('PRAGMA legacy = $legacy')
