@@ -1,0 +1,176 @@
+=== Building Docker image ===
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 3.45kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/dart:stable
+#2 DONE 0.0s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 1.16kB done
+#3 DONE 0.0s
+
+#4 [build  1/10] FROM docker.io/library/dart:stable@sha256:2d74fb22d7f8dba07862754953f5ebc50f3ac35a7b7ce18b6dd5629056c80f05
+#4 resolve docker.io/library/dart:stable@sha256:2d74fb22d7f8dba07862754953f5ebc50f3ac35a7b7ce18b6dd5629056c80f05 0.0s done
+#4 DONE 0.1s
+
+#5 [internal] load build context
+#5 transferring context: 89.69kB 0.0s done
+#5 DONE 0.0s
+
+#6 [build  8/10] COPY packages/fhirant_server/ /app/packages/fhirant_server/
+#6 CACHED
+
+#7 [stage-1 3/5] COPY --from=build /app/packages/fhirant_server/assets/fhir_spec/ /app/fhir_spec/
+#7 CACHED
+
+#8 [build  3/10] RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |     sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
+#8 CACHED
+
+#9 [build  6/10] COPY packages/fhirant_logging/ /app/packages/fhirant_logging/
+#9 CACHED
+
+#10 [stage-1 4/5] COPY --from=build /app/packages/fhirant_server/assets/terminology_fixtures/ /app/terminology_fixtures/
+#10 CACHED
+
+#11 [build 10/10] RUN cd /app/packages/fhirant_server &&     dart build cli -o /app/out
+#11 CACHED
+
+#12 [build  2/10] RUN apt-get update &&     apt-get install -y --no-install-recommends clang curl git &&     rm -rf /var/lib/apt/lists/*
+#12 CACHED
+
+#13 [build  4/10] WORKDIR /app
+#13 CACHED
+
+#14 [build  7/10] COPY packages/fhirant_db/ /app/packages/fhirant_db/
+#14 CACHED
+
+#15 [build  9/10] RUN cd /app/packages/fhirant_server && dart pub get
+#15 CACHED
+
+#16 [stage-1 2/5] COPY --from=build /app/out/bundle/ /app/
+#16 CACHED
+
+#17 [build  5/10] COPY packages/fhirant_crypto/ /app/packages/fhirant_crypto/
+#17 CACHED
+
+#18 [stage-1 5/5] RUN mkdir -p /data && chown -R 1000:1000 /app /data
+#18 CACHED
+
+#19 exporting to image
+#19 exporting layers done
+#19 exporting manifest sha256:cf587a672abe5a7ff5ac78ac3fa1e29eaa783da041101c0c05942fb8e35c7d38 done
+#19 exporting config sha256:0c3ed16b1c941f63ca812cfb62291a27664d66262563cc49d280f67f1abf2691 done
+#19 exporting attestation manifest sha256:dc097fa3c5d5c2962d3cad2c9e87b2ed83c6778484ede055312abdd3d400e565 0.0s done
+#19 exporting manifest list sha256:643106f9b630648079ec4c8981204ee0f2f98e961b497372412efb132f6d6b5b
+#19 exporting manifest list sha256:643106f9b630648079ec4c8981204ee0f2f98e961b497372412efb132f6d6b5b 0.0s done
+#19 naming to docker.io/library/fhirant-test:latest done
+#19 unpacking to docker.io/library/fhirant-test:latest 0.0s done
+#19 DONE 0.2s
+
+=== Starting container ===
+a53be57c58bd38cd7ad940312c289b3e59ce8ba7ddfde59602df7d4e2e8fe9e6
+=== Waiting for server to be ready ===
+  Server ready after 28s
+
+=== Test: Docker health check ===
+  PASS: container reports healthy
+  PASS: the health check read /health, not --help
+
+=== Test: GET /metadata ===
+  PASS: GET /metadata returns 200 (HTTP 200)
+  PASS: Response is a CapabilityStatement
+
+=== Test: Unauthenticated access ===
+  PASS: GET /Patient without auth returns 401 (HTTP 401)
+
+=== Test: GET /auth/status (before registration) ===
+  PASS: GET /auth/status returns 200 (HTTP 200)
+  PASS: firstUser is true before registration
+  PASS: the first registration needs the bootstrap token
+
+=== Test: Register first user ===
+  PASS: POST /auth/register without the bootstrap token is 403 (HTTP 403)
+  PASS: bootstrap token found in the container log
+  PASS: POST /auth/register with the bootstrap token returns 201 (HTTP 201)
+  PASS: First user gets admin role
+  PASS: Register returns a JWT token
+  PASS: Register returns a refresh token
+
+=== Test: GET /auth/status (after registration) ===
+  PASS: GET /auth/status returns 200 (HTTP 200)
+  PASS: firstUser is false after registration
+
+=== Test: Login ===
+  PASS: POST /auth/login returns 200 (HTTP 200)
+  PASS: Login returned a JWT token
+
+=== Test: Owner sets the password of an account an administrator made ===
+  PASS: an administrator creates an account with no password (HTTP 201)
+  PASS: the account waits for its owner
+  PASS: the owner sends their own password (HTTP 202)
+  PASS: the administrator approves it with the code (HTTP 200)
+  PASS: the owner signs in with their own password (HTTP 200)
+
+=== Test: Create Patient ===
+  PASS: POST /Patient returns 201 (HTTP 201)
+  PASS: Response contains Patient resourceType
+  PASS: Patient created with ID c46ce338-8774-4e11-83f8-bb6a176f841d
+
+=== Test: Read Patient ===
+  PASS: GET /Patient/c46ce338-8774-4e11-83f8-bb6a176f841d returns 200 (HTTP 200)
+  PASS: Read returns same patient
+  PASS: Patient has correct family name
+
+=== Test: Search Patient ===
+  PASS: GET /Patient?name=Docker returns 200 (HTTP 200)
+  PASS: Search returns a Bundle
+  PASS: Bundle contains our patient
+
+=== Test: Update Patient ===
+  PASS: PUT /Patient returns 200 (HTTP 200)
+  PASS: Updated patient has new given name
+
+=== Test: Bulk export ===
+  PASS: the export completes (HTTP 200)
+  PASS: the export file downloads (HTTP 200)
+
+=== Test: Patient history ===
+  PASS: GET /Patient/<id>/_history returns 200 (HTTP 200)
+  PASS: History returns a Bundle
+
+=== Test: Delete Patient ===
+  PASS: DELETE /Patient returns 204 (HTTP 204)
+
+=== Test: Read deleted Patient ===
+  PASS: GET deleted patient returns 410 (HTTP 410)
+
+=== Test: Administrator seeded from FHIRANT_ADMIN_USERNAME/PASSWORD ===
+  PASS: seeded server has its first user
+  PASS: registration on the seeded server needs an administrator (HTTP 403)
+  PASS: the seeded administrator logs in (HTTP 200)
+  PASS: with the admin role
+
+=== Test: uploaded files are scanned by clamd ===
+  clamd ready after 14s
+  PASS: a clean file is stored (HTTP 201)
+  PASS: the EICAR file is refused (HTTP 422)
+  PASS: named by clamd's signature
+  PASS: a password-protected PDF is refused (HTTP 422)
+  PASS: as encrypted
+  PASS: a zip is refused by its type (HTTP 422)
+  PASS: as a type not stored
+  PASS: a restore with an infected entry still restores (HTTP 200)
+  PASS: the rest
+  PASS: the infected entry left out by its signature
+  PASS: the infected Binary was not restored (HTTP 404)
+  PASS: the clean Binary was (HTTP 200)
+
+===============================
+  Results: 56 passed, 0 failed
+===============================
+
+=== Cleaning up ===
+exit 0
