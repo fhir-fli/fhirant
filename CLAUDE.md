@@ -26,12 +26,12 @@ fhirant/
     ├── fhirant_db/            # Drift/SQLite database with search indexing
     ├── fhirant_logging/       # Singleton JSON logging service
     ├── fhirant_secure_storage/  # Encrypted credential/key storage
-    └── fhirant_crypto/        # Rust crate (rust/) + dart:ffi bindings: the TLS certificate
+    └── fhirant_crypto/        # Rust crate (rust/) + dart:ffi bindings: the TLS certificate, Argon2id, AES-256-GCM
 ```
 
-**Dependency graph:** `fhirant (Flutter app) → fhirant_server → fhirant_db → fhirant_secure_storage → fhirant_crypto, fhirant_logging`
+**Dependency graph:** `fhirant (Flutter app) → fhirant_server → fhirant_db → fhirant_secure_storage → fhirant_crypto, fhirant_logging`; fhirant_server also depends on fhirant_crypto directly
 
-**Building needs Rust.** fhirant_crypto's build hook (`hook/build.dart`, `native_toolchain_rust`) runs `rustup` and builds `rust/` for each target; `rust/rust-toolchain.toml` fixes the version (1.100.1) and targets, which rustup downloads on first use. `rustup` must be on the PATH (installed here 2026-12-01 with `--no-modify-path`: `~/.cargo/bin`). GitHub's ubuntu runners have rustup. The server and its Docker image do not depend on it yet.
+**Building needs Rust.** fhirant_crypto's build hook (`hook/build.dart`, `native_toolchain_rust`) runs `rustup` and builds `rust/` for each target; `rust/rust-toolchain.toml` fixes the version (1.100.1) and targets, which rustup downloads on first use. `rustup` must be on the PATH (installed here 2026-12-01 with `--no-modify-path`: `~/.cargo/bin`). GitHub's ubuntu runners have rustup. Since 2026-12-03 the server depends on it too (password hashes, backup and export encryption), so the Dockerfile's build stage installs rustup and `dart build cli` bundles `libfhirant_crypto.so` beside `libsqlite3mc.so`.
 
 ## How changes land
 

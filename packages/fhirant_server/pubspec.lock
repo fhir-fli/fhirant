@@ -94,10 +94,10 @@ packages:
     dependency: transitive
     description:
       name: code_assets
-      sha256: cfd4f5f575a49c5f10ca856e9846073f1e6c3ee94912377eea5f6cefc5272941
+      sha256: "1ef22a0be3af9370bd9481ac76db114db92bfe75d5ca2b2d7bc911764478a4d9"
       url: "https://pub.dev"
     source: hosted
-    version: "2.0.0"
+    version: "2.2.0"
   collection:
     dependency: transitive
     description:
@@ -266,6 +266,13 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.13.1"
+  fhirant_crypto:
+    dependency: "direct main"
+    description:
+      path: "../fhirant_crypto"
+      relative: true
+    source: path
+    version: "1.0.0+1"
   fhirant_db:
     dependency: "direct main"
     description:
@@ -424,6 +431,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.19.4"
+  native_toolchain_rust:
+    dependency: transitive
+    description:
+      name: native_toolchain_rust
+      sha256: "4ebc247bc86c687e7f1a3eaff359cba9d9f9e6fcb9305da04c0c51dd2c751064"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.1.2"
   node_preamble:
     dependency: transitive
     description:
@@ -465,7 +480,7 @@ packages:
     source: hosted
     version: "3.1.6"
   pointycastle:
-    dependency: "direct main"
+    dependency: "direct dev"
     description:
       name: pointycastle
       sha256: "92aa3841d083cc4b0f4709b5c74fd6409a3e6ba833ffc7dc6a8fee096366acf5"
@@ -672,6 +687,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.6.19"
+  toml:
+    dependency: transitive
+    description:
+      name: toml
+      sha256: "35a35f782228656a2af31e8c73d1353cc4ef3d683fd68af1111b44631879c05e"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.18.0"
   typed_data:
     dependency: transitive
     description:

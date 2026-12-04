@@ -3,8 +3,9 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:fhir_db/fhir_db.dart' show pbkdf2;
+import 'package:fhirant_crypto/fhirant_crypto.dart'
+    show aes256GcmOpen, aes256GcmSeal;
 import 'package:meta/meta.dart';
-import 'package:pointycastle/export.dart';
 
 /// Passphrase-based encryption for database exports.
 ///
@@ -24,10 +25,12 @@ import 'package:pointycastle/export.dart';
 /// PBKDF2-HMAC-SHA256 for derivation (fhir_db's `pbkdf2`, the one
 /// implementation in the family: it derives the SQLCipher key, verifies the
 /// older password hashes and derives this key; fhirant REVIEW-2026-09-17
-/// ST6 found the loop written three times) and AES-256-GCM for encryption,
-/// so a wrong
-/// passphrase or a tampered file fails the authentication tag rather than
-/// silently producing garbage.
+/// ST6 found the loop written three times) and AES-256-GCM for encryption
+/// (fhirant_crypto: ring, in Rust; NIST CAVP's vectors in its tests; it was
+/// pointycastle's until 2026-12-03, and a backup it wrote still restores,
+/// `test/fixtures/crypto_before_rust/`), so a wrong passphrase or a
+/// tampered file fails the authentication tag rather than silently
+/// producing garbage.
 class BackupCrypto {
   BackupCrypto._();
 
@@ -56,7 +59,6 @@ class BackupCrypto {
   static const int _keyLengthBytes = 32; // AES-256
   static const int _saltLengthBytes = 16;
   static const int _ivLengthBytes = 12; // 96-bit nonce, as GCM expects
-  static const int _macLengthBits = 128;
 
   static const String _kdfAlgorithm = 'PBKDF2-HMAC-SHA256';
   static const String _cipherAlgorithm = 'AES-256-GCM';
@@ -75,13 +77,10 @@ class BackupCrypto {
     final iv = _randomBytes(_ivLengthBytes);
     final key = _deriveKey(passphrase, salt, kdfIterations);
 
-    final cipher = GCMBlockCipher(AESEngine())
-      ..init(
-        true,
-        AEADParameters(KeyParameter(key), _macLengthBits, iv, Uint8List(0)),
-      );
-    final ciphertext = cipher.process(
-      Uint8List.fromList(utf8.encode(plaintext)),
+    final ciphertext = aes256GcmSeal(
+      key: key,
+      nonce: iv,
+      plaintext: utf8.encode(plaintext),
     );
 
     return jsonEncode({
@@ -154,17 +153,17 @@ class BackupCrypto {
       throw const BackupDecryptionException('Malformed backup envelope');
     }
 
-    final key = _deriveKey(passphrase, salt, iterations);
-    final cipher = GCMBlockCipher(AESEngine())
-      ..init(
-        false,
-        AEADParameters(KeyParameter(key), _macLengthBits, iv, Uint8List(0)),
-      );
+    if (iv.length != _ivLengthBytes) {
+      throw const BackupDecryptionException('Malformed backup envelope');
+    }
+    if (ciphertext.length < 16) {
+      throw const BackupDecryptionException('Malformed backup envelope');
+    }
 
-    final Uint8List plaintext;
-    try {
-      plaintext = cipher.process(ciphertext);
-    } catch (_) {
+    final key = _deriveKey(passphrase, salt, iterations);
+    final plaintext =
+        aes256GcmOpen(key: key, nonce: iv, ciphertext: ciphertext);
+    if (plaintext == null) {
       // GCM tag mismatch: wrong passphrase, or the file was altered.
       throw const BackupDecryptionException(
         'Could not decrypt the backup: wrong passphrase, or the file has been '

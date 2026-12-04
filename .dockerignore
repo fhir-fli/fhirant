@@ -16,6 +16,7 @@
 
 # Build output, coverage, IDE files.
 **/build
+**/rust/target
 **/coverage
 **/.idea
 **/*.iml

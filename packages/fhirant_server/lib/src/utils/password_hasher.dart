@@ -5,7 +5,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:fhir_db/fhir_db.dart' show pbkdf2;
-import 'package:pointycastle/export.dart';
+import 'package:fhirant_crypto/fhirant_crypto.dart' show argon2id;
 
 /// Password hashing and verification.
 ///
@@ -24,8 +24,14 @@ import 'package:pointycastle/export.dart';
 /// HMAC-SHA256 digest, still verify, and [needsRehash] reports them so a
 /// successful login re-hashes the account.
 ///
-/// Pure Dart (`pointycastle`, `crypto`): no native dependency, so it runs
-/// the same on-device and headless, offline.
+/// Argon2id is fhirant_crypto's (the RustCrypto `argon2` crate, through
+/// `dart:ffi`; RFC 9106's test vector in its tests). It was pointycastle's
+/// until 2026-12-03 (its maintainers left, README notice 2026-11-21); every
+/// hash pointycastle wrote still verifies
+/// (`test/fixtures/crypto_before_rust/`). Measured on this laptop at the
+/// parameters below: 22.8 ms in Rust, 148.6 in pointycastle
+/// (tool/rust_trial/RESULTS.md). The crate refuses a salt under 8 bytes;
+/// [generateSalt]'s are 44, and every account's salt comes from it.
 class PasswordHasher {
   PasswordHasher._();
 
@@ -162,20 +168,14 @@ class PasswordHasher {
     required int memory,
     required int iterations,
     required int lanes,
-  }) {
-    final generator = Argon2BytesGenerator()
-      ..init(
-        Argon2Parameters(
-          Argon2Parameters.ARGON2_id,
-          Uint8List.fromList(salt),
-          desiredKeyLength: _dkLen,
-          iterations: iterations,
-          memory: memory,
-          lanes: lanes,
-        ),
+  }) =>
+      argon2id(
+        password: password,
+        salt: salt,
+        memoryKiB: memory,
+        iterations: iterations,
+        lanes: lanes,
       );
-    return generator.process(Uint8List.fromList(password));
-  }
 
   static String _toHex(List<int> bytes) {
     final sb = StringBuffer();
