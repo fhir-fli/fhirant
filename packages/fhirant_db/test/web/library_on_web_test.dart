@@ -2,6 +2,7 @@
 library;
 
 import 'package:fhirant_db/fhirant_db.dart';
+import 'package:fhirant_db/web.dart';
 import 'package:test/test.dart';
 
 /// The library compiles for the browser: scarab's web build opens the same
@@ -15,5 +16,10 @@ void main() {
     expect(storeCipherScheme, 'sqlcipher');
     expect(storeCipherLegacy, 4);
     expect(FhirAntDb.cipherScheme, storeCipherScheme);
+  });
+
+  test('the web opener is there for a browser build', () {
+    expect(openUnencryptedWebStore, isA<Function>());
+    expect(deleteWebStore, isA<Function>());
   });
 }

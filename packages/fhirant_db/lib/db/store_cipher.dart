@@ -1,9 +1,10 @@
 // How a store is opened: on a device `applyStoreCipher` and
 // `openStoreFile` (store_files_io.dart), an encrypted file; in a browser
 // `openUnencryptedWebStore` (store_files_web.dart), drift's web database,
-// which has no cipher.
-export 'package:fhirant_db/db/store_files_web.dart'
-    if (dart.library.io) 'package:fhirant_db/db/store_files_io.dart';
+// which has no cipher. The native file is the default, so analysis sees
+// the device API; web code imports `package:fhirant_db/web.dart`.
+export 'package:fhirant_db/db/store_files_io.dart'
+    if (dart.library.js_interop) 'package:fhirant_db/db/store_files_web.dart';
 
 /// The cipher scheme every FHIRant store and backup is written with.
 const storeCipherScheme = 'sqlcipher';

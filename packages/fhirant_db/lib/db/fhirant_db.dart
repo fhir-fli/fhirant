@@ -4,8 +4,8 @@ import 'package:drift/drift.dart';
 import 'package:drift/isolate.dart' show DriftRemoteException;
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhir_r4_db/fhir_r4_db.dart';
-import 'package:fhirant_db/db/backup_files_web.dart'
-    if (dart.library.io) 'package:fhirant_db/db/backup_files_io.dart';
+import 'package:fhirant_db/db/backup_files_io.dart'
+    if (dart.library.js_interop) 'package:fhirant_db/db/backup_files_web.dart';
 import 'package:fhirant_db/db/server_types.dart';
 import 'package:fhirant_db/db/spec_tag.dart';
 import 'package:fhirant_db/db/store_cipher.dart';
