@@ -31,6 +31,17 @@ COPY packages/fhirant_logging/ /app/packages/fhirant_logging/
 COPY packages/fhirant_db/ /app/packages/fhirant_db/
 COPY packages/fhirant_server/ /app/packages/fhirant_server/
 
+# rust-toolchain.toml lists the ten platforms the app ships on, and rustup
+# fetches every target it lists (1.9 GB, 28.5 s; this machine's target
+# alone is 600 MB, 12.9 s; tool/rust_crypto_2026-12-03/docker_split). The
+# image runs on one: the build machine's own Linux target, so the list is
+# cut to that one here. The channel line is left as it is.
+RUN t="$(uname -m)-unknown-linux-gnu" && \
+    sed -i '/^targets = \[/,/^\]/c targets = ["'"$t"'"]' \
+      /app/packages/fhirant_crypto/rust/rust-toolchain.toml && \
+    grep -q "^targets = \[\"$t\"\]$" \
+      /app/packages/fhirant_crypto/rust/rust-toolchain.toml
+
 RUN cd /app/packages/fhirant_server && dart pub get
 
 # Compile to a native bundle (dart build cli runs the sqlite3mc build hook
@@ -39,35 +50,55 @@ RUN cd /app/packages/fhirant_server && dart pub get
 RUN cd /app/packages/fhirant_server && \
     dart build cli -o /app/out
 
+# The runtime stage below starts empty and has no shell, so what it needs
+# is put together here. /runtime is the Dart image's minimal set for a
+# compiled Dart program (glibc, the loader, DNS lookup, CA certificates);
+# libfhirant_crypto.so also needs libgcc_s (Rust's unwinder), which that
+# set leaves out. /empty/data and /empty/tmp become /data and /tmp.
+RUN a="$(uname -m)-linux-gnu" && \
+    cp "/lib/$a/libgcc_s.so.1" "/runtime/lib/$a/" && \
+    mkdir -p /empty/data /empty/tmp
+
+# A static busybox for the health check's wget, the only program the
+# runtime stage has besides the server.
+FROM busybox:musl AS healthcheck
+
 # --- Runtime stage ---
-FROM dart:stable
+# Empty base: 1.53 GB with dart:stable (the whole SDK, which a compiled
+# server never runs) down to 172 MB, measured 2026-12-04
+# (tool/rust_crypto_2026-12-03/docker_split/slim_trial.log).
+FROM scratch
+
+COPY --from=build /runtime/ /
 
 # bundle/ contains bin/server plus lib/libsqlite3mc.so and
-# lib/libfhirant_crypto.so, which the executable resolves relative to itself
-COPY --from=build /app/out/bundle/ /app/
-COPY --from=build /app/packages/fhirant_server/assets/fhir_spec/ /app/fhir_spec/
-COPY --from=build /app/packages/fhirant_server/assets/terminology_fixtures/ /app/terminology_fixtures/
-
-# The process runs as the image's unprivileged user; the data volume is
-# handed to it. It used to run as root (REVIEW-2026-09-08 row 48).
-RUN mkdir -p /data && chown -R 1000:1000 /app /data
+# lib/libfhirant_crypto.so, which the executable resolves relative to itself.
+# The process runs as an unprivileged user that owns /app and the data
+# volume (it used to run as root, REVIEW-2026-09-08 row 48). --chown on the
+# copy rather than a later chown, which wrote every file a second time.
+COPY --from=build --chown=1000:1000 /app/out/bundle/ /app/
+COPY --from=build --chown=1000:1000 /app/packages/fhirant_server/assets/fhir_spec/ /app/fhir_spec/
+COPY --from=build --chown=1000:1000 /app/packages/fhirant_server/assets/terminology_fixtures/ /app/terminology_fixtures/
+COPY --from=build --chown=1000:1000 /empty/data /data
+COPY --from=build --chmod=1777 /empty/tmp /tmp
+COPY --from=healthcheck /bin/busybox /bin/busybox
 USER 1000:1000
 
 EXPOSE 8080
 
 # Asks the RUNNING server, over HTTP, at the public /health route. It ran
 # `server --help`, which starts a second binary and asks nothing of this
-# one, and put `|| exit 1` after a JSON array, which Docker then reads in
-# shell form (REVIEW-2026-09-17 S5). The Dockerfile reference (buildkit
+# one (REVIEW-2026-09-17 S5). The Dockerfile reference (buildkit
 # frontend/dockerfile/docs/reference.md, HEALTHCHECK, read whole
 # 2026-09-19, verbatim): "0: success - the container is healthy and ready
 # for use", "1: unhealthy - the container isn't working correctly", "2:
-# reserved - don't use this exit code"; hence `|| exit 1`, since curl's
-# own failures are 7, 22, 28 and so on.
+# reserved - don't use this exit code". busybox wget exits 1 on any
+# failure (refused, timed out, an HTTP error status), so it is used as is,
+# in exec form, with no shell.
 # start-period: a first boot loads the FHIR specification before the
 # server listens, 31 s measured 2026-10-18 (REVIEW-2026-10-17 finding 20);
 # 90 s keeps a slower host's first boot from counting as failures.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=90s \
-  CMD curl -fsS http://localhost:8080/health || exit 1
+  CMD ["/bin/busybox", "wget", "-q", "-O", "/dev/null", "http://localhost:8080/health"]
 
 CMD ["/app/bin/server", "--port", "8080", "--db-path", "/data"]
