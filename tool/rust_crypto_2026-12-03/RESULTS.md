@@ -28,9 +28,11 @@ Base = main 863d7f8 (pointycastle 4.0.0). New = branch `rust-argon2-aes-gcm`
 | Backup 8 MiB, encrypt + decrypt (includes PBKDF2 210,000 x2, unchanged) | 13,799.6 (12,161.6-14,003.8) | 1,256.7 (1,240.7-1,271.4) | 10 |
 | Export file 64 MiB, encrypt + decrypt, 64 KiB frames | 97,330.9 (87,880.6-117,838.4) | 280.1 (266.7-304.7) | 10 |
 
-On a phone: speed unmeasured. Sign-in, backup restore and export files
-made before the change all read after it on the OnePlus (2026-12-04,
-`tool/device_checks/RESULTS.md`).
+On the OnePlus (2026-12-04, `tool/device_checks/RESULTS.md`), median
+over HTTPS: sign-in 0.271 -> 0.118 s, a 16.2 MB backup envelope 18.0 ->
+5.4 s, a Patient export 11.6 -> 0.55 s and its 10.1 MB download 12.5 ->
+0.30 s; /health, with no crypto, 0.051 and 0.053 s. Sign-in, backup
+restore and export files made before the change all read after it.
 
 ## Docker image (`docker_build.sh`, `--no-cache`, `docker.tsv`)
 

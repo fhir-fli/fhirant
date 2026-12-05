@@ -1,0 +1,180 @@
+22:39:18 new1: install a61ec43
+Performing Streamed Install
+Success
+no node labelled 'Start'
+up after 1s
+new1 health 1 200 0.053241 110
+new1 health 2 200 0.052217 110
+new1 health 3 200 0.052798 110
+new1 health 4 200 0.052904 110
+new1 health 5 200 0.050912 110
+new1 health 6 200 0.051007 110
+new1 health 7 200 0.052761 110
+new1 health 8 200 0.053086 110
+new1 health 9 200 0.053810 110
+new1 health 10 200 0.051135 110
+new1 health 11 200 0.052636 110
+new1 health 12 200 0.053349 110
+new1 health 13 200 0.012809 110
+new1 health 14 200 0.066481 110
+new1 health 15 200 0.054018 110
+new1 health 16 200 0.054855 110
+new1 health 17 200 0.050750 110
+new1 health 18 200 0.053455 110
+new1 health 19 200 0.053781 110
+new1 health 20 200 0.052125 110
+new1 login 1 200 0.140846 674
+new1 login 2 200 0.118367 674
+new1 login 3 200 0.229998 674
+new1 login 4 200 0.103785 674
+new1 login 5 200 0.130514 674
+new1 login 6 200 0.112371 674
+new1 login 7 200 0.120649 674
+new1 login 8 200 0.121985 674
+new1 backup_envelope 1 200 4.951725 16198711
+new1 backup_envelope 2 200 4.943529 16201419
+new1 backup_envelope 3 200 4.843189 16202375
+new1 backup_envelope 4 200 4.836233 16203335
+new1 backup_envelope 5 200 4.420273 16204295
+new1 export_write 1 200 0.578 0
+new1 export_read_file0 1 200 0.308353 10099231
+new1 export_write 2 200 0.475 0
+new1 export_read_file0 2 200 0.331160 10099231
+new1 export_write 3 200 0.568 0
+new1 export_read_file0 3 200 0.349798 10099231
+22:40:30 new1: done
+22:40:30 old1: install 863d7f8
+Performing Streamed Install
+Success
+no node labelled 'Start'
+up after 1s
+old1 health 1 200 0.054336 110
+old1 health 2 200 0.050799 110
+old1 health 3 200 0.051454 110
+old1 health 4 200 0.050287 110
+old1 health 5 200 0.049366 110
+old1 health 6 200 0.048904 110
+old1 health 7 200 0.051375 110
+old1 health 8 200 0.050658 110
+old1 health 9 200 0.050385 110
+old1 health 10 200 0.051353 110
+old1 health 11 200 0.051221 110
+old1 health 12 200 0.049557 110
+old1 health 13 200 0.049430 110
+old1 health 14 200 0.050101 110
+old1 health 15 200 0.052116 110
+old1 health 16 200 0.049761 110
+old1 health 17 200 0.054902 110
+old1 health 18 200 0.049299 110
+old1 health 19 200 0.051393 110
+old1 health 20 200 0.049319 110
+old1 login 1 200 0.278179 674
+old1 login 2 200 0.332081 674
+old1 login 3 200 0.285624 674
+old1 login 4 200 0.282148 674
+old1 login 5 200 0.235633 674
+old1 login 6 200 0.255190 674
+old1 login 7 200 0.214893 674
+old1 login 8 200 0.217336 674
+old1 backup_envelope 1 200 17.865847 16226627
+old1 backup_envelope 2 200 17.978627 16227583
+old1 backup_envelope 3 200 18.158315 16228543
+old1 backup_envelope 4 200 18.121941 16229503
+old1 backup_envelope 5 200 17.971388 16230459
+old1 export_write 1 200 11.568 0
+old1 export_read_file0 1 200 11.486993 10099231
+old1 export_write 2 200 11.37 0
+old1 export_read_file0 2 200 11.521753 10099231
+old1 export_write 3 200 11.232 0
+old1 export_read_file0 3 200 11.377215 10099231
+22:43:55 old1: done
+22:43:55 old2: install 863d7f8
+Performing Streamed Install
+Success
+no node labelled 'Start'
+up after 1s
+old2 health 1 200 0.056307 110
+old2 health 2 200 0.051114 110
+old2 health 3 200 0.051250 110
+old2 health 4 200 0.051283 110
+old2 health 5 200 0.051053 110
+old2 health 6 200 0.051213 110
+old2 health 7 200 0.053654 110
+old2 health 8 200 0.053506 110
+old2 health 9 200 0.050630 110
+old2 health 10 200 0.051469 110
+old2 health 11 200 0.047871 110
+old2 health 12 200 0.051922 110
+old2 health 13 200 0.052133 110
+old2 health 14 200 0.053718 110
+old2 health 15 200 0.009284 110
+old2 health 16 200 0.073661 110
+old2 health 17 200 0.051321 110
+old2 health 18 200 0.054819 110
+old2 health 19 200 0.056473 110
+old2 health 20 200 0.011137 110
+old2 login 1 200 0.291357 674
+old2 login 2 200 0.320302 674
+old2 login 3 200 0.270273 674
+old2 login 4 200 0.262665 674
+old2 login 5 200 0.264433 674
+old2 login 6 200 0.272490 674
+old2 login 7 200 0.278290 674
+old2 login 8 200 0.222035 674
+old2 backup_envelope 1 200 17.782934 16252795
+old2 backup_envelope 2 200 17.817655 16253755
+old2 backup_envelope 3 200 17.885361 16254715
+old2 backup_envelope 4 200 18.094100 16255671
+old2 backup_envelope 5 200 17.996553 16256631
+old2 export_write 1 200 11.596 0
+old2 export_read_file0 1 200 13.484599 10099231
+old2 export_write 2 200 14.85 0
+old2 export_read_file0 2 200 15.024764 10099231
+old2 export_write 3 200 14.879 0
+old2 export_read_file0 3 200 14.978164 10099231
+22:47:35 old2: done
+22:47:35 new2: install a61ec43
+Performing Streamed Install
+Success
+no node labelled 'Start'
+up after 1s
+new2 health 1 200 0.054800 110
+new2 health 2 200 0.054127 110
+new2 health 3 200 0.052787 110
+new2 health 4 200 0.051430 110
+new2 health 5 200 0.050203 110
+new2 health 6 200 0.053206 110
+new2 health 7 200 0.053271 110
+new2 health 8 200 0.053913 110
+new2 health 9 200 0.052556 110
+new2 health 10 200 0.051099 110
+new2 health 11 200 0.052003 110
+new2 health 12 200 0.054600 110
+new2 health 13 200 0.052944 110
+new2 health 14 200 0.053938 110
+new2 health 15 200 0.052534 110
+new2 health 16 200 0.051899 110
+new2 health 17 200 0.054590 110
+new2 health 18 200 0.052052 110
+new2 health 19 200 0.055636 110
+new2 health 20 200 0.050012 110
+new2 login 1 200 0.138864 674
+new2 login 2 200 0.111279 674
+new2 login 3 200 0.270026 674
+new2 login 4 200 0.114075 674
+new2 login 5 200 0.118267 674
+new2 login 6 200 0.117169 674
+new2 login 7 200 0.115866 674
+new2 login 8 200 0.116133 674
+new2 backup_envelope 1 200 6.366331 16277219
+new2 backup_envelope 2 200 6.068749 16279927
+new2 backup_envelope 3 200 5.968341 16280883
+new2 backup_envelope 4 200 5.950511 16281843
+new2 backup_envelope 5 200 5.910038 16282803
+new2 export_write 1 200 0.806 0
+new2 export_read_file0 1 200 0.285663 10099231
+new2 export_write 2 200 0.516 0
+new2 export_read_file0 2 200 0.286082 10099231
+new2 export_write 3 200 0.524 0
+new2 export_read_file0 3 200 0.277244 10099231
+22:48:53 new2: done
