@@ -21,7 +21,7 @@ void main(List<String> args) {
     'iat': 1764950400,
   };
   final token = JWT(claims, header: {'typ': 'at+jwt'})
-      .sign(SecretKey(secret), algorithm: JWTAlgorithm.HS256, noIssueAt: true);
+      .sign(SecretKey(secret), noIssueAt: true); // HS256 is the default
   final dot = token.lastIndexOf('.');
   final input = utf8.encode(token.substring(0, dot));
   final mac = Hmac(sha256, utf8.encode(secret));
@@ -39,13 +39,14 @@ void main(List<String> args) {
       } else {
         final m = mac.convert(input);
         if (m.bytes.length != 32) throw StateError('mac');
-        jsonDecode(utf8.decode(base64Url.decode(base64Url
-            .normalize(token.substring(token.indexOf('.') + 1, dot)))));
+        final body = token.substring(token.indexOf('.') + 1, dot);
+        jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(body))));
       }
     }
     final us = sw.elapsedMicroseconds / n;
-    out.writeStringSync('$label\t$n\t${us.toStringAsFixed(2)}\n');
-    out.flushSync();
+    out
+      ..writeStringSync('$label\t$n\t${us.toStringAsFixed(2)}\n')
+      ..flushSync();
     stdout.writeln('$label verify: ${us.toStringAsFixed(2)} us/token');
   }
   out.closeSync();

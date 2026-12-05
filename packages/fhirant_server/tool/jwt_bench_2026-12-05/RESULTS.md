@@ -4,10 +4,12 @@
 crypto, crypto, pc, pc, crypto (`bench.tsv`).
 
 - Same signature from both libraries for the same token: true.
-- dart_jsonwebtoken `JWT.verify` (pointycastle HMAC): 25.25-26.20 us a token.
-- package:crypto HMAC plus decoding the claims: 5.36-5.45 us.
+- dart_jsonwebtoken `JWT.verify` (pointycastle HMAC): 35.19-36.05 us a token.
+- package:crypto HMAC plus decoding the claims: 7.33-7.56 us.
 
-About 20 us a request. A phone request with no crypto took 51 ms
+A first run, before the script was formatted for the analyzer, gave
+25.25-26.20 and 5.36-5.45 us; the laptop's load differed. About 20-28 us
+a request either way. A phone request with no crypto took 51 ms
 (`tool/device_checks/RESULTS.md`, 2026-12-04), so this is under 0.1% of it.
 Decided by Grey 2026-12-05 ("We can keep it"): tokens stay on
 dart_jsonwebtoken. Not
