@@ -64,8 +64,14 @@ Not checked: an arm64 build. The Dockerfile names the architecture by
   `test_docker.sh` now checks the token file's mode and that the log has
   no "Could not restrict": 58 passed, 0 failed.
 - `$restore` with clamd answered 500 in CI (4 of 56 failed), 200 here.
-  The reply and the server's log were not printed, so the cause is
-  unknown; `test_docker.sh` now prints both when it fails.
+  With the reply and log now printed, the second CI run said why
+  (`ci_docker_fail2.log`): "Creation of temporary directory failed, path
+  = '/tmp' (OS Error: Permission denied)", and /tmp was 755 root.
+  `COPY --chmod=1777` gave 755 in CI and 777 (no sticky bit) here; a COPY
+  of a directory copies its contents into a destination made 755, so
+  /tmp and /data are now each copied as an entry of a parent, with the
+  mode set in the build stage. `test_docker.sh` checks /tmp is 1777:
+  59 passed, 0 failed; image 171,886,987 bytes.
 
 fhirant_server `dart test`: 1,869 passed (`server_tests.log`; a first run
 hit "Disk quota exceeded" in /tmp on 15 files and was rerun with TMPDIR

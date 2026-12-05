@@ -180,6 +180,16 @@ else
   echo "  FAIL: the bootstrap token file's mode is '$MODE', not 600"
   FAIL=$((FAIL + 1))
 fi
+# /tmp is where $restore and $backup stage their files; the empty-base
+# image makes it, and a 755 /tmp made every restore 500 (CI, PR #140).
+MODE=$(docker exec "$CONTAINER_NAME" /bin/busybox stat -c '%a' /tmp 2>&1)
+if [ "$MODE" = 1777 ]; then
+  echo "  PASS: /tmp is writable by everyone, sticky (mode 1777)"
+  PASS=$((PASS + 1))
+else
+  echo "  FAIL: /tmp's mode is '$MODE', not 1777"
+  FAIL=$((FAIL + 1))
+fi
 if docker logs "$CONTAINER_NAME" 2>&1 | grep -q 'Could not restrict'; then
   echo "  FAIL: the server could not restrict a file to its owner"
   FAIL=$((FAIL + 1))

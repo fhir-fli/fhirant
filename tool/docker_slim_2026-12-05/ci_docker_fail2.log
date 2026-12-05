@@ -1,0 +1,686 @@
+docker	Build the image and smoke-test the container	﻿2026-12-05T17:15:25.3821471Z ##[group]Run ./test_docker.sh
+docker	Build the image and smoke-test the container	2026-12-05T17:15:25.3821938Z [36;1m./test_docker.sh[0m
+docker	Build the image and smoke-test the container	2026-12-05T17:15:25.3858768Z shell: /usr/bin/bash -e {0}
+docker	Build the image and smoke-test the container	2026-12-05T17:15:25.3859127Z ##[endgroup]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:25.3989333Z === Building Docker image ===
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.2035829Z #0 building with "default" instance using docker driver
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.2036607Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.2036849Z #1 [internal] load build definition from Dockerfile
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.2037554Z #1 transferring dockerfile: 5.45kB 0.0s done
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.2038066Z #1 DONE 0.0s
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.2038260Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.2038522Z #2 [internal] load metadata for docker.io/library/dart:stable
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.3986688Z #2 ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.3987250Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.3987646Z #3 [auth] library/dart:pull token for registry-1.docker.io
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.3988259Z #3 DONE 0.0s
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.3988481Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.3988803Z #4 [auth] library/busybox:pull token for registry-1.docker.io
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.3989400Z #4 DONE 0.0s
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.5482644Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.5485093Z #5 [internal] load metadata for docker.io/library/busybox:musl
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.8583902Z #5 ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.8584289Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.8584611Z #2 [internal] load metadata for docker.io/library/dart:stable
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.8585211Z #2 DONE 0.8s
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.9691029Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.9691778Z #5 [internal] load metadata for docker.io/library/busybox:musl
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.9692410Z #5 DONE 0.8s
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.9692626Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.9692783Z #6 [internal] load .dockerignore
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.9693228Z #6 transferring context: 1.16kB done
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.9693668Z #6 DONE 0.0s
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.9693943Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.9694600Z #7 [build  1/12] FROM docker.io/library/dart:stable@sha256:5785392039a40391f13e9c437676e9801b2457e9345d62d262e00b4ac6c4b591
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.9696727Z #7 resolve docker.io/library/dart:stable@sha256:5785392039a40391f13e9c437676e9801b2457e9345d62d262e00b4ac6c4b591 0.0s done
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.9717466Z #7 DONE 0.1s
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.9718006Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.9719022Z #8 [healthcheck 1/1] FROM docker.io/library/busybox:musl@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6
+docker	Build the image and smoke-test the container	2026-12-05T17:15:30.9721054Z #8 resolve docker.io/library/busybox:musl@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6 0.0s done
+docker	Build the image and smoke-test the container	2026-12-05T17:15:31.0904830Z #8 sha256:2013d9003084f2b08cdcfc2acfdee4905f1bdf086ba87b5e16637e92443bbc4d 0B / 886.23kB 0.2s
+docker	Build the image and smoke-test the container	2026-12-05T17:15:31.2048101Z #8 sha256:2013d9003084f2b08cdcfc2acfdee4905f1bdf086ba87b5e16637e92443bbc4d 886.23kB / 886.23kB 0.2s done
+docker	Build the image and smoke-test the container	2026-12-05T17:15:31.2064403Z #8 extracting sha256:2013d9003084f2b08cdcfc2acfdee4905f1bdf086ba87b5e16637e92443bbc4d 0.1s done
+docker	Build the image and smoke-test the container	2026-12-05T17:15:31.2067755Z #8 DONE 0.3s
+docker	Build the image and smoke-test the container	2026-12-05T17:15:31.2068012Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:15:31.2068453Z #9 [internal] load build context
+docker	Build the image and smoke-test the container	2026-12-05T17:15:31.9093572Z #9 transferring context: 135.80MB 0.9s done
+docker	Build the image and smoke-test the container	2026-12-05T17:15:31.9095311Z #9 DONE 0.9s
+docker	Build the image and smoke-test the container	2026-12-05T17:15:31.9096222Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:15:31.9097091Z #7 [build  1/12] FROM docker.io/library/dart:stable@sha256:5785392039a40391f13e9c437676e9801b2457e9345d62d262e00b4ac6c4b591
+docker	Build the image and smoke-test the container	2026-12-05T17:15:31.9098354Z #7 sha256:6d969e004701ef3dac5dc1a12722624640cda99fddc59f837d3de79d750b2b85 112.20MB / 271.62MB 0.9s
+docker	Build the image and smoke-test the container	2026-12-05T17:15:31.9099512Z #7 sha256:290d7359b829a9ea4c2ad6b37834bdbdc06bb43de746fbeb29d0ff43237d98f3 42.53MB / 42.53MB 0.6s done
+docker	Build the image and smoke-test the container	2026-12-05T17:15:31.9100667Z #7 sha256:0e10c4d115052fc85b011a71167717a8ec768efd3e8940b6aa9e853eb23c4a71 1.87MB / 1.87MB 0.3s done
+docker	Build the image and smoke-test the container	2026-12-05T17:15:31.9101829Z #7 sha256:40748add9f4f6f944f334cbfc286590d6e93f60fb06f6ee7ffa1b894080ad861 29.84MB / 29.84MB 0.5s done
+docker	Build the image and smoke-test the container	2026-12-05T17:15:31.9102954Z #7 extracting sha256:40748add9f4f6f944f334cbfc286590d6e93f60fb06f6ee7ffa1b894080ad861
+docker	Build the image and smoke-test the container	2026-12-05T17:15:32.0604561Z #7 sha256:6d969e004701ef3dac5dc1a12722624640cda99fddc59f837d3de79d750b2b85 154.14MB / 271.62MB 1.1s
+docker	Build the image and smoke-test the container	2026-12-05T17:15:32.2097824Z #7 sha256:6d969e004701ef3dac5dc1a12722624640cda99fddc59f837d3de79d750b2b85 196.08MB / 271.62MB 1.2s
+docker	Build the image and smoke-test the container	2026-12-05T17:15:32.3599943Z #7 sha256:6d969e004701ef3dac5dc1a12722624640cda99fddc59f837d3de79d750b2b85 242.22MB / 271.62MB 1.4s
+docker	Build the image and smoke-test the container	2026-12-05T17:15:32.5094414Z #7 sha256:6d969e004701ef3dac5dc1a12722624640cda99fddc59f837d3de79d750b2b85 271.62MB / 271.62MB 1.5s
+docker	Build the image and smoke-test the container	2026-12-05T17:15:32.9827665Z #7 sha256:6d969e004701ef3dac5dc1a12722624640cda99fddc59f837d3de79d750b2b85 271.62MB / 271.62MB 1.8s done
+docker	Build the image and smoke-test the container	2026-12-05T17:15:32.9828939Z #7 extracting sha256:40748add9f4f6f944f334cbfc286590d6e93f60fb06f6ee7ffa1b894080ad861 1.2s done
+docker	Build the image and smoke-test the container	2026-12-05T17:15:32.9829994Z #7 extracting sha256:290d7359b829a9ea4c2ad6b37834bdbdc06bb43de746fbeb29d0ff43237d98f3
+docker	Build the image and smoke-test the container	2026-12-05T17:15:33.6651220Z #7 extracting sha256:290d7359b829a9ea4c2ad6b37834bdbdc06bb43de746fbeb29d0ff43237d98f3 0.8s done
+docker	Build the image and smoke-test the container	2026-12-05T17:15:33.6652172Z #7 DONE 2.8s
+docker	Build the image and smoke-test the container	2026-12-05T17:15:33.9013705Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:15:33.9028595Z #7 [build  1/12] FROM docker.io/library/dart:stable@sha256:5785392039a40391f13e9c437676e9801b2457e9345d62d262e00b4ac6c4b591
+docker	Build the image and smoke-test the container	2026-12-05T17:15:33.9029985Z #7 extracting sha256:0e10c4d115052fc85b011a71167717a8ec768efd3e8940b6aa9e853eb23c4a71 0.1s done
+docker	Build the image and smoke-test the container	2026-12-05T17:15:33.9030813Z #7 extracting sha256:4f4fb700ef54461cfa02571ae0db9a0dc1e0cdb5577484a6d75e68dc38e8acc1 0.0s done
+docker	Build the image and smoke-test the container	2026-12-05T17:15:33.9031428Z #7 extracting sha256:6d969e004701ef3dac5dc1a12722624640cda99fddc59f837d3de79d750b2b85
+docker	Build the image and smoke-test the container	2026-12-05T17:15:36.9505914Z #7 extracting sha256:6d969e004701ef3dac5dc1a12722624640cda99fddc59f837d3de79d750b2b85 3.2s done
+docker	Build the image and smoke-test the container	2026-12-05T17:15:36.9507205Z #7 DONE 6.0s
+docker	Build the image and smoke-test the container	2026-12-05T17:15:37.1027760Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:15:37.1028981Z #10 [build  2/12] RUN apt-get update &&     apt-get install -y --no-install-recommends clang curl git &&     rm -rf /var/lib/apt/lists/*
+docker	Build the image and smoke-test the container	2026-12-05T17:15:37.2208857Z #10 0.269 Get:1 http://deb.debian.org/debian trixie InRelease [140 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:37.4187180Z #10 0.320 Get:2 http://deb.debian.org/debian trixie-updates InRelease [47.3 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:37.4188897Z #10 0.339 Get:3 http://deb.debian.org/debian-security trixie-security InRelease [43.4 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:37.4196965Z #10 0.359 Get:4 http://deb.debian.org/debian trixie/main amd64 Packages [9679 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:37.4237207Z #10 0.467 Get:5 http://deb.debian.org/debian trixie-updates/main amd64 Packages [1108 B]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:37.5872438Z #10 0.485 Get:6 http://deb.debian.org/debian-security trixie-security/main amd64 Packages [316 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:38.0928363Z #10 1.141 Fetched 10.2 MB in 1s (11.1 MB/s)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:38.6346849Z #10 1.141 Reading package lists...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.1864590Z #10 1.703 Reading package lists...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.3647846Z #10 2.247 Building dependency tree...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.5154004Z #10 2.413 Reading state information...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.5154721Z #10 2.564 curl is already the newest version (8.14.1-2+deb13u7).
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.5155276Z #10 2.564 git is already the newest version (1:2.47.3-0+deb13u1).
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.5155765Z #10 2.564 The following additional packages will be installed:
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.6480610Z #10 2.565   binutils binutils-common binutils-x86-64-linux-gnu clang-19 libasan8
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.6482153Z #10 2.565   libatomic1 libbinutils libc-dev-bin libc6-dev libclang-common-19-dev
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.6483698Z #10 2.565   libclang-cpp19 libclang1-19 libcrypt-dev libctf-nobfd0 libctf0 libgc1
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.6485079Z #10 2.565   libgcc-14-dev libgomp1 libgprofng0 libhwasan0 libitm1 libjansson4 libllvm19
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.6489196Z #10 2.565   liblsan0 libobjc-14-dev libobjc4 libquadmath0 libsframe1 libstdc++-14-dev
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.6490338Z #10 2.566   libtsan2 libubsan1 libz3-4 linux-libc-dev llvm-19-linker-tools rpcsvc-proto
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.6491106Z #10 2.567 Suggested packages:
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.6491805Z #10 2.567   binutils-doc gprofng-gui binutils-gold clang-19-doc wasi-libc libc-devtools
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.6492631Z #10 2.567   glibc-doc manpages-dev libstdc++-14-doc
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.6492968Z #10 2.567 Recommended packages:
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.6493477Z #10 2.567   llvm-19-dev python3 clang-tools-19 manpages manpages-dev libclang-rt-19-dev
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.6495303Z #10 2.697 The following NEW packages will be installed:
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.7489826Z #10 2.697   binutils binutils-common binutils-x86-64-linux-gnu clang clang-19 libasan8
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.7490787Z #10 2.697   libatomic1 libbinutils libc-dev-bin libc6-dev libclang-common-19-dev
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.7491429Z #10 2.697   libclang-cpp19 libclang1-19 libcrypt-dev libctf-nobfd0 libctf0 libgc1
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.7492102Z #10 2.697   libgcc-14-dev libgomp1 libgprofng0 libhwasan0 libitm1 libjansson4 libllvm19
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.7492767Z #10 2.698   liblsan0 libobjc-14-dev libobjc4 libquadmath0 libsframe1 libstdc++-14-dev
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.7493472Z #10 2.698   libtsan2 libubsan1 libz3-4 linux-libc-dev llvm-19-linker-tools rpcsvc-proto
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.7494096Z #10 2.758 0 upgraded, 36 newly installed, 0 to remove and 6 not upgraded.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.7494544Z #10 2.758 Need to get 83.1 MB of archives.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.7495010Z #10 2.758 After this operation, 417 MB of additional disk space will be used.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.7495690Z #10 2.758 Get:1 http://deb.debian.org/debian trixie/main amd64 libsframe1 amd64 2.44-3 [78.4 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.7496683Z #10 2.798 Get:2 http://deb.debian.org/debian trixie/main amd64 binutils-common amd64 2.44-3 [2509 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.8492699Z #10 2.874 Get:3 http://deb.debian.org/debian trixie/main amd64 libbinutils amd64 2.44-3 [534 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.8494205Z #10 2.877 Get:4 http://deb.debian.org/debian trixie/main amd64 libgprofng0 amd64 2.44-3 [808 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.8495394Z #10 2.885 Get:5 http://deb.debian.org/debian trixie/main amd64 libctf-nobfd0 amd64 2.44-3 [156 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.8496778Z #10 2.886 Get:6 http://deb.debian.org/debian trixie/main amd64 libctf0 amd64 2.44-3 [88.6 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.8497922Z #10 2.887 Get:7 http://deb.debian.org/debian trixie/main amd64 libjansson4 amd64 2.14-2+b3 [39.8 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.8499109Z #10 2.887 Get:8 http://deb.debian.org/debian trixie/main amd64 binutils-x86-64-linux-gnu amd64 2.44-3 [1014 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.8499891Z #10 2.892 Get:9 http://deb.debian.org/debian trixie/main amd64 binutils amd64 2.44-3 [265 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.8500712Z #10 2.898 Get:10 http://deb.debian.org/debian trixie/main amd64 libz3-4 amd64 4.13.3-1 [8560 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.9702423Z #10 2.926 Get:11 http://deb.debian.org/debian trixie/main amd64 libllvm19 amd64 1:19.1.7-3+b1 [26.0 MB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:39.9703705Z #10 3.018 Get:12 http://deb.debian.org/debian trixie/main amd64 libclang-cpp19 amd64 1:19.1.7-3+b1 [13.2 MB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.0884475Z #10 3.060 Get:13 http://deb.debian.org/debian trixie/main amd64 libgomp1 amd64 14.2.0-19 [137 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.0886506Z #10 3.061 Get:14 http://deb.debian.org/debian trixie/main amd64 libitm1 amd64 14.2.0-19 [26.0 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.0887381Z #10 3.062 Get:15 http://deb.debian.org/debian trixie/main amd64 libatomic1 amd64 14.2.0-19 [9308 B]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.0888155Z #10 3.062 Get:16 http://deb.debian.org/debian trixie/main amd64 libasan8 amd64 14.2.0-19 [2725 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.0888894Z #10 3.073 Get:17 http://deb.debian.org/debian trixie/main amd64 liblsan0 amd64 14.2.0-19 [1204 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.0889604Z #10 3.077 Get:18 http://deb.debian.org/debian trixie/main amd64 libtsan2 amd64 14.2.0-19 [2460 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.0890320Z #10 3.085 Get:19 http://deb.debian.org/debian trixie/main amd64 libubsan1 amd64 14.2.0-19 [1074 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.0891037Z #10 3.089 Get:20 http://deb.debian.org/debian trixie/main amd64 libhwasan0 amd64 14.2.0-19 [1488 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.0891758Z #10 3.093 Get:21 http://deb.debian.org/debian trixie/main amd64 libquadmath0 amd64 14.2.0-19 [145 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.0892582Z #10 3.094 Get:22 http://deb.debian.org/debian trixie/main amd64 libgcc-14-dev amd64 14.2.0-19 [2672 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.0893800Z #10 3.105 Get:23 http://deb.debian.org/debian trixie/main amd64 libc-dev-bin amd64 2.41-12+deb13u5 [60.5 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.0895663Z #10 3.106 Get:24 http://deb.debian.org/debian-security trixie-security/main amd64 linux-libc-dev all 6.12.118-1 [3102 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.0897101Z #10 3.111 Get:25 http://deb.debian.org/debian trixie/main amd64 libcrypt-dev amd64 1:4.4.38-1 [119 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.0898086Z #10 3.111 Get:26 http://deb.debian.org/debian trixie/main amd64 rpcsvc-proto amd64 1.4.3-1 [63.3 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.0899078Z #10 3.112 Get:27 http://deb.debian.org/debian trixie/main amd64 libc6-dev amd64 2.41-12+deb13u5 [1991 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.0900115Z #10 3.119 Get:28 http://deb.debian.org/debian trixie/main amd64 libstdc++-14-dev amd64 14.2.0-19 [2376 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.0901159Z #10 3.137 Get:29 http://deb.debian.org/debian trixie/main amd64 libgc1 amd64 1:8.2.8-1 [247 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.2915226Z #10 3.138 Get:30 http://deb.debian.org/debian trixie/main amd64 libobjc4 amd64 14.2.0-19 [43.3 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.2916709Z #10 3.139 Get:31 http://deb.debian.org/debian trixie/main amd64 libobjc-14-dev amd64 14.2.0-19 [173 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.2918010Z #10 3.140 Get:32 http://deb.debian.org/debian trixie/main amd64 libclang-common-19-dev amd64 1:19.1.7-3+b1 [740 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.2919309Z #10 3.159 Get:33 http://deb.debian.org/debian trixie/main amd64 llvm-19-linker-tools amd64 1:19.1.7-3+b1 [1263 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.2920538Z #10 3.180 Get:34 http://deb.debian.org/debian trixie/main amd64 libclang1-19 amd64 1:19.1.7-3+b1 [7623 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.2921687Z #10 3.206 Get:35 http://deb.debian.org/debian trixie/main amd64 clang-19 amd64 1:19.1.7-3+b1 [117 kB]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.2922749Z #10 3.207 Get:36 http://deb.debian.org/debian trixie/main amd64 clang amd64 1:19.0-63 [6244 B]
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.2923643Z #10 3.340 debconf: unable to initialize frontend: Dialog
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.2924360Z #10 3.340 debconf: (TERM is not set, so the dialog frontend is not usable.)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.2925076Z #10 3.340 debconf: falling back to frontend: Readline
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.4531895Z #10 3.347 debconf: unable to initialize frontend: Readline
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.4532641Z #10 3.347 debconf: (This frontend requires a controlling tty.)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.4533270Z #10 3.347 debconf: falling back to frontend: Teletype
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.4533857Z #10 3.351 debconf: unable to initialize frontend: Teletype
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.4534471Z #10 3.351 debconf: (This frontend requires a controlling tty.)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:40.4535151Z #10 3.351 debconf: falling back to frontend: Noninteractive
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.4399154Z #10 4.489 Fetched 83.1 MB in 0s (168 MB/s)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.5993445Z #10 4.502 Selecting previously unselected package libsframe1:amd64.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.5994511Z #10 4.502 (Reading database ... 
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.5994927Z (Reading database ... 5%
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.5995308Z (Reading database ... 10%
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.5995683Z (Reading database ... 15%
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.5996054Z (Reading database ... 20%
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.5996616Z (Reading database ... 25%
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.5996994Z (Reading database ... 30%
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.5997415Z (Reading database ... 35%
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.5997729Z (Reading database ... 40%
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.5997948Z (Reading database ... 45%
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.5998169Z (Reading database ... 50%
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.5998512Z (Reading database ... 55%
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.5998732Z (Reading database ... 60%
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.5998945Z (Reading database ... 65%
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.5999159Z (Reading database ... 70%
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.5999370Z (Reading database ... 75%
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.5999585Z (Reading database ... 80%
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.5999798Z (Reading database ... 85%
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.6000020Z (Reading database ... 90%
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.6000231Z (Reading database ... 95%
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.6000464Z (Reading database ... 100%
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.6000797Z (Reading database ... 9364 files and directories currently installed.)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.6001246Z #10 4.511 Preparing to unpack .../00-libsframe1_2.44-3_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.6001834Z #10 4.513 Unpacking libsframe1:amd64 (2.44-3) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.6002245Z #10 4.527 Selecting previously unselected package binutils-common:amd64.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.6002708Z #10 4.529 Preparing to unpack .../01-binutils-common_2.44-3_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.6003105Z #10 4.530 Unpacking binutils-common:amd64 (2.44-3) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.6003484Z #10 4.648 Selecting previously unselected package libbinutils:amd64.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.7003555Z #10 4.650 Preparing to unpack .../02-libbinutils_2.44-3_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.7004543Z #10 4.651 Unpacking libbinutils:amd64 (2.44-3) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.7005457Z #10 4.691 Selecting previously unselected package libgprofng0:amd64.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.7006458Z #10 4.693 Preparing to unpack .../03-libgprofng0_2.44-3_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.7007121Z #10 4.694 Unpacking libgprofng0:amd64 (2.44-3) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.7007730Z #10 4.746 Selecting previously unselected package libctf-nobfd0:amd64.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.7008285Z #10 4.748 Preparing to unpack .../04-libctf-nobfd0_2.44-3_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.7008742Z #10 4.749 Unpacking libctf-nobfd0:amd64 (2.44-3) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.8436673Z #10 4.769 Selecting previously unselected package libctf0:amd64.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.8437605Z #10 4.771 Preparing to unpack .../05-libctf0_2.44-3_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.8438030Z #10 4.772 Unpacking libctf0:amd64 (2.44-3) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.8438429Z #10 4.790 Selecting previously unselected package libjansson4:amd64.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.8438898Z #10 4.792 Preparing to unpack .../06-libjansson4_2.14-2+b3_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.8439305Z #10 4.793 Unpacking libjansson4:amd64 (2.14-2+b3) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.8439768Z #10 4.808 Selecting previously unselected package binutils-x86-64-linux-gnu.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.8440298Z #10 4.810 Preparing to unpack .../07-binutils-x86-64-linux-gnu_2.44-3_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.8440764Z #10 4.811 Unpacking binutils-x86-64-linux-gnu (2.44-3) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:41.8441159Z #10 4.892 Selecting previously unselected package binutils.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:42.0272781Z #10 4.895 Preparing to unpack .../08-binutils_2.44-3_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:42.0273302Z #10 4.897 Unpacking binutils (2.44-3) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:42.0273708Z #10 4.922 Selecting previously unselected package libz3-4:amd64.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:42.0274181Z #10 4.924 Preparing to unpack .../09-libz3-4_4.13.3-1_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:42.0274595Z #10 4.925 Unpacking libz3-4:amd64 (4.13.3-1) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:42.2267149Z #10 5.275 Selecting previously unselected package libllvm19:amd64.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:42.3798805Z #10 5.277 Preparing to unpack .../10-libllvm19_1%3a19.1.7-3+b1_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:42.3799919Z #10 5.278 Unpacking libllvm19:amd64 (1:19.1.7-3+b1) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:42.8409232Z #10 5.889 Selecting previously unselected package libclang-cpp19.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:42.9947340Z #10 5.892 Preparing to unpack .../11-libclang-cpp19_1%3a19.1.7-3+b1_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:42.9948408Z #10 5.893 Unpacking libclang-cpp19 (1:19.1.7-3+b1) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:43.2043953Z #10 6.253 Selecting previously unselected package libgomp1:amd64.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:43.3929433Z #10 6.255 Preparing to unpack .../12-libgomp1_14.2.0-19_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:43.3930319Z #10 6.256 Unpacking libgomp1:amd64 (14.2.0-19) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:43.3931072Z #10 6.275 Selecting previously unselected package libitm1:amd64.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:43.3931844Z #10 6.277 Preparing to unpack .../13-libitm1_14.2.0-19_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:43.3932521Z #10 6.277 Unpacking libitm1:amd64 (14.2.0-19) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:43.3933155Z #10 6.291 Selecting previously unselected package libatomic1:amd64.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:43.3933910Z #10 6.294 Preparing to unpack .../14-libatomic1_14.2.0-19_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:43.3934525Z #10 6.294 Unpacking libatomic1:amd64 (14.2.0-19) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:43.3935136Z #10 6.308 Selecting previously unselected package libasan8:amd64.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:43.3936101Z #10 6.310 Preparing to unpack .../15-libasan8_14.2.0-19_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:43.3936892Z #10 6.311 Unpacking libasan8:amd64 (14.2.0-19) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:43.3937463Z #10 6.442 Selecting previously unselected package liblsan0:amd64.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:43.5839238Z #10 6.444 Preparing to unpack .../16-liblsan0_14.2.0-19_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:43.5839768Z #10 6.445 Unpacking liblsan0:amd64 (14.2.0-19) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:43.5840177Z #10 6.510 Selecting previously unselected package libtsan2:amd64.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:43.5840634Z #10 6.512 Preparing to unpack .../17-libtsan2_14.2.0-19_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:43.5841034Z #10 6.513 Unpacking libtsan2:amd64 (14.2.0-19) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:43.5841485Z #10 6.632 Selecting previously unselected package libubsan1:amd64.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:43.7294293Z #10 6.635 Preparing to unpack .../18-libubsan1_14.2.0-19_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:43.7295293Z #10 6.636 Unpacking libubsan1:amd64 (14.2.0-19) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:43.7296138Z #10 6.695 Selecting previously unselected package libhwasan0:amd64.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:43.7297081Z #10 6.697 Preparing to unpack .../19-libhwasan0_14.2.0-19_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:43.7297522Z #10 6.698 Unpacking libhwasan0:amd64 (14.2.0-19) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:43.7297916Z #10 6.778 Selecting previously unselected package libquadmath0:amd64.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:43.8724313Z #10 6.780 Preparing to unpack .../20-libquadmath0_14.2.0-19_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:43.8725097Z #10 6.781 Unpacking libquadmath0:amd64 (14.2.0-19) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:43.8725696Z #10 6.799 Selecting previously unselected package libgcc-14-dev:amd64.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:43.8726541Z #10 6.802 Preparing to unpack .../21-libgcc-14-dev_14.2.0-19_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:43.8727477Z #10 6.802 Unpacking libgcc-14-dev:amd64 (14.2.0-19) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:43.8728112Z #10 6.921 Selecting previously unselected package libc-dev-bin.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.0437615Z #10 6.923 Preparing to unpack .../22-libc-dev-bin_2.41-12+deb13u5_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.0438520Z #10 6.924 Unpacking libc-dev-bin (2.41-12+deb13u5) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.0439425Z #10 6.939 Selecting previously unselected package linux-libc-dev.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.0440325Z #10 6.941 Preparing to unpack .../23-linux-libc-dev_6.12.118-1_all.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.0441044Z #10 6.942 Unpacking linux-libc-dev (6.12.118-1) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.1995209Z #10 7.248 Selecting previously unselected package libcrypt-dev:amd64.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.3644493Z #10 7.251 Preparing to unpack .../24-libcrypt-dev_1%3a4.4.38-1_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.3645296Z #10 7.256 Unpacking libcrypt-dev:amd64 (1:4.4.38-1) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.3646462Z #10 7.274 Selecting previously unselected package rpcsvc-proto.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.3647182Z #10 7.276 Preparing to unpack .../25-rpcsvc-proto_1.4.3-1_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.3647807Z #10 7.277 Unpacking rpcsvc-proto (1.4.3-1) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.3648410Z #10 7.294 Selecting previously unselected package libc6-dev:amd64.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.3649153Z #10 7.297 Preparing to unpack .../26-libc6-dev_2.41-12+deb13u5_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.3649830Z #10 7.298 Unpacking libc6-dev:amd64 (2.41-12+deb13u5) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.3650477Z #10 7.413 Selecting previously unselected package libstdc++-14-dev:amd64.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.5185141Z #10 7.416 Preparing to unpack .../27-libstdc++-14-dev_14.2.0-19_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.5186009Z #10 7.417 Unpacking libstdc++-14-dev:amd64 (14.2.0-19) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.5503988Z #10 7.599 Selecting previously unselected package libgc1:amd64.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.7043302Z #10 7.602 Preparing to unpack .../28-libgc1_1%3a8.2.8-1_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.7043824Z #10 7.603 Unpacking libgc1:amd64 (1:8.2.8-1) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.7044208Z #10 7.623 Selecting previously unselected package libobjc4:amd64.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.7044643Z #10 7.625 Preparing to unpack .../29-libobjc4_14.2.0-19_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.7045013Z #10 7.626 Unpacking libobjc4:amd64 (14.2.0-19) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.7045677Z #10 7.640 Selecting previously unselected package libobjc-14-dev:amd64.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.7046131Z #10 7.643 Preparing to unpack .../30-libobjc-14-dev_14.2.0-19_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.7046810Z #10 7.643 Unpacking libobjc-14-dev:amd64 (14.2.0-19) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.7047259Z #10 7.667 Selecting previously unselected package libclang-common-19-dev:amd64.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.7047783Z #10 7.670 Preparing to unpack .../31-libclang-common-19-dev_1%3a19.1.7-3+b1_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.7048265Z #10 7.670 Unpacking libclang-common-19-dev:amd64 (1:19.1.7-3+b1) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.7048706Z #10 7.753 Selecting previously unselected package llvm-19-linker-tools.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.9294086Z #10 7.756 Preparing to unpack .../32-llvm-19-linker-tools_1%3a19.1.7-3+b1_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.9295000Z #10 7.756 Unpacking llvm-19-linker-tools (1:19.1.7-3+b1) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.9295660Z #10 7.824 Selecting previously unselected package libclang1-19.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.9296622Z #10 7.826 Preparing to unpack .../33-libclang1-19_1%3a19.1.7-3+b1_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:44.9297319Z #10 7.827 Unpacking libclang1-19 (1:19.1.7-3+b1) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.0585855Z #10 8.107 Selecting previously unselected package clang-19.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.1602995Z #10 8.110 Preparing to unpack .../34-clang-19_1%3a19.1.7-3+b1_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.1603870Z #10 8.111 Unpacking clang-19 (1:19.1.7-3+b1) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.1604443Z #10 8.130 Selecting previously unselected package clang.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.1605404Z #10 8.133 Preparing to unpack .../35-clang_1%3a19.0-63_amd64.deb ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.1606045Z #10 8.134 Unpacking clang (1:19.0-63) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.1606857Z #10 8.161 Setting up libclang-common-19-dev:amd64 (1:19.1.7-3+b1) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.1607469Z #10 8.163 Setting up binutils-common:amd64 (2.44-3) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.1607961Z #10 8.166 Setting up linux-libc-dev (6.12.118-1) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.1608644Z #10 8.168 Setting up libctf-nobfd0:amd64 (2.44-3) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.1609091Z #10 8.170 Setting up libgomp1:amd64 (14.2.0-19) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.1609470Z #10 8.172 Setting up libsframe1:amd64 (2.44-3) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.1609858Z #10 8.174 Setting up libjansson4:amd64 (2.14-2+b3) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.1610238Z #10 8.177 Setting up libz3-4:amd64 (4.13.3-1) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.1610750Z #10 8.180 Setting up rpcsvc-proto (1.4.3-1) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.1611195Z #10 8.182 Setting up libquadmath0:amd64 (14.2.0-19) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.1611593Z #10 8.184 Setting up libatomic1:amd64 (14.2.0-19) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.1612084Z #10 8.186 Setting up libgc1:amd64 (1:8.2.8-1) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.1612747Z #10 8.189 Setting up libubsan1:amd64 (14.2.0-19) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.1613248Z #10 8.191 Setting up libhwasan0:amd64 (14.2.0-19) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.1613715Z #10 8.193 Setting up libcrypt-dev:amd64 (1:4.4.38-1) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.1614068Z #10 8.200 Setting up libasan8:amd64 (14.2.0-19) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.1614398Z #10 8.202 Setting up libtsan2:amd64 (14.2.0-19) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.1614716Z #10 8.204 Setting up libbinutils:amd64 (2.44-3) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.1615240Z #10 8.206 Setting up libc-dev-bin (2.41-12+deb13u5) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.1615563Z #10 8.209 Setting up liblsan0:amd64 (14.2.0-19) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.3730773Z #10 8.212 Setting up libitm1:amd64 (14.2.0-19) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.3731279Z #10 8.215 Setting up libctf0:amd64 (2.44-3) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.3731708Z #10 8.217 Setting up libllvm19:amd64 (1:19.1.7-3+b1) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.3732146Z #10 8.220 Setting up libclang1-19 (1:19.1.7-3+b1) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.3732584Z #10 8.227 Setting up libobjc4:amd64 (14.2.0-19) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.3733000Z #10 8.230 Setting up libgprofng0:amd64 (2.44-3) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.3733429Z #10 8.232 Setting up libc6-dev:amd64 (2.41-12+deb13u5) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.3733888Z #10 8.234 Setting up llvm-19-linker-tools (1:19.1.7-3+b1) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.3734833Z #10 8.240 Setting up libgcc-14-dev:amd64 (14.2.0-19) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.3735277Z #10 8.242 Setting up libstdc++-14-dev:amd64 (14.2.0-19) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.3735718Z #10 8.244 Setting up libclang-cpp19 (1:19.1.7-3+b1) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.3736162Z #10 8.246 Setting up binutils-x86-64-linux-gnu (2.44-3) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.3736889Z #10 8.249 Setting up binutils (2.44-3) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.3737295Z #10 8.257 Setting up libobjc-14-dev:amd64 (14.2.0-19) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.3737724Z #10 8.260 Setting up clang-19 (1:19.1.7-3+b1) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.3738103Z #10 8.262 Setting up clang (1:19.0-63) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:45.3738536Z #10 8.271 Processing triggers for libc-bin (2.41-12+deb13u5) ...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:47.9971733Z #10 DONE 11.0s
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.1480226Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.1481465Z #11 [build  3/12] RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |     sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.3071816Z #11 0.309 info: downloading installer
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.6318303Z #11 0.634 info: profile set to minimal
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.6319468Z #11 0.634 info: default host tuple is x86_64-unknown-linux-gnu
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.6320185Z #11 0.634 info: skipping toolchain installation
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7487728Z #11 0.634 
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7488718Z #11 0.634 
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7489412Z #11 0.634 Rust is installed now. Great!
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7490102Z #11 0.634 
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7491014Z #11 0.634 To get started you need Cargo's bin directory ($HOME/.cargo/bin) in your PATH
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7492150Z #11 0.634 environment variable. This has not been done automatically.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7493012Z #11 0.634 
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7494173Z #11 0.634 To configure your current shell, you need to source
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7495009Z #11 0.634 the corresponding env file under $HOME/.cargo.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7495660Z #11 0.634 
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7496698Z #11 0.634 Consider running the right command for your shell (note the leading DOT):
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7497760Z #11 0.634 . "$HOME/.cargo/env" # For sh/ash/dash/pdksh/bash
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7498448Z #11 0.634 cargo:rerun-if-env-changed=CC_x86_64-unknown-linux-gnu
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7499057Z #11 0.634 CC_x86_64-unknown-linux-gnu = None
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7500004Z #11 0.634 cargo:rerun-if-env-changed=CC_x86_64_unknown_linux_gnu
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7500609Z #11 0.634 CC_x86_64_unknown_linux_gnu = None
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7501099Z #11 0.634 cargo:rerun-if-env-changed=HOST_CC
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7501546Z #11 0.634 HOST_CC = None
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7502190Z #11 0.634 cargo:rerun-if-env-changed=CC
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7502640Z #11 0.634 CC = None
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7505153Z #11 0.635 cargo:rerun-if-env-changed=CC_ENABLE_DEBUG_OUTPUT
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7506863Z #11 0.697 cargo:rerun-if-env-changed=CPATH
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7508495Z #11 0.697 cargo:rerun-if-env-changed=C_INCLUDE_PATH
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7509108Z #11 0.697 cargo:rerun-if-env-changed=CPLUS_INCLUDE_PATH
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7509743Z #11 0.697 cargo:rerun-if-env-changed=OBJC_INCLUDE_PATH
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7510397Z #11 0.697 cargo:rerun-if-env-changed=OBJCPLUS_INCLUDE_PATH
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7511014Z #11 0.697 cargo:rerun-if-env-changed=COMPILER_PATH
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7511596Z #11 0.697 cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7512220Z #11 0.697 cargo:rerun-if-env-changed=CCC_OVERRIDE_OPTIONS
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7512855Z #11 0.697 cargo:rerun-if-env-changed=CLANG_NO_DEFAULT_CONFIG
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7513505Z #11 0.697 cargo:rerun-if-env-changed=CRATE_CC_NO_DEFAULTS
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7514064Z #11 0.697 CRATE_CC_NO_DEFAULTS = None
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7514540Z #11 0.697 cargo:rerun-if-env-changed=CFLAGS
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7515013Z #11 0.697 CFLAGS = None
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7515455Z #11 0.697 cargo:rerun-if-env-changed=HOST_CFLAGS
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7516053Z #11 0.697 HOST_CFLAGS = None
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7518278Z #11 0.697 cargo:rerun-if-env-changed=CFLAGS_x86_64_unknown_linux_gnu
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7521705Z #11 0.697 CFLAGS_x86_64_unknown_linux_gnu = None
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7522462Z #11 0.697 cargo:rerun-if-env-changed=CFLAGS_x86_64-unknown-linux-gnu
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7523122Z #11 0.697 CFLAGS_x86_64-unknown-linux-gnu = None
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7523593Z #11 DONE 0.7s
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7523787Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7523939Z #12 [build  4/12] WORKDIR /app
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.7524324Z #12 DONE 0.0s
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.9497099Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.9498013Z #13 [build  5/12] COPY packages/fhirant_crypto/ /app/packages/fhirant_crypto/
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.9498578Z #13 DONE 0.0s
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.9498727Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.9499006Z #14 [build  6/12] COPY packages/fhirant_logging/ /app/packages/fhirant_logging/
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.9499545Z #14 DONE 0.0s
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.9499693Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.9499915Z #15 [build  7/12] COPY packages/fhirant_db/ /app/packages/fhirant_db/
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.9500353Z #15 DONE 0.0s
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.9500493Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.9500751Z #16 [build  8/12] COPY packages/fhirant_server/ /app/packages/fhirant_server/
+docker	Build the image and smoke-test the container	2026-12-05T17:15:48.9685890Z #16 DONE 0.2s
+docker	Build the image and smoke-test the container	2026-12-05T17:15:49.1199434Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:15:49.1200811Z #17 [build  9/12] RUN t="$(uname -m)-unknown-linux-gnu" &&     sed -i '/^targets = \[/,/^\]/c targets = ["'"$t"'"]'       /app/packages/fhirant_crypto/rust/rust-toolchain.toml &&     grep -q "^targets = \["$t"\]$"       /app/packages/fhirant_crypto/rust/rust-toolchain.toml
+docker	Build the image and smoke-test the container	2026-12-05T17:15:49.1364184Z #17 DONE 0.2s
+docker	Build the image and smoke-test the container	2026-12-05T17:15:49.2887991Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:15:49.2888754Z #18 [build 10/12] RUN cd /app/packages/fhirant_server && dart pub get
+docker	Build the image and smoke-test the container	2026-12-05T17:15:49.3221204Z #18 0.183 Resolving dependencies...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:53.3263639Z #18 4.188 Downloading packages...
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.2206763Z #18 9.082   _fe_analyzer_shared 105.0.0 (111.0.0 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.2207519Z #18 9.082   analyzer 14.1.0 (14.7.0 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.2210554Z #18 9.082   archive 4.2.0 (4.7.1 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4101206Z #18 9.082   clock 1.1.2 (1.1.3 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4102111Z #18 9.082   coverage 1.15.1 (1.16.2 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4102725Z #18 9.082   crypto 3.0.7 (3.0.8 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4103280Z #18 9.082   drift 2.34.3 (2.35.4 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4103920Z #18 9.082   fhir_node 0.6.1 (0.6.2 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4104508Z #18 9.082   fhir_r4 0.14.1 (0.14.2 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4105033Z #18 9.082   fhir_r4_bulk 0.14.0 (0.14.1 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4105782Z #18 9.082   fhir_r4_cql 0.14.0 (0.14.1 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4106488Z #18 9.082   fhir_r4_mapping 0.14.0 (0.14.1 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4118274Z #18 9.082   fhir_r4_path 0.14.1 (0.14.2 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4119586Z #18 9.082   fhir_r4_validation 0.14.0 (0.14.1 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4120174Z #18 9.082   fhir_validation 0.13.1 (0.13.2 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4120747Z #18 9.082   frontend_server_client 4.0.0 (4.2.0 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4122093Z #18 9.082   glob 2.1.3 (2.2.0 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4122910Z #18 9.082   http_multi_server 3.2.2 (3.2.3 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4123645Z #18 9.082   io 1.0.5 (1.1.0 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4124281Z #18 9.082   mime 2.0.0 (2.1.0 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4124803Z #18 9.082   native_toolchain_c 0.19.4 (0.19.6 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4125340Z #18 9.082   petitparser 7.0.2 (7.2.0 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4125812Z #18 9.082   platform 3.1.6 (3.2.0 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4126648Z #18 9.082   pool 1.5.2 (1.5.3 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4127125Z #18 9.082   posix 6.5.2 (6.5.4 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4127583Z #18 9.082   process 5.0.5 (5.0.6 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4128086Z #18 9.082   pub_semver 2.2.0 (2.2.1 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4128566Z #18 9.082   riverpod 3.4.2 (3.5.0 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4129090Z #18 9.082   riverpod_annotation 4.0.6 (4.0.8 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4129554Z #18 9.082   shelf 1.4.2 (1.4.3 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4130427Z #18 9.082   shelf_packages_handler 3.0.2 (3.0.3 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4130965Z #18 9.082   shelf_router 1.1.4 (1.1.5 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4131469Z #18 9.082   shelf_static 1.1.3 (1.2.1 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4131970Z #18 9.082   sqlite3 3.5.2 (3.9.2 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4132470Z #18 9.082   stack_trace 1.12.1 (1.12.2 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4132958Z #18 9.082   test 1.31.2 (1.33.0 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4133427Z #18 9.082   test_api 0.7.13 (0.7.15 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4133919Z #18 9.082   test_core 0.6.19 (0.6.21 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4134449Z #18 9.082   very_good_analysis 10.3.0 (11.1.0 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4134996Z #18 9.082   vm_service 15.3.0 (15.4.0 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4135515Z #18 9.082   web 1.1.1 (1.1.2 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4135973Z #18 9.082   xml 6.6.1 (7.2.0 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4137454Z #18 9.082   xml2json 6.2.7 (6.2.9 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4138130Z #18 9.082   yaml 3.1.3 (3.1.4 available)
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4138636Z #18 9.082 Got dependencies!
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4139268Z #18 9.082 44 packages have newer versions incompatible with dependency constraints.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4141590Z #18 9.083 Try `dart pub outdated` for more information.
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4144441Z #18 DONE 9.1s
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4144693Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.4145332Z #19 [build 11/12] RUN cd /app/packages/fhirant_server &&     dart build cli -o /app/out
+docker	Build the image and smoke-test the container	2026-12-05T17:15:58.5949330Z #19 0.339 Running build hooks...
+docker	Build the image and smoke-test the container	2026-12-05T17:16:25.9043768Z #19 27.65 Compiling server...
+docker	Build the image and smoke-test the container	2026-12-05T17:17:19.5229681Z #19 81.27 Running link hooks...
+docker	Build the image and smoke-test the container	2026-12-05T17:17:19.6757217Z #19 81.27 Generating snapshot for server...
+docker	Build the image and smoke-test the container	2026-12-05T17:18:50.9147391Z #19 172.7 Generated: /app/out/bundle/lib/libdartaotserver.so
+docker	Build the image and smoke-test the container	2026-12-05T17:18:51.1304642Z #19 DONE 172.7s
+docker	Build the image and smoke-test the container	2026-12-05T17:18:51.1305061Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:18:51.1306122Z #20 [build 12/12] RUN a="$(uname -m)-linux-gnu" &&     cp "/lib/$a/libgcc_s.so.1" "/runtime/lib/$a/" &&     mkdir -p /empty/data /empty/tmp
+docker	Build the image and smoke-test the container	2026-12-05T17:18:51.1691532Z #20 DONE 0.2s
+docker	Build the image and smoke-test the container	2026-12-05T17:18:51.8288870Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:18:51.8290178Z #21 [stage-2 1/7] COPY --from=build /runtime/ /
+docker	Build the image and smoke-test the container	2026-12-05T17:18:51.9368262Z #21 DONE 0.0s
+docker	Build the image and smoke-test the container	2026-12-05T17:18:51.9368633Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:18:51.9373185Z #22 [stage-2 2/7] COPY --from=build --chown=1000:1000 /app/out/bundle/ /app/
+docker	Build the image and smoke-test the container	2026-12-05T17:18:51.9375722Z #22 DONE 0.1s
+docker	Build the image and smoke-test the container	2026-12-05T17:18:52.1845193Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:18:52.1846600Z #23 [stage-2 3/7] COPY --from=build --chown=1000:1000 /app/packages/fhirant_server/assets/fhir_spec/ /app/fhir_spec/
+docker	Build the image and smoke-test the container	2026-12-05T17:18:52.1847798Z #23 DONE 0.1s
+docker	Build the image and smoke-test the container	2026-12-05T17:18:52.1848012Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:18:52.1849083Z #24 [stage-2 4/7] COPY --from=build --chown=1000:1000 /app/packages/fhirant_server/assets/terminology_fixtures/ /app/terminology_fixtures/
+docker	Build the image and smoke-test the container	2026-12-05T17:18:52.1850062Z #24 DONE 0.0s
+docker	Build the image and smoke-test the container	2026-12-05T17:18:52.1850261Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:18:52.1850555Z #25 [stage-2 5/7] COPY --from=build --chown=1000:1000 /empty/data /data
+docker	Build the image and smoke-test the container	2026-12-05T17:18:52.1851146Z #25 DONE 0.0s
+docker	Build the image and smoke-test the container	2026-12-05T17:18:52.1851326Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:18:52.1851584Z #26 [stage-2 6/7] COPY --from=build --chmod=1777 /empty/tmp /tmp
+docker	Build the image and smoke-test the container	2026-12-05T17:18:52.1852118Z #26 DONE 0.0s
+docker	Build the image and smoke-test the container	2026-12-05T17:18:52.1852308Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:18:52.1852571Z #27 [stage-2 7/7] COPY --from=healthcheck /bin/busybox /bin/busybox
+docker	Build the image and smoke-test the container	2026-12-05T17:18:52.1853116Z #27 DONE 0.0s
+docker	Build the image and smoke-test the container	2026-12-05T17:18:52.1853304Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:18:52.1853409Z #28 exporting to image
+docker	Build the image and smoke-test the container	2026-12-05T17:18:52.1853628Z #28 exporting layers
+docker	Build the image and smoke-test the container	2026-12-05T17:18:54.8293605Z #28 exporting layers 2.8s done
+docker	Build the image and smoke-test the container	2026-12-05T17:18:55.0095576Z #28 exporting manifest sha256:68c85cd5a8efc9215a7fe9ac20f90a3278676584fe2ec89dda6cba103e2ab8a1 done
+docker	Build the image and smoke-test the container	2026-12-05T17:18:55.0097044Z #28 exporting config sha256:a60943191556b4619f55aca111f0fb8588780d4e5ead1be2d284b64ad57f7f64 done
+docker	Build the image and smoke-test the container	2026-12-05T17:18:55.0098281Z #28 exporting attestation manifest sha256:48808ff207adf79c126322239f69514be7a9004bc3ac058a72ff4747431b3891 done
+docker	Build the image and smoke-test the container	2026-12-05T17:18:55.0099542Z #28 exporting manifest list sha256:f542bd54ef15493959c0dd5ddb679cf71b2ccc3257b51d7000af598f4c042cc5 done
+docker	Build the image and smoke-test the container	2026-12-05T17:18:55.0100818Z #28 naming to docker.io/library/fhirant-test:latest done
+docker	Build the image and smoke-test the container	2026-12-05T17:18:55.0101450Z #28 unpacking to docker.io/library/fhirant-test:latest
+docker	Build the image and smoke-test the container	2026-12-05T17:18:55.3294568Z #28 unpacking to docker.io/library/fhirant-test:latest 0.5s done
+docker	Build the image and smoke-test the container	2026-12-05T17:18:55.3919339Z #28 DONE 3.3s
+docker	Build the image and smoke-test the container	2026-12-05T17:18:55.3992213Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:18:55.3992699Z === Starting container ===
+docker	Build the image and smoke-test the container	2026-12-05T17:18:55.5371837Z 2732b366e87888f87b628cb6569182833868931b542398eddab71347438eb00d
+docker	Build the image and smoke-test the container	2026-12-05T17:18:56.2898613Z === Waiting for server to be ready ===
+docker	Build the image and smoke-test the container	2026-12-05T17:19:11.5019140Z   Server ready after 16s
+docker	Build the image and smoke-test the container	2026-12-05T17:19:11.5019530Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:19:11.5019696Z === Test: Docker health check ===
+docker	Build the image and smoke-test the container	2026-12-05T17:19:11.5265468Z   PASS: container reports healthy
+docker	Build the image and smoke-test the container	2026-12-05T17:19:11.5484019Z   PASS: the health check read /health, not --help
+docker	Build the image and smoke-test the container	2026-12-05T17:19:11.5484534Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:19:11.5484694Z === Test: GET /metadata ===
+docker	Build the image and smoke-test the container	2026-12-05T17:19:11.6212999Z   PASS: GET /metadata returns 200 (HTTP 200)
+docker	Build the image and smoke-test the container	2026-12-05T17:19:11.6605286Z   PASS: Response is a CapabilityStatement
+docker	Build the image and smoke-test the container	2026-12-05T17:19:11.6609283Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:19:11.6609587Z === Test: Unauthenticated access ===
+docker	Build the image and smoke-test the container	2026-12-05T17:19:11.6681761Z   PASS: GET /Patient without auth returns 401 (HTTP 401)
+docker	Build the image and smoke-test the container	2026-12-05T17:19:11.6682216Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:19:11.6682451Z === Test: GET /auth/status (before registration) ===
+docker	Build the image and smoke-test the container	2026-12-05T17:19:11.6823031Z   PASS: GET /auth/status returns 200 (HTTP 200)
+docker	Build the image and smoke-test the container	2026-12-05T17:19:11.6839767Z   PASS: firstUser is true before registration
+docker	Build the image and smoke-test the container	2026-12-05T17:19:11.6855977Z   PASS: the first registration needs the bootstrap token
+docker	Build the image and smoke-test the container	2026-12-05T17:19:11.6856585Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:19:11.6856721Z === Test: Register first user ===
+docker	Build the image and smoke-test the container	2026-12-05T17:19:11.6958389Z   PASS: POST /auth/register without the bootstrap token is 403 (HTTP 403)
+docker	Build the image and smoke-test the container	2026-12-05T17:19:11.7138931Z   PASS: bootstrap token found in the container log
+docker	Build the image and smoke-test the container	2026-12-05T17:19:11.7664180Z   PASS: the bootstrap token file is the owner's only (mode 600)
+docker	Build the image and smoke-test the container	2026-12-05T17:19:11.7825150Z   PASS: no file was left unrestricted
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.0462575Z   PASS: POST /auth/register with the bootstrap token returns 201 (HTTP 201)
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.0479822Z   PASS: First user gets admin role
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.0497419Z   PASS: Register returns a JWT token
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.0514697Z   PASS: Register returns a refresh token
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.0515070Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.0515308Z === Test: GET /auth/status (after registration) ===
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.0662571Z   PASS: GET /auth/status returns 200 (HTTP 200)
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.0679768Z   PASS: firstUser is false after registration
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.0680171Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.0680325Z === Test: Login ===
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.1088523Z   PASS: POST /auth/login returns 200 (HTTP 200)
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.1123598Z   PASS: Login returned a JWT token
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.1123975Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.1124193Z === Test: Owner sets the password of an account an administrator made ===
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.1478667Z   PASS: an administrator creates an account with no password (HTTP 201)
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.1495089Z   PASS: the account waits for its owner
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.4190896Z   PASS: the owner sends their own password (HTTP 202)
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.4350093Z   PASS: the administrator approves it with the code (HTTP 200)
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.4642377Z   PASS: the owner signs in with their own password (HTTP 200)
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.4643071Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.6544625Z === Test: Create Patient ===
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.6545548Z   PASS: POST /Patient returns 201 (HTTP 201)
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.6562431Z   PASS: Response contains Patient resourceType
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.6608848Z   PASS: Patient created with ID c437308a-b931-4b1a-823c-05ad6e212907
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.6609693Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.6610493Z === Test: Read Patient ===
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.6782468Z   PASS: GET /Patient/c437308a-b931-4b1a-823c-05ad6e212907 returns 200 (HTTP 200)
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.6799526Z   PASS: Read returns same patient
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.6816606Z   PASS: Patient has correct family name
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.6817399Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.6817567Z === Test: Search Patient ===
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.6972467Z   PASS: GET /Patient?name=Docker returns 200 (HTTP 200)
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.6990010Z   PASS: Search returns a Bundle
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.7007592Z   PASS: Bundle contains our patient
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.7007959Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.7008138Z === Test: Update Patient ===
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.7184853Z   PASS: PUT /Patient returns 200 (HTTP 200)
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.7201916Z   PASS: Updated patient has new given name
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.7202307Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.7202476Z === Test: Bulk export ===
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.7477032Z   PASS: the export completes (HTTP 200)
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.7599120Z   PASS: the export file downloads (HTTP 200)
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.7599447Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.7599550Z === Test: Patient history ===
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.7742262Z   PASS: GET /Patient/<id>/_history returns 200 (HTTP 200)
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.7759633Z   PASS: History returns a Bundle
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.7759972Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.7760090Z === Test: Delete Patient ===
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.7851985Z   PASS: DELETE /Patient returns 204 (HTTP 204)
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.7852393Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.7852593Z === Test: Read deleted Patient ===
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.7927293Z   PASS: GET deleted patient returns 410 (HTTP 410)
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.7927786Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:19:12.7928193Z === Test: Administrator seeded from FHIRANT_ADMIN_USERNAME/PASSWORD ===
+docker	Build the image and smoke-test the container	2026-12-05T17:19:28.1759970Z   PASS: seeded server has its first user
+docker	Build the image and smoke-test the container	2026-12-05T17:19:28.1864581Z   PASS: registration on the seeded server needs an administrator (HTTP 403)
+docker	Build the image and smoke-test the container	2026-12-05T17:19:28.2267263Z   PASS: the seeded administrator logs in (HTTP 200)
+docker	Build the image and smoke-test the container	2026-12-05T17:19:28.2284247Z   PASS: with the admin role
+docker	Build the image and smoke-test the container	2026-12-05T17:19:28.3897067Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:19:28.3897693Z === Test: uploaded files are scanned by clamd ===
+docker	Build the image and smoke-test the container	2026-12-05T17:19:28.4038708Z Unable to find image 'clamav/clamav:1.5.4' locally
+docker	Build the image and smoke-test the container	2026-12-05T17:19:29.0293310Z 1.5.4: Pulling from clamav/clamav
+docker	Build the image and smoke-test the container	2026-12-05T17:19:29.2624177Z 67ac8c6e5892: Pulling fs layer
+docker	Build the image and smoke-test the container	2026-12-05T17:19:29.2625103Z 042a05073f43: Pulling fs layer
+docker	Build the image and smoke-test the container	2026-12-05T17:19:29.2625752Z 747a525b4f45: Pulling fs layer
+docker	Build the image and smoke-test the container	2026-12-05T17:19:29.2626202Z 62777529afec: Pulling fs layer
+docker	Build the image and smoke-test the container	2026-12-05T17:19:29.2626838Z 4068646f8749: Pulling fs layer
+docker	Build the image and smoke-test the container	2026-12-05T17:19:29.2627249Z 1fd32758e86e: Pulling fs layer
+docker	Build the image and smoke-test the container	2026-12-05T17:19:29.2627659Z 881fc932939e: Pulling fs layer
+docker	Build the image and smoke-test the container	2026-12-05T17:19:29.5074074Z 747a525b4f45: Download complete
+docker	Build the image and smoke-test the container	2026-12-05T17:19:29.5077455Z 042a05073f43: Download complete
+docker	Build the image and smoke-test the container	2026-12-05T17:19:29.5080686Z 62777529afec: Download complete
+docker	Build the image and smoke-test the container	2026-12-05T17:19:29.5084781Z 1fd32758e86e: Download complete
+docker	Build the image and smoke-test the container	2026-12-05T17:19:29.6121603Z 881fc932939e: Download complete
+docker	Build the image and smoke-test the container	2026-12-05T17:19:29.7084938Z 4d77558d4248: Download complete
+docker	Build the image and smoke-test the container	2026-12-05T17:19:29.7102618Z 2fd86b6a189f: Download complete
+docker	Build the image and smoke-test the container	2026-12-05T17:19:29.7241671Z 881fc932939e: Pull complete
+docker	Build the image and smoke-test the container	2026-12-05T17:19:29.8075376Z 4068646f8749: Download complete
+docker	Build the image and smoke-test the container	2026-12-05T17:19:29.9114746Z 042a05073f43: Pull complete
+docker	Build the image and smoke-test the container	2026-12-05T17:19:30.1070984Z 67ac8c6e5892: Download complete
+docker	Build the image and smoke-test the container	2026-12-05T17:19:30.4086897Z 747a525b4f45: Pull complete
+docker	Build the image and smoke-test the container	2026-12-05T17:19:30.4095444Z 62777529afec: Pull complete
+docker	Build the image and smoke-test the container	2026-12-05T17:19:30.4128915Z 1fd32758e86e: Pull complete
+docker	Build the image and smoke-test the container	2026-12-05T17:19:30.4155947Z 4068646f8749: Pull complete
+docker	Build the image and smoke-test the container	2026-12-05T17:19:30.6070305Z 67ac8c6e5892: Pull complete
+docker	Build the image and smoke-test the container	2026-12-05T17:19:30.6175660Z Digest: sha256:7054e3f34308c384ea43cd786ea17abf899bd44af40af9f1b099853d7a5c214e
+docker	Build the image and smoke-test the container	2026-12-05T17:19:30.6177116Z Status: Downloaded newer image for clamav/clamav:1.5.4
+docker	Build the image and smoke-test the container	2026-12-05T17:19:42.8842712Z   clamd ready after 12s
+docker	Build the image and smoke-test the container	2026-12-05T17:19:59.5508502Z   PASS: a clean file is stored (HTTP 201)
+docker	Build the image and smoke-test the container	2026-12-05T17:19:59.5716541Z   PASS: the EICAR file is refused (HTTP 422)
+docker	Build the image and smoke-test the container	2026-12-05T17:19:59.5733442Z   PASS: named by clamd's signature
+docker	Build the image and smoke-test the container	2026-12-05T17:19:59.6630135Z   PASS: a password-protected PDF is refused (HTTP 422)
+docker	Build the image and smoke-test the container	2026-12-05T17:19:59.6647272Z   PASS: as encrypted
+docker	Build the image and smoke-test the container	2026-12-05T17:19:59.6795012Z   PASS: a zip is refused by its type (HTTP 422)
+docker	Build the image and smoke-test the container	2026-12-05T17:19:59.6811798Z   PASS: as a type not stored
+docker	Build the image and smoke-test the container	2026-12-05T17:19:59.6956812Z   FAIL: a restore with an infected entry still restores (expected 200, got 500)
+docker	Build the image and smoke-test the container	2026-12-05T17:19:59.6973505Z   FAIL: the rest (expected body to contain '1 saved, 1 errors')
+docker	Build the image and smoke-test the container	2026-12-05T17:19:59.6990843Z   FAIL: the infected entry left out by its signature (expected body to contain 'Eicar-Test-Signature')
+docker	Build the image and smoke-test the container	2026-12-05T17:19:59.6991693Z   restore reply: {"resourceType":"OperationOutcome","issue":[{"severity":"error","code":"exception","diagnostics":"Restore failed"}]}
+docker	Build the image and smoke-test the container	2026-12-05T17:19:59.7479670Z drwxr-xr-x    1 1000     1000          4096 Dec  5 17:19 /data
+docker	Build the image and smoke-test the container	2026-12-05T17:19:59.7480426Z drwxr-xr-x    2 0        0             4096 Dec  5 17:18 /tmp
+docker	Build the image and smoke-test the container	2026-12-05T17:19:59.7670883Z {"timestamp":"2026-12-05T17:19:58.311358","level":"WARNING","message":"1 resources failed to parse","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:19:59.7672681Z {"timestamp":"2026-12-05T17:19:59.562769","level":"WARNING","message":"Refused Binary.data: scanner signature Eicar-Test-Signature","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:19:59.7674133Z {"timestamp":"2026-12-05T17:19:59.654044","level":"WARNING","message":"Refused Binary.data: scanner signature Heuristics.Encrypted.PDF","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:19:59.7682913Z {"timestamp":"2026-12-05T17:19:59.687516","level":"SEVERE","message":"Restore failed","error":"PathAccessException: Creation of temporary directory failed, path = '/tmp' (OS Error: Permission denied, errno = 13)","stackTrace":"#0      _checkForErrorResponse (dart:io/common.dart:58)\n#1      _Directory.createTemp.<anonymous closure> (dart:io/directory_impl.dart:163)\n<asynchronous suspension>\n#2      restoreHandler (package:fhirant_server/src/handlers/backup_handler.dart:126)\n<asynchronous suspension>\n#3      RouterEntry.invoke.<anonymous closure> (package:shelf_router/src/router_entry.dart:107)\n<asynchronous suspension>\n#4      RouterEntry.invoke (package:shelf_router/src/router_entry.dart:104)\n<asynchronous suspension>\n#5      Router.call (package:shelf_router/src/router.dart:184)\n<asynchronous suspension>\n#6      FhirAntServer._uncaughtErrorMiddleware.<anonymous closure>.<anonymous closure> (package:fhirant_server/src/fhirant_server.dart:982)\n<asynchronous suspension>\n#7      storageFloorMiddleware.<anonymous closure>.<anonymous closure> (package:fhirant_server/src/services/storage_floor.dart:271)\n<asynchronous suspension>\n#8      noStoreForAuthenticated.<anonymous closure>.<anonymous closure> (package:fhirant_server/src/middlewares/no_store_middleware.dart:18)\n<asynchronous suspension>\n#9      redactSubscriptionHeaders.<anonymous closure>.<anonymous closure> (package:fhirant_server/src/middlewares/redact_subscription_headers.dart:27)\n<asynchronous suspension>\n#10     authMiddleware.<anonymous closure>.<anonymous closure> (package:fhirant_server/src/middlewares/auth_middleware.dart:249)\n<asynchronous suspension>\n#11     auditMiddleware.<anonymous closure>.<anonymous closure> (package:fhirant_server/src/middlewares/audit_middleware.dart:129)\n<asynchronous suspension>\n#12     contentNegotiationMiddleware.<anonymous closure>.<anonymous closure> (package:fhirant_server/src/middlewares/content_negotiation.dart:77)\n<asynchronous suspension>\n#13     createMiddleware.<anonymous closure>.<anonymous closure>.<anonymous closure>.<anonymous closure> (package:shelf/src/middleware.dart:71)\n<asynchronous suspension>\n#14     FhirAntServer._logRequestsMiddleware.<anonymous closure>.<anonymous closure> (package:fhirant_server/src/fhirant_server.dart:1360)\n<asynchronous suspension>\n#15     handleRequest (package:shelf/shelf_io.dart:140)\n<asynchronous suspension>\n"}
+docker	Build the image and smoke-test the container	2026-12-05T17:19:59.7756669Z   PASS: the infected Binary was not restored (HTTP 404)
+docker	Build the image and smoke-test the container	2026-12-05T17:19:59.7826419Z   FAIL: the clean Binary was (expected 200, got 404)
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0229299Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0229843Z ===============================
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0230254Z   Results: 54 passed, 4 failed
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0230568Z ===============================
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0231197Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0231331Z === Container logs ===
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0379436Z {"timestamp":"2026-12-05T17:18:56.308140","level":"INFO","message":"Initializing database at /data","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0381039Z {"timestamp":"2026-12-05T17:18:56.514742","level":"INFO","message":"Database initialized successfully","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0382969Z {"timestamp":"2026-12-05T17:18:56.514845","level":"INFO","message":"Loading FHIR R4 spec canonical resources from /app/fhir_spec","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0384718Z {"timestamp":"2026-12-05T17:18:56.527557","level":"INFO","message":"Loaded 1 resources from bulkdata-operations.ndjson","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0386715Z {"timestamp":"2026-12-05T17:18:56.677506","level":"INFO","message":"Loaded 77 resources from conceptmaps.ndjson","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0388284Z {"timestamp":"2026-12-05T17:18:56.930127","level":"INFO","message":"Loaded 274 resources from dataelements.ndjson","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0389920Z {"timestamp":"2026-12-05T17:18:57.938669","level":"INFO","message":"Loaded 398 resources from extension-definitions.ndjson","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0391548Z {"timestamp":"2026-12-05T17:18:57.944554","level":"INFO","message":"Loaded 4 resources from fhirant-operations.ndjson","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0393142Z {"timestamp":"2026-12-05T17:18:57.948165","level":"INFO","message":"Loaded 1 resources from fhirant-sync-operations.ndjson","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0394744Z {"timestamp":"2026-12-05T17:18:58.301036","level":"INFO","message":"Loaded 489 resources from namingsystems.ndjson","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0396496Z {"timestamp":"2026-12-05T17:18:58.870408","level":"INFO","message":"Loaded 39 resources from profiles-others.ndjson","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0398114Z {"timestamp":"2026-12-05T17:19:02.906209","level":"INFO","message":"Loaded 196 resources from profiles-resources.ndjson","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0399711Z {"timestamp":"2026-12-05T17:19:03.273759","level":"INFO","message":"Loaded 64 resources from profiles-types.ndjson","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0401252Z {"timestamp":"2026-12-05T17:19:07.950930","level":"INFO","message":"Loaded 1414 resources from search-parameters.ndjson","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0402243Z {"timestamp":"2026-12-05T17:19:10.561801","level":"INFO","message":"Loaded 1261 resources from valuesets.ndjson","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0404209Z {"timestamp":"2026-12-05T17:19:10.567713","level":"WARNING","message":"1 resources failed to parse","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0405657Z {"timestamp":"2026-12-05T17:19:10.567750","level":"INFO","message":"Spec loading complete: 4219 canonical resources loaded","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0408115Z {"timestamp":"2026-12-05T17:19:10.568539","level":"WARNING","message":"No accounts yet. The first POST /auth/register creates the administrator and must carry this one-time token in the X-Bootstrap-Token header (or the bootstrap_token body field):\nw4FI9YZiKWtIDREbnawihhOyJXoukcjwqZf3fATqDW4=\nIt is also in /data/.bootstrap_token (owner-readable). To seed the administrator without it, set FHIRANT_ADMIN_USERNAME and FHIRANT_ADMIN_PASSWORD and restart.","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0410193Z {"timestamp":"2026-12-05T17:19:10.569211","level":"INFO","message":"Server started at http://0.0.0.0:8080","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0411021Z {"timestamp":"2026-12-05T17:19:10.569236","level":"INFO","message":"HTTP server running on port 8080","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0411826Z {"timestamp":"2026-12-05T17:19:10.569253","level":"INFO","message":"Server running. Press Ctrl+C to stop.","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0413047Z {"timestamp":"2026-12-05T17:19:11.410296","level":"INFO","message":"GET /health - 200 (0ms) from 127.0.0.1","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0414107Z {"timestamp":"2026-12-05T17:19:11.482235","level":"INFO","message":"Fetching metadata request from http://localhost:18080/metadata","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0415035Z {"timestamp":"2026-12-05T17:19:11.488107","level":"INFO","message":"Metadata response generated successfully","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0415865Z {"timestamp":"2026-12-05T17:19:11.500131","level":"INFO","message":"GET /metadata - 200 (18ms) from 172.17.0.1","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0416978Z {"timestamp":"2026-12-05T17:19:11.554492","level":"INFO","message":"Fetching metadata request from http://localhost:18080/metadata","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0417898Z {"timestamp":"2026-12-05T17:19:11.562145","level":"INFO","message":"Metadata response generated successfully","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0418727Z {"timestamp":"2026-12-05T17:19:11.575783","level":"INFO","message":"GET /metadata - 200 (21ms) from 172.17.0.1","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0419563Z {"timestamp":"2026-12-05T17:19:11.666912","level":"INFO","message":"GET /Patient - 401 (0ms) from 172.17.0.1","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0437918Z {"timestamp":"2026-12-05T17:19:11.673715","level":"INFO","message":"GET /auth/status - 200 (0ms) from 172.17.0.1","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0438904Z {"timestamp":"2026-12-05T17:19:11.691316","level":"INFO","message":"POST /auth/register - 403 (0ms) from 172.17.0.1","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0439807Z {"timestamp":"2026-12-05T17:19:12.037083","level":"INFO","message":"POST /auth/register - 201 (248ms) from 172.17.0.1","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0440866Z {"timestamp":"2026-12-05T17:19:12.057795","level":"INFO","message":"GET /auth/status - 200 (0ms) from 172.17.0.1","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0441860Z {"timestamp":"2026-12-05T17:19:12.099444","level":"INFO","message":"POST /auth/login - 200 (25ms) from 172.17.0.1","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0442961Z {"timestamp":"2026-12-05T17:19:12.138847","level":"INFO","message":"POST /auth/register - 201 (20ms) from 172.17.0.1","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0443935Z {"timestamp":"2026-12-05T17:19:12.409896","level":"INFO","message":"POST /auth/claim - 202 (251ms) from 172.17.0.1","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0444901Z {"timestamp":"2026-12-05T17:19:12.429997","level":"INFO","message":"Password of user 2 approved by admin","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0446485Z {"timestamp":"2026-12-05T17:19:12.430295","level":"INFO","message":"POST /admin/users/2/approve - 200 (2ms) from 172.17.0.1","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0447533Z {"timestamp":"2026-12-05T17:19:12.458778","level":"INFO","message":"POST /auth/login - 200 (18ms) from 172.17.0.1","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0448657Z {"timestamp":"2026-12-05T17:19:12.644792","level":"INFO","message":"Resource of type Patient saved successfully with ID: {id}","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0449670Z {"timestamp":"2026-12-05T17:19:12.645010","level":"INFO","message":"POST /Patient - 201 (175ms) from 172.17.0.1","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0450653Z {"timestamp":"2026-12-05T17:19:12.669856","level":"INFO","message":"Resource of type Patient with ID: {id} found.","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0451964Z {"timestamp":"2026-12-05T17:19:12.669990","level":"INFO","message":"GET /Patient/{id} - 200 (1ms) from 172.17.0.1","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0453455Z {"timestamp":"2026-12-05T17:19:12.687885","level":"INFO","message":"Fetching resources of type: Patient","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0455032Z {"timestamp":"2026-12-05T17:19:12.689004","level":"INFO","message":"Successfully fetched 1 resources of type: Patient","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0456098Z {"timestamp":"2026-12-05T17:19:12.689229","level":"INFO","message":"GET /Patient?name=[redacted] - 200 (1ms) from 172.17.0.1","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0457401Z {"timestamp":"2026-12-05T17:19:12.709829","level":"INFO","message":"Resource of type Patient updated successfully with ID: {id}","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0458626Z {"timestamp":"2026-12-05T17:19:12.709965","level":"INFO","message":"PUT /Patient/{id} - 200 (3ms) from 172.17.0.1","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0459793Z {"timestamp":"2026-12-05T17:19:12.728183","level":"INFO","message":"Bulk export job 94332ba2-0144-4970-93b2-c3ff24e93ead kicked off (system level)","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0461075Z {"timestamp":"2026-12-05T17:19:12.728344","level":"INFO","message":"GET /$export?_type=[redacted] - 202 (1ms) from 172.17.0.1","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0462173Z {"timestamp":"2026-12-05T17:19:12.730789","level":"INFO","message":"Export job 94332ba2-0144-4970-93b2-c3ff24e93ead completed: 1 file(s)","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0463510Z {"timestamp":"2026-12-05T17:19:12.739786","level":"INFO","message":"GET /$export-poll-status/94332ba2-0144-4970-93b2-c3ff24e93ead - 200 (0ms) from 172.17.0.1","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0464804Z {"timestamp":"2026-12-05T17:19:12.758703","level":"INFO","message":"GET /$export-file/94332ba2-0144-4970-93b2-c3ff24e93ead/Patient.ndjson - 200 (1ms) from 172.17.0.1","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0466091Z {"timestamp":"2026-12-05T17:19:12.765443","level":"INFO","message":"Fetching history for resource: Patient/{id}","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0467383Z {"timestamp":"2026-12-05T17:19:12.766029","level":"INFO","message":"Successfully fetched 2 history entries for resource: Patient/{id}","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0468465Z {"timestamp":"2026-12-05T17:19:12.766205","level":"INFO","message":"GET /Patient/{id}/_history - 200 (1ms) from 172.17.0.1","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0469500Z {"timestamp":"2026-12-05T17:19:12.783857","level":"INFO","message":"Resource of type Patient with ID: {id} deleted successfully.","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0470628Z {"timestamp":"2026-12-05T17:19:12.783945","level":"INFO","message":"DELETE /Patient/{id} - 204 (2ms) from 172.17.0.1","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0471636Z {"timestamp":"2026-12-05T17:19:12.791268","level":"WARNING","message":"Resource Patient/{id} was deleted (410 Gone).","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0472799Z {"timestamp":"2026-12-05T17:19:12.791394","level":"INFO","message":"GET /Patient/{id} - 410 (0ms) from 172.17.0.1","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0473903Z {"timestamp":"2026-12-05T17:19:41.457997","level":"INFO","message":"GET /health - 200 (0ms) from 127.0.0.1","error":null,"stackTrace":null}
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0474414Z 
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.0474541Z === Cleaning up ===
+docker	Build the image and smoke-test the container	2026-12-05T17:20:00.2004177Z ##[error]Process completed with exit code 1.

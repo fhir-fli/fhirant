@@ -57,10 +57,16 @@ RUN cd /app/packages/fhirant_server && \
 # is put together here. /runtime is the Dart image's minimal set for a
 # compiled Dart program (glibc, the loader, DNS lookup, CA certificates);
 # libfhirant_crypto.so also needs libgcc_s (Rust's unwinder), which that
-# set leaves out. /empty/data and /empty/tmp become /data and /tmp.
+# set leaves out. /empty/data and /empty/tmp become /data and /tmp, each
+# copied as an entry of its parent so that its own mode comes along: a
+# COPY of a directory copies what is in it, and the destination directory
+# is made 755. `COPY --chmod=1777 /empty/tmp /tmp` gave 777 on this
+# machine's Docker (no sticky bit) and 755 in CI, where the server's user
+# could not write /tmp and every $restore was 500 (PR #140).
 RUN a="$(uname -m)-linux-gnu" && \
     cp "/lib/$a/libgcc_s.so.1" "/runtime/lib/$a/" && \
-    mkdir -p /empty/data /empty/tmp
+    mkdir -p /empty/data/data /empty/tmp/tmp && \
+    chmod 1777 /empty/tmp/tmp
 
 # A static busybox for the health check's wget, the only program the
 # runtime stage has besides the server.
@@ -82,8 +88,8 @@ COPY --from=build /runtime/ /
 COPY --from=build --chown=1000:1000 /app/out/bundle/ /app/
 COPY --from=build --chown=1000:1000 /app/packages/fhirant_server/assets/fhir_spec/ /app/fhir_spec/
 COPY --from=build --chown=1000:1000 /app/packages/fhirant_server/assets/terminology_fixtures/ /app/terminology_fixtures/
-COPY --from=build --chown=1000:1000 /empty/data /data
-COPY --from=build --chmod=1777 /empty/tmp /tmp
+COPY --from=build --chown=1000:1000 /empty/data/ /
+COPY --from=build /empty/tmp/ /
 COPY --from=healthcheck /bin/busybox /bin/busybox
 USER 1000:1000
 
