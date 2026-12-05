@@ -1,0 +1,8 @@
+Archive:  build/app/outputs/flutter-apk/app-release.apk
+  Length      Date    Time    Name
+---------  ---------- -----   ----
+   679416  1981-01-01 01:01   lib/arm64-v8a/libfhirant_crypto.so
+   417856  1981-01-01 01:01   lib/armeabi-v7a/libfhirant_crypto.so
+   818624  1981-01-01 01:01   lib/x86_64/libfhirant_crypto.so
+---------                     -------
+  1915896                     3 files

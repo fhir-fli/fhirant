@@ -1,5 +1,48 @@
 # Device checks
 
+## Passwords and backups after Argon2id and AES-GCM moved to Rust (2026-12-04)
+
+OnePlus CPH2749, Android 16. The app installed 2026-11-30 (before #136:
+Argon2id and AES-256-GCM in pointycastle) was upgraded in place to a
+release build of main a61ec43 (#136), same signing key, data kept. The
+APK carries `libfhirant_crypto.so` for arm64-v8a (679,416 bytes),
+armeabi-v7a and x86_64 (`runs/2026-12-04/apk_libs.txt`).
+
+Before the upgrade, through the app: Secure mode, account `devcheck`
+created (its password hashed by pointycastle on the phone). Then over
+HTTPS through `adb forward` (`rust_crypto_check.sh before`): sign-in,
+Patients devcheck-b1..b3, a `$backup` in the Bundle envelope, a
+`Patient/$export` and its file downloaded. After the upgrade
+(`rust_crypto_check.sh after`), 25 of 25 steps passed
+(`runs/2026-12-04/after/steps.tsv`):
+
+| Check | Result |
+|---|---|
+| Sign in with the password pointycastle hashed | 200; wrong password 401 |
+| The export file pointycastle wrote, downloaded again (Rust decrypts) | 200, same bytes as before the upgrade |
+| Restore the envelope pointycastle wrote, Patients deleted first | 18 saved, the 3 Patients back |
+| Same envelope, wrong passphrase | 400 "wrong passphrase, or the file has been altered", nothing restored |
+| New envelope (Rust) restored | 3 Patients back |
+| New export (Rust) | file served, holds devcheck-b1 |
+| Change password (Rust hash), sign in with the new one | 200; the old one 401 |
+
+In the app itself, after the upgrade: Administration sign-in with the
+old password opened the Accounts tab; a wrong password showed "Invalid
+username or password". Restore from the pointycastle envelope picked in
+the file picker, Patients deleted first: "Restored 18 records.", and the
+3 Patients answered 200 again (`runs/2026-12-04/ui_restore/`).
+
+Not checked: speed on the phone; the app's own Export button, which
+writes an SQLCipher file and does not use the code that moved.
+
+Driving: `ui.py` (uiautomator). Gboard dropped characters from a string
+sent with one `input text` (24 sent, 3 to 9 arrived), so `ui.py type`
+sends one character per call. Tokens removed from the saved responses.
+
+Left: test Patients and both export jobs deleted, the pushed file
+removed, server stopped, Experimentation mode as before, adb forward
+removed. The account `devcheck` stays in the store.
+
 ## A write the Administration screen makes reaches the server's subscribers (2026-11-29)
 
 OnePlus CPH2749, Android 16. Release build of main 5a0a96c (#133), signed

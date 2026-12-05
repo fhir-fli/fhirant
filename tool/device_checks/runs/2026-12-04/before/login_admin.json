@@ -1,0 +1,10 @@
+{
+ "token": "[removed before commit]",
+ "refresh_token": "[removed before commit]",
+ "token_type": "Bearer",
+ "username": "devcheck",
+ "role": "admin",
+ "scopes": [
+  "system/*.*"
+ ]
+}

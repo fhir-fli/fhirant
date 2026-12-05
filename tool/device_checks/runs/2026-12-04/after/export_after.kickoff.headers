@@ -1,0 +1,15 @@
+HTTP/1.1 202 Accepted
+cache-control: no-store
+x-ratelimit-limit: 600
+x-ratelimit-reset: 1796417910
+date: Fri, 04 Dec 2026 20:57:40 GMT
+x-ratelimit-remaining: 569
+content-type: application/fhir+json; charset=utf-8; fhirVersion=4.3
+pragma: no-cache
+x-xss-protection: 1; mode=block
+x-powered-by: Dart with package:shelf
+content-length: 80
+content-location: https://127.0.0.1:18080/$export-poll-status/261d1bb1-c1ca-4846-86ca-aed0ccbfc729
+x-frame-options: SAMEORIGIN
+x-content-type-options: nosniff
+

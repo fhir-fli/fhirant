@@ -1,0 +1,5 @@
+delete b1 204
+delete b2 204
+delete b3 204
+delete job 202
+delete job 202
