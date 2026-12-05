@@ -19,8 +19,11 @@ RUN apt-get update && \
 # fhirant_crypto (Argon2id, AES-256-GCM) is a Rust crate its build hook
 # compiles: rustup, with no toolchain of its own; the hook's first cargo
 # call installs the one packages/fhirant_crypto/rust/rust-toolchain.toml
-# pins, as on a developer's machine and in CI.
-ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
+# pins, as on a developer's machine and in CI. rustup's default homes,
+# /root/.rustup and /root/.cargo: the hook's build does not pass
+# RUSTUP_HOME through, so a toolchain set elsewhere was fetched into
+# /root/.rustup anyway (2026-12-05, tool/docker_slim_2026-12-05).
+ENV PATH=/root/.cargo/bin:$PATH
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | \
     sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
 
@@ -94,11 +97,12 @@ EXPOSE 8080
 # for use", "1: unhealthy - the container isn't working correctly", "2:
 # reserved - don't use this exit code". busybox wget exits 1 on any
 # failure (refused, timed out, an HTTP error status), so it is used as is,
-# in exec form, with no shell.
+# in exec form, with no shell. The body goes to standard output, which
+# Docker keeps in the health log; test_docker.sh reads it there.
 # start-period: a first boot loads the FHIR specification before the
 # server listens, 31 s measured 2026-10-18 (REVIEW-2026-10-17 finding 20);
 # 90 s keeps a slower host's first boot from counting as failures.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=90s \
-  CMD ["/bin/busybox", "wget", "-q", "-O", "/dev/null", "http://localhost:8080/health"]
+  CMD ["/bin/busybox", "wget", "-q", "-O", "-", "http://localhost:8080/health"]
 
 CMD ["/app/bin/server", "--port", "8080", "--db-path", "/data"]

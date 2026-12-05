@@ -1,0 +1,442 @@
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 3.45kB done
+#1 DONE 0.1s
+
+#2 [internal] load metadata for docker.io/library/dart:stable
+#2 DONE 0.0s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 1.16kB done
+#3 DONE 0.1s
+
+#4 [internal] load build context
+#4 DONE 0.0s
+
+#5 [build  1/10] FROM docker.io/library/dart:stable@sha256:2d74fb22d7f8dba07862754953f5ebc50f3ac35a7b7ce18b6dd5629056c80f05
+#5 resolve docker.io/library/dart:stable@sha256:2d74fb22d7f8dba07862754953f5ebc50f3ac35a7b7ce18b6dd5629056c80f05 0.0s done
+#5 CACHED
+
+#4 [internal] load build context
+#4 transferring context: 135.80MB 0.3s done
+#4 DONE 0.4s
+
+#6 [build  2/10] RUN apt-get update &&     apt-get install -y --no-install-recommends clang curl git &&     rm -rf /var/lib/apt/lists/*
+#6 0.339 Get:1 http://deb.debian.org/debian trixie InRelease [140 kB]
+#6 0.403 Get:2 http://deb.debian.org/debian trixie-updates InRelease [47.3 kB]
+#6 0.423 Get:3 http://deb.debian.org/debian-security trixie-security InRelease [43.4 kB]
+#6 0.443 Get:4 http://deb.debian.org/debian trixie/main amd64 Packages [9679 kB]
+#6 0.748 Get:5 http://deb.debian.org/debian trixie-updates/main amd64 Packages [1108 B]
+#6 0.768 Get:6 http://deb.debian.org/debian-security trixie-security/main amd64 Packages [316 kB]
+#6 1.178 Fetched 10.2 MB in 1s (11.3 MB/s)
+#6 1.178 Reading package lists...
+#6 1.533 Reading package lists...
+#6 1.862 Building dependency tree...
+#6 1.974 Reading state information...
+#6 2.107 git is already the newest version (1:2.47.3-0+deb13u1).
+#6 2.107 The following additional packages will be installed:
+#6 2.107   binutils binutils-common binutils-x86-64-linux-gnu clang-19 libasan8
+#6 2.108   libatomic1 libbinutils libc-bin libc-dev-bin libc6 libc6-dev
+#6 2.108   libclang-common-19-dev libclang-cpp19 libclang1-19 libcrypt-dev
+#6 2.108   libctf-nobfd0 libctf0 libcurl3t64-gnutls libcurl4t64 libgc1 libgcc-14-dev
+#6 2.108   libgomp1 libgprofng0 libhwasan0 libitm1 libjansson4 libllvm19 liblsan0
+#6 2.108   libobjc-14-dev libobjc4 libquadmath0 libsframe1 libstdc++-14-dev libtsan2
+#6 2.109   libubsan1 libz3-4 linux-libc-dev llvm-19-linker-tools rpcsvc-proto
+#6 2.110 Suggested packages:
+#6 2.110   binutils-doc gprofng-gui binutils-gold clang-19-doc wasi-libc libc-devtools
+#6 2.110   glibc-doc manpages-dev libstdc++-14-doc
+#6 2.110 Recommended packages:
+#6 2.110   llvm-19-dev python3 clang-tools-19 manpages manpages-dev libclang-rt-19-dev
+#6 2.215 The following NEW packages will be installed:
+#6 2.215   binutils binutils-common binutils-x86-64-linux-gnu clang clang-19 libasan8
+#6 2.215   libatomic1 libbinutils libc-dev-bin libc6-dev libclang-common-19-dev
+#6 2.215   libclang-cpp19 libclang1-19 libcrypt-dev libctf-nobfd0 libctf0 libgc1
+#6 2.215   libgcc-14-dev libgomp1 libgprofng0 libhwasan0 libitm1 libjansson4 libllvm19
+#6 2.215   liblsan0 libobjc-14-dev libobjc4 libquadmath0 libsframe1 libstdc++-14-dev
+#6 2.216   libtsan2 libubsan1 libz3-4 linux-libc-dev llvm-19-linker-tools rpcsvc-proto
+#6 2.216 The following packages will be upgraded:
+#6 2.217   curl libc-bin libc6 libcurl3t64-gnutls libcurl4t64
+#6 2.291 5 upgraded, 36 newly installed, 0 to remove and 24 not upgraded.
+#6 2.291 Need to get 87.6 MB of archives.
+#6 2.291 After this operation, 417 MB of additional disk space will be used.
+#6 2.291 Get:1 http://deb.debian.org/debian trixie/main amd64 libc6 amd64 2.41-12+deb13u5 [2850 kB]
+#6 2.471 Get:2 http://deb.debian.org/debian trixie/main amd64 libc-bin amd64 2.41-12+deb13u5 [639 kB]
+#6 2.488 Get:3 http://deb.debian.org/debian trixie/main amd64 libsframe1 amd64 2.44-3 [78.4 kB]
+#6 2.507 Get:4 http://deb.debian.org/debian trixie/main amd64 binutils-common amd64 2.44-3 [2509 kB]
+#6 2.632 Get:5 http://deb.debian.org/debian trixie/main amd64 libbinutils amd64 2.44-3 [534 kB]
+#6 2.663 Get:6 http://deb.debian.org/debian trixie/main amd64 libgprofng0 amd64 2.44-3 [808 kB]
+#6 2.700 Get:7 http://deb.debian.org/debian trixie/main amd64 libctf-nobfd0 amd64 2.44-3 [156 kB]
+#6 2.704 Get:8 http://deb.debian.org/debian trixie/main amd64 libctf0 amd64 2.44-3 [88.6 kB]
+#6 2.705 Get:9 http://deb.debian.org/debian trixie/main amd64 libjansson4 amd64 2.14-2+b3 [39.8 kB]
+#6 2.706 Get:10 http://deb.debian.org/debian trixie/main amd64 binutils-x86-64-linux-gnu amd64 2.44-3 [1014 kB]
+#6 2.749 Get:11 http://deb.debian.org/debian trixie/main amd64 binutils amd64 2.44-3 [265 kB]
+#6 2.759 Get:12 http://deb.debian.org/debian trixie/main amd64 libz3-4 amd64 4.13.3-1 [8560 kB]
+#6 2.955 Get:13 http://deb.debian.org/debian trixie/main amd64 libllvm19 amd64 1:19.1.7-3+b1 [26.0 MB]
+#6 3.563 Get:14 http://deb.debian.org/debian trixie/main amd64 libclang-cpp19 amd64 1:19.1.7-3+b1 [13.2 MB]
+#6 3.881 Get:15 http://deb.debian.org/debian trixie/main amd64 libgomp1 amd64 14.2.0-19 [137 kB]
+#6 3.883 Get:16 http://deb.debian.org/debian trixie/main amd64 libitm1 amd64 14.2.0-19 [26.0 kB]
+#6 3.884 Get:17 http://deb.debian.org/debian trixie/main amd64 libatomic1 amd64 14.2.0-19 [9308 B]
+#6 3.905 Get:18 http://deb.debian.org/debian trixie/main amd64 libasan8 amd64 14.2.0-19 [2725 kB]
+#6 3.984 Get:19 http://deb.debian.org/debian trixie/main amd64 liblsan0 amd64 14.2.0-19 [1204 kB]
+#6 4.010 Get:20 http://deb.debian.org/debian trixie/main amd64 libtsan2 amd64 14.2.0-19 [2460 kB]
+#6 4.116 Get:21 http://deb.debian.org/debian trixie/main amd64 libubsan1 amd64 14.2.0-19 [1074 kB]
+#6 4.161 Get:22 http://deb.debian.org/debian trixie/main amd64 libhwasan0 amd64 14.2.0-19 [1488 kB]
+#6 4.195 Get:23 http://deb.debian.org/debian trixie/main amd64 libquadmath0 amd64 14.2.0-19 [145 kB]
+#6 4.196 Get:24 http://deb.debian.org/debian trixie/main amd64 libgcc-14-dev amd64 14.2.0-19 [2672 kB]
+#6 4.256 Get:25 http://deb.debian.org/debian trixie/main amd64 libc-dev-bin amd64 2.41-12+deb13u5 [60.5 kB]
+#6 4.257 Get:26 http://deb.debian.org/debian-security trixie-security/main amd64 linux-libc-dev all 6.12.118-1 [3102 kB]
+#6 4.348 Get:27 http://deb.debian.org/debian trixie/main amd64 libcrypt-dev amd64 1:4.4.38-1 [119 kB]
+#6 4.352 Get:28 http://deb.debian.org/debian trixie/main amd64 rpcsvc-proto amd64 1.4.3-1 [63.3 kB]
+#6 4.352 Get:29 http://deb.debian.org/debian trixie/main amd64 libc6-dev amd64 2.41-12+deb13u5 [1991 kB]
+#6 4.417 Get:30 http://deb.debian.org/debian trixie/main amd64 libstdc++-14-dev amd64 14.2.0-19 [2376 kB]
+#6 4.513 Get:31 http://deb.debian.org/debian trixie/main amd64 libgc1 amd64 1:8.2.8-1 [247 kB]
+#6 4.517 Get:32 http://deb.debian.org/debian trixie/main amd64 libobjc4 amd64 14.2.0-19 [43.3 kB]
+#6 4.517 Get:33 http://deb.debian.org/debian trixie/main amd64 libobjc-14-dev amd64 14.2.0-19 [173 kB]
+#6 4.545 Get:34 http://deb.debian.org/debian trixie/main amd64 libclang-common-19-dev amd64 1:19.1.7-3+b1 [740 kB]
+#6 4.586 Get:35 http://deb.debian.org/debian trixie/main amd64 llvm-19-linker-tools amd64 1:19.1.7-3+b1 [1263 kB]
+#6 4.634 Get:36 http://deb.debian.org/debian trixie/main amd64 libclang1-19 amd64 1:19.1.7-3+b1 [7623 kB]
+#6 4.852 Get:37 http://deb.debian.org/debian trixie/main amd64 clang-19 amd64 1:19.1.7-3+b1 [117 kB]
+#6 4.854 Get:38 http://deb.debian.org/debian trixie/main amd64 clang amd64 1:19.0-63 [6244 B]
+#6 4.876 Get:39 http://deb.debian.org/debian trixie/main amd64 curl amd64 8.14.1-2+deb13u7 [270 kB]
+#6 4.900 Get:40 http://deb.debian.org/debian trixie/main amd64 libcurl4t64 amd64 8.14.1-2+deb13u7 [392 kB]
+#6 4.910 Get:41 http://deb.debian.org/debian trixie/main amd64 libcurl3t64-gnutls amd64 8.14.1-2+deb13u7 [385 kB]
+#6 5.027 debconf: unable to initialize frontend: Dialog
+#6 5.027 debconf: (TERM is not set, so the dialog frontend is not usable.)
+#6 5.027 debconf: falling back to frontend: Readline
+#6 5.032 debconf: unable to initialize frontend: Readline
+#6 5.032 debconf: (This frontend requires a controlling tty.)
+#6 5.032 debconf: falling back to frontend: Teletype
+#6 5.036 debconf: unable to initialize frontend: Teletype
+#6 5.036 debconf: (This frontend requires a controlling tty.)
+#6 5.036 debconf: falling back to frontend: Noninteractive
+#6 5.752 Preconfiguring packages ...
+#6 5.827 Fetched 87.6 MB in 3s (32.6 MB/s)
+#6 5.931 (Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 9368 files and directories currently installed.)
+#6 5.936 Preparing to unpack .../libc6_2.41-12+deb13u5_amd64.deb ...
+#6 6.041 debconf: unable to initialize frontend: Dialog
+#6 6.041 debconf: (TERM is not set, so the dialog frontend is not usable.)
+#6 6.041 debconf: falling back to frontend: Readline
+#6 6.046 debconf: unable to initialize frontend: Readline
+#6 6.046 debconf: (This frontend requires a controlling tty.)
+#6 6.046 debconf: falling back to frontend: Teletype
+#6 6.050 debconf: unable to initialize frontend: Teletype
+#6 6.050 debconf: (This frontend requires a controlling tty.)
+#6 6.050 debconf: falling back to frontend: Noninteractive
+#6 6.093 Unpacking libc6:amd64 (2.41-12+deb13u5) over (2.41-12+deb13u4) ...
+#6 8.511 Setting up libc6:amd64 (2.41-12+deb13u5) ...
+#6 8.593 debconf: unable to initialize frontend: Dialog
+#6 8.593 debconf: (TERM is not set, so the dialog frontend is not usable.)
+#6 8.593 debconf: falling back to frontend: Readline
+#6 8.599 debconf: unable to initialize frontend: Readline
+#6 8.599 debconf: (This frontend requires a controlling tty.)
+#6 8.599 debconf: falling back to frontend: Teletype
+#6 8.602 debconf: unable to initialize frontend: Teletype
+#6 8.602 debconf: (This frontend requires a controlling tty.)
+#6 8.602 debconf: falling back to frontend: Noninteractive
+#6 8.730 (Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 9368 files and directories currently installed.)
+#6 8.736 Preparing to unpack .../libc-bin_2.41-12+deb13u5_amd64.deb ...
+#6 8.781 Unpacking libc-bin (2.41-12+deb13u5) over (2.41-12+deb13u4) ...
+#6 9.121 Setting up libc-bin (2.41-12+deb13u5) ...
+#6 9.345 Selecting previously unselected package libsframe1:amd64.
+#6 9.345 (Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 9368 files and directories currently installed.)
+#6 9.351 Preparing to unpack .../00-libsframe1_2.44-3_amd64.deb ...
+#6 9.381 Unpacking libsframe1:amd64 (2.44-3) ...
+#6 9.466 Selecting previously unselected package binutils-common:amd64.
+#6 9.468 Preparing to unpack .../01-binutils-common_2.44-3_amd64.deb ...
+#6 9.483 Unpacking binutils-common:amd64 (2.44-3) ...
+#6 9.647 Selecting previously unselected package libbinutils:amd64.
+#6 9.649 Preparing to unpack .../02-libbinutils_2.44-3_amd64.deb ...
+#6 9.665 Unpacking libbinutils:amd64 (2.44-3) ...
+#6 9.791 Selecting previously unselected package libgprofng0:amd64.
+#6 9.793 Preparing to unpack .../03-libgprofng0_2.44-3_amd64.deb ...
+#6 9.808 Unpacking libgprofng0:amd64 (2.44-3) ...
+#6 9.934 Selecting previously unselected package libctf-nobfd0:amd64.
+#6 9.936 Preparing to unpack .../04-libctf-nobfd0_2.44-3_amd64.deb ...
+#6 9.952 Unpacking libctf-nobfd0:amd64 (2.44-3) ...
+#6 10.06 Selecting previously unselected package libctf0:amd64.
+#6 10.06 Preparing to unpack .../05-libctf0_2.44-3_amd64.deb ...
+#6 10.08 Unpacking libctf0:amd64 (2.44-3) ...
+#6 10.18 Selecting previously unselected package libjansson4:amd64.
+#6 10.18 Preparing to unpack .../06-libjansson4_2.14-2+b3_amd64.deb ...
+#6 10.20 Unpacking libjansson4:amd64 (2.14-2+b3) ...
+#6 10.28 Selecting previously unselected package binutils-x86-64-linux-gnu.
+#6 10.28 Preparing to unpack .../07-binutils-x86-64-linux-gnu_2.44-3_amd64.deb ...
+#6 10.30 Unpacking binutils-x86-64-linux-gnu (2.44-3) ...
+#6 10.43 Selecting previously unselected package binutils.
+#6 10.44 Preparing to unpack .../08-binutils_2.44-3_amd64.deb ...
+#6 10.45 Unpacking binutils (2.44-3) ...
+#6 10.56 Selecting previously unselected package libz3-4:amd64.
+#6 10.56 Preparing to unpack .../09-libz3-4_4.13.3-1_amd64.deb ...
+#6 10.57 Unpacking libz3-4:amd64 (4.13.3-1) ...
+#6 10.87 Selecting previously unselected package libllvm19:amd64.
+#6 10.88 Preparing to unpack .../10-libllvm19_1%3a19.1.7-3+b1_amd64.deb ...
+#6 10.89 Unpacking libllvm19:amd64 (1:19.1.7-3+b1) ...
+#6 11.36 Selecting previously unselected package libclang-cpp19.
+#6 11.36 Preparing to unpack .../11-libclang-cpp19_1%3a19.1.7-3+b1_amd64.deb ...
+#6 11.38 Unpacking libclang-cpp19 (1:19.1.7-3+b1) ...
+#6 11.69 Selecting previously unselected package libgomp1:amd64.
+#6 11.69 Preparing to unpack .../12-libgomp1_14.2.0-19_amd64.deb ...
+#6 11.71 Unpacking libgomp1:amd64 (14.2.0-19) ...
+#6 11.82 Selecting previously unselected package libitm1:amd64.
+#6 11.82 Preparing to unpack .../13-libitm1_14.2.0-19_amd64.deb ...
+#6 11.83 Unpacking libitm1:amd64 (14.2.0-19) ...
+#6 11.93 Selecting previously unselected package libatomic1:amd64.
+#6 11.94 Preparing to unpack .../14-libatomic1_14.2.0-19_amd64.deb ...
+#6 11.95 Unpacking libatomic1:amd64 (14.2.0-19) ...
+#6 12.05 Selecting previously unselected package libasan8:amd64.
+#6 12.06 Preparing to unpack .../15-libasan8_14.2.0-19_amd64.deb ...
+#6 12.07 Unpacking libasan8:amd64 (14.2.0-19) ...
+#6 12.25 Selecting previously unselected package liblsan0:amd64.
+#6 12.25 Preparing to unpack .../16-liblsan0_14.2.0-19_amd64.deb ...
+#6 12.27 Unpacking liblsan0:amd64 (14.2.0-19) ...
+#6 12.40 Selecting previously unselected package libtsan2:amd64.
+#6 12.41 Preparing to unpack .../17-libtsan2_14.2.0-19_amd64.deb ...
+#6 12.42 Unpacking libtsan2:amd64 (14.2.0-19) ...
+#6 12.59 Selecting previously unselected package libubsan1:amd64.
+#6 12.59 Preparing to unpack .../18-libubsan1_14.2.0-19_amd64.deb ...
+#6 12.61 Unpacking libubsan1:amd64 (14.2.0-19) ...
+#6 12.74 Selecting previously unselected package libhwasan0:amd64.
+#6 12.74 Preparing to unpack .../19-libhwasan0_14.2.0-19_amd64.deb ...
+#6 12.76 Unpacking libhwasan0:amd64 (14.2.0-19) ...
+#6 12.90 Selecting previously unselected package libquadmath0:amd64.
+#6 12.90 Preparing to unpack .../20-libquadmath0_14.2.0-19_amd64.deb ...
+#6 12.92 Unpacking libquadmath0:amd64 (14.2.0-19) ...
+#6 13.00 Selecting previously unselected package libgcc-14-dev:amd64.
+#6 13.00 Preparing to unpack .../21-libgcc-14-dev_14.2.0-19_amd64.deb ...
+#6 13.02 Unpacking libgcc-14-dev:amd64 (14.2.0-19) ...
+#6 13.18 Selecting previously unselected package libc-dev-bin.
+#6 13.18 Preparing to unpack .../22-libc-dev-bin_2.41-12+deb13u5_amd64.deb ...
+#6 13.20 Unpacking libc-dev-bin (2.41-12+deb13u5) ...
+#6 13.28 Selecting previously unselected package linux-libc-dev.
+#6 13.28 Preparing to unpack .../23-linux-libc-dev_6.12.118-1_all.deb ...
+#6 13.30 Unpacking linux-libc-dev (6.12.118-1) ...
+#6 13.60 Selecting previously unselected package libcrypt-dev:amd64.
+#6 13.60 Preparing to unpack .../24-libcrypt-dev_1%3a4.4.38-1_amd64.deb ...
+#6 13.62 Unpacking libcrypt-dev:amd64 (1:4.4.38-1) ...
+#6 13.70 Selecting previously unselected package rpcsvc-proto.
+#6 13.70 Preparing to unpack .../25-rpcsvc-proto_1.4.3-1_amd64.deb ...
+#6 13.72 Unpacking rpcsvc-proto (1.4.3-1) ...
+#6 13.80 Selecting previously unselected package libc6-dev:amd64.
+#6 13.80 Preparing to unpack .../26-libc6-dev_2.41-12+deb13u5_amd64.deb ...
+#6 13.82 Unpacking libc6-dev:amd64 (2.41-12+deb13u5) ...
+#6 13.98 Selecting previously unselected package libstdc++-14-dev:amd64.
+#6 13.98 Preparing to unpack .../27-libstdc++-14-dev_14.2.0-19_amd64.deb ...
+#6 14.00 Unpacking libstdc++-14-dev:amd64 (14.2.0-19) ...
+#6 14.20 Selecting previously unselected package libgc1:amd64.
+#6 14.20 Preparing to unpack .../28-libgc1_1%3a8.2.8-1_amd64.deb ...
+#6 14.22 Unpacking libgc1:amd64 (1:8.2.8-1) ...
+#6 14.33 Selecting previously unselected package libobjc4:amd64.
+#6 14.33 Preparing to unpack .../29-libobjc4_14.2.0-19_amd64.deb ...
+#6 14.35 Unpacking libobjc4:amd64 (14.2.0-19) ...
+#6 14.43 Selecting previously unselected package libobjc-14-dev:amd64.
+#6 14.43 Preparing to unpack .../30-libobjc-14-dev_14.2.0-19_amd64.deb ...
+#6 14.45 Unpacking libobjc-14-dev:amd64 (14.2.0-19) ...
+#6 14.54 Selecting previously unselected package libclang-common-19-dev:amd64.
+#6 14.54 Preparing to unpack .../31-libclang-common-19-dev_1%3a19.1.7-3+b1_amd64.deb ...
+#6 14.56 Unpacking libclang-common-19-dev:amd64 (1:19.1.7-3+b1) ...
+#6 14.70 Selecting previously unselected package llvm-19-linker-tools.
+#6 14.70 Preparing to unpack .../32-llvm-19-linker-tools_1%3a19.1.7-3+b1_amd64.deb ...
+#6 14.71 Unpacking llvm-19-linker-tools (1:19.1.7-3+b1) ...
+#6 14.85 Selecting previously unselected package libclang1-19.
+#6 14.85 Preparing to unpack .../33-libclang1-19_1%3a19.1.7-3+b1_amd64.deb ...
+#6 14.87 Unpacking libclang1-19 (1:19.1.7-3+b1) ...
+#6 15.12 Selecting previously unselected package clang-19.
+#6 15.12 Preparing to unpack .../34-clang-19_1%3a19.1.7-3+b1_amd64.deb ...
+#6 15.14 Unpacking clang-19 (1:19.1.7-3+b1) ...
+#6 15.24 Selecting previously unselected package clang.
+#6 15.25 Preparing to unpack .../35-clang_1%3a19.0-63_amd64.deb ...
+#6 15.26 Unpacking clang (1:19.0-63) ...
+#6 15.35 Preparing to unpack .../36-curl_8.14.1-2+deb13u7_amd64.deb ...
+#6 15.40 Unpacking curl (8.14.1-2+deb13u7) over (8.14.1-2+deb13u5) ...
+#6 15.57 Preparing to unpack .../37-libcurl4t64_8.14.1-2+deb13u7_amd64.deb ...
+#6 15.62 Unpacking libcurl4t64:amd64 (8.14.1-2+deb13u7) over (8.14.1-2+deb13u5) ...
+#6 15.77 Preparing to unpack .../38-libcurl3t64-gnutls_8.14.1-2+deb13u7_amd64.deb ...
+#6 15.82 Unpacking libcurl3t64-gnutls:amd64 (8.14.1-2+deb13u7) over (8.14.1-2+deb13u5) ...
+#6 15.96 Setting up libcurl4t64:amd64 (8.14.1-2+deb13u7) ...
+#6 16.00 Setting up libclang-common-19-dev:amd64 (1:19.1.7-3+b1) ...
+#6 16.05 Setting up binutils-common:amd64 (2.44-3) ...
+#6 16.10 Setting up libcurl3t64-gnutls:amd64 (8.14.1-2+deb13u7) ...
+#6 16.15 Setting up linux-libc-dev (6.12.118-1) ...
+#6 16.20 Setting up libctf-nobfd0:amd64 (2.44-3) ...
+#6 16.25 Setting up libgomp1:amd64 (14.2.0-19) ...
+#6 16.30 Setting up libsframe1:amd64 (2.44-3) ...
+#6 16.34 Setting up libjansson4:amd64 (2.14-2+b3) ...
+#6 16.39 Setting up libz3-4:amd64 (4.13.3-1) ...
+#6 16.44 Setting up rpcsvc-proto (1.4.3-1) ...
+#6 16.49 Setting up libquadmath0:amd64 (14.2.0-19) ...
+#6 16.54 Setting up libatomic1:amd64 (14.2.0-19) ...
+#6 16.58 Setting up libgc1:amd64 (1:8.2.8-1) ...
+#6 16.63 Setting up libubsan1:amd64 (14.2.0-19) ...
+#6 16.68 Setting up libhwasan0:amd64 (14.2.0-19) ...
+#6 16.72 Setting up libcrypt-dev:amd64 (1:4.4.38-1) ...
+#6 16.78 Setting up libasan8:amd64 (14.2.0-19) ...
+#6 16.82 Setting up curl (8.14.1-2+deb13u7) ...
+#6 16.87 Setting up libtsan2:amd64 (14.2.0-19) ...
+#6 16.91 Setting up libbinutils:amd64 (2.44-3) ...
+#6 16.97 Setting up libc-dev-bin (2.41-12+deb13u5) ...
+#6 17.01 Setting up liblsan0:amd64 (14.2.0-19) ...
+#6 17.06 Setting up libitm1:amd64 (14.2.0-19) ...
+#6 17.11 Setting up libctf0:amd64 (2.44-3) ...
+#6 17.15 Setting up libllvm19:amd64 (1:19.1.7-3+b1) ...
+#6 17.20 Setting up libclang1-19 (1:19.1.7-3+b1) ...
+#6 17.24 Setting up libobjc4:amd64 (14.2.0-19) ...
+#6 17.29 Setting up libgprofng0:amd64 (2.44-3) ...
+#6 17.34 Setting up libc6-dev:amd64 (2.41-12+deb13u5) ...
+#6 17.38 Setting up llvm-19-linker-tools (1:19.1.7-3+b1) ...
+#6 17.43 Setting up libgcc-14-dev:amd64 (14.2.0-19) ...
+#6 17.48 Setting up libstdc++-14-dev:amd64 (14.2.0-19) ...
+#6 17.52 Setting up libclang-cpp19 (1:19.1.7-3+b1) ...
+#6 17.57 Setting up binutils-x86-64-linux-gnu (2.44-3) ...
+#6 17.61 Setting up binutils (2.44-3) ...
+#6 17.68 Setting up libobjc-14-dev:amd64 (14.2.0-19) ...
+#6 17.72 Setting up clang-19 (1:19.1.7-3+b1) ...
+#6 17.77 Setting up clang (1:19.0-63) ...
+#6 17.85 Processing triggers for libc-bin (2.41-12+deb13u5) ...
+#6 DONE 18.2s
+
+#7 [build  3/10] RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |     sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
+#7 0.313 info: downloading installer
+#7 1.042 
+#7 1.042 info: profile set to minimal
+#7 1.042 info: default host tuple is x86_64-unknown-linux-gnu
+#7 1.042 info: skipping toolchain installation
+#7 1.043 
+#7 1.043 Rust is installed now. Great!
+#7 1.043 
+#7 1.043 To get started you need Cargo's bin directory (/opt/cargo/bin) in your PATH
+#7 1.043 environment variable. This has not been done automatically.
+#7 1.043 
+#7 1.043 To configure your current shell, you need to source
+#7 1.043 the corresponding env file under /opt/cargo.
+#7 1.043 
+#7 1.043 Consider running the right command for your shell (note the leading DOT):
+#7 1.043 . "/opt/cargo/env" # For sh/ash/dash/pdksh/bash
+#7 1.043 cargo:rerun-if-env-changed=CC_x86_64-unknown-linux-gnu
+#7 1.043 CC_x86_64-unknown-linux-gnu = None
+#7 1.043 cargo:rerun-if-env-changed=CC_x86_64_unknown_linux_gnu
+#7 1.043 CC_x86_64_unknown_linux_gnu = None
+#7 1.043 cargo:rerun-if-env-changed=HOST_CC
+#7 1.043 HOST_CC = None
+#7 1.043 cargo:rerun-if-env-changed=CC
+#7 1.043 CC = None
+#7 1.047 cargo:rerun-if-env-changed=CC_ENABLE_DEBUG_OUTPUT
+#7 1.101 cargo:rerun-if-env-changed=CPATH
+#7 1.101 cargo:rerun-if-env-changed=C_INCLUDE_PATH
+#7 1.101 cargo:rerun-if-env-changed=CPLUS_INCLUDE_PATH
+#7 1.101 cargo:rerun-if-env-changed=OBJC_INCLUDE_PATH
+#7 1.101 cargo:rerun-if-env-changed=OBJCPLUS_INCLUDE_PATH
+#7 1.101 cargo:rerun-if-env-changed=COMPILER_PATH
+#7 1.101 cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH
+#7 1.101 cargo:rerun-if-env-changed=CCC_OVERRIDE_OPTIONS
+#7 1.101 cargo:rerun-if-env-changed=CLANG_NO_DEFAULT_CONFIG
+#7 1.101 cargo:rerun-if-env-changed=CRATE_CC_NO_DEFAULTS
+#7 1.101 CRATE_CC_NO_DEFAULTS = None
+#7 1.101 cargo:rerun-if-env-changed=CFLAGS
+#7 1.101 CFLAGS = None
+#7 1.101 cargo:rerun-if-env-changed=HOST_CFLAGS
+#7 1.101 HOST_CFLAGS = None
+#7 1.101 cargo:rerun-if-env-changed=CFLAGS_x86_64_unknown_linux_gnu
+#7 1.101 CFLAGS_x86_64_unknown_linux_gnu = None
+#7 1.101 cargo:rerun-if-env-changed=CFLAGS_x86_64-unknown-linux-gnu
+#7 1.101 CFLAGS_x86_64-unknown-linux-gnu = None
+#7 DONE 1.1s
+
+#8 [build  4/10] WORKDIR /app
+#8 DONE 0.1s
+
+#9 [build  5/10] COPY packages/fhirant_crypto/ /app/packages/fhirant_crypto/
+#9 DONE 0.1s
+
+#10 [build  6/10] COPY packages/fhirant_logging/ /app/packages/fhirant_logging/
+#10 DONE 0.1s
+
+#11 [build  7/10] COPY packages/fhirant_db/ /app/packages/fhirant_db/
+#11 DONE 0.1s
+
+#12 [build  8/10] COPY packages/fhirant_server/ /app/packages/fhirant_server/
+#12 DONE 0.2s
+
+#13 [build  9/10] RUN cd /app/packages/fhirant_server && dart pub get
+#13 0.180 Resolving dependencies...
+#13 8.812 Downloading packages...
+#13 12.12   _fe_analyzer_shared 105.0.0 (111.0.0 available)
+#13 12.12   analyzer 14.1.0 (14.7.0 available)
+#13 12.12   archive 4.2.0 (4.7.1 available)
+#13 12.12   clock 1.1.2 (1.1.3 available)
+#13 12.12   coverage 1.15.1 (1.16.2 available)
+#13 12.12   crypto 3.0.7 (3.0.8 available)
+#13 12.12   drift 2.34.3 (2.35.4 available)
+#13 12.12   fhir_node 0.6.1 (0.6.2 available)
+#13 12.12   fhir_r4 0.14.1 (0.14.2 available)
+#13 12.12   fhir_r4_bulk 0.14.0 (0.14.1 available)
+#13 12.12   fhir_r4_cql 0.14.0 (0.14.1 available)
+#13 12.12   fhir_r4_mapping 0.14.0 (0.14.1 available)
+#13 12.12   fhir_r4_path 0.14.1 (0.14.2 available)
+#13 12.12   fhir_r4_validation 0.14.0 (0.14.1 available)
+#13 12.12   fhir_validation 0.13.1 (0.13.2 available)
+#13 12.12   frontend_server_client 4.0.0 (4.2.0 available)
+#13 12.12   glob 2.1.3 (2.2.0 available)
+#13 12.12   http_multi_server 3.2.2 (3.2.3 available)
+#13 12.12   io 1.0.5 (1.1.0 available)
+#13 12.12   mime 2.0.0 (2.1.0 available)
+#13 12.12   native_toolchain_c 0.19.4 (0.19.6 available)
+#13 12.12   petitparser 7.0.2 (7.2.0 available)
+#13 12.12   platform 3.1.6 (3.2.0 available)
+#13 12.12   pool 1.5.2 (1.5.3 available)
+#13 12.12   posix 6.5.2 (6.5.4 available)
+#13 12.12   process 5.0.5 (5.0.6 available)
+#13 12.12   pub_semver 2.2.0 (2.2.1 available)
+#13 12.12   riverpod 3.4.2 (3.5.0 available)
+#13 12.12   riverpod_annotation 4.0.6 (4.0.8 available)
+#13 12.12   shelf 1.4.2 (1.4.3 available)
+#13 12.12   shelf_packages_handler 3.0.2 (3.0.3 available)
+#13 12.12   shelf_router 1.1.4 (1.1.5 available)
+#13 12.12   shelf_static 1.1.3 (1.2.1 available)
+#13 12.12   sqlite3 3.5.2 (3.9.2 available)
+#13 12.12   stack_trace 1.12.1 (1.12.2 available)
+#13 12.12   test 1.31.2 (1.33.0 available)
+#13 12.12   test_api 0.7.13 (0.7.15 available)
+#13 12.12   test_core 0.6.19 (0.6.21 available)
+#13 12.12   very_good_analysis 10.3.0 (11.1.0 available)
+#13 12.12   vm_service 15.3.0 (15.4.0 available)
+#13 12.12   web 1.1.1 (1.1.2 available)
+#13 12.12   xml 6.6.1 (7.2.0 available)
+#13 12.12   xml2json 6.2.7 (6.2.9 available)
+#13 12.12   yaml 3.1.3 (3.1.4 available)
+#13 12.12 Got dependencies!
+#13 12.12 44 packages have newer versions incompatible with dependency constraints.
+#13 12.12 Try `dart pub outdated` for more information.
+#13 DONE 12.4s
+
+#14 [build 10/10] RUN cd /app/packages/fhirant_server &&     dart build cli -o /app/out
+#14 0.274 Running build hooks...Running build hooks...Running link hooks...Running link hooks...Copying 2 build assets:
+#14 84.83 package:sqlite3/src/ffi/libsqlite3.g.dart
+#14 84.83 package:fhirant_crypto/src/bindings.dart
+#14 150.9 Generated: /app/out/bundle/bin/server
+#14 DONE 151.0s
+
+#15 [stage-1 2/5] COPY --from=build /app/out/bundle/ /app/
+#15 DONE 0.1s
+
+#16 [stage-1 3/5] COPY --from=build /app/packages/fhirant_server/assets/fhir_spec/ /app/fhir_spec/
+#16 DONE 0.1s
+
+#17 [stage-1 4/5] COPY --from=build /app/packages/fhirant_server/assets/terminology_fixtures/ /app/terminology_fixtures/
+#17 DONE 0.1s
+
+#18 [stage-1 5/5] RUN mkdir -p /data && chown -R 1000:1000 /app /data
+#18 DONE 0.5s
+
+#19 exporting to image
+#19 exporting layers
+#19 exporting layers 2.6s done
+#19 exporting manifest sha256:414efb6179b4040e60825127cd3fc102e11e5b5dc049e7bb3546ebc5c5308271 0.0s done
+#19 exporting config sha256:0da2eb170e5a93ad74264dbb5b0aa0f386da6a7b3333dc838442abc7f716e0d4 0.0s done
+#19 exporting attestation manifest sha256:462c194ab47bee15a153827ed8c1a71b4f017e201679d44317c078f629831fd4
+#19 exporting attestation manifest sha256:462c194ab47bee15a153827ed8c1a71b4f017e201679d44317c078f629831fd4 0.0s done
+#19 exporting manifest list sha256:bac621cc1c2e5f804f1995a61b589bc6a040d530c60188038d53445088944fec 0.0s done
+#19 naming to docker.io/library/fhirant-measure:old1 done
+#19 unpacking to docker.io/library/fhirant-measure:old1
+#19 unpacking to docker.io/library/fhirant-measure:old1 0.5s done
+#19 DONE 3.3s
