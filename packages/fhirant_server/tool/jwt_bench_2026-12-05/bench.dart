@@ -25,7 +25,8 @@ void main(List<String> args) {
   final dot = token.lastIndexOf('.');
   final input = utf8.encode(token.substring(0, dot));
   final mac = Hmac(sha256, utf8.encode(secret));
-  final viaCrypto = base64Url.encode(mac.convert(input).bytes).replaceAll('=', '');
+  final viaCrypto =
+      base64Url.encode(mac.convert(input).bytes).replaceAll('=', '');
   final same = viaCrypto == token.substring(dot + 1);
   stdout.writeln('same signature from both: $same');
   out.writeStringSync('# same_signature\t$same\n');
@@ -38,8 +39,8 @@ void main(List<String> args) {
       } else {
         final m = mac.convert(input);
         if (m.bytes.length != 32) throw StateError('mac');
-        jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(
-            token.substring(token.indexOf('.') + 1, dot)))));
+        jsonDecode(utf8.decode(base64Url.decode(base64Url
+            .normalize(token.substring(token.indexOf('.') + 1, dot)))));
       }
     }
     final us = sw.elapsedMicroseconds / n;
