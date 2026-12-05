@@ -1,0 +1,266 @@
+=== Building Docker image ===
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 3.82kB done
+#1 DONE 0.1s
+
+#2 [internal] load metadata for docker.io/library/dart:stable
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/busybox:musl
+#3 DONE 10.8s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 1.16kB done
+#4 DONE 0.1s
+
+#5 [internal] load build context
+#5 DONE 0.0s
+
+#6 [probe 1/1] FROM docker.io/library/busybox:musl@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6
+#6 resolve docker.io/library/busybox:musl@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6 0.1s done
+#6 ...
+
+#7 [build  1/11] FROM docker.io/library/dart:stable@sha256:2d74fb22d7f8dba07862754953f5ebc50f3ac35a7b7ce18b6dd5629056c80f05
+#7 resolve docker.io/library/dart:stable@sha256:2d74fb22d7f8dba07862754953f5ebc50f3ac35a7b7ce18b6dd5629056c80f05 0.1s done
+#7 DONE 0.1s
+
+#6 [probe 1/1] FROM docker.io/library/busybox:musl@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6
+#6 sha256:2013d9003084f2b08cdcfc2acfdee4905f1bdf086ba87b5e16637e92443bbc4d 0B / 886.23kB 0.2s
+#6 ...
+
+#5 [internal] load build context
+#5 transferring context: 135.80MB 0.2s done
+#5 DONE 0.3s
+
+#8 [build  2/11] RUN apt-get update &&     apt-get install -y --no-install-recommends clang curl git &&     rm -rf /var/lib/apt/lists/*
+#8 CACHED
+
+#9 [build  3/11] RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |     sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
+#9 CACHED
+
+#10 [build  4/11] WORKDIR /app
+#10 CACHED
+
+#6 [probe 1/1] FROM docker.io/library/busybox:musl@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6
+#6 sha256:2013d9003084f2b08cdcfc2acfdee4905f1bdf086ba87b5e16637e92443bbc4d 886.23kB / 886.23kB 0.2s done
+#6 extracting sha256:2013d9003084f2b08cdcfc2acfdee4905f1bdf086ba87b5e16637e92443bbc4d
+#6 extracting sha256:2013d9003084f2b08cdcfc2acfdee4905f1bdf086ba87b5e16637e92443bbc4d 0.2s done
+#6 DONE 0.6s
+
+#11 [build  5/11] COPY packages/fhirant_crypto/ /app/packages/fhirant_crypto/
+#11 DONE 0.3s
+
+#12 [build  6/11] COPY packages/fhirant_logging/ /app/packages/fhirant_logging/
+#12 DONE 0.1s
+
+#13 [build  7/11] COPY packages/fhirant_db/ /app/packages/fhirant_db/
+#13 DONE 0.1s
+
+#14 [build  8/11] COPY packages/fhirant_server/ /app/packages/fhirant_server/
+#14 DONE 0.3s
+
+#15 [build  9/11] RUN cd /app/packages/fhirant_server && dart pub get
+#15 0.289 Resolving dependencies...
+#15 16.37 Downloading packages...
+#15 20.41   _fe_analyzer_shared 105.0.0 (111.0.0 available)
+#15 20.41   analyzer 14.1.0 (14.7.0 available)
+#15 20.41   archive 4.2.0 (4.7.1 available)
+#15 20.41   clock 1.1.2 (1.1.3 available)
+#15 20.41   coverage 1.15.1 (1.16.2 available)
+#15 20.41   crypto 3.0.7 (3.0.8 available)
+#15 20.41   drift 2.34.3 (2.35.4 available)
+#15 20.41   fhir_node 0.6.1 (0.6.2 available)
+#15 20.41   fhir_r4 0.14.1 (0.14.2 available)
+#15 20.41   fhir_r4_bulk 0.14.0 (0.14.1 available)
+#15 20.41   fhir_r4_cql 0.14.0 (0.14.1 available)
+#15 20.41   fhir_r4_mapping 0.14.0 (0.14.1 available)
+#15 20.41   fhir_r4_path 0.14.1 (0.14.2 available)
+#15 20.41   fhir_r4_validation 0.14.0 (0.14.1 available)
+#15 20.41   fhir_validation 0.13.1 (0.13.2 available)
+#15 20.41   frontend_server_client 4.0.0 (4.2.0 available)
+#15 20.41   glob 2.1.3 (2.2.0 available)
+#15 20.41   http_multi_server 3.2.2 (3.2.3 available)
+#15 20.41   io 1.0.5 (1.1.0 available)
+#15 20.41   mime 2.0.0 (2.1.0 available)
+#15 20.41   native_toolchain_c 0.19.4 (0.19.6 available)
+#15 20.41   petitparser 7.0.2 (7.2.0 available)
+#15 20.41   platform 3.1.6 (3.2.0 available)
+#15 20.41   pool 1.5.2 (1.5.3 available)
+#15 20.41   posix 6.5.2 (6.5.4 available)
+#15 20.41   process 5.0.5 (5.0.6 available)
+#15 20.41   pub_semver 2.2.0 (2.2.1 available)
+#15 20.41   riverpod 3.4.2 (3.5.0 available)
+#15 20.41   riverpod_annotation 4.0.6 (4.0.8 available)
+#15 20.41   shelf 1.4.2 (1.4.3 available)
+#15 20.41   shelf_packages_handler 3.0.2 (3.0.3 available)
+#15 20.41   shelf_router 1.1.4 (1.1.5 available)
+#15 20.41   shelf_static 1.1.3 (1.2.1 available)
+#15 20.41   sqlite3 3.5.2 (3.9.2 available)
+#15 20.41   stack_trace 1.12.1 (1.12.2 available)
+#15 20.41   test 1.31.2 (1.33.0 available)
+#15 20.41   test_api 0.7.13 (0.7.15 available)
+#15 20.41   test_core 0.6.19 (0.6.21 available)
+#15 20.41   very_good_analysis 10.3.0 (11.1.0 available)
+#15 20.41   vm_service 15.3.0 (15.4.0 available)
+#15 20.41   web 1.1.1 (1.1.2 available)
+#15 20.41   xml 6.6.1 (7.2.0 available)
+#15 20.41   xml2json 6.2.7 (6.2.9 available)
+#15 20.41   yaml 3.1.3 (3.1.4 available)
+#15 20.41 Got dependencies!
+#15 20.41 44 packages have newer versions incompatible with dependency constraints.
+#15 20.41 Try `dart pub outdated` for more information.
+#15 DONE 21.7s
+
+#16 [build 10/11] RUN cd /app/packages/fhirant_server &&     dart build cli -o /app/out
+#16 0.325 Running build hooks...Running build hooks...Running link hooks...Running link hooks...Copying 2 build assets:
+#16 85.36 package:sqlite3/src/ffi/libsqlite3.g.dart
+#16 85.36 package:fhirant_crypto/src/bindings.dart
+#16 155.8 Generated: /app/out/bundle/bin/server
+#16 DONE 156.0s
+
+#17 [build 11/11] RUN mkdir -p /empty/data /empty/tmp
+#17 DONE 0.3s
+
+#18 [stage-2 1/8] COPY --from=build /runtime/ /
+#18 DONE 0.1s
+
+#19 [stage-2 2/8] COPY --from=build /lib/x86_64-linux-gnu/libgcc_s.so.1 /lib/x86_64-linux-gnu/
+#19 DONE 0.1s
+
+#20 [stage-2 3/8] COPY --from=build --chown=1000:1000 /app/out/bundle/ /app/
+#20 DONE 0.2s
+
+#21 [stage-2 4/8] COPY --from=build --chown=1000:1000 /app/packages/fhirant_server/assets/fhir_spec/ /app/fhir_spec/
+#21 DONE 0.1s
+
+#22 [stage-2 5/8] COPY --from=build --chown=1000:1000 /app/packages/fhirant_server/assets/terminology_fixtures/ /app/terminology_fixtures/
+#22 DONE 0.1s
+
+#23 [stage-2 6/8] COPY --from=build --chown=1000:1000 /empty/data /data
+#23 DONE 0.1s
+
+#24 [stage-2 7/8] COPY --from=build --chmod=1777 /empty/tmp /tmp
+#24 DONE 0.1s
+
+#25 [stage-2 8/8] COPY --from=probe /bin/busybox /bin/busybox
+#25 DONE 0.1s
+
+#26 exporting to image
+#26 exporting layers
+#26 exporting layers 2.5s done
+#26 exporting manifest sha256:0f0294ad926d64fcb20ba752f0049695461c483c94a52d71e6720125042cc658 0.0s done
+#26 exporting config sha256:ce1c23dc682168a58bf43ec6bf258df7f2b860070c0728edecc4d23203d6c7ed 0.0s done
+#26 exporting attestation manifest sha256:9e96cdf866b121421bd44706b44d4a2cdcf35ba7b066c559d4d6fa3c18a65cf5
+#26 exporting attestation manifest sha256:9e96cdf866b121421bd44706b44d4a2cdcf35ba7b066c559d4d6fa3c18a65cf5 0.0s done
+#26 exporting manifest list sha256:afbd49579a4700b0041e90c9cbfa8e7c06a850cc9a193e7ae476c6c9ac438d00 0.0s done
+#26 naming to docker.io/library/fhirant-test:latest done
+#26 unpacking to docker.io/library/fhirant-test:latest
+#26 unpacking to docker.io/library/fhirant-test:latest 0.5s done
+#26 DONE 3.3s
+
+=== Starting container ===
+b8fe54f1d96c7a3922933c42555fe23b4cd578bc63e43dc57f0c8c94c4749a39
+=== Waiting for server to be ready ===
+  Server ready after 15s
+
+=== Test: Docker health check ===
+  PASS: container reports healthy
+  PASS: the health check read /health, not --help
+
+=== Test: GET /metadata ===
+  PASS: GET /metadata returns 200 (HTTP 200)
+  PASS: Response is a CapabilityStatement
+
+=== Test: Unauthenticated access ===
+  PASS: GET /Patient without auth returns 401 (HTTP 401)
+
+=== Test: GET /auth/status (before registration) ===
+  PASS: GET /auth/status returns 200 (HTTP 200)
+  PASS: firstUser is true before registration
+  PASS: the first registration needs the bootstrap token
+
+=== Test: Register first user ===
+  PASS: POST /auth/register without the bootstrap token is 403 (HTTP 403)
+  PASS: bootstrap token found in the container log
+  PASS: POST /auth/register with the bootstrap token returns 201 (HTTP 201)
+  PASS: First user gets admin role
+  PASS: Register returns a JWT token
+  PASS: Register returns a refresh token
+
+=== Test: GET /auth/status (after registration) ===
+  PASS: GET /auth/status returns 200 (HTTP 200)
+  PASS: firstUser is false after registration
+
+=== Test: Login ===
+  PASS: POST /auth/login returns 200 (HTTP 200)
+  PASS: Login returned a JWT token
+
+=== Test: Owner sets the password of an account an administrator made ===
+  PASS: an administrator creates an account with no password (HTTP 201)
+  PASS: the account waits for its owner
+  PASS: the owner sends their own password (HTTP 202)
+  PASS: the administrator approves it with the code (HTTP 200)
+  PASS: the owner signs in with their own password (HTTP 200)
+
+=== Test: Create Patient ===
+  PASS: POST /Patient returns 201 (HTTP 201)
+  PASS: Response contains Patient resourceType
+  PASS: Patient created with ID 754cc057-83f2-4f21-b7cd-69a076b5e5a7
+
+=== Test: Read Patient ===
+  PASS: GET /Patient/754cc057-83f2-4f21-b7cd-69a076b5e5a7 returns 200 (HTTP 200)
+  PASS: Read returns same patient
+  PASS: Patient has correct family name
+
+=== Test: Search Patient ===
+  PASS: GET /Patient?name=Docker returns 200 (HTTP 200)
+  PASS: Search returns a Bundle
+  PASS: Bundle contains our patient
+
+=== Test: Update Patient ===
+  PASS: PUT /Patient returns 200 (HTTP 200)
+  PASS: Updated patient has new given name
+
+=== Test: Bulk export ===
+  PASS: the export completes (HTTP 200)
+  PASS: the export file downloads (HTTP 200)
+
+=== Test: Patient history ===
+  PASS: GET /Patient/<id>/_history returns 200 (HTTP 200)
+  PASS: History returns a Bundle
+
+=== Test: Delete Patient ===
+  PASS: DELETE /Patient returns 204 (HTTP 204)
+
+=== Test: Read deleted Patient ===
+  PASS: GET deleted patient returns 410 (HTTP 410)
+
+=== Test: Administrator seeded from FHIRANT_ADMIN_USERNAME/PASSWORD ===
+  PASS: seeded server has its first user
+  PASS: registration on the seeded server needs an administrator (HTTP 403)
+  PASS: the seeded administrator logs in (HTTP 200)
+  PASS: with the admin role
+
+=== Test: uploaded files are scanned by clamd ===
+  clamd ready after 10s
+  PASS: a clean file is stored (HTTP 201)
+  PASS: the EICAR file is refused (HTTP 422)
+  PASS: named by clamd's signature
+  PASS: a password-protected PDF is refused (HTTP 422)
+  PASS: as encrypted
+  PASS: a zip is refused by its type (HTTP 422)
+  PASS: as a type not stored
+  PASS: a restore with an infected entry still restores (HTTP 200)
+  PASS: the rest
+  PASS: the infected entry left out by its signature
+  PASS: the infected Binary was not restored (HTTP 404)
+  PASS: the clean Binary was (HTTP 200)
+
+===============================
+  Results: 56 passed, 0 failed
+===============================
+
+=== Cleaning up ===
+exit 0 after 251 s

@@ -1,0 +1,53 @@
+Threads: 48 total,   0 running,  48 sleeping,   0 stopped,   0 zombie
+  Mem:    15111M total,    14764M used,      346M free,        2M buffers
+ Swap:    12287M total,     6963M used,     5324M free,     3033M cached
+800%cpu  20%user   0%nice  13%sys 763%idle   0%iow   3%irq   0%sirq   0%host
+  TID USER         PR  NI VIRT  RES  SHR S[%CPU] %MEM     TIME+ THREAD          PROCESS
+22538 u0_a658      15  -5  17G 266M 128M S  0.0   1.7   0:00.00 IplrVkResMgr    dev.fhirfli.fhirant.app
+22537 u0_a658      15  -5  17G 266M 128M S  0.0   1.7   0:00.00 IplrVkFenceWait dev.fhirfli.fhirant.app
+22536 u0_a658      15  -5  17G 266M 128M S  0.0   1.7   0:00.00 io.worker.4     dev.fhirfli.fhirant.app
+22535 u0_a658      15  -5  17G 266M 128M S  0.0   1.7   0:00.00 io.worker.3     dev.fhirfli.fhirant.app
+22534 u0_a658      15  -5  17G 266M 128M S  0.0   1.7   0:00.00 io.worker.2     dev.fhirfli.fhirant.app
+22533 u0_a658      15  -5  17G 266M 128M S  0.0   1.7   0:00.00 io.worker.1     dev.fhirfli.fhirant.app
+22532 u0_a658      20   0  17G 266M 128M S  0.0   1.7   0:00.00 estorage.worker dev.fhirfli.fhirant.app
+22531 u0_a658      20   0  17G 266M 128M S  0.0   1.7   0:00.00 4.io            dev.fhirfli.fhirant.app
+22530 u0_a658      15  -5  17G 266M 128M S  0.0   1.7   0:00.00 4.raster        dev.fhirfli.fhirant.app
+22184 u0_a658      10 -10  17G 266M 128M S  0.0   1.7   0:00.35 Thread-8        dev.fhirfli.fhirant.app
+22182 u0_a658      20   0  17G 266M 128M S  0.0   1.7   0:00.00 estorage.worker dev.fhirfli.fhirant.app
+22179 u0_a658      15  -5  17G 266M 128M S  0.0   1.7   0:00.01 IplrVkResMgr    dev.fhirfli.fhirant.app
+22178 u0_a658      15  -5  17G 266M 128M S  0.0   1.7   0:00.00 IplrVkFenceWait dev.fhirfli.fhirant.app
+22175 u0_a658      15  -5  17G 266M 128M S  0.0   1.7   0:00.00 io.worker.4     dev.fhirfli.fhirant.app
+22174 u0_a658      15  -5  17G 266M 128M S  0.0   1.7   0:00.00 io.worker.3     dev.fhirfli.fhirant.app
+22173 u0_a658      15  -5  17G 266M 128M S  0.0   1.7   0:00.00 io.worker.2     dev.fhirfli.fhirant.app
+22172 u0_a658      15  -5  17G 266M 128M S  0.0   1.7   0:00.00 io.worker.1     dev.fhirfli.fhirant.app
+22171 u0_a658      20   0  17G 266M 128M S  0.0   1.7   0:00.00 3.io            dev.fhirfli.fhirant.app
+22168 u0_a658      15  -5  17G 266M 128M S  0.0   1.7   0:00.46 3.raster        dev.fhirfli.fhirant.app
+ 8270 u0_a658      20   0  17G 266M 128M S  0.0   1.7   0:00.07 binder:29307_7  dev.fhirfli.fhirant.app
+  591 u0_a658      20   0  17G 266M 128M S  0.0   1.7   0:00.05 binder:29307_6  dev.fhirfli.fhirant.app
+31547 u0_a658      20   0  17G 266M 128M S  0.0   1.7   0:00.05 binder:29307_5  dev.fhirfli.fhirant.app
+31441 u0_a658      20   0  17G 266M 128M S  0.0   1.7   0:00.02 InteractionJank dev.fhirfli.fhirant.app
+29545 u0_a658      20   0  17G 266M 128M S  0.0   1.7   0:00.07 binder:29307_4  dev.fhirfli.fhirant.app
+29541 u0_a658       0 -20  17G 266M 128M S  0.0   1.7   0:00.02 binder:29307_2  dev.fhirfli.fhirant.app
+29538 u0_a658      20   0  17G 266M 128M S  0.0   1.7   0:00.02 SurfaceSyncGrou dev.fhirfli.fhirant.app
+29531 u0_a658      18  -2  17G 266M 128M S  0.0   1.7   0:00.00 hwuiTask1       dev.fhirfli.fhirant.app
+29530 u0_a658      18  -2  17G 266M 128M S  0.0   1.7   0:00.00 hwuiTask0       dev.fhirfli.fhirant.app
+29529 u0_a658      10 -10  17G 266M 128M S  0.0   1.7   0:00.02 TracingMuxer    dev.fhirfli.fhirant.app
+29528 u0_a658      30  10  17G 266M 128M S  0.0   1.7   0:00.02 android.bg      dev.fhirfli.fhirant.app
+29516 u0_a658      10 -10  17G 266M 128M S  0.0   1.7   0:00.08 dart:io EventHa dev.fhirfli.fhirant.app
+29515 u0_a658      21   1  17G 266M 128M S  0.0   1.7   0:00.00 io.worker.3     dev.fhirfli.fhirant.app
+29514 u0_a658      21   1  17G 266M 128M S  0.0   1.7   0:00.00 io.worker.2     dev.fhirfli.fhirant.app
+29513 u0_a658      21   1  17G 266M 128M S  0.0   1.7   0:00.00 io.worker.1     dev.fhirfli.fhirant.app
+29504 u0_a658      30  10  17G 266M 128M S  0.0   1.7   0:00.01 oplus.view.bg   dev.fhirfli.fhirant.app
+29500 u0_a658      10 -10  17G 266M 128M S  0.0   1.7   0:00.26 RenderThread    dev.fhirfli.fhirant.app
+29274 u0_a658      29   9  17G 266M 128M S  0.0   1.7   0:00.00 Profile Saver   dev.fhirfli.fhirant.app
+29190 u0_a658      20   0  17G 266M 128M S  0.0   1.7   0:00.02 binder:29307_3  dev.fhirfli.fhirant.app
+29126 u0_a658       0 -20  17G 266M 128M S  0.0   1.7   0:00.00 Signal Catcher  dev.fhirfli.fhirant.app
+29153 u0_a658      20   0  17G 266M 128M S  0.0   1.7   0:00.03 binder:29307_2  dev.fhirfli.fhirant.app
+29152 u0_a658      20   0  17G 266M 128M S  0.0   1.7   0:00.02 binder:29307_1  dev.fhirfli.fhirant.app
+29148 u0_a658      24   4  17G 266M 128M S  0.0   1.7   0:00.00 FinalizerWatchd dev.fhirfli.fhirant.app
+29147 u0_a658      24   4  17G 266M 128M S  0.0   1.7   0:00.00 FinalizerDaemon dev.fhirfli.fhirant.app
+29146 u0_a658      24   4  17G 266M 128M S  0.0   1.7   0:00.00 ReferenceQueueD dev.fhirfli.fhirant.app
+29145 u0_a658      24   4  17G 266M 128M S  0.0   1.7   0:00.02 HeapTaskDaemon  dev.fhirfli.fhirant.app
+29144 u0_a658      29   9  17G 266M 128M S  0.0   1.7   0:00.02 Jit thread pool dev.fhirfli.fhirant.app
+29130 u0_a658       0 -20  17G 266M 128M S  0.0   1.7   0:00.02 perfetto_hprof_ dev.fhirfli.fhirant.app
+29307 u0_a658      10 -10  17G 266M 128M S  0.0   1.7   0:13.66 fli.fhirant.app dev.fhirfli.fhirant.app

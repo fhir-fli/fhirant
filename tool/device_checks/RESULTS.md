@@ -1,5 +1,51 @@
 # Device checks
 
+## Speed on the phone, before and after #136 (2026-12-04)
+
+Same OnePlus, same store: release builds of 863d7f8 (pointycastle) and
+a61ec43 (Rust) installed over each other in the order new, old, old,
+new (`rust_crypto_speed_ab.sh`). Store: 2,000 Patients of about 4 KB
+(`rust_crypto_speed.sh load`) plus 393 from the hang probes below.
+Times are curl's total over `adb forward`, HTTPS. Every one of the 156
+requests answered 200 (`runs/2026-12-04-speed/times.tsv`,
+`summary.tsv`).
+
+| Job | Old median s (min-max) | New median s (min-max) | Runs each |
+|---|---|---|---|
+| GET /health (no crypto: the floor) | 0.051 (0.009-0.074) | 0.053 (0.013-0.066) | 40 |
+| Sign-in (Argon2id verify) | 0.271 (0.215-0.332) | 0.118 (0.104-0.270) | 16 |
+| `$backup` envelope, 16.2 MB (PBKDF2 210,000, unchanged, then AES-GCM) | 17.975 (17.783-18.158) | 5.431 (4.420-6.366) | 10 |
+| `Patient/$export`, kick-off to complete (writes AES-GCM frames) | 11.582 (11.232-14.879) | 0.546 (0.475-0.806) | 6 |
+| Download of its 10.1 MB file (decrypts the frames) | 12.503 (11.377-15.025) | 0.297 (0.277-0.350) | 6 |
+
+The credential routes allow 10 requests a minute, so a run signs in 8
+times; the first attempt asked for 20 and was voided
+(`times_void_ratelimited.tsv`).
+
+### The server stopped answering twice (not reproduced)
+
+Twice on a61ec43 the server stopped answering everything, over adb and
+over Wi-Fi, with the process at 0% CPU and every thread asleep; Stop
+then sat at "Stopping..." until the app was force-stopped. Both times
+the request in flight was a transaction Bundle (POST /), sent within
+about 10 s of starting the server from the Start button: first 200
+Patients (855 KB, no answer in 600 s), then 1 Patient (4,316 bytes, no
+answer in 60 s; `ladder.tsv` line 1). The phone had 346 MB of memory
+free and 7 GB in swap. The same 200-Patient transaction took 1.47 s
+on the laptop's CLI server. Not reproduced in 31 transactions after that:
+20 in `ladder.tsv` (1 to 200 Patients; after a Stop and Start, after a
+force-stop, and twice in the second hang's exact order: Stop,
+force-stop, open, Start, close the "Keep fhirant running" dialog,
+transaction), 1 in `probes.txt`, and the 10 of the load (200 each,
+`load.log`). Not tried on 863d7f8,
+so whether #136 has anything to do with it is unknown. The release
+build logs nothing to logcat (`logcat_hang.txt`, 9 lines, none from
+the server).
+
+Left: every test Patient deleted, checked by reading each id back (0 of
+2,393 answer 200; `deletes.tsv`), server stopped, Experimentation mode,
+adb forward removed, a61ec43 installed. The account `devcheck` stays.
+
 ## Passwords and backups after Argon2id and AES-GCM moved to Rust (2026-12-04)
 
 OnePlus CPH2749, Android 16. The app installed 2026-11-30 (before #136:

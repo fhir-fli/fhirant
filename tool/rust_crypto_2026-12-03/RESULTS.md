@@ -28,9 +28,11 @@ Base = main 863d7f8 (pointycastle 4.0.0). New = branch `rust-argon2-aes-gcm`
 | Backup 8 MiB, encrypt + decrypt (includes PBKDF2 210,000 x2, unchanged) | 13,799.6 (12,161.6-14,003.8) | 1,256.7 (1,240.7-1,271.4) | 10 |
 | Export file 64 MiB, encrypt + decrypt, 64 KiB frames | 97,330.9 (87,880.6-117,838.4) | 280.1 (266.7-304.7) | 10 |
 
-On a phone: speed unmeasured. Sign-in, backup restore and export files
-made before the change all read after it on the OnePlus (2026-12-04,
-`tool/device_checks/RESULTS.md`).
+On the OnePlus (2026-12-04, `tool/device_checks/RESULTS.md`), median
+over HTTPS: sign-in 0.271 -> 0.118 s, a 16.2 MB backup envelope 18.0 ->
+5.4 s, a Patient export 11.6 -> 0.55 s and its 10.1 MB download 12.5 ->
+0.30 s; /health, with no crypto, 0.051 and 0.053 s. Sign-in, backup
+restore and export files made before the change all read after it.
 
 ## Docker image (`docker_build.sh`, `--no-cache`, `docker.tsv`)
 
@@ -41,9 +43,17 @@ made before the change all read after it on the OnePlus (2026-12-04,
 | new2 | 254.6 | 1,533,963,011 |
 | base2 | 191.1 | 1,531,561,808 |
 
-Build +46 to +98 s: rustup, the pinned toolchain and the crate (the build
-hook prints nothing, so how the time splits, and whether rustup fetched all
-ten targets the toolchain file names, is unmeasured). Image +2.4 MB (`lib/libfhirant_crypto.so`, 794,840 bytes).
+Build +46 to +98 s (+22 to +50%). Per step, from the `--progress=plain`
+logs: most of it is in `dart build cli` (base 142.0 and 159.4 s, new
+192.9 and 225.2 s); the apt step, which now also installs curl, took
+32.7 and 34.3 s against 24.9 and 26.2; installing rustup is under 3 s. Inside
+that step, timed alone in dart:stable (`docker_split/split.sh`, 2026-12-04):
+rustup 5.1 s; the toolchain rust-toolchain.toml pins, 28.5 s and 1.9 GB,
+because it fetches all ten targets; `cargo build --release` of the crate
+(74 crates in the lock) 15.1 s. The image needs only x86_64 Linux: that
+target alone is 12.9 s and 600 MB (`docker_split/host_only.sh`), so the
+nine others cost about 16 s of each build, and nothing in the image.
+Image +2.4 MB (`lib/libfhirant_crypto.so`, 794,840 bytes).
 `test_docker.sh` against the new image: 56 passed, 0 failed
 (`test_docker.new.log`).
 

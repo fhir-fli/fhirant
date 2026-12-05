@@ -1,0 +1,276 @@
+22:38:04 new1: install a61ec43
+Performing Streamed Install
+Success
+no node labelled 'Start'
+up after 1s
+new1 health 1 200 0.051548 110
+new1 health 2 200 0.050669 110
+new1 health 3 200 0.053126 110
+new1 health 4 200 0.050776 110
+new1 health 5 200 0.051099 110
+new1 health 6 200 0.051747 110
+new1 health 7 200 0.050515 110
+new1 health 8 200 0.011883 110
+new1 health 9 200 0.072244 110
+new1 health 10 200 0.050902 110
+new1 health 11 200 0.051295 110
+new1 health 12 200 0.049988 110
+new1 health 13 200 0.050471 110
+new1 health 14 200 0.052189 110
+new1 health 15 200 0.051408 110
+new1 health 16 200 0.053452 110
+new1 health 17 200 0.051247 110
+new1 health 18 200 0.049787 110
+new1 health 19 200 0.050862 110
+new1 health 20 200 0.049092 110
+new1 login 1 200 0.145021 674
+new1 login 2 200 0.110094 674
+new1 login 3 200 0.243938 674
+new1 login 4 200 0.102010 674
+new1 login 5 200 0.115881 674
+new1 login 6 200 0.113550 674
+new1 login 7 200 0.114575 674
+new1 login 8 200 0.121454 674
+new1 login 9 200 0.123780 674
+new1 login 10 200 0.116364 674
+new1 login 11 429 0.012381 42
+new1 login 12 429 0.031628 42
+new1 login 13 429 0.037491 42
+new1 login 14 429 0.010774 42
+new1 login 15 429 0.024759 42
+new1 login 16 429 0.030896 42
+new1 login 17 429 0.017065 42
+new1 login 18 429 0.025130 42
+new1 login 19 429 0.027298 42
+new1 login 20 429 0.015261 42
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+    import json,sys;print(json.load(sys.stdin)["token"])
+                          ~~~~~~~~~^^^^^^^^^^^
+  File "/usr/lib/python3.14/json/__init__.py", line 298, in load
+    return loads(fp.read(),
+        cls=cls, object_hook=object_hook,
+        parse_float=parse_float, parse_int=parse_int,
+        parse_constant=parse_constant, object_pairs_hook=object_pairs_hook, **kw)
+  File "/usr/lib/python3.14/json/__init__.py", line 352, in loads
+    return _default_decoder.decode(s)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "/usr/lib/python3.14/json/decoder.py", line 345, in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/json/decoder.py", line 363, in raw_decode
+    raise JSONDecodeError("Expecting value", s, err.value) from None
+json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+new1 backup_envelope 1 401 0.012630 137
+new1 backup_envelope 2 401 0.043879 137
+new1 backup_envelope 3 401 0.027749 137
+new1 backup_envelope 4 401 0.012482 137
+new1 backup_envelope 5 401 0.027541 137
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+    import json,sys;print(json.load(sys.stdin)["token"])
+                          ~~~~~~~~~^^^^^^^^^^^
+  File "/usr/lib/python3.14/json/__init__.py", line 298, in load
+    return loads(fp.read(),
+        cls=cls, object_hook=object_hook,
+        parse_float=parse_float, parse_int=parse_int,
+        parse_constant=parse_constant, object_pairs_hook=object_pairs_hook, **kw)
+  File "/usr/lib/python3.14/json/__init__.py", line 352, in loads
+    return _default_decoder.decode(s)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "/usr/lib/python3.14/json/decoder.py", line 345, in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/json/decoder.py", line 363, in raw_decode
+    raise JSONDecodeError("Expecting value", s, err.value) from None
+json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information
+curl: option : blank argument where content is expected
+curl: try 'curl --help' or 'curl --manual' for more information

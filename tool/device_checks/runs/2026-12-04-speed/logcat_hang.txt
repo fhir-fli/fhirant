@@ -1,0 +1,9 @@
+--------- beginning of system
+12-04 22:19:37.997 29307 29307 D ResourcesManagerExtImpl: applyConfigurationToAppResourcesLocked app.getDisplayId() return callback.displayId:0
+12-04 22:19:38.002 29307 29307 D OplusPredictiveBackController: should not HookOnBackInvokedCallbackEnabled for application dev.fhirfli.fhirant.MainActivity@d601ba4 sdk: 36
+12-04 22:19:38.076 29307 29307 D ActivityThread: ComponentInfo{dev.fhirfli.fhirant.app/dev.fhirfli.fhirant.MainActivity} checkFinished=false 2
+12-04 22:19:38.076 29307 29307 D ResourcesManagerExtImpl: applyConfigurationToAppResourcesLocked app.getDisplayId() return callback.displayId:0
+12-04 22:19:38.084 29307 29307 D ResourcesManagerExtImpl: applyConfigurationToAppResourcesLocked app.getDisplayId() return callback.displayId:0
+12-04 22:19:38.100 29307 29307 D VRI[MainActivity]: relayoutWindow result, sizeChanged:true, surfaceControlChanged:true, transformHintChanged:false, mSurfaceSize:Point(1272, 2772), mLastSurfaceSize:Point(0, 0), mWidth:-1, mHeight:-1, requestedWidth:1272, requestedHeight:2772, transformHint:0, installOrientation:0, displayRotation:0, isSurfaceValid:true, attr.flag:-2122243840, tmpFrames:ClientWindowFrames{frame=[0,0][1272,2772] display=[0,0][1272,2772] parentFrame=[0,0][0,0]}, relayoutResult:3, relayoutAsync:false, mSyncSeqId:0
+12-04 22:19:38.100 29307 29307 W VRI[MainActivity]: updateBlastSurfaceIfNeeded, surfaceSize:Point(1272, 2772), lastSurfaceSize:Point(0, 0), format:-3, blastBufferQueue:null
+12-04 22:19:38.124 29307 29307 W VRI[MainActivity]: handleResized, msg:, frameChanged:false, configChanged:false, displayChanged:false, attachedFrameChanged:false, compatScaleChanged:false, pendingDragResizing=false
