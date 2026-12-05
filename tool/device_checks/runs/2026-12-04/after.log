@@ -1,0 +1,26 @@
+after health expected=200 got=200 PASS
+after login_old_hash expected=200 got=200 PASS
+after login_wrong_password expected=401 got=401 PASS
+after export_before_again_file0 expected=200 got=200 PASS
+after export_before_again_files expected=>0 got=>0 PASS
+after export_before_same_bytes_0.ndjson expected=0 got=0 PASS
+after patients_present expected=3 got=3 PASS
+after patients_deleted expected=0 got=0 PASS
+after restore_wrong_passphrase expected=400 got=400 PASS
+after patients_after_refused_restore expected=0 got=0 PASS
+after restore_before_envelope expected=200 got=200 PASS
+after patients_after_restore expected=3 got=3 PASS
+after backup_after expected=200 got=200 PASS
+after backup_after_is_envelope expected=1 got=1 PASS
+after restore_after_envelope expected=200 got=200 PASS
+after patients_after_second_restore expected=3 got=3 PASS
+after export_after_kickoff expected=202 got=202 PASS
+after export_after_complete expected=200 got=200 PASS
+after export_after_file0 expected=200 got=200 PASS
+after export_after_files expected=>0 got=>0 PASS
+after export_after_has_b1 expected=yes got=yes PASS
+after password_change expected=200 got=200 PASS
+after login_new_hash expected=200 got=200 PASS
+after login_old_password_after_change expected=401 got=401 PASS
+after password_change_back expected=200 got=200 PASS
+FAILS: 0

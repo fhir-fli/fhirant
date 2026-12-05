@@ -1,0 +1,1 @@
+{"transactionTime":"2026-12-04T20:54:58.000Z","request":"https://127.0.0.1:18080/Patient/$export?_type=Patient","requiresAccessToken":true,"output":[{"type":"Patient","url":"https://127.0.0.1:18080/$export-file/b694bfde-3bf4-4236-b907-3f33c9175434/Patient.ndjson","count":3}],"error":[]}

@@ -1,0 +1,7 @@
+Create admin account	(224, 309, 1048, 421)
+Secure mode requires an administrator account. Client apps and devices use these credentials to auth	(224, 477, 1048, 637)
+devcheck	(224, 693, 1048, 861)
+•••••••••	(224, 903, 1048, 1141)
+At least 12 characters.	(280, 1085, 720, 1141)
+Cancel	(461, 1250, 700, 1418)
+Create	(728, 1250, 1048, 1418)

@@ -1,0 +1,14 @@
+phase	step	expected	got	verdict
+before	health	200	200	PASS
+before	login_admin	200	200	PASS
+before	login_wrong_password	401	401	PASS
+before	put_patient_b1	200|201	200|201	PASS
+before	put_patient_b2	200|201	200|201	PASS
+before	put_patient_b3	200|201	200|201	PASS
+before	patients_present	3	3	PASS
+before	backup_before	200	200	PASS
+before	backup_before_is_envelope	1	1	PASS
+before	export_before_kickoff	202	202	PASS
+before	export_before_complete	200	200	PASS
+before	export_before_file0	200	200	PASS
+before	export_before_files	>0	>0	PASS

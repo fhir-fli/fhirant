@@ -1,0 +1,4 @@
+Back	(14, 155, 182, 323)
+Administration	(252, 190, 745, 288)
+Sign in	(84, 869, 1188, 1037)
+I have a new account: set my password	(84, 1121, 1188, 1289)

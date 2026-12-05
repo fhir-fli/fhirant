@@ -1,0 +1,14 @@
+before health expected=200 got=200 PASS
+before login_admin expected=200 got=200 PASS
+before login_wrong_password expected=401 got=401 PASS
+before put_patient_b1 expected=200|201 got=200|201 PASS
+before put_patient_b2 expected=200|201 got=200|201 PASS
+before put_patient_b3 expected=200|201 got=200|201 PASS
+before patients_present expected=3 got=3 PASS
+before backup_before expected=200 got=200 PASS
+before backup_before_is_envelope expected=1 got=1 PASS
+before export_before_kickoff expected=202 got=202 PASS
+before export_before_complete expected=200 got=200 PASS
+before export_before_file0 expected=200 got=200 PASS
+before export_before_files expected=>0 got=>0 PASS
+FAILS: 0
