@@ -44,8 +44,9 @@ restore and export files made before the change all read after it.
 | base2 | 191.1 | 1,531,561,808 |
 
 Build +46 to +98 s (+22 to +50%). Per step, from the `--progress=plain`
-logs: every extra second is in `dart build cli` (base 142.0 and 159.4 s,
-new 192.9 and 225.2 s); installing rustup itself is under 3 s. Inside
+logs: most of it is in `dart build cli` (base 142.0 and 159.4 s, new
+192.9 and 225.2 s); the apt step, which now also installs curl, took
+32.7 and 34.3 s against 24.9 and 26.2; installing rustup is under 3 s. Inside
 that step, timed alone in dart:stable (`docker_split/split.sh`, 2026-12-04):
 rustup 5.1 s; the toolchain rust-toolchain.toml pins, 28.5 s and 1.9 GB,
 because it fetches all ten targets; `cargo build --release` of the crate
