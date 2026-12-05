@@ -1,0 +1,47 @@
+diff --git a/Dockerfile b/Dockerfile
+index c040ddc..b5ca789 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -39,18 +39,23 @@ RUN cd /app/packages/fhirant_server && dart pub get
+ RUN cd /app/packages/fhirant_server && \
+     dart build cli -o /app/out
+ 
+-# --- Runtime stage ---
+-FROM dart:stable
++# Empty directories for the runtime stage, which has no shell to make them.
++RUN mkdir -p /empty/data /empty/tmp
+ 
+-# bundle/ contains bin/server plus lib/libsqlite3mc.so and
+-# lib/libfhirant_crypto.so, which the executable resolves relative to itself
+-COPY --from=build /app/out/bundle/ /app/
+-COPY --from=build /app/packages/fhirant_server/assets/fhir_spec/ /app/fhir_spec/
+-COPY --from=build /app/packages/fhirant_server/assets/terminology_fixtures/ /app/terminology_fixtures/
+-
+-# The process runs as the image's unprivileged user; the data volume is
+-# handed to it. It used to run as root (REVIEW-2026-09-08 row 48).
+-RUN mkdir -p /data && chown -R 1000:1000 /app /data
++# --- Runtime stage (trial: empty base) ---
++FROM busybox:musl AS probe
++FROM scratch
++# The Dart image's minimal runtime: glibc, the loader, DNS, CA certificates.
++COPY --from=build /runtime/ /
++# libfhirant_crypto.so links libgcc_s (Rust's unwinder); /runtime lacks it.
++COPY --from=build /lib/x86_64-linux-gnu/libgcc_s.so.1 /lib/x86_64-linux-gnu/
++COPY --from=build --chown=1000:1000 /app/out/bundle/ /app/
++COPY --from=build --chown=1000:1000 /app/packages/fhirant_server/assets/fhir_spec/ /app/fhir_spec/
++COPY --from=build --chown=1000:1000 /app/packages/fhirant_server/assets/terminology_fixtures/ /app/terminology_fixtures/
++COPY --from=build --chown=1000:1000 /empty/data /data
++COPY --from=build --chmod=1777 /empty/tmp /tmp
++# A static busybox, for the health check's wget only.
++COPY --from=probe /bin/busybox /bin/busybox
+ USER 1000:1000
+ 
+ EXPOSE 8080
+@@ -68,6 +73,6 @@ EXPOSE 8080
+ # server listens, 31 s measured 2026-10-18 (REVIEW-2026-10-17 finding 20);
+ # 90 s keeps a slower host's first boot from counting as failures.
+ HEALTHCHECK --interval=30s --timeout=5s --start-period=90s \
+-  CMD curl -fsS http://localhost:8080/health || exit 1
++  CMD ["/bin/busybox", "wget", "-q", "-O", "-", "http://localhost:8080/health"]
+ 
+ CMD ["/app/bin/server", "--port", "8080", "--db-path", "/data"]
