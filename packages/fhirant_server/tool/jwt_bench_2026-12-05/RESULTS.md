@@ -9,8 +9,14 @@ crypto, crypto, pc, pc, crypto (`bench.tsv`).
 
 About 20 us a request. A phone request with no crypto took 51 ms
 (`tool/device_checks/RESULTS.md`, 2026-12-04), so this is under 0.1% of it.
-Recommendation (2026-12-05, not yet decided by Grey): tokens stay on
+Decided by Grey 2026-12-05 ("We can keep it"): tokens stay on
 dart_jsonwebtoken. Not
 Rust: an FFI call to save 20 us gains nothing. Not our own code: speed
 does not need it, and the library already compares signatures in
 constant time, and JwtService pins HS256.
+
+dart_jsonwebtoken 3.4.1 is the newest on pub.dev and still depends on
+pointycastle ^4.0.0, so pointycastle stays in the app and server. No
+advisory for either package in GitHub's advisory database (14 Pub
+advisories in all) or OSV.dev, both of which list jose's
+GHSA-vm9r-h74p-hg97 (checked 2026-12-05).
