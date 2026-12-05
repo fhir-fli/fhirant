@@ -2,6 +2,9 @@
 #0 building with "default" instance using docker driver
 
 #1 [internal] load build definition from Dockerfile
+#1 DONE 0.0s
+
+#1 [internal] load build definition from Dockerfile
 #1 transferring dockerfile: 5.45kB done
 #1 DONE 0.0s
 
@@ -9,94 +12,150 @@
 #2 DONE 0.0s
 
 #3 [internal] load metadata for docker.io/library/busybox:musl
-#3 DONE 0.2s
+#3 DONE 0.3s
 
 #4 [internal] load .dockerignore
 #4 transferring context: 1.16kB done
 #4 DONE 0.0s
 
-#5 [internal] load build context
-#5 DONE 0.0s
+#5 [build  1/12] FROM docker.io/library/dart:stable@sha256:2d74fb22d7f8dba07862754953f5ebc50f3ac35a7b7ce18b6dd5629056c80f05
+#5 resolve docker.io/library/dart:stable@sha256:2d74fb22d7f8dba07862754953f5ebc50f3ac35a7b7ce18b6dd5629056c80f05 0.1s done
+#5 DONE 0.1s
 
-#6 [build  1/12] FROM docker.io/library/dart:stable@sha256:2d74fb22d7f8dba07862754953f5ebc50f3ac35a7b7ce18b6dd5629056c80f05
-#6 resolve docker.io/library/dart:stable@sha256:2d74fb22d7f8dba07862754953f5ebc50f3ac35a7b7ce18b6dd5629056c80f05 0.1s done
+#6 [healthcheck 1/1] FROM docker.io/library/busybox:musl@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6
+#6 resolve docker.io/library/busybox:musl@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6 0.1s done
 #6 DONE 0.1s
 
-#7 [healthcheck 1/1] FROM docker.io/library/busybox:musl@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6
-#7 resolve docker.io/library/busybox:musl@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6 0.1s done
-#7 DONE 0.1s
+#7 [internal] load build context
+#7 transferring context: 66.05kB 0.0s done
+#7 DONE 0.0s
 
-#5 [internal] load build context
-#5 transferring context: 50.43kB 0.0s done
-#5 DONE 0.0s
-
-#8 [build 12/12] RUN a="$(uname -m)-linux-gnu" &&     cp "/lib/$a/libgcc_s.so.1" "/runtime/lib/$a/" &&     mkdir -p /empty/data /empty/tmp
+#8 [build  4/12] WORKDIR /app
 #8 CACHED
 
-#9 [build 10/12] RUN cd /app/packages/fhirant_server && dart pub get
+#9 [build  5/12] COPY packages/fhirant_crypto/ /app/packages/fhirant_crypto/
 #9 CACHED
 
-#10 [build  5/12] COPY packages/fhirant_crypto/ /app/packages/fhirant_crypto/
+#10 [build  6/12] COPY packages/fhirant_logging/ /app/packages/fhirant_logging/
 #10 CACHED
 
-#11 [build  3/12] RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |     sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
+#11 [build  2/12] RUN apt-get update &&     apt-get install -y --no-install-recommends clang curl git &&     rm -rf /var/lib/apt/lists/*
 #11 CACHED
 
-#12 [stage-2 1/7] COPY --from=build /runtime/ /
+#12 [build  3/12] RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |     sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
 #12 CACHED
 
-#13 [stage-2 5/7] COPY --from=build --chown=1000:1000 /empty/data /data
+#13 [build  7/12] COPY packages/fhirant_db/ /app/packages/fhirant_db/
 #13 CACHED
 
-#14 [build  2/12] RUN apt-get update &&     apt-get install -y --no-install-recommends clang curl git &&     rm -rf /var/lib/apt/lists/*
-#14 CACHED
+#14 [build  8/12] COPY packages/fhirant_server/ /app/packages/fhirant_server/
+#14 DONE 0.2s
 
-#15 [stage-2 4/7] COPY --from=build --chown=1000:1000 /app/packages/fhirant_server/assets/terminology_fixtures/ /app/terminology_fixtures/
-#15 CACHED
+#15 [build  9/12] RUN t="$(uname -m)-unknown-linux-gnu" &&     sed -i '/^targets = \[/,/^\]/c targets = ["'"$t"'"]'       /app/packages/fhirant_crypto/rust/rust-toolchain.toml &&     grep -q "^targets = \[\"$t\"\]$"       /app/packages/fhirant_crypto/rust/rust-toolchain.toml
+#15 DONE 0.3s
 
-#16 [build  7/12] COPY packages/fhirant_db/ /app/packages/fhirant_db/
-#16 CACHED
+#16 [build 10/12] RUN cd /app/packages/fhirant_server && dart pub get
+#16 0.274 Resolving dependencies...
+#16 4.018 Downloading packages...
+#16 9.542   _fe_analyzer_shared 105.0.0 (111.0.0 available)
+#16 9.542   analyzer 14.1.0 (14.7.0 available)
+#16 9.542   archive 4.2.0 (4.7.1 available)
+#16 9.542   clock 1.1.2 (1.1.3 available)
+#16 9.542   coverage 1.15.1 (1.16.2 available)
+#16 9.542   crypto 3.0.7 (3.0.8 available)
+#16 9.542   drift 2.34.3 (2.35.4 available)
+#16 9.542   fhir_node 0.6.1 (0.6.2 available)
+#16 9.542   fhir_r4 0.14.1 (0.14.2 available)
+#16 9.542   fhir_r4_bulk 0.14.0 (0.14.1 available)
+#16 9.542   fhir_r4_cql 0.14.0 (0.14.1 available)
+#16 9.542   fhir_r4_mapping 0.14.0 (0.14.1 available)
+#16 9.542   fhir_r4_path 0.14.1 (0.14.2 available)
+#16 9.542   fhir_r4_validation 0.14.0 (0.14.1 available)
+#16 9.542   fhir_validation 0.13.1 (0.13.2 available)
+#16 9.542   frontend_server_client 4.0.0 (4.2.0 available)
+#16 9.542   glob 2.1.3 (2.2.0 available)
+#16 9.542   http_multi_server 3.2.2 (3.2.3 available)
+#16 9.542   io 1.0.5 (1.1.0 available)
+#16 9.542   mime 2.0.0 (2.1.0 available)
+#16 9.542   native_toolchain_c 0.19.4 (0.19.6 available)
+#16 9.542   petitparser 7.0.2 (7.2.0 available)
+#16 9.542   platform 3.1.6 (3.2.0 available)
+#16 9.542   pool 1.5.2 (1.5.3 available)
+#16 9.542   posix 6.5.2 (6.5.4 available)
+#16 9.542   process 5.0.5 (5.0.6 available)
+#16 9.542   pub_semver 2.2.0 (2.2.1 available)
+#16 9.542   riverpod 3.4.2 (3.5.0 available)
+#16 9.542   riverpod_annotation 4.0.6 (4.0.8 available)
+#16 9.542   shelf 1.4.2 (1.4.3 available)
+#16 9.542   shelf_packages_handler 3.0.2 (3.0.3 available)
+#16 9.542   shelf_router 1.1.4 (1.1.5 available)
+#16 9.542   shelf_static 1.1.3 (1.2.1 available)
+#16 9.542   sqlite3 3.5.2 (3.9.2 available)
+#16 9.542   stack_trace 1.12.1 (1.12.2 available)
+#16 9.542   test 1.31.2 (1.33.0 available)
+#16 9.542   test_api 0.7.13 (0.7.15 available)
+#16 9.542   test_core 0.6.19 (0.6.21 available)
+#16 9.542   very_good_analysis 10.3.0 (11.1.0 available)
+#16 9.542   vm_service 15.3.0 (15.4.0 available)
+#16 9.542   web 1.1.1 (1.1.2 available)
+#16 9.542   xml 6.6.1 (7.2.0 available)
+#16 9.542   xml2json 6.2.7 (6.2.9 available)
+#16 9.542   yaml 3.1.3 (3.1.4 available)
+#16 9.542 Got dependencies!
+#16 9.542 44 packages have newer versions incompatible with dependency constraints.
+#16 9.542 Try `dart pub outdated` for more information.
+#16 DONE 9.9s
 
-#17 [build  4/12] WORKDIR /app
-#17 CACHED
+#17 [build 11/12] RUN cd /app/packages/fhirant_server &&     dart build cli -o /app/out
+#17 0.392 Running build hooks...Running build hooks...Running link hooks...Running link hooks...Copying 2 build assets:
+#17 85.62 package:sqlite3/src/ffi/libsqlite3.g.dart
+#17 85.62 package:fhirant_crypto/src/bindings.dart
+#17 154.6 Generated: /app/out/bundle/bin/server
+#17 DONE 154.7s
 
-#18 [stage-2 2/7] COPY --from=build --chown=1000:1000 /app/out/bundle/ /app/
-#18 CACHED
+#18 [build 12/12] RUN a="$(uname -m)-linux-gnu" &&     cp "/lib/$a/libgcc_s.so.1" "/runtime/lib/$a/" &&     mkdir -p /empty/data /empty/tmp
+#18 DONE 0.3s
 
-#19 [stage-2 6/7] COPY --from=build --chmod=1777 /empty/tmp /tmp
+#6 [healthcheck 1/1] FROM docker.io/library/busybox:musl@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6
+#6 CACHED
+
+#19 [stage-2 1/7] COPY --from=build /runtime/ /
 #19 CACHED
 
-#20 [stage-2 3/7] COPY --from=build --chown=1000:1000 /app/packages/fhirant_server/assets/fhir_spec/ /app/fhir_spec/
-#20 CACHED
+#20 [stage-2 2/7] COPY --from=build --chown=1000:1000 /app/out/bundle/ /app/
+#20 DONE 0.1s
 
-#21 [build  9/12] RUN t="$(uname -m)-unknown-linux-gnu" &&     sed -i '/^targets = \[/,/^\]/c targets = ["'"$t"'"]'       /app/packages/fhirant_crypto/rust/rust-toolchain.toml &&     grep -q "^targets = \[\"$t\"\]$"       /app/packages/fhirant_crypto/rust/rust-toolchain.toml
-#21 CACHED
+#21 [stage-2 3/7] COPY --from=build --chown=1000:1000 /app/packages/fhirant_server/assets/fhir_spec/ /app/fhir_spec/
+#21 DONE 0.1s
 
-#22 [build 11/12] RUN cd /app/packages/fhirant_server &&     dart build cli -o /app/out
-#22 CACHED
+#22 [stage-2 4/7] COPY --from=build --chown=1000:1000 /app/packages/fhirant_server/assets/terminology_fixtures/ /app/terminology_fixtures/
+#22 DONE 0.1s
 
-#23 [build  8/12] COPY packages/fhirant_server/ /app/packages/fhirant_server/
-#23 CACHED
+#23 [stage-2 5/7] COPY --from=build --chown=1000:1000 /empty/data /data
+#23 DONE 0.1s
 
-#24 [build  6/12] COPY packages/fhirant_logging/ /app/packages/fhirant_logging/
-#24 CACHED
+#24 [stage-2 6/7] COPY --from=build --chmod=1777 /empty/tmp /tmp
+#24 DONE 0.1s
 
 #25 [stage-2 7/7] COPY --from=healthcheck /bin/busybox /bin/busybox
-#25 CACHED
+#25 DONE 0.1s
 
 #26 exporting to image
-#26 exporting layers done
-#26 exporting manifest sha256:89dd9046ef46241a5991a2f85ed741373a2920d5f6c192067e38958b0572d1bb 0.0s done
-#26 exporting config sha256:7bfdcc5c7678de00fca985e13d7adf2bf74bfa335672dee8ee9ac8db83a8756b 0.0s done
-#26 exporting attestation manifest sha256:9f978fb3893d8c56a1ffbb776899c5ef3dc4ecdcf0fdbeb57b4552370acdb1c4 0.0s done
-#26 exporting manifest list sha256:431855b191aac8c9c05c6a9fe2e8e151646810e9a37b8493ee9b3391cc6554f4 0.1s done
+#26 exporting layers
+#26 exporting layers 2.2s done
+#26 exporting manifest sha256:8fdac42d35f4f782e55b8e5ab494287d9283bc3aa9c6ad257e3d8290aa217601 0.0s done
+#26 exporting config sha256:a63c93d734cdec691667091c04af96980d364ee723a41ab542f4c2215c4a4e9a 0.0s done
+#26 exporting attestation manifest sha256:67dbb0b5d624a70529e2a99c39420771211c5f9e249dde17abe3b8b48c919a43
+#26 exporting attestation manifest sha256:67dbb0b5d624a70529e2a99c39420771211c5f9e249dde17abe3b8b48c919a43 0.0s done
+#26 exporting manifest list sha256:23de717617b6822854297568167efa241379472d9cc1d8bab9ecbef5d3fc6b53 0.1s done
 #26 naming to docker.io/library/fhirant-test:latest
 #26 naming to docker.io/library/fhirant-test:latest done
-#26 unpacking to docker.io/library/fhirant-test:latest 0.0s done
-#26 DONE 0.3s
+#26 unpacking to docker.io/library/fhirant-test:latest
+#26 unpacking to docker.io/library/fhirant-test:latest 0.4s done
+#26 DONE 2.8s
 
 === Starting container ===
-7386acd1f0c48f8fb01862b94c6e71441de14dcaa9e742c0afc3e9f397332790
+c472f4b2aceb3d2df0805bbc44dc9d91ec2012578d5bea3a8143b0ce3b7b1b86
 === Waiting for server to be ready ===
   Server ready after 15s
 
@@ -119,6 +178,8 @@
 === Test: Register first user ===
   PASS: POST /auth/register without the bootstrap token is 403 (HTTP 403)
   PASS: bootstrap token found in the container log
+  PASS: the bootstrap token file is the owner's only (mode 600)
+  PASS: no file was left unrestricted
   PASS: POST /auth/register with the bootstrap token returns 201 (HTTP 201)
   PASS: First user gets admin role
   PASS: Register returns a JWT token
@@ -142,10 +203,10 @@
 === Test: Create Patient ===
   PASS: POST /Patient returns 201 (HTTP 201)
   PASS: Response contains Patient resourceType
-  PASS: Patient created with ID e7d6a6ea-751f-4950-95cf-0d3695ab14df
+  PASS: Patient created with ID b656e9c4-a1c0-49e8-8fac-be13a6ccce6f
 
 === Test: Read Patient ===
-  PASS: GET /Patient/e7d6a6ea-751f-4950-95cf-0d3695ab14df returns 200 (HTTP 200)
+  PASS: GET /Patient/b656e9c4-a1c0-49e8-8fac-be13a6ccce6f returns 200 (HTTP 200)
   PASS: Read returns same patient
   PASS: Patient has correct family name
 
@@ -179,7 +240,7 @@
   PASS: with the admin role
 
 === Test: uploaded files are scanned by clamd ===
-  clamd ready after 9s
+  clamd ready after 10s
   PASS: a clean file is stored (HTTP 201)
   PASS: the EICAR file is refused (HTTP 422)
   PASS: named by clamd's signature
@@ -194,7 +255,7 @@
   PASS: the clean Binary was (HTTP 200)
 
 ===============================
-  Results: 56 passed, 0 failed
+  Results: 58 passed, 0 failed
 ===============================
 
 === Cleaning up ===

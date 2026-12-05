@@ -169,6 +169,24 @@ else
   echo "  PASS: bootstrap token found in the container log"
   PASS=$((PASS + 1))
 fi
+# The token file is the owner's only. The server set the mode by running
+# `chmod`, which the empty-base image does not have: the file was left as
+# created and the log said "Could not restrict" (CI, 2026-12-05).
+MODE=$(docker exec "$CONTAINER_NAME" /bin/busybox stat -c '%a' /data/.bootstrap_token 2>&1)
+if [ "$MODE" = 600 ]; then
+  echo "  PASS: the bootstrap token file is the owner's only (mode 600)"
+  PASS=$((PASS + 1))
+else
+  echo "  FAIL: the bootstrap token file's mode is '$MODE', not 600"
+  FAIL=$((FAIL + 1))
+fi
+if docker logs "$CONTAINER_NAME" 2>&1 | grep -q 'Could not restrict'; then
+  echo "  FAIL: the server could not restrict a file to its owner"
+  FAIL=$((FAIL + 1))
+else
+  echo "  PASS: no file was left unrestricted"
+  PASS=$((PASS + 1))
+fi
 RESPONSE=$(curl -s -w "\n%{http_code}" -X POST "$BASE/auth/register" \
   -H "X-Forwarded-For: $TEST_IP" \
   -H "Content-Type: application/json" \
@@ -527,6 +545,14 @@ else
     assert_status "a restore with an infected entry still restores" 200 "$STATUS"
     assert_contains "the rest" '1 saved, 1 errors' "$BODY"
     assert_contains "the infected entry left out by its signature" 'Eicar-Test-Signature' "$BODY"
+    # A failure here used to show nothing of the scanning server: its reply
+    # and its log are printed, so a CI run says why (2026-12-05: a 500 in CI
+    # only, on the empty-base image).
+    if [ "$STATUS" != 200 ]; then
+      echo "  restore reply: $BODY"
+      docker exec "$SCAN_CONTAINER" /bin/busybox ls -ld /tmp /data || true
+      docker logs "$SCAN_CONTAINER" 2>&1 | grep -v '"level":"INFO"' || true
+    fi
     for CASE in restored-bad restored-ok; do
       STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$SCAN_BASE/Binary/$CASE" \
         -H "Authorization: Bearer $SCAN_TOKEN" \

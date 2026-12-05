@@ -129,9 +129,7 @@ Future<String?> issueBootstrapToken(
     return null;
   }
   final token = generateBootstrapToken();
-  file.parent.createSync(recursive: true);
-  file.writeAsStringSync(token, flush: true);
-  JwtSecret.restrictToOwner(file);
+  JwtSecret.writeOwnerOnly(file, token);
   return token;
 }
 

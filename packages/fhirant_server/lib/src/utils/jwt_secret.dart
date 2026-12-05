@@ -1,7 +1,9 @@
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:ffi/ffi.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
 
 /// Generation and offline-friendly persistence of the JWT signing secret.
@@ -56,30 +58,56 @@ class JwtSecret {
     }
 
     final secret = generate();
-    file.parent.createSync(recursive: true);
-    file.writeAsStringSync(secret, flush: true);
-    restrictToOwner(file);
+    writeOwnerOnly(file, secret);
     return secret;
+  }
+
+  /// Writes [contents] to [file] so that only its owner can read it: the
+  /// file is emptied and restricted first, then written, so the secret is
+  /// never on disk under a wider mode.
+  static void writeOwnerOnly(File file, String contents) {
+    file.parent.createSync(recursive: true);
+    file.writeAsStringSync('', flush: true);
+    restrictToOwner(file);
+    file.writeAsStringSync(contents, flush: true);
   }
 
   /// Best-effort tightening of file permissions to owner-only (POSIX).
   /// No-op on platforms without `chmod` (e.g. Windows), where filesystem
   /// ACLs govern access instead. Non-fatal on failure — the secret is still
-  /// random and local either way.
+  /// random and local either way — but logged, so a secret left readable
+  /// by others is at least visible.
+  ///
+  /// libc's chmod(2), through dart:ffi. It ran the `chmod` program, which
+  /// the server's Docker image (an empty base since 2026-12-05) does not
+  /// have: every file was left as created (CI log, PR #140).
   static void restrictToOwner(File file) {
-    if (Platform.isLinux || Platform.isMacOS) {
+    if (!(Platform.isLinux || Platform.isMacOS)) return;
+    try {
+      final path = file.path.toNativeUtf8();
       try {
-        Process.runSync('chmod', ['600', file.path]);
-      } catch (e, stackTrace) {
-        // Non-fatal: permissions are a hardening bonus, not a correctness
-        // need. Logged rather than ignored, so a secret left world-readable
-        // is at least visible.
-        FhirantLogging().logWarning(
-          'Could not restrict ${file.path} to its owner (chmod 600)',
-          e,
-          stackTrace,
-        );
+        final result = _chmod(path, 384); // 0o600
+        if (result != 0) {
+          throw FileSystemException('chmod(2) returned $result', file.path);
+        }
+      } finally {
+        malloc.free(path);
       }
+    } catch (e, stackTrace) {
+      FhirantLogging().logWarning(
+        'Could not restrict ${file.path} to its owner (chmod 600)',
+        e,
+        stackTrace,
+      );
     }
   }
+
+  // mode_t is 32 bits on Linux and 16 on macOS (sys/types.h).
+  static final int Function(Pointer<Utf8>, int) _chmod = Platform.isMacOS
+      ? DynamicLibrary.process().lookupFunction<
+          Int32 Function(Pointer<Utf8>, Uint16),
+          int Function(Pointer<Utf8>, int)>('chmod')
+      : DynamicLibrary.process().lookupFunction<
+          Int32 Function(Pointer<Utf8>, Uint32),
+          int Function(Pointer<Utf8>, int)>('chmod');
 }

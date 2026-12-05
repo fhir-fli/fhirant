@@ -49,3 +49,24 @@ bytes (`wget_exit_codes.log`, last line).
 
 Not checked: an arm64 build. The Dockerfile names the architecture by
 `uname -m`, not by a fixed x86_64 path, but only x86_64 was built.
+
+## The first CI run (PR #140): two things the local run did not show
+
+- The server set a secret file's mode by running the `chmod` program;
+  the empty-base image has none. CI's log: "Could not restrict
+  /data/.bootstrap_token to its owner (chmod 600) ... ProcessException:
+  No such file or directory" (`ci_docker_fail.log`). The JWT secret file
+  went the same way when no `FHIRANT_JWT_SECRET` is given. Local
+  `test_docker.sh` passed because nothing checked the mode. Fixed: libc
+  chmod(2) through dart:ffi, and the file is restricted while still empty
+  (`JwtSecret.writeOwnerOnly`). New test `jwt_secret_test.dart` "owner-only
+  with no chmod program on the PATH": 664 against the old code, 600 now.
+  `test_docker.sh` now checks the token file's mode and that the log has
+  no "Could not restrict": 58 passed, 0 failed.
+- `$restore` with clamd answered 500 in CI (4 of 56 failed), 200 here.
+  The reply and the server's log were not printed, so the cause is
+  unknown; `test_docker.sh` now prints both when it fails.
+
+fhirant_server `dart test`: 1,869 passed (`server_tests.log`; a first run
+hit "Disk quota exceeded" in /tmp on 15 files and was rerun with TMPDIR
+on disk). `dart analyze`: no issues.
