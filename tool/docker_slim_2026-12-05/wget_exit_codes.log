@@ -1,0 +1,8 @@
+wget: can't connect to remote host (127.0.0.1): Connection refused
+refused: exit 1
+wget: server returned error: HTTP/1.1 400 Bad Request
+404 route: exit 1
+{"status":"ok","uptime":1,"version":"1.0.0","database":"connected","timestamp":"2026-12-05T16:55:29.356613Z"}health: exit 0
+wget: download timed out
+timeout: exit 1
+171895032

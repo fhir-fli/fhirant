@@ -105,5 +105,22 @@ void main() {
         reason: 'expected rw------- (0600), got ${mode.toRadixString(8)}',
       );
     });
+
+    // The server's Docker image has no `chmod` program; the mode was set by
+    // running one, and every file was left as created (PR #140's CI).
+    test('owner-only with no chmod program on the PATH', () async {
+      if (!Platform.isLinux && !Platform.isMacOS) return;
+      final result = await Process.run(
+        Platform.resolvedExecutable,
+        ['test/utils/probes/owner_only_probe.dart', tmp.path],
+        environment: {'PATH': ''},
+      );
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      expect(result.stdout as String, isNot(contains('Could not restrict')));
+      expect(
+        (result.stdout as String).trim().split('\n'),
+        ['.jwt_secret 600', 'token 600'],
+      );
+    });
   });
 }

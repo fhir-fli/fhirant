@@ -1,0 +1,12 @@
+rustup 1.29.3 (edbc831ce 2026-11-02)
+info: This is the version for the rustup toolchain manager, not the rustc compiler.
+info: no `rustc` is currently active
+info: default toolchain set to 1.100.1-x86_64-unknown-linux-gnu
+info: checking for self-update (current version: 1.29.3)
+AFTER INSTALL: x86_64-unknown-linux-gnu 
+info: syncing channel updates for 1.100.1-x86_64-unknown-linux-gnu
+info: latest update on 2026-11-27 for version 1.100.1 (20ddd0171 2026-11-25)
+info: component rust-std is up to date
+info: downloading 9 components
+1.100.1-x86_64-unknown-linux-gnu (overridden by '/crate/rust-toolchain.toml')
+AFTER SHOW IN CRATE: aarch64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim aarch64-linux-android aarch64-unknown-linux-gnu armv7-linux-androideabi x86_64-apple-darwin x86_64-apple-ios x86_64-linux-android x86_64-unknown-linux-gnu 

@@ -1,0 +1,23 @@
+sha256:845031d6a7c67870033e7d96ef8b38147bc2c66b71d74ee0bc31bc42bd052b73
+info: syncing channel updates for 1.100.1-x86_64-unknown-linux-gnu
+info: latest update on 2026-11-27 for version 1.100.1 (20ddd0171 2026-11-25)
+info: downloading 3 components
+warn: the missing active toolchain `1.100.1-x86_64-unknown-linux-gnu` has been auto-installed
+warn: auto-installation is deprecated for most `rustup` commands
+warn: scripts relying on this behavior in `rustup` may stop working in the future
+warn: to install the active toolchain, use `rustup install` instead
+warn: see <https://github.com/rust-lang/rustup/issues/4836> for more info
+x86_64-unknown-linux-gnu
+600M	/opt/rustup
+targets = ["x86_64-unknown-linux-gnu"]
+total 3224
+drwxr-xr-x 1 root root    4096 Dec  5 16:46 .
+drwxr-xr-x 1 root root    4096 Sep 19 00:45 ..
+-rwxr-xr-x 1 root root 1995216 Jun 29 21:37 libc.so.6
+-rw-r--r-- 1 root root   14408 Jun 29 21:37 libdl.so.2
+-rw-r--r-- 1 root root  182856 Dec  5 16:46 libgcc_s.so.1
+-rw-r--r-- 1 root root  977112 Jun 29 21:37 libm.so.6
+-rw-r--r-- 1 root root   14336 Jun 29 21:37 libnss_dns.so.2
+-rw-r--r-- 1 root root   14408 Jun 29 21:37 libpthread.so.0
+-rw-r--r-- 1 root root   63936 Jun 29 21:37 libresolv.so.2
+-rw-r--r-- 1 root root   14552 Jun 29 21:37 librt.so.1
