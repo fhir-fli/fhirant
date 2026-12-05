@@ -1,0 +1,4 @@
+STEP 12.894534002 s: rustup toolchain install 1.100.1 (host target only)
+TARGETS x86_64-unknown-linux-gnu 
+RUSTUP_SIZE 600M
+exit 0

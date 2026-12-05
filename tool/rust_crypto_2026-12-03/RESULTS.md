@@ -43,9 +43,16 @@ restore and export files made before the change all read after it.
 | new2 | 254.6 | 1,533,963,011 |
 | base2 | 191.1 | 1,531,561,808 |
 
-Build +46 to +98 s: rustup, the pinned toolchain and the crate (the build
-hook prints nothing, so how the time splits, and whether rustup fetched all
-ten targets the toolchain file names, is unmeasured). Image +2.4 MB (`lib/libfhirant_crypto.so`, 794,840 bytes).
+Build +46 to +98 s (+22 to +50%). Per step, from the `--progress=plain`
+logs: every extra second is in `dart build cli` (base 142.0 and 159.4 s,
+new 192.9 and 225.2 s); installing rustup itself is under 3 s. Inside
+that step, timed alone in dart:stable (`docker_split/split.sh`, 2026-12-04):
+rustup 5.1 s; the toolchain rust-toolchain.toml pins, 28.5 s and 1.9 GB,
+because it fetches all ten targets; `cargo build --release` of the crate
+(74 crates in the lock) 15.1 s. The image needs only x86_64 Linux: that
+target alone is 12.9 s and 600 MB (`docker_split/host_only.sh`), so the
+nine others cost about 16 s of each build, and nothing in the image.
+Image +2.4 MB (`lib/libfhirant_crypto.so`, 794,840 bytes).
 `test_docker.sh` against the new image: 56 passed, 0 failed
 (`test_docker.new.log`).
 
