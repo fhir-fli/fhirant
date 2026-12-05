@@ -62,3 +62,5 @@ Image +2.4 MB (`lib/libfhirant_crypto.so`, 794,840 bytes).
 `dart_jsonwebtoken` 3.4.1 signs and checks the server's HS256 tokens with
 pointycastle's HMAC (`lib/src/algorithms.dart`, `pc.Mac('SHA-256/HMAC')`),
 so pointycastle is still in the server's dependencies through it.
+Kept, by Grey's decision 2026-12-05: HS256 there costs about 20 us a
+token more than package:crypto (`packages/fhirant_server/tool/jwt_bench_2026-12-05`).
