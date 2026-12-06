@@ -39,7 +39,7 @@ void main() {
   test('a resource saved in between does not change the id', () async {
     final both = await Future.wait<Object>([
       db.createUser(username: 'alone', passwordHash: 'h', salt: 's'),
-      db.saveResource(const fhir.Patient()),
+      db.saveResource(fhir.Patient()),
     ]);
     expect(both.first, (await db.getUserByUsername('alone'))!.id);
   });
