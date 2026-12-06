@@ -8,7 +8,8 @@ send at the same moment a search (GET /Patient?family=race, which loads
 the uploaded search parameters outside any transaction) and a one-Patient
 transaction Bundle (POST /), each with a 20 s limit; then GET /health
 with 5 s. mode "race" sends both; mode "tx" sends only the transaction
-(the control). One line per try, flushed. Experimentation mode (no
+(the control); mode "warm" first sends one search alone and waits for
+it, so the store's setup is done, then sends both. One line per try, flushed. Experimentation mode (no
 sign-in), through `adb forward tcp:18080 tcp:8080`.
 """
 import json
@@ -74,9 +75,12 @@ def main():
                              "name": [{"family": "Okello"}]},
                 "request": {"method": "PUT", "url": f"Patient/race-{t}"}}]}).encode()
             res = {}
+            if mode == "warm":
+                call("GET", "/Patient?family=warm", None,
+                     {"accept": "application/fhir+json"})
             th = [threading.Thread(target=lambda: res.__setitem__("tx", call(
                 "POST", "/", body, {"content-type": "application/fhir+json"})))]
-            if mode == "race":
+            if mode in ("race", "warm"):
                 th.append(threading.Thread(target=lambda: res.__setitem__("search", call(
                     "GET", "/Patient?family=race", None, {"accept": "application/fhir+json"}))))
             for x in th:

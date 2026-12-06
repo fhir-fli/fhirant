@@ -87,3 +87,14 @@ setup; B saves a SearchParameter, then A sends a save and a transaction
 together. 30 of 30 completed, and A's list was rebuilt each time. The
 reading was wrong for this case, or its window is too small to hit; only
 the first setup after opening froze.
+
+## With the setup done first: no freeze (phone)
+
+`phone_race.py` mode `warm` (`race_warm.log`): after Start, one search
+alone, answered, then the same search + transaction pair. Alternated
+with the plain race, 5 tries each, a61ec43: warm 5 of 5 answered (200 in
+0.22-0.50 s, /health 200); plain race 5 of 5 frozen. Matches the store
+probe's "registry loaded first" row.
+
+Cleanup: Patient/race-1 deleted again, server stopped, app
+force-stopped, adb forward removed.
