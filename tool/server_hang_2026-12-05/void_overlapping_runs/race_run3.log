@@ -1,0 +1,8 @@
+a61ec43	tx	1	200	0.251		200
+a61ec43	race	1	error:TimeoutError	20.032	error:TimeoutError	error:TimeoutError
+a61ec43	tx	1	200	0.294		200
+a61ec43	race	1	error:TimeoutError	20.031	error:TimeoutError	error:TimeoutError
+a61ec43	tx	1	200	0.284		200
+a61ec43	race	1	error:TimeoutError	20.023	error:TimeoutError	error:TimeoutError
+a61ec43	tx	1	200	0.315		200
+a61ec43	race	1	not-up			

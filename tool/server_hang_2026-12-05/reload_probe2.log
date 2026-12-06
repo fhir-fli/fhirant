@@ -1,0 +1,51 @@
+Running build hooks...Running build hooks...00:00 +0: loading test/unit/zz_reload2_test.dart
+00:00 +0: A: race after each of 30 uploads through B
+WARNING (drift): It looks like you've created the database class FhirAntDb multiple times. When these two databases use the same QueryExecutor, race conditions will occur and might corrupt the database. 
+Try to follow the advice at https://drift.simonbinder.eu/faq/#using-the-database or, if you know what you're doing, set driftRuntimeOptions.dontWarnAboutMultipleDatabases = true
+Here is the stacktrace from when the database was opened a second time:
+#0      GeneratedDatabase._handleInstantiated (package:drift/src/runtime/api/db_base.dart:96:30)
+#1      GeneratedDatabase._whenConstructed (package:drift/src/runtime/api/db_base.dart:73:12)
+#2      new GeneratedDatabase (package:drift/src/runtime/api/db_base.dart:64:5)
+#3      new _$FhirDb (package:fhir_db/src/fhir_db.g.dart:6605:31)
+#4      new FhirDb (package:fhir_db/src/fhir_db.dart)
+#5      new FhirDb (package:fhir_r4_db/src/fhir_db.dart:14:21)
+#6      new FhirAntDb (package:fhirant_db/db/fhirant_db.dart)
+#7      main.<anonymous closure> (file:///home/grey/dev/fhir/fhirant/packages/fhirant_db/test/unit/zz_reload2_test.dart:43:9)
+<asynchronous suspension>
+#8      Future._kTrue (dart:async/future.dart:702:3)
+<asynchronous suspension>
+#9      _CustomZone.bindUnaryCallbackGuarded.<anonymous closure> (dart:async/zone.dart:748:12)
+<asynchronous suspension>
+This warning will only appear on debug builds.
+reload 0 gen 1 tx completed outside completed A-registry rebuilt
+reload 1 gen 2 tx completed outside completed A-registry rebuilt
+reload 2 gen 3 tx completed outside completed A-registry rebuilt
+reload 3 gen 4 tx completed outside completed A-registry rebuilt
+reload 4 gen 5 tx completed outside completed A-registry rebuilt
+reload 5 gen 6 tx completed outside completed A-registry rebuilt
+reload 6 gen 7 tx completed outside completed A-registry rebuilt
+reload 7 gen 8 tx completed outside completed A-registry rebuilt
+reload 8 gen 9 tx completed outside completed A-registry rebuilt
+reload 9 gen 10 tx completed outside completed A-registry rebuilt
+reload 10 gen 11 tx completed outside completed A-registry rebuilt
+reload 11 gen 12 tx completed outside completed A-registry rebuilt
+reload 12 gen 13 tx completed outside completed A-registry rebuilt
+reload 13 gen 14 tx completed outside completed A-registry rebuilt
+reload 14 gen 15 tx completed outside completed A-registry rebuilt
+reload 15 gen 16 tx completed outside completed A-registry rebuilt
+reload 16 gen 17 tx completed outside completed A-registry rebuilt
+reload 17 gen 18 tx completed outside completed A-registry rebuilt
+reload 18 gen 19 tx completed outside completed A-registry rebuilt
+reload 19 gen 20 tx completed outside completed A-registry rebuilt
+reload 20 gen 21 tx completed outside completed A-registry rebuilt
+reload 21 gen 22 tx completed outside completed A-registry rebuilt
+reload 22 gen 23 tx completed outside completed A-registry rebuilt
+reload 23 gen 24 tx completed outside completed A-registry rebuilt
+reload 24 gen 25 tx completed outside completed A-registry rebuilt
+reload 25 gen 26 tx completed outside completed A-registry rebuilt
+reload 26 gen 27 tx completed outside completed A-registry rebuilt
+reload 27 gen 28 tx completed outside completed A-registry rebuilt
+reload 28 gen 29 tx completed outside completed A-registry rebuilt
+reload 29 gen 30 tx completed outside completed A-registry rebuilt
+frozen 0
+00:04 +1: All tests passed!
