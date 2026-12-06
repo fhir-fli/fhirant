@@ -56,3 +56,11 @@ was still driving the phone, two loops at once. Not counted.
 
 Left: Patient/race-1 deleted (410), server stopped, app force-stopped,
 a61ec43 installed, adb forward removed (`cleanup.log`).
+
+## How long the load takes
+
+`load_time_probe_test.dart` (laptop, same isolate, empty store, 5 fresh
+stores; `load_time.log`): the first load 113-162 ms, a later call
+0.2-1.4 ms. The store held no uploaded parameters, so the time is not
+reading them; where it goes inside the load was not split. The phone
+was not timed.
