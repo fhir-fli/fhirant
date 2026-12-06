@@ -180,12 +180,17 @@ class SmartScopeEnforcer {
   }
 
   /// Whether the caller may invoke a privileged system operation: either the
-  /// `admin` role, or possession of an explicit `system/` context scope.
+  /// `admin` role, or a `system/` scope on every type (`system/*.…`). A
+  /// system scope on one type is authority over that type only: any
+  /// `system/` scope used to count, so an app holding `system/AuditEvent.c`
+  /// to send its access log could run `$backup`, `$restore` and `$sync`.
   static bool isSystemAuthorized(List<String> scopes, String role) {
     if (role == 'admin') return true;
     return scopes.any((s) {
       final parsed = SmartScope.parse(s);
-      return parsed != null && parsed.context == 'system';
+      return parsed != null &&
+          parsed.context == 'system' &&
+          parsed.resourceType == '*';
     });
   }
 

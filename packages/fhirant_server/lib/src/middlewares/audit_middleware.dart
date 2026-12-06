@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
+import 'package:fhirant_server/src/auth/audit_feed.dart' show deviceIdSystem;
+import 'package:fhirant_server/src/auth/device_identity.dart';
 import 'package:shelf/shelf.dart';
 
 /// Identifier system for fhirant's own user accounts.
@@ -11,6 +13,11 @@ import 'package:shelf/shelf.dart';
 /// there is no URL to reference. This names the namespace the id belongs to,
 /// which is what makes the id meaningful to a later reader.
 const _userIdentifierSystem = 'urn:fhirant:users';
+
+/// Identifier system for the apps registered on this server, by client_id:
+/// the agent of a request an app made signed in as itself, which no
+/// account made.
+const _appIdentifierSystem = 'urn:fhirant:clients';
 
 /// Collects AuditEvents and writes them in one transaction per tick.
 ///
@@ -34,6 +41,15 @@ class AuditQueue {
 
   /// Where the events are written.
   final FhirAntDb db;
+
+  Future<String>? _device;
+
+  /// This device's client_id ([DeviceIdentity]), which every event names as
+  /// its `source.observer`: the site server it is sent to keeps an entry
+  /// only from the device it names. Read from the store once, and made
+  /// there the first time.
+  Future<String> deviceId() =>
+      _device ??= DeviceIdentity.load(db).then((d) => d.clientId);
 
   /// How long an event waits at most before its transaction.
   final Duration tick;
@@ -585,6 +601,9 @@ Future<void> _queueEvent(
     // `identifier` without any resource existing, so the account id from the
     // token identifies the actor without inventing Practitioner resources.
     final userId = authUser?['userId'];
+    // An app signed in as itself has no account; its client_id names it.
+    final appId = authUser?['role'] == 'app' ? authUser!['client_id'] : null;
+    final device = await queue.deviceId();
 
     // [interaction] is a restful-interaction code the caller knows better
     // than the path does: a Bundle's `transaction` or `batch`, or a created
@@ -630,6 +649,11 @@ Future<void> _queueEvent(
               'identifier': {
                 'system': _userIdentifierSystem,
                 'value': '$userId',
+              }
+            else if (appId is String)
+              'identifier': {
+                'system': _appIdentifierSystem,
+                'value': appId,
               },
             'display': username,
           },
@@ -643,8 +667,11 @@ Future<void> _queueEvent(
             },
         },
       ],
+      // The device that recorded the event, by its client_id: the site
+      // server this log is sent to checks it (audit_feed.dart).
       'source': {
         'observer': {
+          'identifier': {'system': deviceIdSystem, 'value': device},
           'display': 'FHIRant Server',
         },
       },

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:dart_jsonwebtoken/dart_jsonwebtoken.dart';
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
+import 'package:fhirant_server/src/auth/client_credentials.dart';
 import 'package:fhirant_server/src/auth/token_bound.dart';
 import 'package:fhirant_server/src/utils/jwt_service.dart';
 import 'package:fhirant_server/src/utils/no_store.dart';
@@ -15,15 +16,21 @@ import 'package:shelf/shelf.dart';
 ///
 /// POST /auth/token
 ///
-/// Supports two grant types:
+/// Supports three grant types:
 /// - `grant_type=refresh_token` — exchange a refresh token for new tokens
 /// - `grant_type=authorization_code` — exchange an authorization code
 ///   for tokens
+/// - `grant_type=client_credentials` — an app signing in as itself
+///   (SMART Backend Services; auth/client_credentials.dart). [baseUrl] is
+///   the server's address when known, one of the token endpoint URLs an
+///   app's assertion may name; [fetch] reads a key set an app publishes.
 Future<Response> refreshHandler(
   Request request,
   FhirAntDb dbInterface,
-  JwtService jwtService,
-) async {
+  JwtService jwtService, {
+  String? baseUrl,
+  JwksFetch fetch = fetchJwks,
+}) async {
   try {
     // Support both JSON and form-encoded bodies
     final bodyStr = await request.readAsString();
@@ -45,12 +52,22 @@ Future<Response> refreshHandler(
       return await _handleRefreshTokenGrant(body, jwtService, dbInterface);
     }
 
+    if (grantType == 'client_credentials') {
+      return await clientCredentialsGrant(
+        body,
+        dbInterface,
+        jwtService,
+        audiences: tokenEndpointUrls(baseUrl),
+        fetch: fetch,
+      );
+    }
+
     return Response(
       400,
       body: jsonEncode({
         'error': 'unsupported_grant_type',
-        'error_description':
-            'Supported grant types: authorization_code, refresh_token',
+        'error_description': 'Supported grant types: authorization_code, '
+            'refresh_token, client_credentials',
       }),
     );
   } catch (e, stackTrace) {

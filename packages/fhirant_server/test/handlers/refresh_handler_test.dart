@@ -38,7 +38,9 @@ void main() {
     }
 
     test('returns 400 for unsupported grant_type', () async {
-      final request = makeRequest({'grant_type': 'client_credentials'});
+      // `password` (RFC 6749 §4.3) is not offered: no client ever holds
+      // a person's password here.
+      final request = makeRequest({'grant_type': 'password'});
 
       final response = await refreshHandler(request, mockDb, jwtService);
       expect(response.statusCode, 400);

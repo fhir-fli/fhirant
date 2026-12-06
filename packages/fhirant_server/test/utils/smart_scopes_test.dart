@@ -332,6 +332,20 @@ void main() {
       );
     });
 
+    test('a system/ scope on one type is not system authority', () {
+      // A phone signed in as itself holds `system/AuditEvent.c` to send its
+      // access log. Any system/ scope used to be system authority, so that
+      // token could run `$backup`, `$restore` and `$sync`.
+      expect(
+        SmartScopeEnforcer.isSystemAuthorized(['system/AuditEvent.c'], 'app'),
+        isFalse,
+      );
+      expect(
+        SmartScopeEnforcer.isSystemAuthorized(['system/Patient.rs'], 'app'),
+        isFalse,
+      );
+    });
+
     test('user/ and patient/ scopes are not sufficient', () {
       expect(
         SmartScopeEnforcer.isSystemAuthorized(['user/*.*'], 'clinician'),

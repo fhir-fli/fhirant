@@ -101,6 +101,50 @@ List<String> _scopesNow(List<String>? requested, User account) =>
       SmartScopeEnforcer.heldScopes(account),
     );
 
+/// The app an app's own token names ([JwtService.isAppToken]) and the
+/// scopes it holds now, or null when the token no longer stands: the app is
+/// gone, no longer signs in as itself, or the token was revoked. The scopes
+/// are the token's narrowed to the app's registration as it is now, so an
+/// administrator's narrowing takes effect at once, as for an account.
+Future<({OAuthClient app, List<String> scopes})?> _appNow(
+  Map<String, dynamic> payload,
+  String rawToken,
+  FhirAntDb db,
+) async {
+  final app = await db.getOAuthClient(payload['sub'] as String);
+  if (app == null || !app.signsInAsItself) return null;
+  if (await db.isTokenRevoked(TokenHasher.hash(rawToken))) return null;
+  return (
+    app: app,
+    scopes: SmartScopeEnforcer.grantScopes(
+      _tokenScopes(payload) ?? const [],
+      app.systemScopes,
+      patientContext: false,
+    ),
+  );
+}
+
+/// What the rest of the server reads as `auth_user` for an app signed in
+/// as itself: no account (`userId` absent, read as -1), the app's
+/// client_id as its name, and the role `app`, which no account holds.
+Map<String, dynamic> _appAuthUser(
+  Map<String, dynamic> payload,
+  OAuthClient app,
+  List<String> scopes,
+) =>
+    {
+      ...payload,
+      'username': app.clientId,
+      'role': appRole,
+      'scope': scopes.join(' '),
+      'scopes': scopes,
+      'client_id': app.clientId,
+    };
+
+/// The role an app signed in as itself is given; no account holds it
+/// (`validRoles`).
+const appRole = 'app';
+
 /// Middleware that validates JWT Bearer tokens, enforces SMART scopes,
 /// and injects auth_user into the request context. Every response it
 /// returns or passes on carries, under [auditAgentKey], whoever the token
@@ -130,6 +174,18 @@ Middleware authMiddleware(JwtService jwtService, FhirAntDb dbInterface) {
           final rawToken = authHeader.substring(7);
           final payload = jwtService.verifyAccessToken(rawToken);
           final requested = payload == null ? null : _tokenScopes(payload);
+          if (payload != null &&
+              JwtService.isAppToken(payload) &&
+              SmartScopeEnforcer.allScopesParse(requested ?? const [])) {
+            final now = await _appNow(payload, rawToken, dbInterface);
+            if (now != null) {
+              final authUser = _appAuthUser(payload, now.app, now.scopes);
+              final updatedRequest =
+                  request.change(context: {'auth_user': authUser});
+              return _withAgent(await innerHandler(updatedRequest), authUser);
+            }
+            return innerHandler(request);
+          }
           if (payload != null &&
               SmartScopeEnforcer.allScopesParse(requested ?? const [])) {
             final revoked =
@@ -169,6 +225,51 @@ Middleware authMiddleware(JwtService jwtService, FhirAntDb dbInterface) {
       if (payload == null) {
         return unauthorized('Token is invalid or expired');
       }
+      // An app signed in as itself (`client_credentials`): no account, the
+      // app's registration in its place. Its token is refused once the app
+      // is removed or no longer signs in as itself, as a session is once
+      // its account is deactivated.
+      if (JwtService.isAppToken(payload)) {
+        final clientId = payload['sub'] as String;
+        final named = <String, dynamic>{
+          'username': clientId,
+          'client_id': clientId,
+          'role': appRole,
+        };
+        final requested = _tokenScopes(payload);
+        if (!SmartScopeEnforcer.allScopesParse(requested ?? const [])) {
+          return _withAgent(
+            forbidden(
+              'Token carries a scope this server does not understand. Scopes '
+              'must use SMART v2 syntax (context/Resource.cruds).',
+            ),
+            named,
+          );
+        }
+        final now = await _appNow(payload, token, dbInterface);
+        if (now == null) {
+          return _withAgent(
+            unauthorized(
+              'The app this token was issued to is not registered to sign '
+              'in as itself, or the token was revoked',
+            ),
+            named,
+          );
+        }
+        final principal = Principal(
+          userId: -1,
+          username: clientId,
+          role: appRole,
+          scopes: now.scopes,
+          clientId: clientId,
+        );
+        final refused = authorizeRequest(principal, request.method, path);
+        if (refused != null) return _withAgent(refused, named);
+        final authUser = _appAuthUser(payload, now.app, now.scopes);
+        final updatedRequest = request.change(context: {'auth_user': authUser});
+        return _withAgent(await innerHandler(updatedRequest), authUser);
+      }
+
       // From here the server's signature is verified; the token proves
       // which account key it was issued to, and nothing yet about who that
       // is here.

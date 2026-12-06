@@ -114,6 +114,13 @@ class Principal {
   /// `system/` scope.
   bool get isSystem => SmartScopeEnforcer.isSystemAuthorized(scopes, role);
 
+  /// Who owns what this caller starts (an export job): the account's id,
+  /// or for an app signed in as itself, which has no account, `app:` and
+  /// its client_id. Every app's userId is -1, so by id alone each app
+  /// owned every other app's jobs.
+  String get ownerKey =>
+      userId < 0 && clientId != null ? 'app:$clientId' : '$userId';
+
   /// Whether this is the synthetic caller dev mode injects.
   bool get isDevMode => username == 'dev-mode' && userId == -1;
 

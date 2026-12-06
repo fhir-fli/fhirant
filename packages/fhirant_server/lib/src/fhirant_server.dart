@@ -20,6 +20,7 @@ import 'package:fhirant_server/src/services/file_scanner.dart';
 import 'package:fhirant_server/src/services/storage_floor.dart';
 import 'package:fhirant_server/src/services/subscription_service.dart';
 import 'package:fhirant_server/src/services/websocket_subscriptions.dart';
+import 'package:fhirant_server/src/sync/audit_forwarder.dart';
 import 'package:fhirant_server/src/sync/sync_job.dart';
 import 'package:fhirant_server/src/utils/breached_passwords.dart';
 import 'package:fhirant_server/src/utils/expiring_rate_limit_storage.dart';
@@ -72,6 +73,7 @@ class FhirAntServer {
     this.breachedPasswords = hibpBreachLookup,
     DiskSpace? diskSpace,
     SyncJobs? syncJobs,
+    this.auditForwardEvery = const Duration(minutes: 5),
   })  : exportDir = exportDir ?? 'data/export',
         syncJobs = syncJobs ?? SyncJobs(),
         _startTime = DateTime.now() {
@@ -210,6 +212,20 @@ class FhirAntServer {
   /// stop so no audited request goes unrecorded.
   late final AuditQueue _audit = AuditQueue(dbInterface);
 
+  /// Sends this device's access log to the site set on the Administration
+  /// screen (sync/audit_forwarder.dart).
+  late final AuditForwarder auditForwarder = AuditForwarder(dbInterface);
+
+  /// How often the access log is sent while the server runs, when a site is
+  /// set. A choice, not a specification number. IHE ITI TF-2 ITI-20
+  /// 3.20.4.1.1 (profiles.ihe.net, Rev 20.2, read 2026-12-06): a forwarder
+  /// "shall forward the Audit Event message to the Audit Record Repository
+  /// as soon as possible". A run with nothing waiting is one count of the
+  /// store and no network.
+  final Duration auditForwardEvery;
+
+  Timer? _auditForwardTimer;
+
   /// The `\$reindex` job of this process (one at a time).
   final ReindexJobs reindexJobs = ReindexJobs();
 
@@ -292,7 +308,12 @@ class FhirAntServer {
       )
       ..post(
         '/auth/token',
-        (Request req) => refreshHandler(req, dbInterface, _jwtService),
+        (Request req) => refreshHandler(
+          req,
+          dbInterface,
+          _jwtService,
+          baseUrl: baseUrl,
+        ),
       )
       ..post(
         '/auth/revoke',
@@ -401,6 +422,20 @@ class FhirAntServer {
         }
         return putClientHandler(req, id, dbInterface);
       })
+      // Where this device's access log goes (sync/audit_forwarder.dart).
+      ..get(
+        '/admin/audit-forwarding',
+        (Request req) => getAuditForwardingHandler(req, dbInterface),
+      )
+      ..put(
+        '/admin/audit-forwarding',
+        (Request req) => putAuditForwardingHandler(req, dbInterface),
+      )
+      ..post(
+        '/admin/audit-forwarding/send',
+        (Request req) =>
+            sendAuditForwardingHandler(req, dbInterface, auditForwarder),
+      )
       ..delete('/admin/clients/<clientId>', (Request req, String clientId) {
         final id = _decodedSegment(clientId);
         if (id == null) {
@@ -1092,6 +1127,8 @@ class FhirAntServer {
     _handler = null;
     _cleanupTimer?.cancel();
     _cleanupTimer = null;
+    _auditForwardTimer?.cancel();
+    _auditForwardTimer = null;
     // Queued notifications get a moment to go out; what a dead subscriber
     // still holds after that is logged and lost, which the spec allows ("The
     // server may retry the notification a fixed number of times").
@@ -1138,6 +1175,14 @@ class FhirAntServer {
     unawaited(_reconcileExports(atStart: true));
     _cleanupTimer =
         Timer.periodic(const Duration(hours: 1), (_) => hourlyCleanup());
+    _auditForwardTimer = Timer.periodic(auditForwardEvery, (_) {
+      unawaited(
+        auditForwarder.run().catchError((Object e, StackTrace st) {
+          FhirantLogging().logError('Access log send failed', e, st);
+          return AuditForwardResult(error: '$e');
+        }),
+      );
+    });
   }
 
   /// The hourly sweep. Every step runs on its own: one that throws is
@@ -1173,11 +1218,26 @@ class FhirAntServer {
         () async {
           final retention = auditRetention;
           if (retention == null) return;
+          var cutoff = DateTime.now().toUtc().subtract(retention);
+          // A record not yet sent to the site stays, whatever its age:
+          // ITI-20 3.20.4.1.1 lets a forwarder delete its copy only "after
+          // this record has been transmitted" (sync/audit_forwarder.dart).
+          final forwarding = await dbInterface.auditForwarding();
+          if (forwarding != null) {
+            final unsent =
+                await dbInterface.oldestAuditEventAfter(forwarding.sentThrough);
+            if (unsent != null) {
+              final keep =
+                  DateTime.fromMillisecondsSinceEpoch(unsent, isUtc: true);
+              if (keep.isBefore(cutoff)) cutoff = keep;
+            }
+          }
           final removed =
               await dbInterface.fhirDao.purgeResourcesLastUpdatedBefore(
             R4ResourceType.AuditEvent,
-            DateTime.now().toUtc().subtract(retention),
+            cutoff,
           );
+          await dbInterface.pruneAuditOutbox();
           if (removed > 0) {
             FhirantLogging().logInfo(
               'Removed $removed AuditEvent(s) older than '

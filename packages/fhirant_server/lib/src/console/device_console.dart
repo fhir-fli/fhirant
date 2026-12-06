@@ -310,20 +310,80 @@ class DeviceConsole {
 
   /// Registers the app [clientId], or changes it: its [name] and every
   /// address it may be sent back to (`PUT /admin/clients/<clientId>`).
+  /// A device that signs in as itself (another phone sending its access
+  /// log here) gives its public key set [jwks] and [systemScopes].
   Future<ConsoleResult<void>> putApp(
     DeviceSession session,
     String clientId, {
     required String name,
     required List<String> redirectUris,
+    Map<String, dynamic>? jwks,
+    List<String> systemScopes = const [],
   }) =>
       _done(
         send(
           'PUT',
           '/admin/clients/${Uri.encodeComponent(clientId)}',
           token: session.token,
-          body: {'name': name, 'redirect_uris': redirectUris},
+          body: {
+            'name': name,
+            'redirect_uris': redirectUris,
+            if (jwks != null) 'jwks': jwks,
+            if (jwks != null) 'system_scopes': systemScopes,
+          },
         ),
       );
+
+  // ── Access log sent to a site server ────────────────────────────────────
+
+  /// Where this phone's access log goes and how far it has got
+  /// (`GET /admin/audit-forwarding`).
+  Future<ConsoleResult<AuditForwardingState>> auditForwarding(
+    DeviceSession session,
+  ) async {
+    final r =
+        await send('GET', '/admin/audit-forwarding', token: session.token);
+    if (r.status != 200) return ConsoleResult.failed(r);
+    return ConsoleResult.ok(AuditForwardingState.fromJson(r.json));
+  }
+
+  /// Sends the access log to [site] from now on; null stops sending
+  /// (`PUT /admin/audit-forwarding`). [certificate] is the SHA-256
+  /// fingerprint the site shows, for a site on a phone.
+  Future<ConsoleResult<AuditForwardingState>> setAuditForwardingSite(
+    DeviceSession session,
+    String? site, {
+    String? certificate,
+  }) async {
+    final r = await send(
+      'PUT',
+      '/admin/audit-forwarding',
+      token: session.token,
+      body: {
+        'site': site,
+        if (certificate != null && certificate.isNotEmpty)
+          'site_certificate': certificate,
+      },
+    );
+    if (r.status != 200) return ConsoleResult.failed(r);
+    return ConsoleResult.ok(AuditForwardingState.fromJson(r.json));
+  }
+
+  /// Sends what waits now (`POST /admin/audit-forwarding/send`); the state
+  /// after it.
+  Future<ConsoleResult<AuditForwardingState>> sendAuditLog(
+    DeviceSession session,
+  ) async {
+    final r = await send(
+      'POST',
+      '/admin/audit-forwarding/send',
+      token: session.token,
+    );
+    if (r.status != 200) return ConsoleResult.failed(r);
+    return ConsoleResult.ok(
+      AuditForwardingState.fromJson(r.json['status'] as Map<String, dynamic>),
+    );
+  }
 
   /// Removes the app [clientId]; its sessions end
   /// (`DELETE /admin/clients/<clientId>`).
@@ -656,13 +716,16 @@ class Account {
       awaitingOwnerUntil != null && awaitingOwnerUntil!.isAfter(DateTime.now());
 }
 
-/// One row of `GET /admin/clients`: an app allowed to sign people in.
+/// One row of `GET /admin/clients`: an app allowed to sign people in, or
+/// a device that signs in as itself.
 class RegisteredApp {
   const RegisteredApp({
     required this.clientId,
     required this.name,
     required this.registered,
     required this.redirectUris,
+    this.jwks,
+    this.systemScopes = const [],
   });
 
   factory RegisteredApp.fromJson(Map<String, dynamic> j) => RegisteredApp(
@@ -670,12 +733,82 @@ class RegisteredApp {
         name: j['name'] as String? ?? '',
         registered: DateTime.parse(j['registered'] as String),
         redirectUris: (j['redirect_uris'] as List? ?? const []).cast<String>(),
+        jwks: j['jwks'] as Map<String, dynamic>?,
+        systemScopes: (j['system_scopes'] as List? ?? const []).cast<String>(),
       );
 
   final String clientId;
   final String name;
   final DateTime registered;
   final List<String> redirectUris;
+
+  /// The public key set it signs in as itself with, or null.
+  final Map<String, dynamic>? jwks;
+
+  /// The `system/` scopes it may be granted then.
+  final List<String> systemScopes;
+}
+
+/// `GET /admin/audit-forwarding`: this phone's identity as an app of a
+/// site server, where its access log goes, and how far it has got.
+class AuditForwardingState {
+  const AuditForwardingState({
+    required this.clientId,
+    required this.jwks,
+    required this.systemScopes,
+    this.site,
+    this.siteCertificate,
+    this.waiting,
+    this.lastAttempt,
+    this.lastSuccess,
+    this.lastError,
+  });
+
+  factory AuditForwardingState.fromJson(Map<String, dynamic> j) =>
+      AuditForwardingState(
+        clientId: j['client_id'] as String,
+        jwks: j['jwks'] as Map<String, dynamic>,
+        systemScopes: (j['system_scopes'] as List).cast<String>(),
+        site: j['site'] as String?,
+        siteCertificate: j['site_certificate'] as String?,
+        waiting: j['waiting'] as int?,
+        lastAttempt: DateTime.tryParse(j['last_attempt'] as String? ?? ''),
+        lastSuccess: DateTime.tryParse(j['last_success'] as String? ?? ''),
+        lastError: j['last_error'] as String?,
+      );
+
+  /// This phone's client_id, a `urn:uuid:`.
+  final String clientId;
+
+  /// Its public key set, for the site's administrator to register.
+  final Map<String, dynamic> jwks;
+
+  /// The scopes it asks the site for.
+  final List<String> systemScopes;
+
+  /// The site server, or null when the log goes nowhere.
+  final String? site;
+
+  /// The SHA-256 fingerprint pinned for the site's certificate, or null.
+  final String? siteCertificate;
+
+  /// Records not yet sent.
+  final int? waiting;
+
+  /// When a send was last tried, and when one last got through.
+  final DateTime? lastAttempt;
+  final DateTime? lastSuccess;
+
+  /// Why the last send stopped, or null.
+  final String? lastError;
+
+  /// What the site's administrator pastes into its Apps screen: one JSON
+  /// object with everything the registration needs.
+  String get registration => const JsonEncoder.withIndent('  ').convert({
+        'client_id': clientId,
+        'jwks': jwks,
+        'system_scopes': systemScopes,
+      });
 }
 
 /// One row of `GET /admin/sync-peers`: a server a sync completed with.

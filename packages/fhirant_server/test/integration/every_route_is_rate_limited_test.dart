@@ -76,8 +76,9 @@ void main() {
     // operations. 96 since 2026-11-22: `GET /admin/clients`, `PUT` and
     // `DELETE /admin/clients/<clientId>` (registered apps); 97 with
     // `GET /admin/sync-peers`; 98 with `GET /admin/search-parameters`
-    // (2026-11-28).
-    expect(routes, hasLength(98));
+    // (2026-11-28); 101 with the three `/admin/audit-forwarding` routes
+    // (2026-12-06).
+    expect(routes, hasLength(101));
     expect(
       routes.where((r) => r.path.contains(r'$')),
       hasLength(53),

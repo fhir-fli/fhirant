@@ -1,0 +1,16 @@
+Running build hooks...Running build hooks...run 0 fresh cache : 8297 ms total, 28 lookups, 156 ms in lookups, errors false
+run 0 shared cache: 9027 ms total, 28 lookups, 100 ms in lookups, errors false
+run 1 fresh cache : 8678 ms total, 28 lookups, 147 ms in lookups, errors false
+run 1 shared cache: 9605 ms total, 28 lookups, 0 ms in lookups, errors false
+run 2 fresh cache : 8664 ms total, 28 lookups, 130 ms in lookups, errors false
+run 2 shared cache: 10385 ms total, 28 lookups, 0 ms in lookups, errors false
+lookup 12x http://hl7.org/fhir/ValueSet/audit-event-action|4.3.0
+lookup 12x http://hl7.org/fhir/ValueSet/audit-event-outcome|4.3.0
+lookup 12x http://hl7.org/fhir/StructureDefinition/Reference
+lookup 12x http://hl7.org/fhir/StructureDefinition/Identifier
+lookup 6x http://hl7.org/fhir/StructureDefinition/Coding
+lookup 6x http://hl7.org/fhir/audit-event-action
+lookup 6x http://hl7.org/fhir/audit-event-outcome
+lookup 6x http://hl7.org/fhir/ValueSet/audit-event-type
+lookup 3x http://hl7.org/fhir/StructureDefinition/AuditEvent
+lookup 3x http://dicom.nema.org/resources/ontology/DCM

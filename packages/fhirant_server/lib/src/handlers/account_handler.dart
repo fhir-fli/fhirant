@@ -442,6 +442,16 @@ Future<Response> listClientsHandler(Request request, FhirAntDb db) async {
 /// body is `name` (for people) and `redirect_uris`, every address the app
 /// may be sent back to after sign-in; the list replaces the one held.
 ///
+/// An app that signs in as itself (SMART Backend Services; a phone sending
+/// its access log) gives instead, or as well, its public key set, by value
+/// (`jwks`, a JWK Set) or by address (`jwks_uri`), and `system_scopes`, the
+/// scopes it may be granted. SMART App Launch 2.2.0
+/// client-confidential-asymmetric.html (read 2026-12-06): servers "SHALL
+/// support registration of client JWKs using both of the following
+/// techniques"; "each JWK SHALL represent an asymmetric key by including
+/// `kty` and `kid` properties"; an RSA key "SHALL include `n` and `e`", an
+/// EC key "`crv`, `x`, and `y`"; the address "SHALL be accessible via TLS".
+///
 /// OWASP ASVS 5.0.0 V10.4.1 (0x19-V10-OAuth-and-OIDC.md at tag v5.0.0,
 /// read 2026-11-22, verbatim): "Verify that the authorization server
 /// validates redirect URIs based on a client-specific allowlist of
@@ -466,10 +476,17 @@ Future<Response> putClientHandler(
   if (name is! String || name.trim().isEmpty) {
     return _json(400, {'error': 'name is required'});
   }
-  final raw = body['redirect_uris'];
-  if (raw is! List || raw.isEmpty || raw.any((u) => u is! String)) {
+  final keys = appKeysProblem(body);
+  if (keys.problem != null) return _json(400, {'error': keys.problem});
+  final signsInAsItself = keys.jwks != null || keys.jwksUri != null;
+  final raw =
+      body['redirect_uris'] ?? (signsInAsItself ? const <String>[] : null);
+  if (raw is! List ||
+      (raw.isEmpty && !signsInAsItself) ||
+      raw.any((u) => u is! String)) {
     return _json(400, {
-      'error': 'redirect_uris is required: at least one address',
+      'error': 'redirect_uris is required: at least one address, unless the '
+          'app signs in as itself (jwks or jwks_uri)',
     });
   }
   final uris = raw.cast<String>().map((u) => u.trim()).toList();
@@ -478,7 +495,14 @@ Future<Response> putClientHandler(
     if (problem != null) return _json(400, {'error': '$problem: $u'});
   }
   final existed = await db.isOAuthClientRegistered(clientId);
-  await db.putOAuthClient(clientId, name: name.trim(), redirectUris: uris);
+  await db.putOAuthClient(
+    clientId,
+    name: name.trim(),
+    redirectUris: uris,
+    jwks: keys.jwks,
+    jwksUri: keys.jwksUri,
+    systemScopes: keys.systemScopes,
+  );
   FhirantLogging().logInfo(
     'App ${existed ? 'changed' : 'registered'} by admin',
   );
@@ -506,6 +530,85 @@ Future<Response> deleteClientHandler(
   return Response(204);
 }
 
+/// The key set and system scopes of an app that signs in as itself, from a
+/// registration [body], or why they cannot be registered. All three are
+/// absent for an app that only signs people in.
+({String? problem, String? jwks, String? jwksUri, List<String> systemScopes})
+    appKeysProblem(Map<String, dynamic> body) {
+  ({
+    String? problem,
+    String? jwks,
+    String? jwksUri,
+    List<String> systemScopes
+  }) no(String problem) =>
+      (problem: problem, jwks: null, jwksUri: null, systemScopes: const []);
+  final jwks = body['jwks'];
+  final jwksUri = body['jwks_uri'];
+  final scopes = body['system_scopes'];
+  if (jwks == null && jwksUri == null) {
+    if (scopes != null) {
+      return no('system_scopes needs a key set: jwks or jwks_uri');
+    }
+    return (problem: null, jwks: null, jwksUri: null, systemScopes: const []);
+  }
+  if (jwks != null && jwksUri != null) {
+    return no('Give the key set one way: jwks or jwks_uri, not both');
+  }
+  String? uri;
+  if (jwksUri != null) {
+    final parsed = jwksUri is String ? Uri.tryParse(jwksUri.trim()) : null;
+    if (parsed == null || parsed.scheme != 'https' || parsed.host.isEmpty) {
+      return no('jwks_uri must be an https address');
+    }
+    uri = parsed.toString();
+  }
+  String? set;
+  if (jwks != null) {
+    final listed = jwks is Map<String, dynamic> ? jwks['keys'] : null;
+    if (listed is! List || listed.isEmpty) {
+      return no('jwks must be a JWK Set: an object with a non-empty "keys"');
+    }
+    final kids = <String>{};
+    for (final k in listed) {
+      if (k is! Map<String, dynamic>) return no('each key must be an object');
+      final kid = k['kid'];
+      if (kid is! String || kid.isEmpty) return no('each key needs a kid');
+      if (!kids.add(kid)) return no('kid "$kid" appears twice in the set');
+      if (k.containsKey('d')) {
+        return no('key "$kid" is a private key; register the public key');
+      }
+      switch (k['kty']) {
+        case 'RSA':
+          if (k['n'] is! String || k['e'] is! String) {
+            return no('RSA key "$kid" needs n and e');
+          }
+        case 'EC':
+          if (k['crv'] is! String || k['x'] is! String || k['y'] is! String) {
+            return no('EC key "$kid" needs crv, x and y');
+          }
+        default:
+          return no('key "$kid" must have kty RSA or EC');
+      }
+    }
+    set = jsonEncode(jwks);
+  }
+  if (scopes is! List || scopes.isEmpty || scopes.any((s) => s is! String)) {
+    return no('system_scopes is required: the system/ scopes the app may '
+        'be granted');
+  }
+  for (final s in scopes.cast<String>()) {
+    if (SmartScope.parse(s)?.context != 'system') {
+      return no('"$s" is not a system/ scope');
+    }
+  }
+  return (
+    problem: null,
+    jwks: set,
+    jwksUri: uri,
+    systemScopes: scopes.cast<String>(),
+  );
+}
+
 /// Why [clientId] cannot be a client_id, or null.
 String? clientIdError(String clientId) {
   if (clientId.isEmpty || clientId.length > 200) {
@@ -522,4 +625,7 @@ Map<String, dynamic> _publicClient(OAuthClient c) => {
       'name': c.name,
       'registered': c.registered.toIso8601String(),
       'redirect_uris': c.redirectUris,
+      if (c.jwks != null) 'jwks': jsonDecode(c.jwks!),
+      if (c.jwksUri != null) 'jwks_uri': c.jwksUri,
+      if (c.systemScopes.isNotEmpty) 'system_scopes': c.systemScopes,
     };

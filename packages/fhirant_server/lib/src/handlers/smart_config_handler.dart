@@ -32,7 +32,15 @@ Response smartConfigHandler(Request request) {
     'grant_types_supported': [
       'authorization_code',
       'refresh_token',
+      'client_credentials',
     ],
+    // An app signing in as itself (auth/client_credentials.dart).
+    // client-confidential-asymmetric.html, "Advertising server support"
+    // (read 2026-12-06): `private_key_jwt` in
+    // `token_endpoint_auth_methods_supported`, and the signing algorithms
+    // accepted.
+    'token_endpoint_auth_methods_supported': ['private_key_jwt'],
+    'token_endpoint_auth_signing_alg_values_supported': ['RS384', 'ES384'],
     'scopes_supported': [
       'launch/patient',
       'offline_access',
@@ -49,6 +57,7 @@ Response smartConfigHandler(Request request) {
       'launch-standalone',
       'authorize-post',
       'client-public',
+      'client-confidential-asymmetric',
       'context-standalone-patient',
       'permission-offline',
       'permission-patient',

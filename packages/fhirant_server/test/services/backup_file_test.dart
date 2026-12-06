@@ -122,6 +122,34 @@ void main() {
     await other.close();
   });
 
+  test("a backup carries no row of this device's own tables", () async {
+    // This device's private key signs it in to a site; whoever opens a
+    // copy must not be able to sign as it.
+    await db.deviceIdentity(
+      () => (clientId: 'urn:uuid:me', privateJwk: '{"d":"secret-part"}'),
+    );
+    await db.setAuditForwardingSite('https://site.example');
+    final file = await BackupService.createFile(
+      db,
+      'correct horse',
+      '${dir.path}/backup.sqlite',
+    );
+    final copy = openCopy(file.path, 'correct horse');
+    for (final table in FhirAntDb.deviceOnlyTables) {
+      final rows = await copy
+          .customSelect(
+            "SELECT count(*) AS c FROM sqlite_master WHERE name = '$table'",
+          )
+          .getSingle();
+      if (rows.read<int>('c') == 0) continue;
+      final n = await copy
+          .customSelect('SELECT count(*) AS c FROM "$table"')
+          .getSingle();
+      expect(n.read<int>('c'), 0, reason: table);
+    }
+    await copy.close();
+  });
+
   test('a restore onto an empty device is the backup', () async {
     await db.saveResource(patient('p1', 'Alpha'));
     await db.saveResource(patient('p2', 'Amber'));
@@ -187,8 +215,10 @@ void main() {
     Future<int> leaseRows(FhirAntDb d) async =>
         (await d.customSelect('SELECT count(*) AS c FROM $lease').getSingle())
             .read<int>('c');
+    late Map<String, Object?> held;
     final file = await db.searchParameterIndexing.exclusive((_) async {
       expect(await leaseRows(db), 1, reason: 'the backup must carry one');
+      held = (await db.customSelect('SELECT * FROM $lease').getSingle()).data;
       return BackupService.createFile(
         db,
         'correct horse',
@@ -196,6 +226,16 @@ void main() {
       );
     });
     final copy = openCopy(file.path, 'correct horse');
+    // A backup no longer carries the rows of a device-only table; one
+    // written before that change does, so the restore must still leave
+    // it alone. The lease row goes back into the copy as such a backup
+    // holds it.
+    expect(await leaseRows(copy), 0);
+    await copy.customStatement(
+      'INSERT INTO $lease (${held.keys.join(', ')}) '
+      'VALUES (${List.filled(held.length, '?').join(', ')})',
+      held.values.toList(),
+    );
     expect(await leaseRows(copy), 1, reason: 'the backup carries it');
     await copy.close();
     // A device in use: its store has saved, so it has the indexer's tables.

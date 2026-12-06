@@ -184,7 +184,15 @@ void main() {
             .map((c) => c.read<String>('name'))
             .toList();
     // A fresh store's column order: a backup's rows are copied by position.
-    expect(columns, ['client_id', 'first_seen', 'name']);
+    expect(columns, [
+      'client_id',
+      'first_seen',
+      'name',
+      // Schema 34: an app that signs in as itself.
+      'jwks',
+      'jwks_uri',
+      'system_scopes',
+    ]);
     await second.close();
   });
 

@@ -51,6 +51,11 @@ const _expected = <String, StorageNeed>{
   'PUT /admin/clients/<clientId>': StorageNeed.none,
   'DELETE /admin/clients/<clientId>': StorageNeed.none,
   'GET /admin/sync-peers': StorageNeed.none,
+  // Where the access log goes, and a send: a row of the server's own
+  // state, as the app registrations are.
+  'GET /admin/audit-forwarding': StorageNeed.none,
+  'PUT /admin/audit-forwarding': StorageNeed.none,
+  'POST /admin/audit-forwarding/send': StorageNeed.none,
   'GET /admin/search-parameters': StorageNeed.none,
   'GET /': StorageNeed.none,
   'GET /favicon.ico': StorageNeed.none,
@@ -170,8 +175,9 @@ void main() {
       // 93 on 2026-11-19 with `POST /$sync` and `GET /$sync-status`; 96 on
       // 2026-11-22 with the three `/admin/clients` routes; 97 with
       // `GET /admin/sync-peers`; 98 with `GET /admin/search-parameters`
-      // (2026-11-28).
-      expect(registered.length, 98);
+      // (2026-11-28); 101 with the three `/admin/audit-forwarding` routes
+      // (2026-12-06).
+      expect(registered.length, 101);
       expect(
         registered.difference(_expected.keys.toSet()),
         isEmpty,

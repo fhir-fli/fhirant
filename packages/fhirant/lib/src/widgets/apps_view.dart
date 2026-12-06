@@ -1,14 +1,17 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:fhirant/src/screens/administration_screen.dart';
 import 'package:fhirant/src/state/admin_session.dart';
 import 'package:fhirant/src/widgets/accounts_view.dart' show clock;
 import 'package:fhirant_server/fhirant_server.dart'
-    show ConsoleResult, DeviceConsole, RegisteredApp;
+    show ConsoleResult, DeviceConsole, RegisteredApp, auditForwardScope;
 import 'package:material_ui/material_ui.dart';
 
 /// The apps allowed to sign people in to this server, and the addresses
-/// each may be sent back to after sign-in. An app not here gets no
+/// each may be sent back to after sign-in; and the devices that sign in as
+/// themselves to send their access log here (another phone's Access log
+/// tab copies what to paste). An app not here gets no
 /// sign-in: OWASP ASVS 5.0.0 V10.4.1 asks for "a client-specific allowlist
 /// of pre-registered URIs" (0x19-V10-OAuth-and-OIDC.md at tag v5.0.0,
 /// read 2026-11-22). Each action is one of the server's own routes
@@ -102,6 +105,8 @@ class _AppsViewState extends State<AppsView> {
                             [
                               a.clientId,
                               ...a.redirectUris,
+                              if (a.jwks != null)
+                                'signs in as itself: ${_scopes(a)}',
                               'registered ${clock(a.registered)}',
                             ].join('\n'),
                           ),
@@ -159,12 +164,41 @@ class _AppsViewState extends State<AppsView> {
     );
   }
 
+  static String _scopes(RegisteredApp a) => a.systemScopes.join(' ');
+
+  /// The client id, key set and scopes in what a device's Access log tab
+  /// copies, or null when [text] is not that.
+  static ({String clientId, Map<String, dynamic> jwks, List<String> scopes})?
+      _deviceRegistration(String text) {
+    try {
+      final j = jsonDecode(text) as Map<String, dynamic>;
+      final id = j['client_id'];
+      final jwks = j['jwks'];
+      final scopes = j['system_scopes'];
+      if (id is! String || jwks is! Map<String, dynamic> || scopes is! List) {
+        return null;
+      }
+      return (clientId: id, jwks: jwks, scopes: scopes.cast<String>());
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Registers a new app ([existing] null) or changes one.
   Future<void> _edit(RegisteredApp? existing) async {
     final clientId = TextEditingController(text: existing?.clientId);
     final name = TextEditingController(text: existing?.name);
     final addresses =
         TextEditingController(text: existing?.redirectUris.join('\n'));
+    final device = TextEditingController(
+      text: existing?.jwks == null
+          ? null
+          : const JsonEncoder.withIndent('  ').convert({
+              'client_id': existing!.clientId,
+              'jwks': existing.jwks,
+              'system_scopes': existing.systemScopes,
+            }),
+    );
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -202,6 +236,20 @@ class _AppsViewState extends State<AppsView> {
                   helperMaxLines: 4,
                 ),
               ),
+              TextField(
+                key: const Key('app-device'),
+                controller: device,
+                autocorrect: false,
+                maxLines: 6,
+                minLines: 2,
+                decoration: const InputDecoration(
+                  labelText: "A device's registration",
+                  helperText: 'For a phone sending its access log here: '
+                      'paste what its Access log tab copies. Its client id '
+                      'is taken from it, and no return address is needed.',
+                  helperMaxLines: 4,
+                ),
+              ),
             ],
           ),
         ),
@@ -218,17 +266,59 @@ class _AppsViewState extends State<AppsView> {
         ],
       ),
     );
-    if (ok != true) return;
+    if (ok != true || !mounted) return;
     final session = widget.session.session;
     if (session == null) return;
-    final id = clientId.text.trim();
+    var id = clientId.text.trim();
     final uris = addresses.text
         .split('\n')
         .map((s) => s.trim())
         .where((s) => s.isNotEmpty)
         .toList();
+    Map<String, dynamic>? jwks;
+    var scopes = const <String>[];
+    if (device.text.trim().isNotEmpty) {
+      final pasted = _deviceRegistration(device.text);
+      if (pasted == null) {
+        showMessage(
+          context,
+          "That is not a device's registration. Copy it again from the "
+          "device's Access log tab.",
+        );
+        return;
+      }
+      if (existing != null && pasted.clientId != existing.clientId) {
+        showMessage(context, 'That registration is for another device.');
+        return;
+      }
+      // A device's registration grants one thing: adding its access-log
+      // records. What the pasted text asks for is the device's word, not
+      // the administrator's choice, so it grants nothing more; a wider
+      // grant (system/*.* opens backup, restore and sync) was taken from
+      // the paste unseen (review 2026-12-06).
+      if (pasted.scopes.length != 1 ||
+          pasted.scopes.single != auditForwardScope) {
+        showMessage(
+          context,
+          "A device's registration may ask only to add access-log records "
+          '($auditForwardScope). This one asks for '
+          '${pasted.scopes.join(' ')}, so nothing was registered.',
+        );
+        return;
+      }
+      id = pasted.clientId;
+      jwks = pasted.jwks;
+      scopes = const [auditForwardScope];
+    }
     await _act(
-      (c) => c.putApp(session, id, name: name.text.trim(), redirectUris: uris),
+      (c) => c.putApp(
+        session,
+        id,
+        name: name.text.trim(),
+        redirectUris: uris,
+        jwks: jwks,
+        systemScopes: scopes,
+      ),
       existing == null ? '$id registered.' : '$id changed.',
     );
   }
