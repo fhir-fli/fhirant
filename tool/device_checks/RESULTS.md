@@ -37,8 +37,9 @@ on the laptop's CLI server. Not reproduced in 31 transactions after that:
 force-stop, and twice in the second hang's exact order: Stop,
 force-stop, open, Start, close the "Keep fhirant running" dialog,
 transaction), 1 in `probes.txt`, and the 10 of the load (200 each,
-`load.log`). Not tried on 863d7f8,
-so whether #136 has anything to do with it is unknown. The release
+`load.log`). Found 2026-12-05: a deadlock in fhir_db 0.16.4, made
+to happen every time by a search sent with the transaction, on 863d7f8
+too (`tool/server_hang_2026-12-05/RESULTS.md`). The release
 build logs nothing to logcat (`logcat_hang.txt`, 9 lines, none from
 the server).
 
