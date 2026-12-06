@@ -439,6 +439,17 @@ class FhirAntDb extends FhirDb {
             }
             await _createBackendServiceTables();
             await _createAuditForwardingTables();
+            // The AuditEvents already held, in the order they were written
+            // as near as the store can tell. Each was written by this
+            // store's own audit trail before it named its device
+            // (`written_here_unnamed`): the forwarder names this device in
+            // the copy it sends, or the site refuses them and they are
+            // never sent (review 2026-12-06).
+            await customStatement(
+              'INSERT INTO audit_outbox (id, written_here_unnamed) '
+              'SELECT id, 1 FROM resources '
+              "WHERE resource_type = 'AuditEvent' ORDER BY last_updated, id",
+            );
           }
         },
       );
@@ -550,13 +561,51 @@ class FhirAntDb extends FhirDb {
       CREATE TABLE IF NOT EXISTS audit_forwarding (
         id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
         site TEXT NOT NULL,
+        site_certificate TEXT,
         sent_through INTEGER NOT NULL DEFAULT 0,
-        sent_through_id TEXT NOT NULL DEFAULT '',
         last_attempt INTEGER,
         last_success INTEGER,
         last_error TEXT,
         busy_until INTEGER
       )
+    ''');
+    // The order AuditEvents were written in, as a count that only goes up
+    // (AUTOINCREMENT: SQLite never reuses a number, sqlite.org/autoinc.html).
+    // The place the forwarder keeps is a number here. A time was not a
+    // place: `last_updated` is in milliseconds and the store's clock in
+    // microseconds, so once a phone's clock was set back every later
+    // record shared one millisecond, and a record whose random id sorted
+    // before the saved one was never sent (review 2026-12-06: 12, 14 and
+    // 23 of 45 reached the site). CouchDB's change feed keeps its place
+    // the same way, by counting (docs.couchdb.org, `_changes`, `since`).
+    // A trigger fills it, so every write path counts: the audit queue,
+    // a Bundle, a restore. A new version of an AuditEvent takes a new
+    // number in place of its old one.
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS audit_outbox (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL,
+        written_here_unnamed INTEGER NOT NULL DEFAULT 0
+      )
+    ''');
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS audit_outbox_id ON audit_outbox (id)',
+    );
+    await customStatement('''
+      CREATE TRIGGER IF NOT EXISTS audit_outbox_insert
+      AFTER INSERT ON resources WHEN NEW.resource_type = 'AuditEvent'
+      BEGIN
+        INSERT INTO audit_outbox (id) VALUES (NEW.id);
+      END
+    ''');
+    await customStatement('''
+      CREATE TRIGGER IF NOT EXISTS audit_outbox_update
+      AFTER UPDATE OF resource ON resources
+      WHEN NEW.resource_type = 'AuditEvent' AND NEW.resource IS NOT OLD.resource
+      BEGIN
+        DELETE FROM audit_outbox WHERE id = NEW.id;
+        INSERT INTO audit_outbox (id) VALUES (NEW.id);
+      END
     ''');
   }
 
@@ -678,14 +727,16 @@ class FhirAntDb extends FhirDb {
     ''');
   }
 
-  /// Tables a backup's restore leaves alone: what they hold describes the
-  /// device that wrote them, not the record or the server's accounts. The
-  /// search parameter indexer's lease (fhir_db 0.16) names a run on the
-  /// device that wrote the backup; a copied one would read as a run here.
+  /// Tables whose rows a backup does not carry and a restore leaves alone:
+  /// what they hold describes the device that wrote them, not the record
+  /// or the server's accounts. The search parameter indexer's lease
+  /// (fhir_db 0.16) names a run on the device that wrote the backup; a
+  /// copied one would read as a run here.
   static const Set<String> deviceOnlyTables = {
     'sync_lease',
     'device_identity',
     'audit_forwarding',
+    'audit_outbox',
     'client_assertion_jtis',
     SearchParameterIndexing.leaseTable,
   };
@@ -978,6 +1029,11 @@ class FhirAntDb extends FhirDb {
       for (final o in objects) {
         final name = o.read<String>('name');
         await customStatement(_schemaIn('bk', name, o.read<String>('sql')));
+        // The table, not its rows: what it holds describes this device
+        // (the restore leaves it alone), and `device_identity` holds this
+        // device's private key, which must never leave it: a copy would
+        // let whoever opens the backup sign in to a site as this phone.
+        if (deviceOnlyTables.contains(name)) continue;
         await customStatement(
           'INSERT INTO bk."$name" SELECT * FROM main."$name" AS s'
           '${keyed.contains(name) ? ' WHERE $_notTaggedSql' : ''}',
@@ -2472,8 +2528,7 @@ class FhirAntDb extends FhirDb {
           jwks: r.read<String?>('jwks'),
           jwksUri: r.read<String?>('jwks_uri'),
           systemScopes: [
-            for (final s
-                in (r.read<String?>('system_scopes') ?? '').split(' '))
+            for (final s in (r.read<String?>('system_scopes') ?? '').split(' '))
               if (s.isNotEmpty) s,
           ],
         ),
@@ -2601,7 +2656,7 @@ class FhirAntDb extends FhirDb {
   /// Where this device's access log goes, or null when nowhere.
   Future<AuditForwarding?> auditForwarding() async {
     final rows = await customSelect(
-      'SELECT site, sent_through, sent_through_id, last_attempt, '
+      'SELECT site, site_certificate, sent_through, last_attempt, '
       'last_success, last_error FROM audit_forwarding WHERE id = 1',
     ).get();
     if (rows.isEmpty) return null;
@@ -2615,8 +2670,8 @@ class FhirAntDb extends FhirDb {
 
     return AuditForwarding(
       site: r.read<String>('site'),
+      siteCertificate: r.read<String?>('site_certificate'),
       sentThrough: r.read<int>('sent_through'),
-      sentThroughId: r.read<String>('sent_through_id'),
       lastAttempt: at('last_attempt'),
       lastSuccess: at('last_success'),
       lastError: r.read<String?>('last_error'),
@@ -2624,22 +2679,27 @@ class FhirAntDb extends FhirDb {
   }
 
   /// Sends this device's access log to [site] from now on, or to nowhere
-  /// when [site] is null. A new site starts from the beginning of the log
+  /// when [site] is null. [certificate] is the SHA-256 fingerprint of the
+  /// site's own certificate, for a site whose certificate no authority
+  /// signed (a phone's). A new site starts from the beginning of the log
   /// this device holds; the same site keeps its place.
-  Future<void> setAuditForwardingSite(String? site) async {
+  Future<void> setAuditForwardingSite(
+    String? site, {
+    String? certificate,
+  }) async {
     if (site == null) {
       await customStatement('DELETE FROM audit_forwarding WHERE id = 1');
       return;
     }
     await customStatement(
-      'INSERT INTO audit_forwarding (id, site) VALUES (1, ?) '
+      'INSERT INTO audit_forwarding (id, site, site_certificate) '
+      'VALUES (1, ?, ?) '
       'ON CONFLICT(id) DO UPDATE SET site = excluded.site, '
+      'site_certificate = excluded.site_certificate, '
       'sent_through = CASE WHEN audit_forwarding.site = excluded.site '
       'THEN audit_forwarding.sent_through ELSE 0 END, '
-      'sent_through_id = CASE WHEN audit_forwarding.site = excluded.site '
-      "THEN audit_forwarding.sent_through_id ELSE '' END, "
       'last_error = NULL',
-      [site],
+      [site, certificate],
     );
   }
 
@@ -2682,39 +2742,29 @@ class FhirAntDb extends FhirDb {
   Future<void> recordAuditForwarding(
     String site, {
     required int sentThrough,
-    required String sentThroughId,
     String? error,
   }) async {
     await customStatement(
-      'UPDATE audit_forwarding SET sent_through = ?, sent_through_id = ?, '
+      'UPDATE audit_forwarding SET sent_through = ?, '
       "last_attempt = strftime('%s', 'now'), "
       "last_success = CASE WHEN ? IS NULL THEN strftime('%s', 'now') "
       'ELSE last_success END, last_error = ? WHERE id = 1 AND site = ?',
-      [sentThrough, sentThroughId, error, error, site],
+      [sentThrough, error, error, site],
     );
   }
 
-  /// Up to [limit] current [resourceType] resources written after the
-  /// place ([afterMs], [afterId]), in the order written: by `lastUpdated`,
-  /// then id.
-  Future<List<StoredResource>> resourcesWrittenAfter(
-    String resourceType,
-    int afterMs,
-    String afterId, {
+  /// Up to [limit] AuditEvents this store holds, after the place [after]
+  /// in the order they were written (`audit_outbox`), each with its place.
+  Future<List<StoredResource>> auditEventsAfter(
+    int after, {
     int limit = 100,
   }) async {
     final rows = await customSelect(
-      'SELECT id, last_updated, resource FROM resources '
-      'WHERE resource_type = ? AND (last_updated > ? '
-      'OR (last_updated = ? AND id > ?)) '
-      'ORDER BY last_updated, id LIMIT ?',
-      variables: [
-        Variable.withString(resourceType),
-        Variable.withInt(afterMs),
-        Variable.withInt(afterMs),
-        Variable.withString(afterId),
-        Variable.withInt(limit),
-      ],
+      'SELECT o.seq, o.written_here_unnamed, r.id, r.last_updated, '
+      'r.resource FROM audit_outbox o '
+      "JOIN resources r ON r.resource_type = 'AuditEvent' AND r.id = o.id "
+      'WHERE o.seq > ? ORDER BY o.seq LIMIT ?',
+      variables: [Variable.withInt(after), Variable.withInt(limit)],
     ).get();
     return [
       for (final r in rows)
@@ -2722,29 +2772,42 @@ class FhirAntDb extends FhirDb {
           r.read<String>('id'),
           r.read<int>('last_updated'),
           r.read<String>('resource'),
+          seq: r.read<int>('seq'),
+          writtenHereUnnamed: r.read<int>('written_here_unnamed') == 1,
         ),
     ];
   }
 
-  /// How many current [resourceType] resources were written after the
-  /// place ([afterMs], [afterId]).
-  Future<int> countResourcesWrittenAfter(
-    String resourceType,
-    int afterMs,
-    String afterId,
-  ) async {
+  /// How many AuditEvents this store holds after the place [after].
+  Future<int> countAuditEventsAfter(int after) async {
     final row = await customSelect(
-      'SELECT count(*) AS c FROM resources '
-      'WHERE resource_type = ? AND (last_updated > ? '
-      'OR (last_updated = ? AND id > ?))',
-      variables: [
-        Variable.withString(resourceType),
-        Variable.withInt(afterMs),
-        Variable.withInt(afterMs),
-        Variable.withString(afterId),
-      ],
+      'SELECT count(*) AS c FROM audit_outbox o '
+      "JOIN resources r ON r.resource_type = 'AuditEvent' AND r.id = o.id "
+      'WHERE o.seq > ?',
+      variables: [Variable.withInt(after)],
     ).getSingle();
     return row.read<int>('c');
+  }
+
+  /// `lastUpdated`, in milliseconds, of the oldest AuditEvent after the
+  /// place [after]: what the retention sweep must keep. Null when none.
+  Future<int?> oldestAuditEventAfter(int after) async {
+    final row = await customSelect(
+      'SELECT min(r.last_updated) AS m FROM audit_outbox o '
+      "JOIN resources r ON r.resource_type = 'AuditEvent' AND r.id = o.id "
+      'WHERE o.seq > ?',
+      variables: [Variable.withInt(after)],
+    ).getSingle();
+    return row.read<int?>('m');
+  }
+
+  /// Drops the places of AuditEvents no longer held (the retention sweep
+  /// removed them).
+  Future<void> pruneAuditOutbox() async {
+    await customStatement(
+      'DELETE FROM audit_outbox WHERE NOT EXISTS (SELECT 1 FROM resources r '
+      "WHERE r.resource_type = 'AuditEvent' AND r.id = audit_outbox.id)",
+    );
   }
 
   /// Removes the app [clientId], its addresses, and the authorization codes

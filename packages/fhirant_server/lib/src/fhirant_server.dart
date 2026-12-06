@@ -1224,17 +1224,20 @@ class FhirAntServer {
           // this record has been transmitted" (sync/audit_forwarder.dart).
           final forwarding = await dbInterface.auditForwarding();
           if (forwarding != null) {
-            final sent = DateTime.fromMillisecondsSinceEpoch(
-              forwarding.sentThrough,
-              isUtc: true,
-            );
-            if (sent.isBefore(cutoff)) cutoff = sent;
+            final unsent =
+                await dbInterface.oldestAuditEventAfter(forwarding.sentThrough);
+            if (unsent != null) {
+              final keep =
+                  DateTime.fromMillisecondsSinceEpoch(unsent, isUtc: true);
+              if (keep.isBefore(cutoff)) cutoff = keep;
+            }
           }
           final removed =
               await dbInterface.fhirDao.purgeResourcesLastUpdatedBefore(
             R4ResourceType.AuditEvent,
             cutoff,
           );
+          await dbInterface.pruneAuditOutbox();
           if (removed > 0) {
             FhirantLogging().logInfo(
               'Removed $removed AuditEvent(s) older than '

@@ -1,10 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:drift/native.dart';
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
+import 'package:fhirant_crypto/fhirant_crypto.dart'
+    show certificateDer, generateTlsIdentity;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/fhirant_server.dart';
+import 'package:fhirant_server/src/sync/audit_forwarder.dart';
 import 'package:fhirant_server/src/utils/spec_loader.dart';
 import 'package:http/http.dart' as http;
 import 'package:shelf/shelf.dart';
@@ -14,7 +18,8 @@ import 'test_helpers.dart';
 
 /// A phone's access log reaches the site server (HIPAA 164.308(a)(1)(ii)(D),
 /// review of information system activity; the HIPAA review of 2026-12-06
-/// found it never left the phone). Two real servers over HTTP: the phone's
+/// found it never left the phone). Two real servers over HTTPS, the site's
+/// certificate its own as a phone's is, pinned by its fingerprint: the phone's
 /// fhirant sends its AuditEvents to the site's audit feed, signed in as
 /// itself (sync/audit_forwarder.dart, auth/client_credentials.dart).
 
@@ -46,6 +51,8 @@ void main() {
   late FhirAntDb siteDb;
   late FhirAntServer site;
   late String siteBase;
+  late String siteCertificate;
+  late http.Client toSite;
   late String siteAdmin;
   late FhirAntDb phoneDb;
   late FhirAntServer phone;
@@ -61,8 +68,20 @@ void main() {
       jwtSecret: testJwtSecret,
       breachedPasswords: null,
     );
-    await site.startHttp(0);
-    siteBase = 'http://127.0.0.1:${site.port}';
+    // A certificate of its own, as a phone's server has
+    // (fhirant server_service.dart), for `localhost`: reached at
+    // 127.0.0.1 it does not match by name, so only the pin admits it.
+    final tls = generateTlsIdentity();
+    siteCertificate = sha256
+        .convert(certificateDer(tls.certificatePem))
+        .bytes
+        .map((b) => b.toRadixString(16).padLeft(2, '0'))
+        .join(':');
+    await site.startHttps(0, tls.privateKeyPem, tls.certificatePem);
+    siteBase = 'https://127.0.0.1:${site.port}';
+    // The site's own address, the audience its token endpoint takes.
+    site.baseUrl = siteBase;
+    toSite = AuditForwarder.pinnedClient(siteCertificate);
     siteAdmin = await issueTestToken(
       siteDb,
       username: 'site-admin',
@@ -87,6 +106,7 @@ void main() {
     );
   });
   tearDown(() async {
+    toSite.close();
     await site.stop();
     await siteDb.close();
     await phoneDb.close();
@@ -137,11 +157,34 @@ void main() {
       // The site validates each record, about 8.5 s apiece on this desktop
       // (tool/audit_feed_speed_2026-12-06/result.txt).
       timeout: const Timeout(Duration(minutes: 5)), () async {
+    // A record written before the store named its device, as the upgrade
+    // to schema 34 finds one: it is sent with the device named.
+    await phoneDb.saveResource(
+      fhir.AuditEvent.fromJson({
+        'resourceType': 'AuditEvent',
+        'id': 'before-upgrade',
+        'type': {
+          'system': 'http://terminology.hl7.org/CodeSystem/audit-event-type',
+          'code': 'rest',
+        },
+        'recorded': '2026-12-01T00:00:00Z',
+        'agent': [
+          {'requestor': true},
+        ],
+        'source': {
+          'observer': {'display': 'FHIRant Server'},
+        },
+      }),
+    );
+    await phoneDb.customStatement(
+      'UPDATE audit_outbox SET written_here_unnamed = 1 '
+      "WHERE id = 'before-upgrade'",
+    );
     await useThePhone();
     final status = await onPhone(
       'PUT',
       '/admin/audit-forwarding',
-      body: {'site': siteBase},
+      body: {'site': siteBase, 'site_certificate': siteCertificate},
     );
     final phoneId = status['client_id'] as String;
     expect(phoneId, startsWith('urn:uuid:'));
@@ -157,7 +200,7 @@ void main() {
 
     // The site's administrator registers the phone with what its screen
     // shows.
-    final registered = await http.put(
+    final registered = await toSite.put(
       Uri.parse('$siteBase/admin/clients/${Uri.encodeComponent(phoneId)}'),
       headers: {
         'Authorization': 'Bearer $siteAdmin',
@@ -185,6 +228,17 @@ void main() {
     );
     expect((sent['status'] as Map)['waiting'], 0);
     expect((sent['status'] as Map)['last_error'], isNull);
+    final upgraded = await siteDb.getResourcesByType(
+      fhir.R4ResourceType.AuditEvent,
+    );
+    expect(
+      upgraded.whereType<fhir.AuditEvent>().where(
+            (e) =>
+                e.recorded.valueString == '2026-12-01T00:00:00Z' &&
+                e.source.observer.identifier?.value?.valueString == phoneId,
+          ),
+      hasLength(1),
+    );
 
     // Sent once: a second run sends only what was written since.
     await phone.auditQueue.drain();
@@ -194,13 +248,43 @@ void main() {
     expect(again['sent'], lessThanOrEqualTo(1));
   });
 
+  test('a site whose certificate is not the pinned one is sent nothing',
+      () async {
+    await useThePhone();
+    await onPhone(
+      'PUT',
+      '/admin/audit-forwarding',
+      body: {'site': siteBase, 'site_certificate': 'ab' * 32},
+    );
+    final waiting =
+        (await onPhone('GET', '/admin/audit-forwarding'))['waiting'] as int;
+    final r = await onPhone('POST', '/admin/audit-forwarding/send');
+    expect(r['sent'], 0);
+    expect(r['error'], contains('could not reach the site'));
+    expect((r['status'] as Map)['waiting'], greaterThanOrEqualTo(waiting));
+  });
+
+  test('a site address that is not https is refused', () async {
+    final r = await phoneHandler(
+      testRequest(
+        'PUT',
+        '/admin/audit-forwarding',
+        body: jsonEncode({'site': 'http://127.0.0.1:${site.port}'}),
+        headers: {'content-type': 'application/json'},
+        authToken: phoneAdmin,
+      ),
+    );
+    expect(r.statusCode, 400);
+    expect(await phoneDb.auditForwarding(), isNull);
+  });
+
   test('the retention sweep keeps what the site has not received', () async {
     await useThePhone();
     // The site is unreachable: nothing is sent.
     await onPhone(
       'PUT',
       '/admin/audit-forwarding',
-      body: {'site': 'http://127.0.0.1:9'},
+      body: {'site': 'https://127.0.0.1:9'},
     );
     await phone.auditQueue.drain();
     final before = await phoneAuditCount();

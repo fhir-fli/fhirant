@@ -17,10 +17,22 @@
 /// The device signs in with SMART Backend Services
 /// (auth/client_credentials.dart on the site), scope `system/AuditEvent.c`.
 ///
-/// Records are sent unchanged (ITI-20 3.20.4.1.2: a forwarder sends
-/// messages "unchanged"). A record this device holds that another device
-/// wrote (one restored from a backup) is not this device's to send: the
-/// site would refuse it, and it is passed over. Sending stops at the first
+/// Records are sent as written, with one exception: a record this store's
+/// own audit trail wrote before it named its device (held when the store
+/// was upgraded to schema 34) is sent with this device named as its
+/// `source.observer`, which it was; otherwise the site refuses it and it
+/// is never sent. A record this device holds that another device wrote
+/// (one restored from a backup) is not this device's to send: the site
+/// would refuse it, and it is passed over.
+///
+/// Only over TLS. backend-services.html (SMART App Launch 2.2.0, hl7.org,
+/// read 2026-12-06): "All exchanges described herein between the client
+/// and the FHIR server SHALL be secured using TLS V1.2 or a more recent
+/// version". A site on a phone has a certificate no authority signed; the
+/// device pins its SHA-256 fingerprint, which the site shows beside its
+/// address, as every device joining a phone does (fhirant
+/// server_service.dart). The token endpoint must be on the site itself:
+/// the signed assertion goes nowhere else. Sending stops at the first
 /// entry the site does not accept, and the place is kept there, so nothing
 /// is passed over unsent; the reason is shown on the Administration screen.
 /// A reply lost after the site stored a batch means that batch is sent
@@ -29,13 +41,17 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
+import 'package:fhirant_server/src/auth/audit_feed.dart' show deviceIdSystem;
 import 'package:fhirant_server/src/auth/client_credentials.dart'
     show jwtBearerAssertionType;
 import 'package:fhirant_server/src/auth/device_identity.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart' show IOClient;
 
 /// The one scope the device asks for: to add AuditEvents.
 const auditForwardScope = 'system/AuditEvent.c';
@@ -61,9 +77,9 @@ class AuditForwardResult {
 class AuditForwarder {
   AuditForwarder(
     this.db, {
-    http.Client Function()? client,
+    http.Client Function(String? certificate)? client,
     this.batchSize = 25,
-  }) : _client = client ?? http.Client.new;
+  }) : _client = client ?? pinnedClient;
 
   /// The store whose AuditEvents are sent.
   final FhirAntDb db;
@@ -75,7 +91,24 @@ class AuditForwarder {
   /// saved after each.
   final int batchSize;
 
-  final http.Client Function() _client;
+  final http.Client Function(String? certificate) _client;
+
+  /// An HTTP client that trusts what the platform trusts and, when
+  /// [certificate] is given, also the one certificate with that SHA-256
+  /// fingerprint (colon-separated hex, as the site shows it).
+  static http.Client pinnedClient(String? certificate) {
+    final pin = certificate == null ? null : normalFingerprint(certificate);
+    final io = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 20)
+      ..badCertificateCallback = (cert, host, port) =>
+          pin != null &&
+          normalFingerprint(sha256.convert(cert.der).toString()) == pin;
+    return IOClient(io);
+  }
+
+  /// [fingerprint] as bare lower-case hex.
+  static String normalFingerprint(String fingerprint) =>
+      fingerprint.toLowerCase().replaceAll(RegExp('[^0-9a-f]'), '');
 
   Future<AuditForwardResult>? _running;
 
@@ -115,52 +148,48 @@ class AuditForwarder {
   ) async {
     final site = state.site;
     var mark = state.sentThrough;
-    var markId = state.sentThroughId;
 
-    Future<void> record({String? error}) => db.recordAuditForwarding(
-          site,
-          sentThrough: mark,
-          sentThroughId: markId,
-          error: error,
-        );
+    Future<void> record({String? error}) =>
+        db.recordAuditForwarding(site, sentThrough: mark, error: error);
 
-    if (await db.countResourcesWrittenAfter('AuditEvent', mark, markId) == 0) {
+    if (await db.countAuditEventsAfter(mark) == 0) {
       await record();
       return result;
     }
+    final base = Uri.parse(site.endsWith('/') ? site : '$site/');
+    if (base.scheme != 'https') {
+      result.error = 'the site address must be https';
+      await record(error: result.error);
+      return result;
+    }
 
-    final client = _client();
+    final client = _client(state.siteCertificate);
     try {
       final identity = await DeviceIdentity.load(db);
-      final base = site.endsWith('/') ? site : '$site/';
       String? token;
       Future<String> signIn() async =>
-          token = await _signIn(client, Uri.parse(base), identity);
+          token = await _signIn(client, base, identity);
 
       while (true) {
-        final page = await db.resourcesWrittenAfter(
-          'AuditEvent',
-          mark,
-          markId,
-          limit: batchSize,
-        );
+        final page = await db.auditEventsAfter(mark, limit: batchSize);
         if (page.isEmpty) break;
-        // This device's own records, each with its place.
-        final own = <StoredResource>[];
+        // This device's own records, each as it is sent.
+        final own = <(StoredResource, String)>[];
         for (final r in page) {
-          if (_observer(r.json) == identity.clientId) {
-            own.add(r);
+          final json = _asOwn(r, identity.clientId);
+          if (json != null) {
+            own.add((r, json));
           } else {
             result.passedOver++;
           }
         }
-        var accepted = 0;
         if (own.isNotEmpty) {
           final bearer = token ?? await signIn();
-          var reply = await _post(client, Uri.parse(base), bearer, own);
+          final bodies = [for (final o in own) o.$2];
+          var reply = await _post(client, base, bearer, bodies);
           if (reply.statusCode == 401) {
             // The five-minute token ran out mid-run: sign in again once.
-            reply = await _post(client, Uri.parse(base), await signIn(), own);
+            reply = await _post(client, base, await signIn(), bodies);
           }
           if (reply.statusCode != 200) {
             throw _Stop(
@@ -172,23 +201,18 @@ class AuditForwarder {
           for (var i = 0; i < own.length; i++) {
             final status = i < statuses.length ? statuses[i] : null;
             if (status == null || !status.startsWith('201')) {
-              // Records before it in the page, own or passed over, are done.
-              _advanceTo(page, own[i], (m, id) {
-                mark = m;
-                markId = id;
-              });
-              result.sent += accepted;
+              // Everything before it in the page, own or passed over, is
+              // done; the place stops just before it.
+              mark = own[i].$1.seq - 1;
               throw _Stop(
-                'the site did not accept record AuditEvent/${own[i].id}: '
+                'the site did not accept record AuditEvent/${own[i].$1.id}: '
                 '${status ?? 'no answer for it'}',
               );
             }
-            accepted++;
+            result.sent++;
           }
         }
-        result.sent += accepted;
-        mark = page.last.lastUpdated;
-        markId = page.last.id;
+        mark = page.last.seq;
         await record();
         await db.renewAuditForwarding(_hold);
         if (page.length < batchSize) break;
@@ -212,15 +236,24 @@ class AuditForwarder {
     return result;
   }
 
-  /// The place just before [stopAt] in [page]: the last record written
-  /// before it, or the place the page started from when there is none.
-  static void _advanceTo(
-    List<StoredResource> page,
-    StoredResource stopAt,
-    void Function(int mark, String id) set,
-  ) {
-    final i = page.indexOf(stopAt);
-    if (i > 0) set(page[i - 1].lastUpdated, page[i - 1].id);
+  /// [r] as this device sends it, or null when it is not this device's
+  /// record: one naming this device as its observer, as written; one this
+  /// store wrote before it named its device, with this device named.
+  static String? _asOwn(StoredResource r, String device) {
+    final named = _observer(r.json);
+    if (named == device) return r.json;
+    if (named != null || !r.writtenHereUnnamed) return null;
+    try {
+      final event = jsonDecode(r.json) as Map<String, dynamic>;
+      final source = (event['source'] as Map<String, dynamic>?) ?? {};
+      final observer = (source['observer'] as Map<String, dynamic>?) ?? {};
+      observer['identifier'] = {'system': deviceIdSystem, 'value': device};
+      source['observer'] = observer;
+      event['source'] = source;
+      return jsonEncode(event);
+    } catch (_) {
+      return null;
+    }
   }
 
   /// The client_id an AuditEvent names as its `source.observer`, or null.
@@ -258,6 +291,16 @@ class AuditForwarder {
     if (endpoint == null) {
       throw _Stop('the site names no token endpoint');
     }
+    // The signed assertion goes to the site and nowhere else.
+    final tokenUrl = Uri.parse(endpoint);
+    if (tokenUrl.scheme != base.scheme ||
+        tokenUrl.host != base.host ||
+        tokenUrl.port != base.port) {
+      throw _Stop(
+        'the site names a token endpoint elsewhere ($endpoint); '
+        "set the site's own address",
+      );
+    }
     final reply = await client.post(
       Uri.parse(endpoint),
       headers: {'Content-Type': 'application/x-www-form-urlencoded'},
@@ -286,11 +329,11 @@ class AuditForwarder {
     http.Client client,
     Uri base,
     String token,
-    List<StoredResource> records,
+    List<String> records,
   ) {
     final entries = [
-      for (final r in records)
-        '{"resource":${r.json},"request":{"method":"POST","url":"AuditEvent"}}',
+      for (final json in records)
+        '{"resource":$json,"request":{"method":"POST","url":"AuditEvent"}}',
     ].join(',');
     return client.post(
       base,

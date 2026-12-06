@@ -5,7 +5,7 @@ import 'package:fhirant/src/screens/administration_screen.dart';
 import 'package:fhirant/src/state/admin_session.dart';
 import 'package:fhirant/src/widgets/accounts_view.dart' show clock;
 import 'package:fhirant_server/fhirant_server.dart'
-    show ConsoleResult, DeviceConsole, RegisteredApp;
+    show ConsoleResult, DeviceConsole, RegisteredApp, auditForwardScope;
 import 'package:material_ui/material_ui.dart';
 
 /// The apps allowed to sign people in to this server, and the addresses
@@ -291,9 +291,24 @@ class _AppsViewState extends State<AppsView> {
         showMessage(context, 'That registration is for another device.');
         return;
       }
+      // A device's registration grants one thing: adding its access-log
+      // records. What the pasted text asks for is the device's word, not
+      // the administrator's choice, so it grants nothing more; a wider
+      // grant (system/*.* opens backup, restore and sync) was taken from
+      // the paste unseen (review 2026-12-06).
+      if (pasted.scopes.length != 1 ||
+          pasted.scopes.single != auditForwardScope) {
+        showMessage(
+          context,
+          "A device's registration may ask only to add access-log records "
+          '($auditForwardScope). This one asks for '
+          '${pasted.scopes.join(' ')}, so nothing was registered.',
+        );
+        return;
+      }
       id = pasted.clientId;
       jwks = pasted.jwks;
-      scopes = pasted.scopes;
+      scopes = const [auditForwardScope];
     }
     await _act(
       (c) => c.putApp(

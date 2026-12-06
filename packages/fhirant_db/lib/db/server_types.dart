@@ -296,7 +296,7 @@ class AuditForwarding {
   const AuditForwarding({
     required this.site,
     required this.sentThrough,
-    required this.sentThroughId,
+    this.siteCertificate,
     this.lastAttempt,
     this.lastSuccess,
     this.lastError,
@@ -305,13 +305,14 @@ class AuditForwarding {
   /// The site server's base URL.
   final String site;
 
-  /// `lastUpdated`, in milliseconds since 1970, of the last AuditEvent the
-  /// site accepted; with [sentThroughId], the place the next send starts
-  /// after.
-  final int sentThrough;
+  /// SHA-256 fingerprint of the site's certificate, colon-separated hex,
+  /// when the site's certificate is its own (a phone's); null when an
+  /// authority the device trusts signed it.
+  final String? siteCertificate;
 
-  /// The id of that AuditEvent.
-  final String sentThroughId;
+  /// The place (`audit_outbox.seq`) of the last AuditEvent the site
+  /// accepted, or passed over; the next send starts after it.
+  final int sentThrough;
 
   /// When a send was last tried, and when one last got through.
   final DateTime? lastAttempt;
@@ -324,9 +325,23 @@ class AuditForwarding {
 /// One stored resource, as written: for reading a type in the order it
 /// was written.
 class StoredResource {
-  const StoredResource(this.id, this.lastUpdated, this.json);
+  const StoredResource(
+    this.id,
+    this.lastUpdated,
+    this.json, {
+    this.seq = 0,
+    this.writtenHereUnnamed = false,
+  });
 
   final String id;
+
+  /// Its place in the order written (`audit_outbox.seq`).
+  final int seq;
+
+  /// An AuditEvent this store's own audit trail wrote before it named
+  /// this device as each record's observer (held at the schema-34
+  /// upgrade).
+  final bool writtenHereUnnamed;
 
   /// Milliseconds since 1970.
   final int lastUpdated;

@@ -412,6 +412,10 @@ void main() {
       find.byKey(const Key('access-log-site')),
       'https://site.example:8443',
     );
+    await tester.enterText(
+      find.byKey(const Key('access-log-certificate')),
+      'AB:' * 31 + 'AB',
+    );
     await tester.tap(find.byKey(const Key('access-log-save')));
     await until(tester, find.byKey(const Key('access-log-waiting')));
     final state = await fromStore<AuditForwarding?>(
@@ -419,7 +423,7 @@ void main() {
       () => db.auditForwarding(),
     );
     expect(state!.site, 'https://site.example:8443');
-    expect(find.byKey(const Key('access-log-http')), findsNothing);
+    expect(state.siteCertificate, 'ab:' * 31 + 'ab');
     await finish(tester);
   });
 
@@ -451,6 +455,35 @@ void main() {
     expect(app!.signsInAsItself, isTrue);
     expect(app.systemScopes, ['system/AuditEvent.c']);
     expect(app.redirectUris, isEmpty);
+    await finish(tester);
+  });
+
+  testWidgets(
+      "a pasted device's registration asking for more than the access log "
+      'registers nothing', (tester) async {
+    await pumpScreen(tester);
+    await signIn(tester, adminName, adminPassword);
+    await until(tester, find.byKey(const Key('tab-apps')));
+    await openTab(tester, 'tab-apps');
+    await until(tester, find.byKey(const Key('no-apps')));
+    await tester.pumpAndSettle();
+
+    const phone = 'urn:uuid:7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+    await tester.tap(find.byKey(const Key('new-app')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('app-name')), 'Ward 3 phone');
+    await tester.enterText(
+      find.byKey(const Key('app-device')),
+      '{"client_id":"$phone","jwks":{"keys":[{"kty":"EC","crv":"P-384",'
+      '"x":"AAAA","y":"BBBB","kid":"k1"}]},'
+      '"system_scopes":["system/*.*"]}',
+    );
+    await tester.tap(find.byKey(const Key('app-ok')));
+    await until(tester, find.textContaining('nothing was registered'));
+    expect(
+      await fromStore<OAuthClient?>(tester, () => db.getOAuthClient(phone)),
+      isNull,
+    );
     await finish(tester);
   });
 

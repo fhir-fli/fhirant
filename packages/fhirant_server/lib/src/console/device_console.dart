@@ -348,16 +348,22 @@ class DeviceConsole {
   }
 
   /// Sends the access log to [site] from now on; null stops sending
-  /// (`PUT /admin/audit-forwarding`).
+  /// (`PUT /admin/audit-forwarding`). [certificate] is the SHA-256
+  /// fingerprint the site shows, for a site on a phone.
   Future<ConsoleResult<AuditForwardingState>> setAuditForwardingSite(
     DeviceSession session,
-    String? site,
-  ) async {
+    String? site, {
+    String? certificate,
+  }) async {
     final r = await send(
       'PUT',
       '/admin/audit-forwarding',
       token: session.token,
-      body: {'site': site},
+      body: {
+        'site': site,
+        if (certificate != null && certificate.isNotEmpty)
+          'site_certificate': certificate,
+      },
     );
     if (r.status != 200) return ConsoleResult.failed(r);
     return ConsoleResult.ok(AuditForwardingState.fromJson(r.json));
@@ -751,8 +757,8 @@ class AuditForwardingState {
     required this.jwks,
     required this.systemScopes,
     this.site,
+    this.siteCertificate,
     this.waiting,
-    this.sentThrough,
     this.lastAttempt,
     this.lastSuccess,
     this.lastError,
@@ -764,8 +770,8 @@ class AuditForwardingState {
         jwks: j['jwks'] as Map<String, dynamic>,
         systemScopes: (j['system_scopes'] as List).cast<String>(),
         site: j['site'] as String?,
+        siteCertificate: j['site_certificate'] as String?,
         waiting: j['waiting'] as int?,
-        sentThrough: DateTime.tryParse(j['sent_through'] as String? ?? ''),
         lastAttempt: DateTime.tryParse(j['last_attempt'] as String? ?? ''),
         lastSuccess: DateTime.tryParse(j['last_success'] as String? ?? ''),
         lastError: j['last_error'] as String?,
@@ -783,11 +789,13 @@ class AuditForwardingState {
   /// The site server, or null when the log goes nowhere.
   final String? site;
 
+  /// The SHA-256 fingerprint pinned for the site's certificate, or null.
+  final String? siteCertificate;
+
   /// Records not yet sent.
   final int? waiting;
 
-  /// When the last record the site accepted was written.
-  final DateTime? sentThrough;
+  /// When a send was last tried, and when one last got through.
   final DateTime? lastAttempt;
   final DateTime? lastSuccess;
 

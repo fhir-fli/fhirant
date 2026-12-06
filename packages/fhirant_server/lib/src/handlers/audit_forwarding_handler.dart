@@ -20,16 +20,9 @@ Future<Map<String, dynamic>> auditForwardingStatus(FhirAntDb db) async {
     'system_scopes': [auditForwardScope],
     'site': state?.site,
     if (state != null) ...{
-      'waiting': await db.countResourcesWrittenAfter(
-        'AuditEvent',
-        state.sentThrough,
-        state.sentThroughId,
-      ),
-      if (state.sentThrough > 0)
-        'sent_through': DateTime.fromMillisecondsSinceEpoch(
-          state.sentThrough,
-          isUtc: true,
-        ).toIso8601String(),
+      if (state.siteCertificate != null)
+        'site_certificate': state.siteCertificate,
+      'waiting': await db.countAuditEventsAfter(state.sentThrough),
       if (state.lastAttempt != null)
         'last_attempt': state.lastAttempt!.toIso8601String(),
       if (state.lastSuccess != null)
@@ -55,9 +48,13 @@ Future<Response> getAuditForwardingHandler(
   return _json(200, await auditForwardingStatus(db));
 }
 
-/// `PUT /admin/audit-forwarding`: `{"site": "<base URL>"}` sends the log
-/// there from now on; `{"site": null}` stops sending. A new site starts
-/// from the oldest record this device holds.
+/// `PUT /admin/audit-forwarding`: `{"site": "https://…",
+/// "site_certificate": "ab:cd:…"}` sends the log there from
+/// now on; `{"site": null}` stops sending. The fingerprint is for a site
+/// whose certificate no authority signed (a phone's), as the site shows
+/// it. A new site starts from the oldest record this device holds.
+/// https only: the TLS requirement of SMART Backend Services is quoted,
+/// with where it was read, in sync/audit_forwarder.dart.
 Future<Response> putAuditForwardingHandler(
   Request request,
   FhirAntDb db,
@@ -80,16 +77,32 @@ Future<Response> putAuditForwardingHandler(
   }
   final uri = site is String ? Uri.tryParse(site.trim()) : null;
   if (uri == null ||
-      !(uri.scheme == 'https' || uri.scheme == 'http') ||
+      uri.scheme != 'https' ||
       uri.host.isEmpty ||
       uri.hasQuery ||
       uri.hasFragment) {
     return _json(400, {
-      'error': 'site must be the site server address, '
+      'error': 'site must be the site server https address, '
           'like https://site.example:8443',
     });
   }
-  await db.setAuditForwardingSite(uri.toString());
+  final certificate = body['site_certificate'];
+  String? pin;
+  if (certificate != null) {
+    pin = certificate is String
+        ? AuditForwarder.normalFingerprint(certificate)
+        : null;
+    if (pin == null || pin.length != 64) {
+      return _json(400, {
+        'error': 'site_certificate must be the SHA-256 fingerprint the '
+            'site shows (64 hex digits, colons allowed)',
+      });
+    }
+    pin = [
+      for (var i = 0; i < 64; i += 2) pin.substring(i, i + 2),
+    ].join(':');
+  }
+  await db.setAuditForwardingSite(uri.toString(), certificate: pin);
   return _json(200, await auditForwardingStatus(db));
 }
 

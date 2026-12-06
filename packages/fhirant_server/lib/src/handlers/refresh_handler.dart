@@ -57,7 +57,7 @@ Future<Response> refreshHandler(
         body,
         dbInterface,
         jwtService,
-        audiences: tokenEndpointUrls(request, baseUrl),
+        audiences: tokenEndpointUrls(baseUrl),
         fetch: fetch,
       );
     }

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Variable;
 import 'package:drift/native.dart';
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
@@ -34,13 +35,19 @@ void main() {
         'ALTER TABLE oauth_clients DROP COLUMN $column',
       );
     }
+    for (final trigger in ['audit_outbox_insert', 'audit_outbox_update']) {
+      await first.customStatement('DROP TRIGGER $trigger');
+    }
     for (final table in [
       'client_assertion_jtis',
       'device_identity',
       'audit_forwarding',
+      'audit_outbox',
     ]) {
       await first.customStatement('DROP TABLE $table');
     }
+    // An AuditEvent written at schema 33, which the upgrade numbers.
+    await first.saveResource(_event('before'));
     await first.customStatement('PRAGMA user_version = 33');
     await first.close();
 
@@ -68,6 +75,16 @@ void main() {
       isTrue,
     );
     expect(await second.auditForwarding(), isNull);
+    expect(
+      (await second.auditEventsAfter(0)).map((r) => r.id),
+      ['before'],
+    );
+    await second.saveResource(_event('after'));
+    final held = await second.auditEventsAfter(0);
+    expect(held.map((r) => r.id), ['before', 'after']);
+    // Only what the upgrade found was written here before the device was
+    // named.
+    expect(held.map((r) => r.writtenHereUnnamed), [true, false]);
     await second.close();
   });
 
@@ -95,9 +112,8 @@ void main() {
         'other',
         DateTime.now().add(const Duration(minutes: 5)),
       );
-      final left = await db
-          .customSelect('SELECT jti FROM client_assertion_jtis')
-          .get();
+      final left =
+          await db.customSelect('SELECT jti FROM client_assertion_jtis').get();
       expect(left.map((r) => r.read<String>('jti')), ['other']);
     });
 
@@ -115,26 +131,25 @@ void main() {
       expect(made, 1);
     });
 
-    test('forwarding keeps its place for the same site and restarts for a new '
+    test(
+        'forwarding keeps its place for the same site and restarts for a new '
         'one', () async {
-      await db.setAuditForwardingSite('https://site');
-      await db.recordAuditForwarding(
-        'https://site',
-        sentThrough: 1000,
-        sentThroughId: 'x',
-      );
+      await db.setAuditForwardingSite('https://site', certificate: 'aa:bb');
+      await db.recordAuditForwarding('https://site', sentThrough: 1000);
       var held = await db.auditForwarding();
       expect(held!.sentThrough, 1000);
+      expect(held.siteCertificate, 'aa:bb');
       expect(held.lastSuccess, isNotNull);
       expect(held.lastError, isNull);
 
-      await db.setAuditForwardingSite('https://site');
-      expect((await db.auditForwarding())!.sentThrough, 1000);
+      await db.setAuditForwardingSite('https://site', certificate: 'cc:dd');
+      held = await db.auditForwarding();
+      expect(held!.sentThrough, 1000);
+      expect(held.siteCertificate, 'cc:dd');
 
       await db.recordAuditForwarding(
         'https://site',
         sentThrough: 1000,
-        sentThroughId: 'x',
         error: 'unreachable',
       );
       held = await db.auditForwarding();
@@ -144,15 +159,11 @@ void main() {
       held = await db.auditForwarding();
       expect(held!.site, 'https://other');
       expect(held.sentThrough, 0);
-      expect(held.sentThroughId, '');
+      expect(held.siteCertificate, isNull);
       expect(held.lastError, isNull);
 
       // A send to the old site, finishing after the change, moves nothing.
-      await db.recordAuditForwarding(
-        'https://site',
-        sentThrough: 5000,
-        sentThroughId: 'z',
-      );
+      await db.recordAuditForwarding('https://site', sentThrough: 5000);
       expect((await db.auditForwarding())!.sentThrough, 0);
 
       await db.setAuditForwardingSite(null);
@@ -174,40 +185,87 @@ void main() {
       expect(await db.claimAuditForwarding(hold), isTrue);
     });
 
-    test('resources are read in the order written, after a place', () async {
-      for (final id in ['a', 'b', 'c']) {
-        await db.saveResource(
-          fhir.AuditEvent.fromJson({
-            'resourceType': 'AuditEvent',
-            'id': id,
-            'type': {'code': 'rest'},
-            'recorded': '2026-12-06T00:00:00Z',
-            'agent': [
-              {'requestor': true},
-            ],
-            'source': {
-              'observer': {'display': 'x'},
-            },
-          }),
-        );
+    test('AuditEvents are read in the order written, after a place', () async {
+      // Ids that sort against the order written.
+      for (final id in ['z', 'a', 'm']) {
+        await db.saveResource(_event(id));
       }
-      final all = await db.resourcesWrittenAfter('AuditEvent', 0, '');
-      expect(all.map((r) => r.id), ['a', 'b', 'c']);
-      final rest = await db.resourcesWrittenAfter(
-        'AuditEvent',
-        all[0].lastUpdated,
-        all[0].id,
-      );
-      expect(rest.map((r) => r.id), ['b', 'c']);
-      expect(
-        await db.countResourcesWrittenAfter(
-          'AuditEvent',
-          all[0].lastUpdated,
-          all[0].id,
-        ),
-        2,
-      );
+      final all = await db.auditEventsAfter(0);
+      expect(all.map((r) => r.id), ['z', 'a', 'm']);
+      final rest = await db.auditEventsAfter(all[0].seq);
+      expect(rest.map((r) => r.id), ['a', 'm']);
+      expect(await db.countAuditEventsAfter(all[0].seq), 2);
+      expect(await db.oldestAuditEventAfter(all[0].seq), all[1].lastUpdated);
+      expect(await db.oldestAuditEventAfter(all[2].seq), isNull);
       expect(rest.first.json, contains('"resourceType":"AuditEvent"'));
+      // Not other types.
+      await db.saveResource(
+        fhir.Patient.fromJson({'resourceType': 'Patient', 'id': 'p'}),
+      );
+      expect(await db.countAuditEventsAfter(0), 3);
+    });
+
+    test(
+        'records sharing one millisecond after the clock was set back are '
+        'all after the place (review 2026-12-06)', () async {
+      // The store's clock 30 s ahead of the device's, as after the
+      // device's clock is set back: every later stamp is the last + 1 us.
+      await db.saveResource(_event('first'));
+      await db.customStatement(
+        'UPDATE store_clock SET last_stamp = last_stamp + 30000000',
+      );
+      for (var i = 0; i < 5; i++) {
+        await db.saveResource(_event('early-$i'));
+      }
+      final place = (await db.auditEventsAfter(0)).last.seq;
+      for (var i = 0; i < 40; i++) {
+        await db.saveResource(_event('b-later-$i'));
+      }
+      final after = await db.auditEventsAfter(place, limit: 1000);
+      expect(after, hasLength(40));
+      // The condition a time-and-id place lost records on: they share a
+      // millisecond with the place.
+      final early = (await db.auditEventsAfter(0)).firstWhere(
+        (r) => r.id == 'early-4',
+      );
+      expect(
+        after.where((r) => r.lastUpdated == early.lastUpdated),
+        hasLength(40),
+      );
+      // The place the forwarder used to keep, `last_updated` then id, finds
+      // none of them: each id sorts before 'early-4'.
+      final byTime = await db.customSelect(
+        'SELECT count(*) AS c FROM resources WHERE resource_type = ? '
+        'AND (last_updated > ? OR (last_updated = ? AND id > ?))',
+        variables: [
+          Variable.withString('AuditEvent'),
+          Variable.withInt(early.lastUpdated),
+          Variable.withInt(early.lastUpdated),
+          Variable.withString(early.id),
+        ],
+      ).getSingle();
+      expect(byTime.read<int>('c'), 0);
+    });
+
+    test('a new version of an AuditEvent takes a new place', () async {
+      await db.saveResource(_event('a'));
+      await db.saveResource(_event('b'));
+      final before = await db.auditEventsAfter(0);
+      await db.saveResource(_event('a', display: 'changed'));
+      final after = await db.auditEventsAfter(0);
+      expect(after.map((r) => r.id), ['b', 'a']);
+      expect(after.last.seq, greaterThan(before.last.seq));
+    });
+
+    test('places of removed AuditEvents are pruned', () async {
+      await db.saveResource(_event('a'));
+      await db.saveResource(_event('b'));
+      await db.customStatement(
+        "DELETE FROM resources WHERE resource_type = 'AuditEvent' AND id = 'a'",
+      );
+      await db.pruneAuditOutbox();
+      final left = await db.customSelect('SELECT id FROM audit_outbox').get();
+      expect(left.map((r) => r.read<String>('id')), ['b']);
     });
 
     test('the identity and the forwarding stay on the device', () {
@@ -216,9 +274,24 @@ void main() {
         containsAll(<String>[
           'device_identity',
           'audit_forwarding',
+          'audit_outbox',
           'client_assertion_jtis',
         ]),
       );
     });
   });
 }
+
+fhir.AuditEvent _event(String id, {String display = 'x'}) =>
+    fhir.AuditEvent.fromJson({
+      'resourceType': 'AuditEvent',
+      'id': id,
+      'type': {'code': 'rest'},
+      'recorded': '2026-12-06T00:00:00Z',
+      'agent': [
+        {'requestor': true},
+      ],
+      'source': {
+        'observer': {'display': display},
+      },
+    });

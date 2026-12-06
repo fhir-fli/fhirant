@@ -32,6 +32,7 @@ class _AccessLogViewState extends State<AccessLogView> {
   String? _error;
   bool _sending = false;
   final _site = TextEditingController();
+  final _certificate = TextEditingController();
 
   @override
   void initState() {
@@ -42,6 +43,7 @@ class _AccessLogViewState extends State<AccessLogView> {
   @override
   void dispose() {
     _site.dispose();
+    _certificate.dispose();
     super.dispose();
   }
 
@@ -58,6 +60,7 @@ class _AccessLogViewState extends State<AccessLogView> {
       setState(() {
         _state = result.value;
         _site.text = result.value!.site ?? '';
+        _certificate.text = result.value!.siteCertificate ?? '';
         _error = null;
       });
     } else if (result.refusal!.status == 401) {
@@ -87,7 +90,14 @@ class _AccessLogViewState extends State<AccessLogView> {
     final session = widget.session.session;
     if (session == null) return;
     final site = _site.text.trim();
-    await _act((c) => c.setAuditForwardingSite(session, site));
+    final certificate = _certificate.text.trim();
+    await _act(
+      (c) => c.setAuditForwardingSite(
+        session,
+        site,
+        certificate: certificate.isEmpty ? null : certificate,
+      ),
+    );
   }
 
   Future<void> _stop() async {
@@ -162,6 +172,17 @@ class _AccessLogViewState extends State<AccessLogView> {
               helperText: 'Where this phone sends its access log',
             ),
           ),
+          TextField(
+            key: const Key('access-log-certificate'),
+            controller: _certificate,
+            autocorrect: false,
+            decoration: const InputDecoration(
+              labelText: 'Certificate fingerprint (SHA-256)',
+              helperText: 'For a site on a phone: as its Network card shows '
+                  'it',
+              helperMaxLines: 2,
+            ),
+          ),
           const SizedBox(height: 8),
           Wrap(
             spacing: 8,
@@ -182,13 +203,6 @@ class _AccessLogViewState extends State<AccessLogView> {
           if (s.site != null) ...[
             const SizedBox(height: 24),
             Text('Sending', style: theme.textTheme.titleMedium),
-            if (s.site!.startsWith('http://'))
-              Text(
-                "This address is not encrypted (http). Use the site's "
-                'https address.',
-                key: const Key('access-log-http'),
-                style: TextStyle(color: theme.colorScheme.error),
-              ),
             Text(
               '${s.waiting ?? 0} record(s) waiting',
               key: const Key('access-log-waiting'),

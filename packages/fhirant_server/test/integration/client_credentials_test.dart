@@ -31,6 +31,9 @@ void main() {
     final server = await createTestServer();
     db = server.db;
     handler = server.handler;
+    // The address the server is configured with: the one audience an
+    // assertion may name (RFC 7523 §3 item 3).
+    server.server.baseUrl = 'http://localhost:8080';
     admin = await issueTestToken(
       db,
       username: 'site-admin',
@@ -145,6 +148,45 @@ void main() {
       // A system/ scope on one type is not system authority.
       expect(await send('POST', r'/$backup'), 403);
       expect(await send('GET', '/admin/users'), 403);
+    });
+
+    test(
+        'an assertion used once is refused through the clock skew after '
+        'its exp (review 2026-12-06)', () async {
+      // exp 20 s past: still taken, inside the minute allowed for skew.
+      final a = assertionWith(
+        claims: {
+          'exp': DateTime.now()
+                  .subtract(const Duration(seconds: 20))
+                  .millisecondsSinceEpoch ~/
+              1000,
+        },
+      );
+      expect((await token(form(a))).statusCode, 200);
+      final again = await token(form(a));
+      expect(again.statusCode, 400);
+      expect((await json(again))['error'], 'invalid_client');
+    });
+
+    test(
+        "an assertion naming the Host the caller sent, not this server's "
+        'address, is refused (review 2026-12-06)', () async {
+      const elsewhere = 'http://other-site.example/auth/token';
+      final r = await handler(
+        Request(
+          'POST',
+          Uri.parse(elsewhere),
+          body: Uri(
+            queryParameters: form(assertionWith(claims: {'aud': elsewhere})),
+          ).query,
+          headers: {
+            'x-forwarded-for': '127.0.0.1',
+            'content-type': 'application/x-www-form-urlencoded',
+          },
+        ),
+      );
+      expect(r.statusCode, 400);
+      expect((await json(r))['error'], 'invalid_client');
     });
 
     test('an assertion is accepted once', () async {
@@ -337,6 +379,28 @@ void main() {
       expect(r.statusCode, 400);
       expect(fetched, isEmpty);
     });
+  });
+
+  test('a server with no address set takes no assertion', () async {
+    final bare = await createTestServer();
+    await bare.db.putOAuthClient(
+      phone.clientId,
+      name: 'Ward 3 phone',
+      redirectUris: const [],
+      jwks: jsonEncode(phone.publicJwks),
+      systemScopes: const ['system/AuditEvent.c'],
+    );
+    final r = await bare.handler(
+      testRequest(
+        'POST',
+        '/auth/token',
+        body: Uri(queryParameters: form(phone.signAssertion(_tokenUrl))).query,
+        headers: {'content-type': 'application/x-www-form-urlencoded'},
+      ),
+    );
+    expect(r.statusCode, 400);
+    expect((await json(r))['error_description'], contains('no address'));
+    await bare.db.close();
   });
 
   test('the SMART configuration says how an app signs in as itself', () async {

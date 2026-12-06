@@ -45,6 +45,10 @@ const assertionLifetime = Duration(minutes: 5);
 /// skew between systems". One minute: a phone's clock set by its network.
 const assertionClockSkew = Duration(minutes: 1);
 
+/// How long a key set fetch may take. A choice, not a specification
+/// number: a network round trip with room to spare.
+const jwksFetchTimeout = Duration(seconds: 10);
+
 /// Fetches the key set an app publishes at [uri]; replaced in tests.
 typedef JwksFetch = Future<String> Function(Uri uri);
 
@@ -53,9 +57,14 @@ typedef JwksFetch = Future<String> Function(Uri uri);
 /// client's JWKS with a GET request for that URL, including a header of
 /// `Accept: application/json`"). Not cached: the page allows caching only
 /// as long as the app's own cache-control says, and fetching each time
-/// is within that.
+/// is within that. Bounded by [jwksFetchTimeout]: a token request from
+/// anyone names an app, and a slow key set address must not hold the
+/// request open.
 Future<String> fetchJwks(Uri uri) async {
-  final reply = await http.get(uri, headers: {'Accept': 'application/json'});
+  final reply = await http.get(
+    uri,
+    headers: {'Accept': 'application/json'},
+  ).timeout(jwksFetchTimeout);
   if (reply.statusCode != 200) {
     throw FormatException('the key set address answered ${reply.statusCode}');
   }
@@ -72,21 +81,21 @@ Response _error(String error, String description) => Response(
       headers: jsonNoStoreHeaders,
     );
 
-/// The URLs an assertion's `aud` may name: this server's token endpoint,
-/// as `/.well-known/smart-configuration` advertises it to the caller, and
-/// under the operator's base URL when one is set. RFC 7523 §3 item 3: the
-/// server "MUST reject any JWT that does not contain its own identity as
-/// the intended audience", compared as simple strings.
-Set<String> tokenEndpointUrls(Request request, String? baseUrl) {
-  final u = request.requestedUri;
-  final host = u.hasPort
-      ? '${u.scheme}://${u.host}:${u.port}'
-      : '${u.scheme}://${u.host}';
-  return {
-    '$host/auth/token',
-    if (baseUrl != null && baseUrl.isNotEmpty)
-      '${baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl}/auth/token',
-  };
+/// The URL an assertion's `aud` must name: this server's token endpoint
+/// under the address it is configured with ([baseUrl]), or none when it
+/// has no address. RFC 7523 §3 item 3 (rfc-editor.org, read 2026-12-06):
+/// the server "MUST reject any JWT that does not contain its own identity
+/// as the intended audience", and the audience values "must be configured
+/// out of band". The address a request's `Host` header names is the
+/// caller's word, not this server's identity: accepting it let an
+/// assertion made for another site be posted here with that site's
+/// `Host` and be taken (review 2026-12-06, reproduced over HTTP).
+Set<String> tokenEndpointUrls(String? baseUrl) {
+  final base = baseUrl?.trim();
+  if (base == null || base.isEmpty) return const {};
+  final trimmed =
+      base.endsWith('/') ? base.substring(0, base.length - 1) : base;
+  return {'$trimmed/auth/token'};
 }
 
 /// Answers a `client_credentials` token request whose form fields are
@@ -217,6 +226,12 @@ Future<Response> clientCredentialsGrant(
   }
 
   // aud: this server's token endpoint (RFC 7523 §3 item 3).
+  if (audiences.isEmpty) {
+    return _error(
+      'invalid_client',
+      'this server has no address set, so no assertion can name it',
+    );
+  }
   final aud = claims['aud'];
   final auds = aud is String ? [aud] : (aud is List ? aud : const <Object?>[]);
   if (!auds.any(audiences.contains)) {
@@ -256,7 +271,16 @@ Future<Response> clientCredentialsGrant(
   if (jti is! String || jti.isEmpty) {
     return _error('invalid_client', 'the assertion must carry jti');
   }
-  if (!await db.claimAssertionJti(iss, jti, expires)) {
+  // Kept as long as the assertion could still be taken: past its exp by
+  // the clock skew allowed above. Kept only until exp, an assertion
+  // replayed inside that minute was taken again (review 2026-12-06).
+  // RFC 7523 §3 item 7: kept "for the length of time for which the JWT
+  // would be considered valid based on the applicable exp instant".
+  if (!await db.claimAssertionJti(
+    iss,
+    jti,
+    expires.add(assertionClockSkew),
+  )) {
     return _error('invalid_client', 'the assertion jti was used before');
   }
 
