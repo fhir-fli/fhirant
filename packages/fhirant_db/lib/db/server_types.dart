@@ -255,6 +255,9 @@ class OAuthClient {
     required this.name,
     required this.registered,
     required this.redirectUris,
+    this.jwks,
+    this.jwksUri,
+    this.systemScopes = const [],
   });
 
   /// The client_id the app sends.
@@ -270,4 +273,64 @@ class OAuthClient {
 
   /// Every address it may be sent back to after sign-in.
   final List<String> redirectUris;
+
+  /// The public key set the app signs its own sign-in with (SMART Backend
+  /// Services, a JWK Set as JSON), registered by value; null when none.
+  final String? jwks;
+
+  /// Where the app publishes that key set instead; null when none.
+  final String? jwksUri;
+
+  /// The `system/` scopes the app may be granted when it signs in as
+  /// itself; empty for an app that only signs people in.
+  final List<String> systemScopes;
+
+  /// Whether the app may sign in as itself (`client_credentials`): it has
+  /// a key set, by value or by address.
+  bool get signsInAsItself => jwks != null || jwksUri != null;
+}
+
+/// Where this device sends its access log (`audit_forwarding`, schema 34)
+/// and how far it has got.
+class AuditForwarding {
+  const AuditForwarding({
+    required this.site,
+    required this.sentThrough,
+    required this.sentThroughId,
+    this.lastAttempt,
+    this.lastSuccess,
+    this.lastError,
+  });
+
+  /// The site server's base URL.
+  final String site;
+
+  /// `lastUpdated`, in milliseconds since 1970, of the last AuditEvent the
+  /// site accepted; with [sentThroughId], the place the next send starts
+  /// after.
+  final int sentThrough;
+
+  /// The id of that AuditEvent.
+  final String sentThroughId;
+
+  /// When a send was last tried, and when one last got through.
+  final DateTime? lastAttempt;
+  final DateTime? lastSuccess;
+
+  /// Why the last try failed; null when it got through.
+  final String? lastError;
+}
+
+/// One stored resource, as written: for reading a type in the order it
+/// was written.
+class StoredResource {
+  const StoredResource(this.id, this.lastUpdated, this.json);
+
+  final String id;
+
+  /// Milliseconds since 1970.
+  final int lastUpdated;
+
+  /// The resource's JSON as stored.
+  final String json;
 }

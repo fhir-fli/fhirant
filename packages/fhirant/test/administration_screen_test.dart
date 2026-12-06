@@ -43,6 +43,14 @@ void main() {
     fail('never appeared: $found');
   }
 
+  /// Opens the Administration tab [key]. Five tabs scroll sideways on a
+  /// phone's width, so the tab is brought into view first.
+  Future<void> openTab(WidgetTester tester, String key) async {
+    await tester.ensureVisible(find.byKey(Key(key)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(Key(key)));
+  }
+
   /// Reads the store from the test body. The screen's own store work
   /// (its audit queue runs on the fake clock) runs in the test's fake zone,
   /// and drift releases its lock through a microtask in the zone that took
@@ -259,7 +267,7 @@ void main() {
     await pumpScreen(tester);
     await signIn(tester, adminName, adminPassword);
     await until(tester, find.byKey(const Key('tab-sync')));
-    await tester.tap(find.byKey(const Key('tab-sync')));
+    await openTab(tester, 'tab-sync');
     await until(tester, find.byKey(const Key('sync-none')));
     await tester.pumpAndSettle();
 
@@ -313,7 +321,7 @@ void main() {
     await pumpScreen(tester);
     await signIn(tester, adminName, adminPassword);
     await until(tester, find.byKey(const Key('tab-apps')));
-    await tester.tap(find.byKey(const Key('tab-apps')));
+    await openTab(tester, 'tab-apps');
     await until(tester, find.byKey(const Key('no-apps')));
     // The tab slides in; both tabs are built while it moves.
     await tester.pumpAndSettle();
@@ -381,6 +389,68 @@ void main() {
       await fromStore<OAuthClient?>(tester, () => db.getOAuthClient('scarab')),
       isNull,
     );
+    await finish(tester);
+  });
+
+  testWidgets(
+      "the Access log tab shows this phone's id and sets the site "
+      '(HIPAA 164.308(a)(1)(ii)(D))', (tester) async {
+    await pumpScreen(tester);
+    await signIn(tester, adminName, adminPassword);
+    await until(tester, find.byKey(const Key('tab-access-log')));
+    await openTab(tester, 'tab-access-log');
+    await until(tester, find.byKey(const Key('access-log-client-id')));
+    await tester.pumpAndSettle();
+    final shown = tester
+        .widget<SelectableText>(find.byKey(const Key('access-log-client-id')))
+        .data!;
+    expect(shown, startsWith('urn:uuid:'));
+    // No site yet: nothing is sent and there is nothing to stop.
+    expect(find.byKey(const Key('access-log-send')), findsNothing);
+
+    await tester.enterText(
+      find.byKey(const Key('access-log-site')),
+      'https://site.example:8443',
+    );
+    await tester.tap(find.byKey(const Key('access-log-save')));
+    await until(tester, find.byKey(const Key('access-log-waiting')));
+    final state = await fromStore<AuditForwarding?>(
+      tester,
+      () => db.auditForwarding(),
+    );
+    expect(state!.site, 'https://site.example:8443');
+    expect(find.byKey(const Key('access-log-http')), findsNothing);
+    await finish(tester);
+  });
+
+  testWidgets("a device's registration pasted on the Apps tab registers it",
+      (tester) async {
+    await pumpScreen(tester);
+    await signIn(tester, adminName, adminPassword);
+    await until(tester, find.byKey(const Key('tab-apps')));
+    await openTab(tester, 'tab-apps');
+    await until(tester, find.byKey(const Key('no-apps')));
+    await tester.pumpAndSettle();
+
+    const phone = 'urn:uuid:7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+    await tester.tap(find.byKey(const Key('new-app')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('app-name')), 'Ward 3 phone');
+    await tester.enterText(
+      find.byKey(const Key('app-device')),
+      '{"client_id":"$phone","jwks":{"keys":[{"kty":"EC","crv":"P-384",'
+      '"x":"AAAA","y":"BBBB","kid":"k1"}]},'
+      '"system_scopes":["system/AuditEvent.c"]}',
+    );
+    await tester.tap(find.byKey(const Key('app-ok')));
+    await until(tester, find.byKey(const Key('app-$phone')));
+    final app = await fromStore<OAuthClient?>(
+      tester,
+      () => db.getOAuthClient(phone),
+    );
+    expect(app!.signsInAsItself, isTrue);
+    expect(app.systemScopes, ['system/AuditEvent.c']);
+    expect(app.redirectUris, isEmpty);
     await finish(tester);
   });
 
@@ -466,7 +536,7 @@ void main() {
     await pumpScreen(tester);
     await signIn(tester, adminName, adminPassword);
     await until(tester, find.byKey(const Key('tab-search-index')));
-    await tester.tap(find.byKey(const Key('tab-search-index')));
+    await openTab(tester, 'tab-search-index');
     await until(tester, find.byKey(const Key('search-parameter-race')));
     await tester.pumpAndSettle();
 

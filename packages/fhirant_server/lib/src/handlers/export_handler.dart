@@ -329,7 +329,7 @@ Future<Response> exportKickoffHandler(
           typeFilterParams.isNotEmpty ? jsonEncode(typeFilterParams) : null,
       // The owner: the status, file and cancel routes are answered to this
       // account and to system authority, and to nobody else.
-      requestedBy: principal?.userId.toString(),
+      requestedBy: principal?.ownerKey,
       // The key its files on disk are written under, held here inside the
       // encrypted store and nowhere else.
       fileKey: base64Encode(ExportFileCrypto.newKey()),
@@ -378,7 +378,7 @@ Future<Response> exportKickoffHandler(
 Response? _refuseUnlessOwner(Request request, ExportJob job) {
   final principal = Principal.of(request);
   if (principal == null || principal.isSystem) return null;
-  if (job.requestedBy == principal.userId.toString()) return null;
+  if (job.requestedBy == principal.ownerKey) return null;
   return forbidden('This export job belongs to another account.');
 }
 

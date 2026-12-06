@@ -88,6 +88,7 @@ void main() {
     b = FhirAntDb(NativeDatabase(file));
     expect(await a.claimSyncLease('one', 'http://p', staleAfter: fresh), true);
     final version = await a.customSelect('PRAGMA user_version').getSingle();
-    expect(version.read<int>('user_version'), 33);
+    // Opened, the store is at the current schema, the lease's and after.
+    expect(version.read<int>('user_version'), a.schemaVersion);
   });
 }

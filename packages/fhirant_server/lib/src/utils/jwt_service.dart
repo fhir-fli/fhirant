@@ -112,6 +112,50 @@ class JwtService {
     );
   }
 
+  /// How long an app's own access token lives. SMART App Launch 2.2.0
+  /// backend-services.html (read 2026-12-06): "Access tokens issued under
+  /// this profile SHALL be short-lived; the `expires_in` value SHOULD NOT
+  /// exceed `300`".
+  static const appTokenLifetime = Duration(seconds: 300);
+
+  /// An access token for the app [clientId] signing in as itself
+  /// (`client_credentials`, auth/client_credentials.dart). It names no
+  /// account: RFC 9068 §2.2 (read 2026-11-21) says that for a grant with
+  /// no resource owner "the value of "sub" SHOULD correspond to an
+  /// identifier the authorization server uses to indicate the client
+  /// application", so `sub` is the client_id, as `client_id` is. It
+  /// carries no `gen`: that is an account's token generation, and every
+  /// session token carries one, which is how the auth middleware tells the
+  /// two apart. No refresh token (RFC 6749 §4.4.3: "A refresh token SHOULD
+  /// NOT be included").
+  ({String access, int expiresIn}) issueAppToken(
+    String clientId, {
+    required List<String> scopes,
+  }) {
+    final jwt = JWT(
+      {
+        if (_issuer != null) 'iss': _issuer,
+        if (_issuer != null) 'aud': _issuer,
+        'sub': clientId,
+        'client_id': clientId,
+        'scope': scopes.join(' '),
+        'jti': _newJti(),
+      },
+      header: {'typ': accessTokenType},
+    );
+    return (
+      access: jwt.sign(SecretKey(_secret), expiresIn: appTokenLifetime),
+      expiresIn: appTokenLifetime.inSeconds,
+    );
+  }
+
+  /// Whether [payload], a verified access token's, is an app's own token
+  /// ([issueAppToken]) rather than an account's session.
+  static bool isAppToken(Map<String, dynamic> payload) =>
+      !payload.containsKey('gen') &&
+      payload['client_id'] is String &&
+      payload['sub'] == payload['client_id'];
+
   /// [lifetime], shortened so that it ends no later than [notAfter].
   static Duration _capped(Duration lifetime, DateTime? notAfter) {
     if (notAfter == null) return lifetime;

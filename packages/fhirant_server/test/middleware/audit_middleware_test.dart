@@ -7,6 +7,8 @@ import 'package:test/test.dart';
 
 class MockFhirAntDb extends Mock implements FhirAntDb {}
 
+const _device = 'urn:uuid:7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+
 void main() {
   late MockFhirAntDb mockDb;
   late Middleware middleware;
@@ -15,6 +17,7 @@ void main() {
   setUpAll(() {
     registerFallbackValue(fhir.Patient());
     registerFallbackValue(<fhir.Resource>[]);
+    registerFallbackValue(() => (clientId: '', privateJwk: ''));
   });
 
   setUp(() {
@@ -27,6 +30,10 @@ void main() {
     // The audit trail resolves the subject of care before writing (F10).
     when(() => mockDb.subjectOfCare(any(), any()))
         .thenAnswer((_) async => null);
+    // This device's identity, which every event names as its observer.
+    when(() => mockDb.deviceIdentity(any())).thenAnswer(
+      (_) async => (clientId: _device, privateJwk: '{"kid":"k"}'),
+    );
   });
 
   Handler wrapHandler({
@@ -77,6 +84,32 @@ void main() {
       expect(json['resourceType'], equals('AuditEvent'));
       expect(json['action'], equals('C'));
       expect(json['subtype'][0]['code'], equals('create'));
+      // The device that recorded it, which the site's feed checks.
+      expect(json['source']['observer']['identifier'], {
+        'system': 'urn:ietf:rfc:3986',
+        'value': _device,
+      });
+    });
+
+    test('an app signed in as itself is named by its client_id', () async {
+      // The auth middleware puts who the token proved on the response.
+      final handler = wrapHandler(
+        context: {
+          'audit_agent': {
+            'username': _device,
+            'role': 'app',
+            'client_id': _device,
+          },
+        },
+      );
+      await handler(
+        Request('POST', Uri.parse('http://localhost:8080/AuditEvent')),
+      );
+      final json = (await savedAuditEvents()).last.toJson();
+      expect(json['agent'][0]['who']['identifier'], {
+        'system': 'urn:fhirant:clients',
+        'value': _device,
+      });
     });
 
     test('audit event created on GET by ID (action=R, subtype=read)', () async {
