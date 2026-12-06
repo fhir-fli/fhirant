@@ -163,36 +163,38 @@ Future<void> main() async {
     );
   });
 
-  test('the base type is resolved from this server, then a binding is not',
-      () async {
-    // Two things at once, because that is the honest state today.
-    //
-    // The base definition IS found now: the handler looks up
+  test(
+      'the base type is resolved from this server; a value set it lacks is '
+      'a warning', () async {
+    // The base definition is found: the handler looks up
     // http://hl7.org/fhir/StructureDefinition/Patient in this server's own
-    // store, which spec_loader fills from profiles-resources.ndjson. Before
-    // that, every call answered "No StructureDefinition found for
-    // resourceType: Patient" and nothing was ever validated.
+    // store, which spec_loader fills from profiles-resources.ndjson.
     //
-    // Validation then stops at the first coded element, because the engine
-    // resolves value sets through an empty in-memory cache it builds itself
-    // and fhir_r4_validation 0.9.0 gives a caller no way to supply one. That
-    // throws, and the handler reports 422 naming what it could not resolve
-    // rather than a 500. The seam is in the package now; when that release
-    // lands this becomes a 200.
+    // The bound value set for Patient.gender is not in the store here. Until
+    // fhir_validation 0.13.2 that threw for every binding in the profile and
+    // the handler answered 422; 0.13.2 looks a binding up only for an element
+    // the resource has and reports a missing value set as a warning, as
+    // HL7's Java validator does (fhir_validation CHANGELOG 0.13.2, checked
+    // against InstanceValidator.java). So validation completes: 200, with
+    // the warning at Patient.gender.
     await db.saveResource(_packagedPatientDefinition());
 
-    final response = await validateHandler(post(patient), db, 'Patient');
-    expect(response.statusCode, 422);
+    final response = await validateHandler(
+      post('{"resourceType":"Patient","id":"p2","gender":"female"}'),
+      db,
+      'Patient',
+    );
+    expect(response.statusCode, 200);
 
     final outcome =
         jsonDecode(await response.readAsString()) as Map<String, dynamic>;
-    final issue = (outcome['issue'] as List).first as Map<String, dynamic>;
-    expect(issue['code'], 'not-supported');
-    expect(issue['diagnostics'], contains('Resource not found at'));
+    final issue = (outcome['issue'] as List).single as Map<String, dynamic>;
+    expect(issue['severity'], 'warning');
     expect(
       issue['diagnostics'],
-      isNot(contains('No StructureDefinition found')),
+      contains('http://hl7.org/fhir/ValueSet/administrative-gender'),
     );
+    expect(issue['location'], contains('Patient.gender'));
   });
 
   test('without the base definition, the engine says so', () async {
