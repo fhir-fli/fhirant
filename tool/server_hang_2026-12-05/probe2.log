@@ -1,0 +1,75 @@
+Running build hooks...Running build hooks...00:00 +0: loading test/unit/zz_hang_probe_test.dart
+00:00 +0: same isolate control: transaction save alone, fresh connection
+same isolate control: completed
+00:01 +1: same isolate warm registry, then the same race
+same isolate warm: tx completed, outside completed
+00:02 +2: same isolate registry load outside, then transaction save
+same isolate load-then-tx: tx TIMEOUT 10 s, outside TIMEOUT 10 s
+00:23 +2 -1: same isolate registry load outside, then transaction save [E]
+  Expected: 'completed'
+    Actual: 'TIMEOUT 10 s'
+     Which: is different.
+            Expected: completed
+              Actual: TIMEOUT 10 ...
+                      ^
+             Differ at offset 0
+  
+  package:matcher                         expect
+  test/unit/zz_hang_probe_test.dart 63:9  main.<fn>.<fn>
+  
+00:23 +2 -1: same isolate save outside, then transaction save, no gap
+same isolate outside-then-tx: tx TIMEOUT 10 s, outside TIMEOUT 10 s
+00:45 +2 -2: same isolate save outside, then transaction save, no gap [E]
+  Expected: 'completed'
+    Actual: 'TIMEOUT 10 s'
+     Which: is different.
+            Expected: completed
+              Actual: TIMEOUT 10 ...
+                      ^
+             Differ at offset 0
+  
+  package:matcher                         expect
+  test/unit/zz_hang_probe_test.dart 72:9  main.<fn>.<fn>
+  
+00:45 +2 -2: createInBackground control: transaction save alone, fresh connection
+createInBackground control: completed
+00:46 +3 -2: createInBackground warm registry, then the same race
+createInBackground warm: tx completed, outside completed
+00:47 +4 -2: createInBackground registry load outside, then transaction save
+createInBackground load-then-tx: tx TIMEOUT 10 s, outside TIMEOUT 10 s
+01:08 +4 -3: createInBackground registry load outside, then transaction save [E]
+  Expected: 'completed'
+    Actual: 'TIMEOUT 10 s'
+     Which: is different.
+            Expected: completed
+              Actual: TIMEOUT 10 ...
+                      ^
+             Differ at offset 0
+  
+  package:matcher                         expect
+  test/unit/zz_hang_probe_test.dart 63:9  main.<fn>.<fn>
+  
+01:08 +4 -3: createInBackground save outside, then transaction save, no gap
+createInBackground outside-then-tx: tx TIMEOUT 10 s, outside TIMEOUT 10 s
+01:29 +4 -4: createInBackground save outside, then transaction save, no gap [E]
+  Expected: 'completed'
+    Actual: 'TIMEOUT 10 s'
+     Which: is different.
+            Expected: completed
+              Actual: TIMEOUT 10 ...
+                      ^
+             Differ at offset 0
+  
+  package:matcher                         expect
+  test/unit/zz_hang_probe_test.dart 72:9  main.<fn>.<fn>
+  
+01:29 +4 -4: Some tests failed.
+
+Failing tests:
+  test/unit/zz_hang_probe_test.dart: createInBackground registry load outside, then transaction save
+  test/unit/zz_hang_probe_test.dart: createInBackground save outside, then transaction save, no gap
+  test/unit/zz_hang_probe_test.dart: same isolate registry load outside, then transaction save
+  test/unit/zz_hang_probe_test.dart: same isolate save outside, then transaction save, no gap
+
+Consider enabling the flag chain-stack-traces to receive more detailed exceptions.
+For example, 'dart test --chain-stack-traces'.

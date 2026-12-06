@@ -1,0 +1,8 @@
+Running build hooks...Running build hooks...00:00 +0: loading test/unit/zz_load_time_test.dart
+00:00 +0: cold registry load time, empty store, 5 fresh stores
+run 0 cold_us 162241 warm_us 1361
+run 1 cold_us 112801 warm_us 161
+run 2 cold_us 121988 warm_us 194
+run 3 cold_us 113208 warm_us 276
+run 4 cold_us 114598 warm_us 169
+00:06 +1: All tests passed!
