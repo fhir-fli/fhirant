@@ -1,0 +1,14 @@
+Running build hooks...Running build hooks...00:00 +0: loading test/zz_split_test.dart
+00:00 +0: split of the first load: engine, then the SELECT
+engine_first_us 23671
+engine_again_us 430
+engine_again_us 436
+engine_again_us 954
+engine_again_us 201
+select_us 1078
+select_us 125
+select_us 114
+select_us 93
+select_us 82
+whole_load_after_engine_warm_us 137635
+00:01 +1: All tests passed!

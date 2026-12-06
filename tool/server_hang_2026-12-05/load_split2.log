@@ -1,0 +1,8 @@
+Running build hooks...Running build hooks...00:00 +0: loading test/zz_split2_test.dart
+00:00 +0: split: generation counter first use, then the rest
+run 0 generation_first_us 89666 generation_again_us 115 rest_of_load_us 70772
+run 1 generation_first_us 83381 generation_again_us 94 rest_of_load_us 39044
+run 2 generation_first_us 80827 generation_again_us 117 rest_of_load_us 34668
+run 3 generation_first_us 78403 generation_again_us 122 rest_of_load_us 32389
+run 4 generation_first_us 81100 generation_again_us 89 rest_of_load_us 34667
+00:06 +1: All tests passed!

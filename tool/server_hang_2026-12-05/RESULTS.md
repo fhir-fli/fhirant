@@ -59,8 +59,21 @@ a61ec43 installed, adb forward removed (`cleanup.log`).
 
 ## How long the load takes
 
-`load_time_probe_test.dart` (laptop, same isolate, empty store, 5 fresh
-stores; `load_time.log`): the first load 113-162 ms, a later call
-0.2-1.4 ms. The store held no uploaded parameters, so the time is not
-reading them; where it goes inside the load was not split. The phone
-was not timed.
+Laptop, empty store, 5 fresh stores each (`load_time.log`,
+`load_split*.log`; probes `load_*_probe_test.dart`, run from
+`packages/fhirant_db/test/unit` or `packages/fhirant_server/test`):
+
+| Step of the first load | Time |
+|---|---|
+| Whole first load | 113-162 ms (a later call 0.2-1.4 ms) |
+| The change counter's first use (creates its table and 3 triggers) | 78-92 ms |
+| Taking up an unfinished re-index (`searchParameterIndexing.resume`) | 32-39 ms |
+| The rest: FHIRPath engine and the SELECT | 0.8-1.8 ms (31 ms the first time in a process) |
+
+FHIRPath engine alone: 24 ms the first time in a process, then
+0.2-1.0 ms; the SELECT 0.1-1.1 ms. So the time is setup on first use,
+not reading parameters (none were stored).
+
+Phone (`phone_first_search.py`, `first_search.tsv`, 5 fresh Starts):
+first search after Start 0.106-0.123 s, the next 0.008-0.018 s, /health
+0.012-0.033 s.

@@ -1,0 +1,8 @@
+Running build hooks...Running build hooks...00:00 +0: loading test/zz_split3_test.dart
+00:00 +0: split: generation, re-index resume, then the rest
+run 0 generation_first_us 83214 resume_us 38540 rest_of_load_us 31541
+run 1 generation_first_us 92373 resume_us 36684 rest_of_load_us 1073
+run 2 generation_first_us 91993 resume_us 33145 rest_of_load_us 1758
+run 3 generation_first_us 84640 resume_us 32170 rest_of_load_us 1075
+run 4 generation_first_us 89120 resume_us 36000 rest_of_load_us 767
+00:06 +1: All tests passed!
