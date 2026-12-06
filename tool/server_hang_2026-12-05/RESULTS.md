@@ -77,3 +77,13 @@ not reading parameters (none were stored).
 Phone (`phone_first_search.py`, `first_search.tsv`, 5 fresh Starts):
 first search after Start 0.106-0.123 s, the next 0.008-0.018 s, /health
 0.012-0.033 s.
+
+## The list built again after an upload: no freeze
+
+Read from the code, the rebuild after a SearchParameter upload looked
+open to the same freeze. Tested (`reload_probe*_test.dart`,
+`reload_probe*.log`): two connections to one file, both past their first
+setup; B saves a SearchParameter, then A sends a save and a transaction
+together. 30 of 30 completed, and A's list was rebuilt each time. The
+reading was wrong for this case, or its window is too small to hit; only
+the first setup after opening froze.
