@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
+import 'package:fhirant_server/src/auth/audit_feed.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart';
 import 'package:fhirant_server/src/auth/search_reach.dart';
 import 'package:fhirant_server/src/services/file_scanner.dart';
@@ -1328,6 +1329,12 @@ Future<Response> postResourceHandler(
       }
       final storeRefused = storeRefusal(Principal.of(request), resource);
       if (storeRefused != null) return storeRefused;
+      // A device's log entry (auth/audit_feed.dart): IHE ITI-20 "shall
+      // validate".
+      if (resource is fhir.AuditEvent) {
+        final invalid = await auditEventInvalid(dbInterface, resource);
+        if (invalid != null) return invalid;
+      }
       final unknownCreate = unknownRequiredCodes(resource);
       if (unknownCreate.isNotEmpty) {
         return outcome(

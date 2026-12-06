@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
+import 'package:fhirant_server/src/auth/audit_feed.dart';
 import 'package:fhirant_server/src/utils/smart_scopes.dart';
 import 'package:shelf/shelf.dart';
 
@@ -24,6 +25,7 @@ class Principal {
     required this.role,
     required this.scopes,
     this.patientId,
+    this.clientId,
   }) : _parsed = scopes.map(SmartScope.parse).whereType<SmartScope>().toList();
 
   /// The caller the middleware put on the request, or null when nothing
@@ -48,6 +50,9 @@ class Principal {
       role: authUser['role'] as String? ?? 'readonly',
       scopes: scopes,
       patientId: (authUser['patientId'] ?? authUser['patient']) as String?,
+      clientId: authUser['client_id'] is String
+          ? authUser['client_id'] as String
+          : null,
     );
   }
 
@@ -59,6 +64,12 @@ class Principal {
   /// The Patient this caller's `patient/` scopes are about, from the token's
   /// `patient` claim; null for a caller with no patient context.
   final String? patientId;
+
+  /// The registered app this caller signed in through, from the token's
+  /// `client_id` claim (RFC 9068 §2.2); null for a session signed in on the
+  /// server itself. A phone is registered as an app of its own, under its
+  /// device id, so this names the phone (see `audit_feed.dart`).
+  final String? clientId;
 
   final List<SmartScope> _parsed;
 
@@ -155,17 +166,23 @@ Response? authorizeRequest(
   final resourceType = SmartScopeEnforcer.resourceTypeFromPath(path);
 
   // The audit trail records what every caller did; nobody it records may
-  // write it. Every write of an AuditEvent by a client (create, update,
-  // patch, delete, `$meta-add`, `$meta-delete`, conditional or not, REST
-  // or Bundle entry) is refused, the administrator's included: the server
-  // writes its own records straight to the store (REVIEW-2026-09-17 A2).
+  // change it. Every change to an AuditEvent by a client (update, patch,
+  // delete, `$meta-add`, `$meta-delete`, conditional or not, REST or Bundle
+  // entry) is refused, the administrator's included: the server writes its
+  // own records straight to the store (REVIEW-2026-09-17 A2). The one
+  // write a client may make is to add a device's own log, signed in as
+  // that device (audit_feed.dart, IHE ITI-20); which device an entry names
+  // is checked against the resource itself, in [storeRefusal].
   if (resourceType == 'AuditEvent' &&
       permission != null &&
       permission != 'r' &&
-      permission != 's') {
+      permission != 's' &&
+      !(permission == 'c' && principal.clientId != null)) {
     return forbidden(
-      'AuditEvent is written by this server alone; it cannot be created, '
-      'changed or deleted by a client.',
+      permission == 'c'
+          ? auditFeedNoDevice
+          : 'AuditEvent cannot be changed or deleted by a client; a log '
+              'entry, once kept, stays as it was.',
     );
   }
 
@@ -227,6 +244,10 @@ Response? authorizeRequest(
 /// (REVIEW-2026-09-08 row 18).
 Response? storeRefusal(Principal? principal, fhir.Resource resource) {
   if (principal == null) return null;
+  if (resource is fhir.AuditEvent) {
+    final refused = auditFeedRefusal(principal, resource);
+    if (refused != null) return forbidden(refused);
+  }
   // A SearchParameter changes what this server indexes on every write of
   // its base types, and its expression runs inside every one of those
   // saves; the Azure FHIR service and HAPI treat defining one as an

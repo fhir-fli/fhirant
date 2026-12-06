@@ -266,19 +266,26 @@ void main() {
       verifyNever(() => mockDb.saveResources(any()));
     });
 
-    test('AuditEvent POST not audited (infinite loop prevention)', () async {
+    // It used to be skipped "to prevent infinite loop", but the server's
+    // own records go straight to the store, never through this pipeline.
+    // A device's log entry sent here (auth/audit_feed.dart) is a create
+    // like any other, and is recorded as one.
+    test('a POST to AuditEvent is recorded like any create', () async {
       final handler = wrapHandler();
       final request = Request(
         'POST',
         Uri.parse('http://localhost:8080/AuditEvent'),
+        context: {
+          'auth_user': {'username': 'phone', 'role': 'clinician'},
+        },
       );
 
       await handler(request);
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-      await queue.drain();
-      verifyNever(() => mockDb.saveResources(any()));
+      final captured = await savedAuditEvents();
+      expect(captured, isNotEmpty);
+      final json = captured.last.toJson();
+      expect(json['action'], equals('C'));
+      expect(json['subtype'][0]['code'], equals('create'));
     });
   });
 }

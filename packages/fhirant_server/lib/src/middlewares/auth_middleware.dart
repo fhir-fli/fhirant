@@ -240,6 +240,9 @@ Middleware authMiddleware(JwtService jwtService, FhirAntDb dbInterface) {
         role: account.role,
         scopes: scopes,
         patientId: account.patientId,
+        clientId: payload['client_id'] is String
+            ? payload['client_id'] as String
+            : null,
       );
       final refused = authorizeRequest(principal, request.method, path);
       if (refused != null) return _withAgent(refused, known);

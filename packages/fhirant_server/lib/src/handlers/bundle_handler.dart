@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
+import 'package:fhirant_server/src/auth/audit_feed.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart';
 import 'package:fhirant_server/src/auth/search_reach.dart';
 import 'package:fhirant_server/src/handlers/resource_handler.dart'
@@ -1131,6 +1132,7 @@ Future<_BundleOperation?> _processBundleEntry(
         subscriptions,
         principal,
         entryIndex,
+        dbInterface,
       );
       await _requireBodyInCompartment(
         createPatient,
@@ -1294,6 +1296,7 @@ Future<_BundleOperation?> _processBundleEntry(
         subscriptions,
         principal,
         entryIndex,
+        dbInterface,
       );
       await _requireBodyInCompartment(
         updatePatient,
@@ -1433,6 +1436,7 @@ Future<_BundleOperation?> _processBundleEntry(
         subscriptions,
         principal,
         entryIndex,
+        dbInterface,
       );
       final fhir.Resource patchSaved;
       try {
@@ -1670,21 +1674,33 @@ Future<int> _entryConditionalDelete(
 /// which the single-resource endpoints do not allow. Any other resource passes
 /// through untouched.
 ///
-/// The same rule as the REST handlers' `storeRefusal`: a rest-hook
-/// Subscription is system authority's to create or change.
+/// The same rules as the REST handlers' `storeRefusal`: a rest-hook
+/// Subscription is system authority's to create or change, and an
+/// AuditEvent is a device's own log entry, validated (auth/audit_feed.dart).
 Future<fhir.Resource> _activated(
   fhir.Resource resource,
   SubscriptionService subscriptions,
   Principal? principal,
   int entryIndex,
+  FhirAntDb dbInterface,
 ) async {
   final refused = storeRefusal(principal, resource);
   if (refused != null) {
     throw BundleEntryException(
       403,
-      'Bundle entry $entryIndex: a rest-hook Subscription requires '
-      'system-level (admin) privilege',
+      'Bundle entry $entryIndex: ${await _diagnostics(refused)}',
     );
+  }
+  // A device's log entry (auth/audit_feed.dart): IHE ITI-20 "shall
+  // validate Resources included in it".
+  if (resource is fhir.AuditEvent) {
+    final invalid = await auditEventInvalid(dbInterface, resource);
+    if (invalid != null) {
+      throw BundleEntryException(
+        invalid.statusCode,
+        'Bundle entry $entryIndex: ${await _diagnostics(invalid)}',
+      );
+    }
   }
   // REVIEW-2026-10-17 finding 8 (utils/unknown_codes.dart).
   final unknown = unknownRequiredCodes(resource);
@@ -1891,4 +1907,24 @@ class BundleEntryException implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// The diagnostics of the OperationOutcome [response] carries, for a Bundle
+/// entry's answer: the same words the REST route would have given.
+Future<String> _diagnostics(Response response) async {
+  final body = await response.readAsString();
+  try {
+    final issues = (jsonDecode(body) as Map<String, dynamic>)['issue'];
+    if (issues is List) {
+      final said = issues
+          .whereType<Map<String, dynamic>>()
+          .map((i) => i['diagnostics'])
+          .whereType<String>()
+          .toList();
+      if (said.isNotEmpty) return said.join('; ');
+    }
+  } on FormatException {
+    // Not JSON: the body as it is.
+  }
+  return body;
 }
