@@ -188,13 +188,24 @@ Future<void> main() async {
 
     final outcome =
         jsonDecode(await response.readAsString()) as Map<String, dynamic>;
-    final issue = (outcome['issue'] as List).single as Map<String, dynamic>;
-    expect(issue['severity'], 'warning');
-    expect(
-      issue['diagnostics'],
-      contains('http://hl7.org/fhir/ValueSet/administrative-gender'),
+    final issues = [
+      for (final i in outcome['issue'] as List) i as Map<String, dynamic>,
+    ];
+    // Two warnings, no error. Since fhir_validation 0.13.3 the resource's
+    // own constraints are evaluated too, and dom-6, a best-practice
+    // constraint, is a warning on a Patient with no narrative, as HL7's
+    // validator reports it.
+    expect([for (final i in issues) i['severity']], ['warning', 'warning']);
+    final valueSet = issues.singleWhere(
+      (i) => (i['diagnostics'] as String).contains(
+        'http://hl7.org/fhir/ValueSet/administrative-gender',
+      ),
     );
-    expect(issue['location'], contains('Patient.gender'));
+    expect(valueSet['location'], contains('Patient.gender'));
+    final narrative = issues.singleWhere(
+      (i) => (i['diagnostics'] as String).contains('dom-6'),
+    );
+    expect(narrative['location'], contains('Patient'));
   });
 
   test('without the base definition, the engine says so', () async {
