@@ -1,0 +1,14 @@
+Running build hooks...Running build hooks...00:00 +0: loading test/integration/search_and_transaction_at_start_test.dart
+00:00 +0: a search and a transaction sent together both answer (same isolate)
+same isolate 292 ms search 200
+same isolate 293 ms transaction 200
+same isolate 294 ms health 200
+same isolate 294 ms idle
+same isolate 296 ms closed
+00:02 +1: a search and a transaction sent together both answer (store on its own isolate, as the app)
+store on its own isolate, as the app 39 ms search 200
+store on its own isolate, as the app 39 ms transaction 200
+store on its own isolate, as the app 40 ms health 200
+store on its own isolate, as the app 40 ms idle
+store on its own isolate, as the app 44 ms closed
+00:04 +2: All tests passed!

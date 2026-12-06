@@ -1,0 +1,69 @@
+00:00 +0: loading /home/grey/dev/fhir/fhirant/packages/fhirant/test/backup_card_test.dart
+00:00 +0: /home/grey/dev/fhir/fhirant/packages/fhirant/test/backup_card_test.dart: lays out on a small phone
+00:00 +1: /home/grey/dev/fhir/fhirant/packages/fhirant/test/backup_card_test.dart: lays out on a phone
+00:00 +2: /home/grey/dev/fhir/fhirant/packages/fhirant/test/backup_card_test.dart: lays out on a tablet
+00:01 +3: /home/grey/dev/fhir/fhirant/packages/fhirant/test/spec_assets_test.dart: the spec NDJSON files are in the asset bundle
+00:02 +4: /home/grey/dev/fhir/fhirant/packages/fhirant/test/server_state_test.dart: auth posture a fresh install follows the ship default
+00:02 +5: /home/grey/dev/fhir/fhirant/packages/fhirant/test/server_state_test.dart: auth posture an operator choice overrides the ship default and is persisted
+00:02 +6: /home/grey/dev/fhir/fhirant/packages/fhirant/test/server_state_test.dart: auth posture a persisted choice is loaded over the ship default
+00:02 +7: /home/grey/dev/fhir/fhirant/packages/fhirant/test/server_state_test.dart: auth posture the posture cannot be flipped while the server is running
+00:02 +8: /home/grey/dev/fhir/fhirant/packages/fhirant/test/server_state_test.dart: auth posture the posture in force is the one handed to the server
+00:02 +9: /home/grey/dev/fhir/fhirant/packages/fhirant/test/server_state_test.dart: port defaults to 8080
+00:02 +10: /home/grey/dev/fhir/fhirant/packages/fhirant/test/server_state_test.dart: port is settable while stopped and is the port the server binds
+00:02 +11: /home/grey/dev/fhir/fhirant/packages/fhirant/test/server_state_test.dart: port cannot be changed while running
+00:02 +12: /home/grey/dev/fhir/fhirant/packages/fhirant/test/server_state_test.dart: start and stop a successful start reports running and clears any prior error
+00:02 +13: /home/grey/dev/fhir/fhirant/packages/fhirant/test/server_state_test.dart: start and stop a failing start reports the error rather than running
+00:02 +14: /home/grey/dev/fhir/fhirant/packages/fhirant/test/server_state_test.dart: start and stop a start after a failure is allowed
+00:02 +15: /home/grey/dev/fhir/fhirant/packages/fhirant/test/server_state_test.dart: start and stop starting an already-running server is a no-op
+00:02 +16: /home/grey/dev/fhir/fhirant/packages/fhirant/test/server_state_test.dart: start and stop stopping a stopped server is a no-op
+00:02 +17: /home/grey/dev/fhir/fhirant/packages/fhirant/test/server_state_test.dart: start and stop a stop returns to stopped
+00:02 +18: /home/grey/dev/fhir/fhirant/packages/fhirant/test/server_state_test.dart: start and stop a database that cannot be reached does not stop the server running
+00:02 +19: /home/grey/dev/fhir/fhirant/packages/fhirant/test/server_state_test.dart: serverUrl is null while the server is not running
+00:02 +20: /home/grey/dev/fhir/fhirant/packages/fhirant/test/server_state_test.dart: serverUrl a start does not wait on the address lookup
+00:02 +21: /home/grey/dev/fhir/fhirant/packages/fhirant/test/server_state_test.dart: request log is empty before the server starts
+00:02 +22: /home/grey/dev/fhir/fhirant/packages/fhirant/test/server_state_test.dart: request log shows the newest request first
+00:02 +23: /home/grey/dev/fhir/fhirant/packages/fhirant/test/server_state_test.dart: request log keeps at most 200 entries, dropping the oldest
+00:02 +24: /home/grey/dev/fhir/fhirant/packages/fhirant/test/server_state_test.dart: request log stops collecting once the server is stopped
+00:02 +25: /home/grey/dev/fhir/fhirant/packages/fhirant/test/server_state_test.dart: resourceCounts is unmodifiable
+00:02 +26: /home/grey/dev/fhir/fhirant/packages/fhirant/test/server_state_test.dart: listeners are notified when the status changes
+00:04 +27: /home/grey/dev/fhir/fhirant/packages/fhirant/test/android_backup_rules_test.dart: cloud backup stays off
+00:04 +28: /home/grey/dev/fhir/fhirant/packages/fhirant/test/android_backup_rules_test.dart: the manifest names data extraction rules
+00:04 +29: /home/grey/dev/fhir/fhirant/packages/fhirant/test/android_backup_rules_test.dart: cloud-backup excludes every private directory and includes nothing
+00:04 +30: /home/grey/dev/fhir/fhirant/packages/fhirant/test/android_backup_rules_test.dart: device-transfer excludes every private directory and includes nothing
+00:05 +31: /home/grey/dev/fhir/fhirant/packages/fhirant/test/dashboard_smoke_test.dart: the dashboard lays out on a small phone while stopped
+00:06 +32: /home/grey/dev/fhir/fhirant/packages/fhirant/test/dashboard_smoke_test.dart: the dashboard lays out on a small phone while running
+00:06 +33: /home/grey/dev/fhir/fhirant/packages/fhirant/test/administration_screen_test.dart: an administrator signs in and sees the accounts
+00:06 +34: /home/grey/dev/fhir/fhirant/packages/fhirant/test/administration_screen_test.dart: an administrator signs in and sees the accounts
+00:06 +35: /home/grey/dev/fhir/fhirant/packages/fhirant/test/administration_screen_test.dart: an administrator signs in and sees the accounts
+00:06 +36: /home/grey/dev/fhir/fhirant/packages/fhirant/test/administration_screen_test.dart: an administrator signs in and sees the accounts
+00:06 +37: /home/grey/dev/fhir/fhirant/packages/fhirant/test/administration_screen_test.dart: an administrator signs in and sees the accounts
+00:07 +38: /home/grey/dev/fhir/fhirant/packages/fhirant/test/administration_screen_test.dart: an administrator signs in and sees the accounts
+00:09 +39: /home/grey/dev/fhir/fhirant/packages/fhirant/test/administration_screen_test.dart: a wrong password is refused with the sign-in answer
+00:10 +40: /home/grey/dev/fhir/fhirant/packages/fhirant/test/administration_screen_test.dart: create an account, the owner sets a password, the administrator approves it by code
+00:13 +41: /home/grey/dev/fhir/fhirant/packages/fhirant/test/administration_screen_test.dart: switching off asks first, and the list says so
+00:14 +42: /home/grey/dev/fhir/fhirant/packages/fhirant/test/administration_screen_test.dart: the last administrator cannot switch itself off
+00:16 +43: /home/grey/dev/fhir/fhirant/packages/fhirant/test/administration_screen_test.dart: sync with another fhirant server, signed in there with an account of its own
+WARNING (drift): It looks like you've created the database class FhirAntDb multiple times. When these two databases use the same QueryExecutor, race conditions will occur and might corrupt the database. 
+Try to follow the advice at https://drift.simonbinder.eu/faq/#using-the-database or, if you know what you're doing, set driftRuntimeOptions.dontWarnAboutMultipleDatabases = true
+Here is the stacktrace from when the database was opened a second time:
+#0      GeneratedDatabase._handleInstantiated (package:drift/src/runtime/api/db_base.dart:96:30)
+#1      GeneratedDatabase._whenConstructed (package:drift/src/runtime/api/db_base.dart:73:12)
+#2      new GeneratedDatabase (package:drift/src/runtime/api/db_base.dart:64:5)
+#3      new _$FhirDb (package:fhir_db/src/fhir_db.g.dart:6605:31)
+#4      new FhirDb (package:fhir_db/src/fhir_db.dart)
+#5      new FhirDb (package:fhir_r4_db/src/fhir_db.dart:14:21)
+#6      new FhirAntDb (package:fhirant_db/db/fhirant_db.dart)
+#7      main.<anonymous closure> (file:///home/grey/dev/fhir/fhirant/packages/fhirant/test/administration_screen_test.dart:227:20)
+#8      testWidgets.<anonymous closure>.<anonymous closure> (package:flutter_test/src/widget_tester.dart:192:29)
+<asynchronous suspension>
+#9      TestWidgetsFlutterBinding._runTestBody (package:flutter_test/src/binding.dart:1953:5)
+<asynchronous suspension>
+#10     StackZoneSpecification._registerCallback.<anonymous closure> (package:stack_trace/src/stack_zone_specification.dart:114:42)
+<asynchronous suspension>
+This warning will only appear on debug builds.
+00:20 +44: /home/grey/dev/fhir/fhirant/packages/fhirant/test/administration_screen_test.dart: register an app, change its addresses, remove it (ASVS 5.0.0 V10.4.1)
+00:23 +45: /home/grey/dev/fhir/fhirant/packages/fhirant/test/administration_screen_test.dart: leaving the app signs out
+00:24 +46: /home/grey/dev/fhir/fhirant/packages/fhirant/test/administration_screen_test.dart: an idle session ends
+00:25 +47: /home/grey/dev/fhir/fhirant/packages/fhirant/test/administration_screen_test.dart: the Search index tab lists each uploaded parameter and how its indexing stands
+00:28 +48: /home/grey/dev/fhir/fhirant/packages/fhirant/test/administration_screen_test.dart: a parameter waiting, running or cut off says so
+00:28 +49: All tests passed!

@@ -1,0 +1,247 @@
+00:00 +0: loading /home/grey/dev/fhir/fhirant/packages/fhirant/test/zz_admin_steps_test.dart
+00:00 +0: register an app, change its addresses, remove it (ASVS 5.0.0 V10.4.1)
+Drift: Sent CREATE TABLE IF NOT EXISTS "resources" ("resource_type" TEXT NOT NULL, "id" TEXT NOT NULL, "resource" TEXT NOT NULL, "last_updated" INTEGER NOT NULL, "version_id" TEXT NOT NULL DEFAULT '1', PRIMARY KEY ("resource_type", "id")); with args []
+Drift: Sent CREATE TABLE IF NOT EXISTS "resources_history" ("resource_type" TEXT NOT NULL, "id" TEXT NOT NULL, "version_id" TEXT NOT NULL, "resource" TEXT NOT NULL, "last_updated" INTEGER NOT NULL, "deleted" INTEGER NOT NULL DEFAULT 0 CHECK ("deleted" IN (0, 1)), PRIMARY KEY ("resource_type", "id", 
+"version_id")); with args []
+Drift: Sent CREATE TABLE IF NOT EXISTS "string_search_parameters" ("resource_type" TEXT NOT NULL, "id" TEXT NOT NULL, "last_updated" INTEGER NOT NULL, "search_name" TEXT NOT NULL DEFAULT '', "param_index" INTEGER NOT NULL, "string_value" TEXT NOT NULL, "exact_value" TEXT NOT NULL DEFAULT ''); with a
+rgs []
+Drift: Sent CREATE TABLE IF NOT EXISTS "token_search_parameters" ("resource_type" TEXT NOT NULL, "id" TEXT NOT NULL, "last_updated" INTEGER NOT NULL, "search_name" TEXT NOT NULL DEFAULT '', "param_index" INTEGER NOT NULL, "token_system" TEXT NULL, "token_value" TEXT NOT NULL, "token_display" TEXT NU
+LL); with args []
+Drift: Sent CREATE TABLE IF NOT EXISTS "reference_search_parameters" ("resource_type" TEXT NOT NULL, "id" TEXT NOT NULL, "last_updated" INTEGER NOT NULL, "search_name" TEXT NOT NULL DEFAULT '', "param_index" INTEGER NOT NULL, "reference_value" TEXT NULL, "reference_resource_type" TEXT NULL, "referen
+ce_id_part" TEXT NULL, "reference_version" TEXT NULL, "reference_base_url" TEXT NULL, "identifier_system" TEXT NULL, "identifier_value" TEXT NULL); with args []
+Drift: Sent CREATE TABLE IF NOT EXISTS "date_search_parameters" ("resource_type" TEXT NOT NULL, "id" TEXT NOT NULL, "last_updated" INTEGER NOT NULL, "search_name" TEXT NOT NULL DEFAULT '', "param_index" INTEGER NOT NULL, "date_string" TEXT NOT NULL, "date_value" INTEGER NULL, "date_value_end" INTEGE
+R NULL); with args []
+Drift: Sent CREATE TABLE IF NOT EXISTS "number_search_parameters" ("resource_type" TEXT NOT NULL, "id" TEXT NOT NULL, "last_updated" INTEGER NOT NULL, "search_name" TEXT NOT NULL DEFAULT '', "param_index" INTEGER NOT NULL, "number_value" REAL NULL, "number_low" REAL NULL, "number_high" REAL NULL); w
+ith args []
+Drift: Sent CREATE TABLE IF NOT EXISTS "quantity_search_parameters" ("resource_type" TEXT NOT NULL, "id" TEXT NOT NULL, "last_updated" INTEGER NOT NULL, "search_name" TEXT NOT NULL DEFAULT '', "param_index" INTEGER NOT NULL, "quantity_value" REAL NULL, "quantity_low" REAL NULL, "quantity_high" REAL 
+NULL, "quantity_unit" TEXT NULL, "quantity_system" TEXT NULL, "quantity_code" TEXT NULL); with args []
+Drift: Sent CREATE TABLE IF NOT EXISTS "uri_search_parameters" ("resource_type" TEXT NOT NULL, "id" TEXT NOT NULL, "last_updated" INTEGER NOT NULL, "search_name" TEXT NOT NULL DEFAULT '', "param_index" INTEGER NOT NULL, "uri_value" TEXT NOT NULL); with args []
+Drift: Sent CREATE TABLE IF NOT EXISTS "composite_search_parameters" ("resource_type" TEXT NOT NULL, "id" TEXT NOT NULL, "last_updated" INTEGER NOT NULL, "search_name" TEXT NOT NULL DEFAULT '', "param_index" INTEGER NOT NULL, "c1_type" TEXT NOT NULL, "c1_system" TEXT NULL, "c1_value" TEXT NULL, "c1_
+raw" TEXT NULL, "c1_low" REAL NULL, "c1_high" REAL NULL, "c2_type" TEXT NOT NULL, "c2_system" TEXT NULL, "c2_value" TEXT NULL, "c2_raw" TEXT NULL, "c2_low" REAL NULL, "c2_high" REAL NULL, "c3_type" TEXT NULL, "c3_system" TEXT NULL, "c3_value" TEXT NULL, "c3_raw" TEXT NULL, "c3_low" REAL NULL, "c3_hi
+gh" REAL NULL); with args []
+Drift: Sent CREATE TABLE IF NOT EXISTS "special_search_parameters" ("resource_type" TEXT NOT NULL, "id" TEXT NOT NULL, "last_updated" INTEGER NOT NULL, "search_name" TEXT NOT NULL DEFAULT '', "param_index" INTEGER NOT NULL, "special_value" TEXT NOT NULL, "latitude" REAL NULL, "longitude" REAL NULL);
+ with args []
+Drift: Sent CREATE TABLE IF NOT EXISTS "sync_resources" ("resource_type" TEXT NOT NULL, "id" TEXT NOT NULL, "resource" TEXT NOT NULL, "last_updated" INTEGER NOT NULL, "version_id" TEXT NOT NULL, PRIMARY KEY ("resource_type", "id", "version_id")); with args []
+Drift: Sent CREATE TABLE IF NOT EXISTS "canonical_resources" ("url" TEXT NOT NULL, "resource_type" TEXT NOT NULL, "resource" TEXT NOT NULL, PRIMARY KEY ("url")); with args []
+Drift: Sent CREATE TABLE IF NOT EXISTS "general_storage" ("id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "key" TEXT NULL, "value" TEXT NOT NULL); with args []
+Drift: Sent       CREATE TABLE IF NOT EXISTS users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT NOT NULL UNIQUE CHECK(length(username) >= 3 AND length(username) <= 100),
+        password_hash TEXT NOT NULL,
+        salt TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'clinician',
+        active INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
+        last_login INTEGER,
+        scopes TEXT,
+        failed_login_count INTEGER NOT NULL DEFAULT 0,
+        locked_until INTEGER,
+        patient_id TEXT,
+        token_generation INTEGER NOT NULL DEFAULT 0,
+        awaiting_owner_until INTEGER,
+        claim_password_hash TEXT,
+        claim_salt TEXT,
+        claim_code TEXT,
+        account_key TEXT NOT NULL DEFAULT (lower(hex(randomblob(16))))
+      )
+     with args []
+Drift: Sent CREATE UNIQUE INDEX IF NOT EXISTS idx_users_account_key ON users (account_key) with args []
+Drift: Sent       CREATE TABLE IF NOT EXISTS export_jobs (
+        job_id TEXT NOT NULL PRIMARY KEY,
+        status TEXT NOT NULL DEFAULT 'pending',
+        request_url TEXT NOT NULL,
+        transaction_time INTEGER NOT NULL,
+        created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
+        completed_at INTEGER,
+        output_json TEXT,
+        error_json TEXT,
+        resource_types TEXT,
+        since INTEGER,
+        export_level TEXT NOT NULL,
+        patient_id TEXT,
+        group_id TEXT,
+        type_filters TEXT,
+        requested_by TEXT,
+        file_key TEXT
+      )
+     with args []
+Drift: Sent       CREATE TABLE IF NOT EXISTS authorization_codes (
+        code TEXT NOT NULL PRIMARY KEY,
+        client_id TEXT NOT NULL,
+        user_id INTEGER NOT NULL,
+        redirect_uri TEXT NOT NULL,
+        scope TEXT NOT NULL DEFAULT '',
+        code_challenge TEXT,
+        code_challenge_method TEXT,
+        expires_at INTEGER NOT NULL,
+        used INTEGER NOT NULL DEFAULT 0,
+        token_generation INTEGER NOT NULL DEFAULT 0,
+        FOREIGN KEY (user_id) REFERENCES users(id)
+      )
+     with args []
+Drift: Sent       CREATE TABLE IF NOT EXISTS revoked_tokens (
+        token_hash TEXT NOT NULL PRIMARY KEY,
+        revoked_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL
+      )
+     with args []
+Drift: Sent       CREATE TABLE IF NOT EXISTS oauth_clients (
+        client_id TEXT NOT NULL PRIMARY KEY,
+        first_seen INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
+        name TEXT NOT NULL DEFAULT ''
+      )
+     with args []
+Drift: Sent       CREATE TABLE IF NOT EXISTS oauth_client_redirects (
+        client_id TEXT NOT NULL,
+        redirect_uri TEXT NOT NULL,
+        PRIMARY KEY (client_id, redirect_uri)
+      )
+     with args []
+Drift: Sent       CREATE TABLE IF NOT EXISTS spec_loads (
+        file TEXT NOT NULL PRIMARY KEY,
+        loaded_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
+      )
+     with args []
+Drift: Sent       CREATE TABLE IF NOT EXISTS sync_peers (
+        peer TEXT NOT NULL PRIMARY KEY,
+        remote_since TEXT,
+        local_since TEXT,
+        last_run INTEGER
+      )
+     with args []
+Drift: Sent       CREATE TABLE IF NOT EXISTS sync_pairs (
+        peer TEXT NOT NULL,
+        resource_key TEXT NOT NULL,
+        local_version TEXT,
+        remote_version TEXT,
+        PRIMARY KEY (peer, resource_key)
+      )
+     with args []
+Drift: Sent       CREATE TABLE IF NOT EXISTS sync_lease (
+        id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+        holder TEXT NOT NULL,
+        peer TEXT NOT NULL,
+        started INTEGER NOT NULL,
+        heartbeat INTEGER NOT NULL
+      )
+     with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_resources_history_order ON resources_history (last_updated, version_id, resource_type, id) with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_resources_order ON resources (last_updated, version_id, resource_type, id) with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_string_search_parameters_value_cover ON string_search_parameters(resource_type, search_name, string_value, id) with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_string_search_parameters_exact_cover ON string_search_parameters(resource_type, search_name, exact_value, id) with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_token_search_parameters_value_cover ON token_search_parameters(resource_type, search_name, token_value, id) with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_token_search_parameters_system_cover ON token_search_parameters(resource_type, search_name, token_system, id) with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_reference_search_parameters_target_cover ON reference_search_parameters(resource_type, search_name, reference_resource_type, reference_id_part, id) with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_reference_search_parameters_value_cover ON reference_search_parameters(resource_type, search_name, reference_value, id) with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_reference_search_parameters_identifier_cover ON reference_search_parameters(resource_type, search_name, identifier_value, id) with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_date_search_parameters_low_cover ON date_search_parameters(resource_type, search_name, date_value, id) with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_date_search_parameters_high_cover ON date_search_parameters(resource_type, search_name, date_value_end, id) with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_number_search_parameters_low_cover ON number_search_parameters(resource_type, search_name, number_low, id) with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_number_search_parameters_high_cover ON number_search_parameters(resource_type, search_name, number_high, id) with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_quantity_search_parameters_low_cover ON quantity_search_parameters(resource_type, search_name, quantity_low, id) with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_quantity_search_parameters_high_cover ON quantity_search_parameters(resource_type, search_name, quantity_high, id) with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_uri_search_parameters_value_cover ON uri_search_parameters(resource_type, search_name, uri_value, id) with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_composite_search_parameters_values_cover ON composite_search_parameters(resource_type, search_name, c1_value, c2_value, id) with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_special_search_parameters_value_cover ON special_search_parameters(resource_type, search_name, special_value, id) with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_string_search_parameters_owner ON string_search_parameters(resource_type, id) with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_string_search_parameters_contained ON string_search_parameters(id) WHERE resource_type LIKE '#%' with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_token_search_parameters_owner ON token_search_parameters(resource_type, id) with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_token_search_parameters_contained ON token_search_parameters(id) WHERE resource_type LIKE '#%' with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_reference_search_parameters_owner ON reference_search_parameters(resource_type, id) with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_reference_search_parameters_contained ON reference_search_parameters(id) WHERE resource_type LIKE '#%' with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_date_search_parameters_owner ON date_search_parameters(resource_type, id) with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_date_search_parameters_contained ON date_search_parameters(id) WHERE resource_type LIKE '#%' with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_number_search_parameters_owner ON number_search_parameters(resource_type, id) with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_number_search_parameters_contained ON number_search_parameters(id) WHERE resource_type LIKE '#%' with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_quantity_search_parameters_owner ON quantity_search_parameters(resource_type, id) with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_quantity_search_parameters_contained ON quantity_search_parameters(id) WHERE resource_type LIKE '#%' with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_uri_search_parameters_owner ON uri_search_parameters(resource_type, id) with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_uri_search_parameters_contained ON uri_search_parameters(id) WHERE resource_type LIKE '#%' with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_composite_search_parameters_owner ON composite_search_parameters(resource_type, id) with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_composite_search_parameters_contained ON composite_search_parameters(id) WHERE resource_type LIKE '#%' with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_special_search_parameters_owner ON special_search_parameters(resource_type, id) with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_special_search_parameters_contained ON special_search_parameters(id) WHERE resource_type LIKE '#%' with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_resources_type_updated ON resources(resource_type, last_updated) with args []
+Drift: Sent CREATE INDEX IF NOT EXISTS idx_resources_history_type_updated ON resources_history(resource_type, last_updated) with args []
+Drift: Sent PRAGMA analysis_limit=10000 with args []
+Drift: Sent PRAGMA optimize=0x10002 with args []
+Drift: Sent CREATE TABLE IF NOT EXISTS store_clock (id INTEGER PRIMARY KEY CHECK (id = 0), last_stamp INTEGER NOT NULL) with args []
+Drift: Sent INSERT OR IGNORE INTO store_clock (id, last_stamp) SELECT 0, max(coalesce((SELECT max(last_updated) FROM resources), 0), coalesce((SELECT max(last_updated) FROM resources_history), 0)) * 1000 with args []
+Drift: Sent CREATE TABLE IF NOT EXISTS search_parameter_generation (id INTEGER PRIMARY KEY CHECK (id = 0), n INTEGER NOT NULL) with args []
+Drift: Sent INSERT OR IGNORE INTO search_parameter_generation (id, n) VALUES (0, 0) with args []
+Drift: Sent CREATE TRIGGER IF NOT EXISTS search_parameter_generation_insert AFTER INSERT ON resources WHEN new.resource_type = 'SearchParameter' BEGIN UPDATE search_parameter_generation SET n = n + 1 WHERE id = 0; END with args []
+Drift: Sent CREATE TRIGGER IF NOT EXISTS search_parameter_generation_update AFTER UPDATE ON resources WHEN new.resource_type = 'SearchParameter' BEGIN UPDATE search_parameter_generation SET n = n + 1 WHERE id = 0; END with args []
+Drift: Sent CREATE TRIGGER IF NOT EXISTS search_parameter_generation_delete AFTER DELETE ON resources WHEN old.resource_type = 'SearchParameter' BEGIN UPDATE search_parameter_generation SET n = n + 1 WHERE id = 0; END with args []
+Drift: Sent CREATE TABLE IF NOT EXISTS search_parameter_indexing ( code TEXT NOT NULL PRIMARY KEY, wanted INTEGER NOT NULL, done INTEGER NOT NULL, queued INTEGER NOT NULL, holder TEXT, running_since INTEGER, run_wanted INTEGER, started INTEGER, finished INTEGER, resources_read INTEGER, error TEXT) w
+ith args []
+Drift: Sent CREATE TABLE IF NOT EXISTS search_parameter_indexer ( id INTEGER NOT NULL PRIMARY KEY CHECK (id = 0), holder TEXT NOT NULL, heartbeat INTEGER NOT NULL) with args []
+Drift: Sent SELECT n FROM search_parameter_generation WHERE id = 0 with args []
+Drift: Sent SELECT * FROM "resources" WHERE "resource_type" = ?; with args [SearchParameter]
+Drift: Sent SELECT 1 with args []
+Shell: Drift: Sent SELECT code FROM search_parameter_indexing WHERE wanted > done ORDER BY queued, code LIMIT 1 with args []
+Drift: Sent SELECT * FROM users with args []
+Drift: Sent INSERT INTO users (username, password_hash, salt, role, active, created_at, scopes, patient_id, awaiting_owner_until) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?) with args [admin-one, argon2id$m=19456,t=2,p=1$69e331a51ec73e20941f380e2376a7b0f1ac0795c2dfc27eefdaf7541390bc69, kN_ols5bq8HuyaLJYKyxLW
+ufCqR7jPM5pyKfrMlr5tc=, admin, 1796527909, ["system/*.*"], null, null]
+Shell: step 1: await pumpScreen(tester);
+Shell: step 2: await signIn(tester, adminName, adminPassword);
+Shell: until 0 runAsync
+Drift: Sent SELECT * FROM users WHERE username = ? with args [admin-one]
+Shell: until 0 pump
+Shell: until 1 runAsync
+Shell: until 1 pump
+Drift: Sent UPDATE users SET last_login = ? WHERE id = ? with args [1796527910, 1]
+Drift: Sent SELECT * FROM users WHERE account_key = ? with args [f1532df71205bdafcf4a3e1a969824a0]
+Drift: Sent SELECT 1 FROM revoked_tokens WHERE token_hash = ? with args [3fbc303f55d14187c432ce33a45773001e659b903a4c291f8848f29ca38addbb]
+Drift: Sent SELECT * FROM users with args []
+Shell: step 3: await until(tester, find.byKey(const Key(tab-apps)));
+Shell: step 4: await tester.tap(find.byKey(const Key(tab-apps)));
+Shell: until 0 runAsync
+Shell: until 0 pump
+Shell: until 1 runAsync
+Shell: until 1 pump
+Drift: Sent SELECT * FROM users WHERE account_key = ? with args [f1532df71205bdafcf4a3e1a969824a0]
+Drift: Sent SELECT 1 FROM revoked_tokens WHERE token_hash = ? with args [3fbc303f55d14187c432ce33a45773001e659b903a4c291f8848f29ca38addbb]
+Drift: Sent SELECT client_id, name, first_seen FROM oauth_clients ORDER BY client_id with args []
+Drift: Sent SELECT client_id, redirect_uri FROM oauth_client_redirects ORDER BY client_id, redirect_uri with args []
+Shell: until 2 runAsync
+Shell: until 2 pump
+Shell: step 5: await until(tester, find.byKey(const Key(no-apps)));
+Shell: step 6: await tester.pumpAndSettle();
+Shell: step 7: await tester.tap(find.byKey(const Key(new-app)));
+Shell: step 8: await tester.pumpAndSettle();
+Shell: step 9: await tester.enterText(find.byKey(const Key(app-client-id)
+Shell: step 10: await tester.enterText(find.byKey(const Key(app-name)), S
+Shell: step 11: await tester.tap(find.byKey(const Key(app-ok)));
+Shell: until 0 runAsync
+Drift: Sent SELECT * FROM users WHERE account_key = ? with args [f1532df71205bdafcf4a3e1a969824a0]
+Drift: Sent SELECT 1 FROM revoked_tokens WHERE token_hash = ? with args [3fbc303f55d14187c432ce33a45773001e659b903a4c291f8848f29ca38addbb]
+Drift: Sent SELECT 1 FROM oauth_clients WHERE client_id = ? with args [scarab]
+Drift: Sent BEGIN IMMEDIATE with args []
+Drift: Sent INSERT INTO oauth_clients (client_id, name) VALUES (?, ?) ON CONFLICT(client_id) DO UPDATE SET name = excluded.name with args [scarab, Scarab]
+Drift: Sent DELETE FROM oauth_client_redirects WHERE client_id = ? with args [scarab]
+Drift: Sent INSERT INTO oauth_client_redirects (client_id, redirect_uri) VALUES (?, ?) with args [scarab, https://scarab.example/cb]
+Drift: Sent INSERT INTO oauth_client_redirects (client_id, redirect_uri) VALUES (?, ?) with args [scarab, http://127.0.0.1/cb]
+Drift: Sent COMMIT TRANSACTION with args []
+Drift: Sent SELECT client_id, name, first_seen FROM oauth_clients ORDER BY client_id with args []
+Drift: Sent SELECT client_id, redirect_uri FROM oauth_client_redirects ORDER BY client_id, redirect_uri with args []
+Drift: Sent SELECT * FROM users WHERE account_key = ? with args [f1532df71205bdafcf4a3e1a969824a0]
+Drift: Sent SELECT 1 FROM revoked_tokens WHERE token_hash = ? with args [3fbc303f55d14187c432ce33a45773001e659b903a4c291f8848f29ca38addbb]
+Drift: Sent SELECT client_id, name, first_seen FROM oauth_clients ORDER BY client_id with args []
+Drift: Sent SELECT client_id, redirect_uri FROM oauth_client_redirects ORDER BY client_id, redirect_uri with args []
+Shell: until 0 pump
+Drift: Sent SELECT n FROM search_parameter_generation WHERE id = 0 with args []
+Shell: step 12: await until(tester, find.byKey(const Key(app-scarab)));
+Drift: Sent SELECT client_id, name, first_seen FROM oauth_clients ORDER BY client_id with args []
+01:23 +0 -1: loading /home/grey/dev/fhir/fhirant/packages/fhirant/test/zz_admin_steps_test.dart [E]
+  Bad state: Cannot close sink while adding stream.
+  package:stream_channel/src/guarantee_channel.dart 180:7      _GuaranteeSink.close
+  package:flutter_tools/src/test/flutter_platform.dart 765:43  FlutterPlatform._startTest
+  
+One or more uncaught errors occurred shutting down:
+  Bad state: Cannot add event while adding stream.
+01:23 +0 -1: register an app, change its addresses, remove it (ASVS 5.0.0 V10.4.1) - did not complete [E]
+01:23 +0 -1: Some tests failed.
+
+Failing tests:
+  /home/grey/dev/fhir/fhirant/packages/fhirant/test/zz_admin_steps_test.dart: loading /home/grey/dev/fhir/fhirant/packages/fhirant/test/zz_admin_steps_test.dart
+  /home/grey/dev/fhir/fhirant/packages/fhirant/test/zz_admin_steps_test.dart: register an app, change its addresses, remove it (ASVS 5.0.0 V10.4.1) (did not complete)

@@ -1,0 +1,28 @@
+00:00 +0: loading /home/grey/dev/fhir/fhirant/packages/fhirant/test/administration_screen_test.dart
+test/administration_screen_test.dart:348:44: Error: A value of type 'Future<OAuthClient?>' can't be returned from a function with return type 'Future<OAuthClient>'.
+ - 'Future' is from 'dart:async'.
+ - 'OAuthClient' is from 'package:fhirant_db/db/server_types.dart' ('../fhirant_db/lib/db/server_types.dart').
+    app = await fromStore(tester, () => db.getOAuthClient('scarab'));
+                                           ^
+test/administration_screen_test.dart:361:44: Error: A value of type 'Future<OAuthClient?>' can't be returned from a function with return type 'Future<OAuthClient>'.
+ - 'Future' is from 'dart:async'.
+ - 'OAuthClient' is from 'package:fhirant_db/db/server_types.dart' ('../fhirant_db/lib/db/server_types.dart').
+    app = await fromStore(tester, () => db.getOAuthClient('scarab'));
+                                           ^
+00:00 +0 -1: loading /home/grey/dev/fhir/fhirant/packages/fhirant/test/administration_screen_test.dart [E]
+  Failed to load "/home/grey/dev/fhir/fhirant/packages/fhirant/test/administration_screen_test.dart":
+  Compilation failed for testPath=/home/grey/dev/fhir/fhirant/packages/fhirant/test/administration_screen_test.dart: test/administration_screen_test.dart:348:44: Error: A value of type 'Future<OAuthClient?>' can't be returned from a function with return type 'Future<OAuthClient>'.
+   - 'Future' is from 'dart:async'.
+   - 'OAuthClient' is from 'package:fhirant_db/db/server_types.dart' ('../fhirant_db/lib/db/server_types.dart').
+      app = await fromStore(tester, () => db.getOAuthClient('scarab'));
+                                             ^
+  test/administration_screen_test.dart:361:44: Error: A value of type 'Future<OAuthClient?>' can't be returned from a function with return type 'Future<OAuthClient>'.
+   - 'Future' is from 'dart:async'.
+   - 'OAuthClient' is from 'package:fhirant_db/db/server_types.dart' ('../fhirant_db/lib/db/server_types.dart').
+      app = await fromStore(tester, () => db.getOAuthClient('scarab'));
+                                             ^
+  .
+00:00 +0 -1: Some tests failed.
+
+Failing tests:
+  /home/grey/dev/fhir/fhirant/packages/fhirant/test/administration_screen_test.dart: loading /home/grey/dev/fhir/fhirant/packages/fhirant/test/administration_screen_test.dart

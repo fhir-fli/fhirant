@@ -43,6 +43,30 @@ void main() {
     fail('never appeared: $found');
   }
 
+  /// Reads the store from the test body. The screen's own store work
+  /// (its audit queue runs on the fake clock) runs in the test's fake zone,
+  /// and drift releases its lock through a microtask in the zone that took
+  /// it (drift 2.34.3 `utils/synchronized.dart`, whose comment names this
+  /// case), so a read awaited in one `runAsync` waited forever behind a
+  /// statement the screen had started (measured 2026-12-05, fhir_db 0.16.5:
+  /// the app-registration test, every run). The read runs outside the
+  /// fake zone, and the fake zone is pumped while it waits.
+  Future<T> fromStore<T>(WidgetTester tester, Future<T> Function() read) async {
+    late final Future<T> pending;
+    var done = false;
+    await tester.runAsync(() async {
+      pending = read()..whenComplete(() => done = true).ignore();
+    });
+    for (var i = 0; i < 400 && !done; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      );
+      await tester.pump(const Duration(milliseconds: 25));
+    }
+    if (!done) fail('the store did not answer within 400 rounds');
+    return (await tester.runAsync(() => pending)) as T;
+  }
+
   /// Closes the screen (it signs out) and lets what it queued finish,
   /// before the store closes.
   Future<void> finish(WidgetTester tester) async {
@@ -272,7 +296,8 @@ void main() {
       findsOneWidget,
     );
     expect(find.byKey(Key('peer-$peerUrl')), findsOneWidget);
-    final both = await tester.runAsync(
+    final both = await fromStore(
+      tester,
       () async => [
         await db.getResource(fhir.R4ResourceType.Patient, 'there'),
         await peerDb.getResource(fhir.R4ResourceType.Patient, 'here'),
@@ -303,7 +328,10 @@ void main() {
     );
     await tester.tap(find.byKey(const Key('app-ok')));
     await until(tester, find.byKey(const Key('app-scarab')));
-    var app = await tester.runAsync(() => db.getOAuthClient('scarab'));
+    var app = await fromStore<OAuthClient?>(
+      tester,
+      () => db.getOAuthClient('scarab'),
+    );
     expect(app!.redirectUris, [
       'http://127.0.0.1/cb',
       'https://scarab.example/cb',
@@ -320,7 +348,10 @@ void main() {
     );
     await tester.tap(find.byKey(const Key('app-ok')));
     await until(tester, find.textContaining('is not allowed'));
-    app = await tester.runAsync(() => db.getOAuthClient('scarab'));
+    app = await fromStore<OAuthClient?>(
+      tester,
+      () => db.getOAuthClient('scarab'),
+    );
     expect(app!.redirectUris, hasLength(2));
 
     await tester.tap(find.byKey(const Key('app-scarab')));
@@ -333,7 +364,10 @@ void main() {
     );
     await tester.tap(find.byKey(const Key('app-ok')));
     await until(tester, find.text('scarab changed.'));
-    app = await tester.runAsync(() => db.getOAuthClient('scarab'));
+    app = await fromStore<OAuthClient?>(
+      tester,
+      () => db.getOAuthClient('scarab'),
+    );
     expect(app!.redirectUris, ['https://scarab.example/cb']);
 
     await tester.tap(find.byKey(const Key('app-scarab')));
@@ -344,7 +378,7 @@ void main() {
     await tester.tap(find.byKey(const Key('confirm-ok')));
     await until(tester, find.byKey(const Key('no-apps')));
     expect(
-      await tester.runAsync(() => db.getOAuthClient('scarab')),
+      await fromStore<OAuthClient?>(tester, () => db.getOAuthClient('scarab')),
       isNull,
     );
     await finish(tester);
