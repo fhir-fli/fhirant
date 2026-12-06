@@ -163,30 +163,38 @@ Future<void> main() async {
     );
   });
 
-  test('the base type is resolved from this server, and validated', () async {
+  test(
+      'the base type is resolved from this server; a value set it lacks is '
+      'a warning', () async {
     // The base definition is found: the handler looks up
     // http://hl7.org/fhir/StructureDefinition/Patient in this server's own
-    // store, which spec_loader fills from profiles-resources.ndjson. Before
-    // that, every call answered that it had no StructureDefinition for
-    // Patient, and nothing was ever validated.
+    // store, which spec_loader fills from profiles-resources.ndjson.
     //
-    // Until fhir_validation 0.13.3 this was a 422: value sets resolved
-    // through an empty cache of the engine's own, and the first coded
-    // element threw. A Patient with only an id is valid.
+    // The bound value set for Patient.gender is not in the store here. Until
+    // fhir_validation 0.13.2 that threw for every binding in the profile and
+    // the handler answered 422; 0.13.2 looks a binding up only for an element
+    // the resource has and reports a missing value set as a warning, as
+    // HL7's Java validator does (fhir_validation CHANGELOG 0.13.2, checked
+    // against InstanceValidator.java). So validation completes: 200, with
+    // the warning at Patient.gender.
     await db.saveResource(_packagedPatientDefinition());
 
-    final response = await validateHandler(post(patient), db, 'Patient');
-    final text = await response.readAsString();
-    expect(response.statusCode, 200, reason: text);
+    final response = await validateHandler(
+      post('{"resourceType":"Patient","id":"p2","gender":"female"}'),
+      db,
+      'Patient',
+    );
+    expect(response.statusCode, 200);
 
-    final outcome = jsonDecode(text) as Map<String, dynamic>;
-    expect(outcome['resourceType'], 'OperationOutcome');
-    final severities = [
-      for (final issue in outcome['issue'] as List)
-        (issue as Map<String, dynamic>)['severity'],
-    ];
-    expect(severities, isNot(contains('error')), reason: text);
-    expect(severities, isNot(contains('fatal')), reason: text);
+    final outcome =
+        jsonDecode(await response.readAsString()) as Map<String, dynamic>;
+    final issue = (outcome['issue'] as List).single as Map<String, dynamic>;
+    expect(issue['severity'], 'warning');
+    expect(
+      issue['diagnostics'],
+      contains('http://hl7.org/fhir/ValueSet/administrative-gender'),
+    );
+    expect(issue['location'], contains('Patient.gender'));
   });
 
   test('without the base definition, the engine says so', () async {
