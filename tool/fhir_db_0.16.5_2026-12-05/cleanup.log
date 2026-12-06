@@ -1,0 +1,10 @@
+adb: more than one device/emulator
+adb: more than one device/emulator
+no node labelled 'Start'
+up after 1s
+race-1 204 410
+tapped 'Stop'
+no node labelled 'Start'
+up after 1s
+race-1 204 410
+tapped 'Stop'

@@ -46,12 +46,16 @@ class FhirAntDb extends FhirDb {
           await _createHistoryOrderIndexes();
           await createValueIndexes();
         },
-        // fhir_r4_db runs ANALYZE from its own beforeOpen when the database
-        // has no planner statistics. Overriding `migration` replaces that
-        // beforeOpen wholesale, so it is wired here again; without it the
-        // planner guessed, and on a 5 GB database chose the primary key for
-        // a reference lookup whose leading column matched 2.9 million rows.
-        beforeOpen: ensurePlannerStatistics,
+        // fhir_db's beforeOpen, wired here again because overriding
+        // `migration` replaces it wholesale. It runs ANALYZE when the
+        // database has no planner statistics (without it the planner
+        // guessed, and on a 5 GB database chose the primary key for a
+        // reference lookup whose leading column matched 2.9 million rows),
+        // then the store's setup, before any request: done at first use, a
+        // search and a transaction Bundle sent together just after Start
+        // froze the phone's server 8 of 8 times
+        // (tool/server_hang_2026-12-05).
+        beforeOpen: prepareStore,
         onUpgrade: (m, from, to) async {
           if (from < 2) {
             await _createUsersTable();

@@ -1,0 +1,15 @@
+00:00 +0: loading /home/grey/dev/fhir/fhirant/packages/fhirant/test/administration_screen_test.dart
+00:00 +0: register an app, change its addresses, remove it (ASVS 5.0.0 V10.4.1)
+02:31 +0 -1: loading /home/grey/dev/fhir/fhirant/packages/fhirant/test/administration_screen_test.dart [E]
+  Bad state: Cannot close sink while adding stream.
+  package:stream_channel/src/guarantee_channel.dart 180:7      _GuaranteeSink.close
+  package:flutter_tools/src/test/flutter_platform.dart 765:43  FlutterPlatform._startTest
+  
+One or more uncaught errors occurred shutting down:
+  Bad state: Cannot add event while adding stream.
+02:31 +0 -1: register an app, change its addresses, remove it (ASVS 5.0.0 V10.4.1) - did not complete [E]
+02:31 +0 -1: Some tests failed.
+
+Failing tests:
+  /home/grey/dev/fhir/fhirant/packages/fhirant/test/administration_screen_test.dart: loading /home/grey/dev/fhir/fhirant/packages/fhirant/test/administration_screen_test.dart
+  /home/grey/dev/fhir/fhirant/packages/fhirant/test/administration_screen_test.dart: register an app, change its addresses, remove it (ASVS 5.0.0 V10.4.1) (did not complete)

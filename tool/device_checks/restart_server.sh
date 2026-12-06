@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Force-stops the app, reopens it and starts its server; waits up to 30 s
 # for /health through the adb forward. For device checks only.
+SERIAL=3C15B1003EJ00000  # the OnePlus; another phone may be plugged in
 here=$(cd "$(dirname "$0")" && pwd)
-adb shell am force-stop dev.fhirfli.fhirant.app
+adb -s "$SERIAL" shell am force-stop dev.fhirfli.fhirant.app
 sleep 2
-adb shell am start -n dev.fhirfli.fhirant.app/dev.fhirfli.fhirant.MainActivity >/dev/null
+adb -s "$SERIAL" shell am start -n dev.fhirfli.fhirant.app/dev.fhirfli.fhirant.MainActivity >/dev/null
 sleep 6
 python3 "$here/ui.py" tap Start >/dev/null
 for i in $(seq 30); do

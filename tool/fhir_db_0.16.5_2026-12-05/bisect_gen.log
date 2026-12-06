@@ -1,0 +1,27 @@
+00:00 +0: loading /home/grey/dev/fhir/fhirant/packages/fhirant/test/zz_admin_steps_test.dart
+00:00 +0: register an app, change its addresses, remove it (ASVS 5.0.0 V10.4.1)
+Shell: step 1: await pumpScreen(tester);
+Shell: step 2: await signIn(tester, adminName, adminPassword);
+Shell: step 3: await until(tester, find.byKey(const Key(tab-apps)));
+Shell: step 4: await tester.tap(find.byKey(const Key(tab-apps)));
+Shell: step 5: await until(tester, find.byKey(const Key(no-apps)));
+Shell: step 6: await tester.pumpAndSettle();
+Shell: step 7: await tester.tap(find.byKey(const Key(new-app)));
+Shell: step 8: await tester.pumpAndSettle();
+Shell: step 9: await tester.enterText(find.byKey(const Key(app-client-id)
+Shell: step 10: await tester.enterText(find.byKey(const Key(app-name)), S
+Shell: step 11: await tester.tap(find.byKey(const Key(app-ok)));
+Shell: step 12: await until(tester, find.byKey(const Key(app-scarab)));
+01:32 +0 -1: loading /home/grey/dev/fhir/fhirant/packages/fhirant/test/zz_admin_steps_test.dart [E]
+  Bad state: Cannot close sink while adding stream.
+  package:stream_channel/src/guarantee_channel.dart 180:7      _GuaranteeSink.close
+  package:flutter_tools/src/test/flutter_platform.dart 765:43  FlutterPlatform._startTest
+  
+One or more uncaught errors occurred shutting down:
+  Bad state: Cannot add event while adding stream.
+01:32 +0 -1: register an app, change its addresses, remove it (ASVS 5.0.0 V10.4.1) - did not complete [E]
+01:32 +0 -1: Some tests failed.
+
+Failing tests:
+  /home/grey/dev/fhir/fhirant/packages/fhirant/test/zz_admin_steps_test.dart: loading /home/grey/dev/fhir/fhirant/packages/fhirant/test/zz_admin_steps_test.dart
+  /home/grey/dev/fhir/fhirant/packages/fhirant/test/zz_admin_steps_test.dart: register an app, change its addresses, remove it (ASVS 5.0.0 V10.4.1) (did not complete)
