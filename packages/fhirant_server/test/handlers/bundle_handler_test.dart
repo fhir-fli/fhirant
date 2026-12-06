@@ -30,7 +30,7 @@ class MockRequest extends Mock implements Request {}
 void main() {
   setUpAll(() {
     registerFallbackValue(fhir.R4ResourceType.Patient);
-    registerFallbackValue(const fhir.Patient());
+    registerFallbackValue(fhir.Patient());
     registerFallbackValue(<fhir.Resource>[]);
   });
 

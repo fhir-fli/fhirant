@@ -13,7 +13,7 @@ void main() {
   late AuditQueue queue;
 
   setUpAll(() {
-    registerFallbackValue(const fhir.Patient());
+    registerFallbackValue(fhir.Patient());
     registerFallbackValue(<fhir.Resource>[]);
   });
 

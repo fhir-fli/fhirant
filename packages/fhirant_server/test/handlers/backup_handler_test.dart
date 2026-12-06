@@ -32,7 +32,7 @@ void main() {
   late MockFhirAntDb mockDb;
 
   setUpAll(() {
-    registerFallbackValue(const fhir.Patient());
+    registerFallbackValue(fhir.Patient());
     registerFallbackValue(fhir.R4ResourceType.Patient);
   });
 
