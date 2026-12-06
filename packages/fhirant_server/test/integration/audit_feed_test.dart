@@ -203,8 +203,9 @@ void main() {
         ]),
         token: phone,
       );
-      expect(r.statusCode, 200, reason: 'a batch answers each entry');
-      final reply = await json(r);
+      final text = await r.readAsString();
+      expect(r.statusCode, 200, reason: text);
+      final reply = jsonDecode(text) as Map<String, dynamic>;
       expect(reply['type'], 'batch-response');
       final statuses = [
         for (final e in reply['entry'] as List)

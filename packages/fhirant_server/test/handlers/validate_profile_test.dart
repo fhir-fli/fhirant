@@ -163,36 +163,30 @@ Future<void> main() async {
     );
   });
 
-  test('the base type is resolved from this server, then a binding is not',
-      () async {
-    // Two things at once, because that is the honest state today.
-    //
-    // The base definition IS found now: the handler looks up
+  test('the base type is resolved from this server, and validated', () async {
+    // The base definition is found: the handler looks up
     // http://hl7.org/fhir/StructureDefinition/Patient in this server's own
     // store, which spec_loader fills from profiles-resources.ndjson. Before
-    // that, every call answered "No StructureDefinition found for
-    // resourceType: Patient" and nothing was ever validated.
+    // that, every call answered that it had no StructureDefinition for
+    // Patient, and nothing was ever validated.
     //
-    // Validation then stops at the first coded element, because the engine
-    // resolves value sets through an empty in-memory cache it builds itself
-    // and fhir_r4_validation 0.9.0 gives a caller no way to supply one. That
-    // throws, and the handler reports 422 naming what it could not resolve
-    // rather than a 500. The seam is in the package now; when that release
-    // lands this becomes a 200.
+    // Until fhir_validation 0.13.3 this was a 422: value sets resolved
+    // through an empty cache of the engine's own, and the first coded
+    // element threw. A Patient with only an id is valid.
     await db.saveResource(_packagedPatientDefinition());
 
     final response = await validateHandler(post(patient), db, 'Patient');
-    expect(response.statusCode, 422);
+    final text = await response.readAsString();
+    expect(response.statusCode, 200, reason: text);
 
-    final outcome =
-        jsonDecode(await response.readAsString()) as Map<String, dynamic>;
-    final issue = (outcome['issue'] as List).first as Map<String, dynamic>;
-    expect(issue['code'], 'not-supported');
-    expect(issue['diagnostics'], contains('Resource not found at'));
-    expect(
-      issue['diagnostics'],
-      isNot(contains('No StructureDefinition found')),
-    );
+    final outcome = jsonDecode(text) as Map<String, dynamic>;
+    expect(outcome['resourceType'], 'OperationOutcome');
+    final severities = [
+      for (final issue in outcome['issue'] as List)
+        (issue as Map<String, dynamic>)['severity'],
+    ];
+    expect(severities, isNot(contains('error')), reason: text);
+    expect(severities, isNot(contains('fatal')), reason: text);
   });
 
   test('without the base definition, the engine says so', () async {

@@ -302,10 +302,10 @@ packages:
     dependency: transitive
     description:
       name: fhir_validation
-      sha256: "4cd6a6b43a948bdb31d2f058a026771b8219bc5fea6276e25295df2ee83734d3"
+      sha256: "2659e763b40524f84aa9c18957a6456ee12987ad8cec05e72dbc9622ac41f17b"
       url: "https://pub.dev"
     source: hosted
-    version: "0.13.1"
+    version: "0.13.3"
   fhirant_crypto:
     dependency: transitive
     description:

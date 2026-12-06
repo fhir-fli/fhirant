@@ -1394,12 +1394,16 @@ Future<Response> postResourceHandler(
           '${responseResource.meta?.versionId?.valueString ?? '1'}';
 
       final preference = FhirHttpHeaders.parsePreferReturn(request.headers);
+      // The request path (`Patient`) names no record, so the server's own
+      // record of a create named none. AuditEvent.entity.what
+      // (hl7.fhir.r4b.core#4.3.0 StructureDefinition-AuditEvent.json, read
+      // 2026-12-06): "Identifies a specific instance of the entity."
       return FhirHttpHeaders.preferredResponse(
         statusCode: 201,
         resource: responseResource,
         headers: headers,
         preference: preference,
-      );
+      ).change(context: {'audit_entity': '$resourceType/${savedResource.id}'});
     }
   } catch (e, stackTrace) {
     FhirantLogging().logError(
