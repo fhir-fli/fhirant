@@ -188,10 +188,12 @@ bool _shouldAudit(Request request) {
     return false;
   }
 
-  // Skip POST AuditEvent to prevent infinite loop
-  if (request.method == 'POST' && path == 'AuditEvent') {
-    return false;
-  }
+  // A POST to AuditEvent is recorded like any other request. It used to be
+  // skipped "to prevent infinite loop", but the server writes its own
+  // records straight to the store, never through this pipeline, so there is
+  // no loop; and now that a device may send its log here
+  // (auth/audit_feed.dart), each entry it sends, and each refused attempt,
+  // is recorded as every other create is.
 
   return true;
 }

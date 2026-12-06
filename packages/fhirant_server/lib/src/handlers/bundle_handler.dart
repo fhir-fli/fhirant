@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
+import 'package:fhirant_server/src/auth/audit_feed.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart';
 import 'package:fhirant_server/src/auth/search_reach.dart';
 import 'package:fhirant_server/src/handlers/resource_handler.dart'
@@ -36,7 +37,8 @@ Future<Response> bundleHandler(
   try {
     FhirantLogging().logInfo('Processing Bundle request');
     final body = await request.readAsString();
-    final parsed = fhir.Bundle.fromJsonString(body);
+    final batch = _readBatch(body);
+    final parsed = batch?.bundle ?? fhir.Bundle.fromJsonString(body);
 
     if (parsed.type == fhir.BundleType.history) {
       final asTransaction = _historyAsTransaction(parsed);
@@ -80,6 +82,7 @@ Future<Response> bundleHandler(
         request,
         subs,
         fileScanner,
+        unreadable: batch?.unreadable ?? const {},
       );
     }
   } catch (e, stackTrace) {
@@ -306,13 +309,71 @@ Future<Response> _processTransaction(
   );
 }
 
+/// A batch read entry by entry: [bundle], with each entry whose resource
+/// the model cannot build kept without it, and [unreadable], why, by index.
+///
+/// Read whole, one such entry failed the whole batch. R4B http.html
+/// 3.1.0.11.3 (read 2026-12-06): "For a batch, or a successful transaction,
+/// the response the server SHALL return a Bundle with type set to
+/// batch-response ... that contains one entry for each entry in the
+/// request, in the same order, with the outcome of processing the entry."
+/// An entry whose resource cannot be read is that entry's 400: "400 Bad
+/// Request - resource could not be parsed or failed basic FHIR validation
+/// rules" (same page).
+typedef _Batch = ({fhir.Bundle bundle, Map<int, String> unreadable});
+
+/// [body] read as a batch, or null when it is not one (a transaction, a
+/// history, or not a Bundle), which is then read whole as before.
+_Batch? _readBatch(String body) {
+  final Object? json;
+  try {
+    json = jsonDecode(body);
+  } on FormatException {
+    return null;
+  }
+  if (json is! Map<String, dynamic> ||
+      json['resourceType'] != 'Bundle' ||
+      json['type'] != 'batch' ||
+      json['entry'] is! List) {
+    return null;
+  }
+  final unreadable = <int, String>{};
+  final entries = <fhir.BundleEntry>[];
+  final raw = json['entry'] as List;
+  for (var i = 0; i < raw.length; i++) {
+    final entry = raw[i];
+    try {
+      entries.add(fhir.BundleEntry.fromJson(entry as Map<String, dynamic>));
+    } on Object catch (e) {
+      unreadable[i] = 'Bundle entry $i: the resource could not be read: $e';
+      fhir.BundleEntry kept;
+      try {
+        // Its request, so the server's record names what was attempted.
+        kept = fhir.BundleEntry.fromJson(
+          Map<String, dynamic>.of(entry as Map<String, dynamic>)
+            ..remove('resource'),
+        );
+      } on Object {
+        kept = const fhir.BundleEntry();
+      }
+      entries.add(kept);
+    }
+  }
+  final shell = Map<String, dynamic>.of(json)..remove('entry');
+  return (
+    bundle: fhir.Bundle.fromJson(shell).copyWith(entry: entries),
+    unreadable: unreadable,
+  );
+}
+
 Future<Response> _processBatch(
   fhir.Bundle bundle,
   FhirAntDb dbInterface,
   Request request,
   SubscriptionService subscriptions,
-  FileScanner? fileScanner,
-) async {
+  FileScanner? fileScanner, {
+  Map<int, String> unreadable = const {},
+}) async {
   FhirantLogging()
       .logInfo('Processing Batch Bundle with ${bundle.entry!.length} entries');
   final handling = FhirHttpHeaders.parsePreferHandling(request.headers);
@@ -335,6 +396,27 @@ Future<Response> _processBatch(
 
   for (var i = 0; i < bundle.entry!.length; i++) {
     final entry = bundle.entry![i];
+    final unread = unreadable[i];
+    if (unread != null) {
+      failedStatus[i] = 400;
+      resultEntries.add(
+        fhir.BundleEntry(
+          response: fhir.BundleResponse(
+            status: '400'.toFhirString,
+            outcome: fhir.OperationOutcome(
+              issue: [
+                fhir.OperationOutcomeIssue(
+                  severity: fhir.IssueSeverity.error,
+                  code: fhir.IssueType.structure,
+                  diagnostics: unread.toFhirString,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      continue;
+    }
     if (entry.request == null) {
       failedStatus[i] = 400;
       resultEntries.add(
@@ -346,7 +428,7 @@ Future<Response> _processBatch(
                 fhir.OperationOutcomeIssue(
                   severity: fhir.IssueSeverity.error,
                   code: fhir.IssueType.processing,
-                  diagnostics: r'Bundle entry $i missing request'.toFhirString,
+                  diagnostics: 'Bundle entry $i missing request'.toFhirString,
                 ),
               ],
             ),
@@ -1131,6 +1213,7 @@ Future<_BundleOperation?> _processBundleEntry(
         subscriptions,
         principal,
         entryIndex,
+        dbInterface,
       );
       await _requireBodyInCompartment(
         createPatient,
@@ -1294,6 +1377,7 @@ Future<_BundleOperation?> _processBundleEntry(
         subscriptions,
         principal,
         entryIndex,
+        dbInterface,
       );
       await _requireBodyInCompartment(
         updatePatient,
@@ -1433,6 +1517,7 @@ Future<_BundleOperation?> _processBundleEntry(
         subscriptions,
         principal,
         entryIndex,
+        dbInterface,
       );
       final fhir.Resource patchSaved;
       try {
@@ -1670,21 +1755,33 @@ Future<int> _entryConditionalDelete(
 /// which the single-resource endpoints do not allow. Any other resource passes
 /// through untouched.
 ///
-/// The same rule as the REST handlers' `storeRefusal`: a rest-hook
-/// Subscription is system authority's to create or change.
+/// The same rules as the REST handlers' `storeRefusal`: a rest-hook
+/// Subscription is system authority's to create or change, and an
+/// AuditEvent is a device's own log entry, validated (auth/audit_feed.dart).
 Future<fhir.Resource> _activated(
   fhir.Resource resource,
   SubscriptionService subscriptions,
   Principal? principal,
   int entryIndex,
+  FhirAntDb dbInterface,
 ) async {
   final refused = storeRefusal(principal, resource);
   if (refused != null) {
     throw BundleEntryException(
       403,
-      'Bundle entry $entryIndex: a rest-hook Subscription requires '
-      'system-level (admin) privilege',
+      'Bundle entry $entryIndex: ${await _diagnostics(refused)}',
     );
+  }
+  // A device's log entry (auth/audit_feed.dart): IHE ITI-20 "shall
+  // validate Resources included in it".
+  if (resource is fhir.AuditEvent) {
+    final invalid = await auditEventInvalid(dbInterface, resource);
+    if (invalid != null) {
+      throw BundleEntryException(
+        invalid.statusCode,
+        'Bundle entry $entryIndex: ${await _diagnostics(invalid)}',
+      );
+    }
   }
   // REVIEW-2026-10-17 finding 8 (utils/unknown_codes.dart).
   final unknown = unknownRequiredCodes(resource);
@@ -1891,4 +1988,24 @@ class BundleEntryException implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// The diagnostics of the OperationOutcome [response] carries, for a Bundle
+/// entry's answer: the same words the REST route would have given.
+Future<String> _diagnostics(Response response) async {
+  final body = await response.readAsString();
+  try {
+    final issues = (jsonDecode(body) as Map<String, dynamic>)['issue'];
+    if (issues is List) {
+      final said = issues
+          .whereType<Map<String, dynamic>>()
+          .map((i) => i['diagnostics'])
+          .whereType<String>()
+          .toList();
+      if (said.isNotEmpty) return said.join('; ');
+    }
+  } on FormatException {
+    // Not JSON: the body as it is.
+  }
+  return body;
 }

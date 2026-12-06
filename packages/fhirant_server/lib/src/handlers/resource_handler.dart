@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
+import 'package:fhirant_server/src/auth/audit_feed.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart';
 import 'package:fhirant_server/src/auth/search_reach.dart';
 import 'package:fhirant_server/src/services/file_scanner.dart';
@@ -1328,6 +1329,12 @@ Future<Response> postResourceHandler(
       }
       final storeRefused = storeRefusal(Principal.of(request), resource);
       if (storeRefused != null) return storeRefused;
+      // A device's log entry (auth/audit_feed.dart): IHE ITI-20 "shall
+      // validate".
+      if (resource is fhir.AuditEvent) {
+        final invalid = await auditEventInvalid(dbInterface, resource);
+        if (invalid != null) return invalid;
+      }
       final unknownCreate = unknownRequiredCodes(resource);
       if (unknownCreate.isNotEmpty) {
         return outcome(
@@ -1387,12 +1394,16 @@ Future<Response> postResourceHandler(
           '${responseResource.meta?.versionId?.valueString ?? '1'}';
 
       final preference = FhirHttpHeaders.parsePreferReturn(request.headers);
+      // The request path (`Patient`) names no record, so the server's own
+      // record of a create named none. AuditEvent.entity.what
+      // (hl7.fhir.r4b.core#4.3.0 StructureDefinition-AuditEvent.json, read
+      // 2026-12-06): "Identifies a specific instance of the entity."
       return FhirHttpHeaders.preferredResponse(
         statusCode: 201,
         resource: responseResource,
         headers: headers,
         preference: preference,
-      );
+      ).change(context: {'audit_entity': '$resourceType/${savedResource.id}'});
     }
   } catch (e, stackTrace) {
     FhirantLogging().logError(
