@@ -110,7 +110,13 @@ networks:
   # Caddy and fhirant only, at a fixed range so Caddy's address is known
   # to --trusted-proxy above. If this range is in use on the host, compose
   # refuses to start; choose another and change both addresses.
+  #
+  # ip_range keeps Docker's own picks inside .4-.7, away from Caddy's .2:
+  # measured 2026-12-07, Docker put the network's gateway at .4 and fhirant
+  # at .5. Without it fhirant, started first, was given .2 and Caddy could
+  # not start ("Address already in use").
   edge:
     ipam:
       config:
         - subnet: 172.30.80.0/29
+          ip_range: 172.30.80.4/30
