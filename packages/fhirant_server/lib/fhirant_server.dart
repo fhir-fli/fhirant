@@ -1,5 +1,7 @@
 export 'src/auth/admin_provisioning.dart';
 export 'src/auth/bootstrap.dart';
+export 'src/auth/device_join.dart'
+    show DeviceInvitation, deviceInvitationLifetime, deviceJoinScopes;
 export 'src/auth/password_watch.dart' show PasswordWatch;
 export 'src/console/device_console.dart';
 export 'src/fhirant_server.dart';
