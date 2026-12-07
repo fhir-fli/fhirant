@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:fhirant/src/screens/administration_screen.dart';
 import 'package:fhirant/src/state/admin_session.dart';
 import 'package:fhirant/src/widgets/accounts_view.dart' show clock;
+import 'package:fhirant/src/widgets/password_input.dart';
 import 'package:fhirant_server/fhirant_server.dart'
     show SyncState, SyncStatus, SyncedPeer;
 import 'package:material_ui/material_ui.dart';
@@ -174,14 +175,10 @@ class _SyncViewState extends State<SyncView> {
                   onChanged: (v) => setDialog(() => notFhirant = v),
                 ),
                 if (notFhirant)
-                  TextField(
+                  PasswordInput(
                     key: const Key('sync-token'),
                     controller: token,
-                    autocorrect: false,
-                    obscureText: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Its access token (blank for none)',
-                    ),
+                    label: 'Its access token (blank for none)',
                   )
                 else ...[
                   TextField(
@@ -192,15 +189,12 @@ class _SyncViewState extends State<SyncView> {
                       labelText: 'Your account there',
                     ),
                   ),
-                  TextField(
+                  PasswordInput(
                     key: const Key('sync-password'),
                     controller: password,
-                    obscureText: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Its password',
-                      helperText: 'Used to sign in there for this sync only',
-                      helperMaxLines: 2,
-                    ),
+                    label: 'Its password',
+                    helperText: 'Used to sign in there for this sync only',
+                    helperMaxLines: 2,
                   ),
                 ],
               ],

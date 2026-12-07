@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:fhirant/src/services/store_locks.dart';
 import 'package:fhirant/src/state/store_gate.dart';
+import 'package:fhirant/src/widgets/password_input.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// The way in, in Secure mode: nothing of the records shows until an
@@ -119,11 +120,10 @@ class _SignInFormState extends State<_SignInForm> {
           decoration: const InputDecoration(labelText: 'Username'),
           autocorrect: false,
         ),
-        TextField(
+        PasswordInput(
           key: const Key('gate-password'),
           controller: _password,
-          decoration: const InputDecoration(labelText: 'Password'),
-          obscureText: true,
+          label: 'Password',
           onSubmitted: (_) => _busy ? null : _signIn(),
         ),
         if (gate.message != null) ...[
@@ -211,20 +211,18 @@ class _RecoveryFormState extends State<_RecoveryForm> {
                 const InputDecoration(labelText: "Administrator's username"),
             autocorrect: false,
           ),
-          TextField(
+          PasswordInput(
             key: const Key('recovery-password'),
             controller: _password,
-            decoration: const InputDecoration(
-              labelText: 'New password',
-              helperText: 'At least 12 characters',
-            ),
-            obscureText: true,
+            label: 'New password',
+            helperText: 'At least 12 characters',
+            newPassword: true,
           ),
-          TextField(
+          PasswordInput(
             key: const Key('recovery-again'),
             controller: _again,
-            decoration: const InputDecoration(labelText: 'New password again'),
-            obscureText: true,
+            label: 'New password again',
+            newPassword: true,
           ),
           if (_error != null) ...[
             const SizedBox(height: 12),
@@ -300,20 +298,18 @@ class _FirstAdministratorFormState extends State<_FirstAdministratorForm> {
             decoration: const InputDecoration(labelText: 'Username'),
             autocorrect: false,
           ),
-          TextField(
+          PasswordInput(
             key: const Key('first-admin-password'),
             controller: _password,
-            decoration: const InputDecoration(
-              labelText: 'Password',
-              helperText: 'At least 12 characters',
-            ),
-            obscureText: true,
+            label: 'Password',
+            helperText: 'At least 12 characters',
+            newPassword: true,
           ),
-          TextField(
+          PasswordInput(
             key: const Key('first-admin-again'),
             controller: _again,
-            decoration: const InputDecoration(labelText: 'Password again'),
-            obscureText: true,
+            label: 'Password again',
+            newPassword: true,
           ),
           if (_error != null) ...[
             const SizedBox(height: 12),
