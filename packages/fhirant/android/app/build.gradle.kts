@@ -59,3 +59,9 @@ android {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // BiometricPrompt, for the screen-lock prompt the store lock asks for
+    // (StoreVault.kt), as scarab uses it.
+    implementation("androidx.biometric:biometric:1.1.0")
+}

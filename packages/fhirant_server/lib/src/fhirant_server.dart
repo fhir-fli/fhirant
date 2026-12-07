@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:fhir_r4/fhir_r4.dart' show R4ResourceType;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
+import 'package:fhirant_server/src/auth/password_watch.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart';
 import 'package:fhirant_server/src/handlers/handlers.dart';
 import 'package:fhirant_server/src/middlewares/audit_middleware.dart';
@@ -74,6 +75,7 @@ class FhirAntServer {
     DiskSpace? diskSpace,
     SyncJobs? syncJobs,
     this.auditForwardEvery = const Duration(minutes: 5),
+    this.passwordWatch,
   })  : exportDir = exportDir ?? 'data/export',
         syncJobs = syncJobs ?? SyncJobs(),
         _startTime = DateTime.now() {
@@ -197,6 +199,12 @@ class FhirAntServer {
   /// (tests).
   final BreachedPasswordLookup? breachedPasswords;
 
+  /// Told when an account's password is proven or set, and when an
+  /// account's password, activation or role is taken from it
+  /// (`auth/password_watch.dart`): the phone app keeps its store key
+  /// locked under each administrator's password. Null on the command line.
+  final PasswordWatch? passwordWatch;
+
   /// The floor [keepStorageFree] keeps; null when it is off.
   late final StorageFloor? storageFloor;
   late final JwtService _jwtService;
@@ -304,7 +312,12 @@ class FhirAntServer {
       )
       ..post(
         '/auth/login',
-        (Request req) => loginHandler(req, dbInterface, _jwtService),
+        (Request req) => loginHandler(
+          req,
+          dbInterface,
+          _jwtService,
+          watch: passwordWatch,
+        ),
       )
       ..post(
         '/auth/token',
@@ -344,6 +357,7 @@ class FhirAntServer {
           dbInterface,
           _jwtService,
           breached: breachedPasswords,
+          watch: passwordWatch,
         ),
       )
       // The owner of an account an administrator created or reset sets
@@ -372,7 +386,12 @@ class FhirAntServer {
         if (id == null) {
           return Response(400, body: '{"error": "Invalid user ID"}');
         }
-        return resetPasswordHandler(req, id, dbInterface);
+        return resetPasswordHandler(
+          req,
+          id,
+          dbInterface,
+          watch: passwordWatch,
+        );
       })
       ..post('/admin/users/<userId>/approve', (Request req, String userId) {
         final id = int.tryParse(userId);
@@ -386,7 +405,13 @@ class FhirAntServer {
         if (id == null) {
           return Response(400, body: '{"error": "Invalid user ID"}');
         }
-        return setActiveHandler(req, id, dbInterface, active: false);
+        return setActiveHandler(
+          req,
+          id,
+          dbInterface,
+          active: false,
+          watch: passwordWatch,
+        );
       })
       ..post('/admin/users/<userId>/activate', (Request req, String userId) {
         final id = int.tryParse(userId);
@@ -400,7 +425,7 @@ class FhirAntServer {
         if (id == null) {
           return Response(400, body: '{"error": "Invalid user ID"}');
         }
-        return setRoleHandler(req, id, dbInterface);
+        return setRoleHandler(req, id, dbInterface, watch: passwordWatch);
       })
       ..put('/admin/users/<userId>/scopes', (Request req, String userId) {
         final id = int.tryParse(userId);

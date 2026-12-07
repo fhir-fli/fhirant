@@ -12,7 +12,7 @@ import 'package:shelf/shelf.dart';
 /// The accounts live in fhirant's `users` table, not as FHIR resources, so
 /// there is no URL to reference. This names the namespace the id belongs to,
 /// which is what makes the id meaningful to a later reader.
-const _userIdentifierSystem = 'urn:fhirant:users';
+const auditUserIdentifierSystem = 'urn:fhirant:users';
 
 /// Identifier system for the apps registered on this server, by client_id:
 /// the agent of a request an app made signed in as itself, which no
@@ -647,7 +647,7 @@ Future<void> _queueEvent(
           'who': {
             if (userId != null)
               'identifier': {
-                'system': _userIdentifierSystem,
+                'system': auditUserIdentifierSystem,
                 'value': '$userId',
               }
             else if (appId is String)

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/account_rules.dart' as rules;
+import 'package:fhirant_server/src/auth/password_watch.dart';
 import 'package:fhirant_server/src/fhirant_server.dart';
 import 'package:fhirant_server/src/handlers/sync_handler.dart'
     show syncPeerKey, syncPeerProblem;
@@ -41,7 +42,7 @@ class DeviceConsole {
   /// to a peer server's sign-in. [running] answers the server this process
   /// runs, or null; it is asked at every request, so a server started or
   /// stopped during a session is followed. The app passes the same
-  /// [syncJobs] to that server.
+  /// [syncJobs] and [passwordWatch] to that server.
   DeviceConsole(
     FhirAntDb db, {
     required String jwtSecret,
@@ -50,6 +51,7 @@ class DeviceConsole {
     BreachedPasswordLookup? breachedPasswords = hibpBreachLookup,
     http.Client Function()? peerClient,
     FhirAntServer? Function()? running,
+    PasswordWatch? passwordWatch,
   })  : _peerClient = peerClient ?? http.Client.new,
         _running = running,
         _server = FhirAntServer(
@@ -58,6 +60,7 @@ class DeviceConsole {
           exportDir: exportDir,
           syncJobs: syncJobs,
           breachedPasswords: breachedPasswords,
+          passwordWatch: passwordWatch,
         ) {
     _handler = _server.createHandler(_server.createRouter());
   }

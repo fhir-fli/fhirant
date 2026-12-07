@@ -7,9 +7,12 @@ environment:
   sdk: ">=3.5.0 <4.0.0"
 
 dependencies:
+  crypto: ^3.0.3
   cupertino_icons: ^1.0.8
   drift: ^2.29.0
   fhir_r4: ^0.15.0
+  fhirant_crypto:
+    path: ../fhirant_crypto
   fhirant_db:
     path: ../fhirant_db
   fhirant_logging:
