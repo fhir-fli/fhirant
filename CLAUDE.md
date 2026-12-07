@@ -103,7 +103,7 @@ Shelf + shelf_router HTTP server. The main class `FhirAntServer` (in `lib/src/fh
 
 Requests pass through middleware in this order:
 
-1. **Trusted client IP** — overwrites `X-Forwarded-For` with the socket address
+1. **Trusted client IP** — overwrites `X-Forwarded-For` with the socket address, or, when the socket is a `--trusted-proxy` (Caddy in docker-compose.yml), with the address that proxy forwarded (`middlewares/client_address.dart`: MDN's trusted-proxy list, ASVS 5.0.0 V15.3.4). None named by default; phones and site servers name none
 2. **Logging** — logs method, path shape, status, duration, client IP; emits to `requestLog` stream
 3. **CORS** — cross-origin headers only when an origin is configured
 4. **Rate limiting (general)** — before auth and audit, so a flood is counted before it costs anything (default 600 per 60 s per address)

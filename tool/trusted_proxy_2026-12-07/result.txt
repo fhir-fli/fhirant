@@ -1,0 +1,4 @@
+caddy 2.11.9 at https://192.168.8.193:18443 -> 127.0.0.1:18090
+before (fhirant args: none): HTTP 200; fhirant logged from 127.0.0.1
+after (fhirant args: --trusted-proxy 127.0.0.1): HTTP 200; fhirant logged from 192.168.8.193
+caller's real address: 192.168.8.193; faked header: 7.7.7.7

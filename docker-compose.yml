@@ -1,6 +1,15 @@
 # docker-compose.yml for FHIRant Server
 #
-#   cd fhirant && docker compose up --build
+#   cd fhirant && FHIRANT_DOMAIN=fhir.example.org docker compose up --build
+#
+# Clients reach the server only through Caddy, over HTTPS at
+# https://$FHIRANT_DOMAIN (hipaa-program 02-risk-analysis.md, risk plan
+# item 3: this file used to publish plain HTTP on 8080). Caddy gets and
+# renews the certificate itself, so the domain's DNS must point at this
+# host and ports 80 and 443 must be open to the internet. Port 80 serves
+# only the certificate challenge and a redirect to HTTPS. For a trial on
+# one machine, FHIRANT_DOMAIN=localhost gives a certificate from Caddy's
+# own local authority, which clients must be told to trust.
 #
 # The context is this repository. It used to be the parent directory, for a
 # path dependency on cicada that is a git dependency now.
@@ -10,17 +19,30 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    ports:
-      - "8080:8080"
+    # Not published: only Caddy reaches it, on the edge network.
+    expose:
+      - "8080"
+    networks:
+      - edge
+      - default
     volumes:
       - fhirant-data:/data
     # Every file a client sends is scanned by the clamav service before it
     # is stored (OWASP ASVS 5.0.0 V5.4.3); a match is refused with 422, and
     # while clamd cannot answer, uploads are refused with 503. Remove the
     # last two arguments, and the clamav service, to run without scanning.
+    #
+    # --trusted-proxy names Caddy's fixed address on the edge network: every
+    # connection fhirant sees comes from Caddy, and only Caddy's
+    # X-Forwarded-For entry is believed, so the rate limiter and the access
+    # log get each caller's own address. Caddy ignores an X-Forwarded-For a
+    # caller sends and writes the caller's address itself ("to prevent
+    # spoofing", Caddy reverse_proxy docs, read 2026-12-07).
     command:
       ["/app/bin/server", "--port", "8080", "--db-path", "/data",
-       "--clamd-host", "clamav"]
+       "--clamd-host", "clamav",
+       "--trusted-proxy", "172.30.80.2",
+       "--base-url", "https://${FHIRANT_DOMAIN:?set FHIRANT_DOMAIN to the server's domain name}"]
     depends_on:
       clamav:
         condition: service_healthy
@@ -43,6 +65,28 @@ services:
       # - FHIRANT_ADMIN_USERNAME=${FHIRANT_ADMIN_USERNAME}
       # - FHIRANT_ADMIN_PASSWORD=${FHIRANT_ADMIN_PASSWORD}
 
+  # Caddy 2.11.9 (pinned like ClamAV): ends HTTPS and passes requests to
+  # fhirant. The two volumes keep its certificates and keys across
+  # restarts; losing them means asking the certificate authority again,
+  # which rate-limits repeated requests for one domain.
+  caddy:
+    image: caddy:2.11.9
+    depends_on:
+      - fhirant
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      - FHIRANT_DOMAIN=${FHIRANT_DOMAIN:?set FHIRANT_DOMAIN to the server's domain name}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      edge:
+        ipv4_address: 172.30.80.2
+
   # ClamAV's own image, beside fhirant rather than inside it: it is 400 MB
   # (measured, clamav/clamav:1.5.4) and needs "Minimum: 3 GiB" of memory,
   # "Preferred: 4 GiB" (ClamAV Docker docs, read 2026-10-21). The plain tag
@@ -59,3 +103,20 @@ services:
 volumes:
   fhirant-data:
   clamav-db:
+  caddy-data:
+  caddy-config:
+
+networks:
+  # Caddy and fhirant only, at a fixed range so Caddy's address is known
+  # to --trusted-proxy above. If this range is in use on the host, compose
+  # refuses to start; choose another and change both addresses.
+  #
+  # ip_range keeps Docker's own picks inside .4-.7, away from Caddy's .2:
+  # measured 2026-12-07, Docker put the network's gateway at .4 and fhirant
+  # at .5. Without it fhirant, started first, was given .2 and Caddy could
+  # not start ("Address already in use").
+  edge:
+    ipam:
+      config:
+        - subnet: 172.30.80.0/29
+          ip_range: 172.30.80.4/30

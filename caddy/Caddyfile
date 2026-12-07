@@ -1,0 +1,8 @@
+# Caddy in front of fhirant (docker-compose.yml). Caddy obtains and renews
+# the certificate for $FHIRANT_DOMAIN, answers plain HTTP with a redirect to
+# HTTPS, and passes each request to fhirant with the caller's address in
+# X-Forwarded-For (fhirant --trusted-proxy). fhirant's response headers pass
+# through unchanged.
+{$FHIRANT_DOMAIN} {
+	reverse_proxy fhirant:8080
+}

@@ -1,0 +1,7 @@
+2026-12-07T17:13:30-05:00 compose up (build)
+2026-12-07T17:13:56-05:00 up; waiting for fhirant
+caddy at 172.30.80.2 ; fhirant at 172.19.0.3 172.30.80.5 ; edge network gateway 172.30.80.4
+1. https://localhost/metadata with X-Forwarded-For 7.7.7.7: HTTP 200; fhirant logged from 172.30.80.4
+2. http://localhost/metadata: 308 https://localhost/metadata
+3. http://localhost:8080: refused (curl exit 7)
+2026-12-07T17:14:30-05:00 done; compose down -v follows

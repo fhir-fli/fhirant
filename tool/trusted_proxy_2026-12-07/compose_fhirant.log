@@ -1,0 +1,27 @@
+fhirant-1  | {"timestamp":"2026-12-07T22:13:55.594659","level":"INFO","message":"Initializing database at /data","error":null,"stackTrace":null}
+fhirant-1  | {"timestamp":"2026-12-07T22:13:57.135690","level":"INFO","message":"Database initialized successfully","error":null,"stackTrace":null}
+fhirant-1  | {"timestamp":"2026-12-07T22:13:57.135838","level":"INFO","message":"Loading FHIR R4 spec canonical resources from /app/fhir_spec","error":null,"stackTrace":null}
+fhirant-1  | {"timestamp":"2026-12-07T22:13:57.180499","level":"INFO","message":"Loaded 1 resources from bulkdata-operations.ndjson","error":null,"stackTrace":null}
+fhirant-1  | {"timestamp":"2026-12-07T22:13:57.570941","level":"INFO","message":"Loaded 77 resources from conceptmaps.ndjson","error":null,"stackTrace":null}
+fhirant-1  | {"timestamp":"2026-12-07T22:13:58.285080","level":"INFO","message":"Loaded 274 resources from dataelements.ndjson","error":null,"stackTrace":null}
+fhirant-1  | {"timestamp":"2026-12-07T22:14:00.413987","level":"INFO","message":"Loaded 398 resources from extension-definitions.ndjson","error":null,"stackTrace":null}
+fhirant-1  | {"timestamp":"2026-12-07T22:14:00.460089","level":"INFO","message":"Loaded 4 resources from fhirant-operations.ndjson","error":null,"stackTrace":null}
+fhirant-1  | {"timestamp":"2026-12-07T22:14:00.496319","level":"INFO","message":"Loaded 1 resources from fhirant-sync-operations.ndjson","error":null,"stackTrace":null}
+fhirant-1  | {"timestamp":"2026-12-07T22:14:01.588074","level":"INFO","message":"Loaded 489 resources from namingsystems.ndjson","error":null,"stackTrace":null}
+fhirant-1  | {"timestamp":"2026-12-07T22:14:02.618762","level":"INFO","message":"Loaded 39 resources from profiles-others.ndjson","error":null,"stackTrace":null}
+fhirant-1  | {"timestamp":"2026-12-07T22:14:10.131593","level":"INFO","message":"Loaded 196 resources from profiles-resources.ndjson","error":null,"stackTrace":null}
+fhirant-1  | {"timestamp":"2026-12-07T22:14:10.779277","level":"INFO","message":"Loaded 64 resources from profiles-types.ndjson","error":null,"stackTrace":null}
+fhirant-1  | {"timestamp":"2026-12-07T22:14:20.866527","level":"INFO","message":"Loaded 1414 resources from search-parameters.ndjson","error":null,"stackTrace":null}
+fhirant-1  | {"timestamp":"2026-12-07T22:14:26.357027","level":"INFO","message":"Loaded 1261 resources from valuesets.ndjson","error":null,"stackTrace":null}
+fhirant-1  | {"timestamp":"2026-12-07T22:14:26.398388","level":"WARNING","message":"1 resources failed to parse","error":null,"stackTrace":null}
+fhirant-1  | {"timestamp":"2026-12-07T22:14:26.398492","level":"INFO","message":"Spec loading complete: 4219 canonical resources loaded","error":null,"stackTrace":null}
+fhirant-1  | {"timestamp":"2026-12-07T22:14:26.425308","level":"WARNING","message":"No accounts yet. The first POST /auth/register creates the administrator and must carry this one-time token in the X-Bootstrap-Token header (or the bootstrap_token body field):\n<removed>\nIt is also in /data/.bootstrap_token (owner-readable). To seed the administrator without it, set FHIRANT_ADMIN_USERNAME and FHIRANT_ADMIN_PASSWORD and restart.","error":null,"stackTrace":null}
+fhirant-1  | {"timestamp":"2026-12-07T22:14:26.426350","level":"INFO","message":"Server started at http://0.0.0.0:8080","error":null,"stackTrace":null}
+fhirant-1  | {"timestamp":"2026-12-07T22:14:26.426381","level":"INFO","message":"HTTP server running on port 8080","error":null,"stackTrace":null}
+fhirant-1  | {"timestamp":"2026-12-07T22:14:26.426390","level":"INFO","message":"Server running. Press Ctrl+C to stop.","error":null,"stackTrace":null}
+fhirant-1  | {"timestamp":"2026-12-07T22:14:27.941444","level":"INFO","message":"Fetching metadata request from https://localhost/metadata","error":null,"stackTrace":null}
+fhirant-1  | {"timestamp":"2026-12-07T22:14:27.953114","level":"INFO","message":"Metadata response generated successfully","error":null,"stackTrace":null}
+fhirant-1  | {"timestamp":"2026-12-07T22:14:27.993396","level":"INFO","message":"GET /metadata - 200 (52ms) from 172.30.80.4","error":null,"stackTrace":null}
+fhirant-1  | {"timestamp":"2026-12-07T22:14:28.390119","level":"INFO","message":"Fetching metadata request from https://localhost/metadata","error":null,"stackTrace":null}
+fhirant-1  | {"timestamp":"2026-12-07T22:14:28.416836","level":"INFO","message":"Metadata response generated successfully","error":null,"stackTrace":null}
+fhirant-1  | {"timestamp":"2026-12-07T22:14:28.450471","level":"INFO","message":"GET /metadata - 200 (60ms) from 172.30.80.4","error":null,"stackTrace":null}

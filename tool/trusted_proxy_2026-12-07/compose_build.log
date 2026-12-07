@@ -1,0 +1,142 @@
+ Image fhirant-proxycheck-fhirant Building 
+#1 [internal] load local bake definitions
+#1 reading from stdin 560B done
+#1 DONE 0.0s
+
+#2 [internal] load build definition from Dockerfile
+#2 transferring dockerfile: 5.82kB done
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/dart:stable
+#3 DONE 0.1s
+
+#4 [internal] load metadata for docker.io/library/busybox:musl
+#4 DONE 0.4s
+
+#5 [internal] load .dockerignore
+#5 transferring context: 1.16kB done
+#5 DONE 0.0s
+
+#6 [internal] load build context
+#6 DONE 0.0s
+
+#7 [build  1/12] FROM docker.io/library/dart:stable@sha256:2d74fb22d7f8dba07862754953f5ebc50f3ac35a7b7ce18b6dd5629056c80f05
+#7 resolve docker.io/library/dart:stable@sha256:2d74fb22d7f8dba07862754953f5ebc50f3ac35a7b7ce18b6dd5629056c80f05 0.2s done
+#7 DONE 0.2s
+
+#8 [healthcheck 1/1] FROM docker.io/library/busybox:musl@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6
+#8 resolve docker.io/library/busybox:musl@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6
+#8 resolve docker.io/library/busybox:musl@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6 0.2s done
+#8 DONE 0.2s
+
+#6 [internal] load build context
+#6 transferring context: 52.45kB 0.1s done
+#6 DONE 0.1s
+
+#9 [build  8/12] COPY packages/fhirant_server/ /app/packages/fhirant_server/
+#9 CACHED
+
+#10 [build  6/12] COPY packages/fhirant_logging/ /app/packages/fhirant_logging/
+#10 CACHED
+
+#11 [build  7/12] COPY packages/fhirant_db/ /app/packages/fhirant_db/
+#11 CACHED
+
+#12 [build 11/12] RUN cd /app/packages/fhirant_server &&     dart build cli -o /app/out
+#12 CACHED
+
+#13 [stage-2 1/7] COPY --from=build /runtime/ /
+#13 CACHED
+
+#14 [build  3/12] RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |     sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
+#14 CACHED
+
+#15 [build  4/12] WORKDIR /app
+#15 CACHED
+
+#16 [stage-2 6/7] COPY --from=build /empty/tmp/ /
+#16 CACHED
+
+#17 [build  5/12] COPY packages/fhirant_crypto/ /app/packages/fhirant_crypto/
+#17 CACHED
+
+#18 [build 10/12] RUN cd /app/packages/fhirant_server && dart pub get
+#18 CACHED
+
+#19 [stage-2 2/7] COPY --from=build --chown=1000:1000 /app/out/bundle/ /app/
+#19 CACHED
+
+#20 [stage-2 5/7] COPY --from=build --chown=1000:1000 /empty/data/ /
+#20 CACHED
+
+#21 [build  9/12] RUN t="$(uname -m)-unknown-linux-gnu" &&     sed -i '/^targets = \[/,/^\]/c targets = ["'"$t"'"]'       /app/packages/fhirant_crypto/rust/rust-toolchain.toml &&     grep -q "^targets = \[\"$t\"\]$"       /app/packages/fhirant_crypto/rust/rust-toolchain.toml
+#21 CACHED
+
+#22 [build 12/12] RUN a="$(uname -m)-linux-gnu" &&     cp "/lib/$a/libgcc_s.so.1" "/runtime/lib/$a/" &&     mkdir -p /empty/data/data /empty/tmp/tmp &&     chmod 1777 /empty/tmp/tmp
+#22 CACHED
+
+#23 [build  2/12] RUN apt-get update &&     apt-get install -y --no-install-recommends clang curl git &&     rm -rf /var/lib/apt/lists/*
+#23 CACHED
+
+#24 [stage-2 3/7] COPY --from=build --chown=1000:1000 /app/packages/fhirant_server/assets/fhir_spec/ /app/fhir_spec/
+#24 CACHED
+
+#25 [stage-2 4/7] COPY --from=build --chown=1000:1000 /app/packages/fhirant_server/assets/terminology_fixtures/ /app/terminology_fixtures/
+#25 CACHED
+
+#26 [stage-2 7/7] COPY --from=healthcheck /bin/busybox /bin/busybox
+#26 CACHED
+
+#27 exporting to image
+#27 exporting layers done
+#27 exporting manifest sha256:eff58f699fdd98f8410be965bf089555a6613c9b50a2cea10b1fa0e45999779b done
+#27 exporting config sha256:48366e9a204acc370485113eebce24017531b2605ebcb89ebda188ebdaec77a1 done
+#27 exporting attestation manifest sha256:b2c06dddb9eca2b166e8b3650276d368a08b3c53fdd6b1ef7319bca204763d7f
+#27 exporting attestation manifest sha256:b2c06dddb9eca2b166e8b3650276d368a08b3c53fdd6b1ef7319bca204763d7f 0.1s done
+#27 exporting manifest list sha256:b11ef3ae1fc9f781370ef220edae8e0d4a90f10e14ea5a32492b05e1caf329ce
+#27 exporting manifest list sha256:b11ef3ae1fc9f781370ef220edae8e0d4a90f10e14ea5a32492b05e1caf329ce 0.1s done
+#27 naming to docker.io/library/fhirant-proxycheck-fhirant:latest done
+#27 unpacking to docker.io/library/fhirant-proxycheck-fhirant:latest 0.0s done
+#27 DONE 0.4s
+
+#28 resolving provenance for metadata file
+#28 DONE 0.0s
+ Image fhirant-proxycheck-fhirant Built 
+ Network fhirant-proxycheck_default Creating 
+ Volume fhirant-proxycheck_fhirant-data Creating 
+ Volume fhirant-proxycheck_fhirant-data Creating 
+ Network fhirant-proxycheck_edge Creating 
+ Volume fhirant-proxycheck_caddy-data Creating 
+ Volume fhirant-proxycheck_caddy-data Creating 
+ Network fhirant-proxycheck_edge Creating 
+ Volume fhirant-proxycheck_caddy-config Creating 
+ Volume fhirant-proxycheck_caddy-config Creating 
+ Network fhirant-proxycheck_default Creating 
+ Volume fhirant-proxycheck_clamav-db Creating 
+ Volume fhirant-proxycheck_clamav-db Creating 
+ Volume fhirant-proxycheck_caddy-data Created 
+ Volume fhirant-proxycheck_caddy-data Created 
+ Volume fhirant-proxycheck_fhirant-data Created 
+ Volume fhirant-proxycheck_fhirant-data Created 
+ Volume fhirant-proxycheck_caddy-config Created 
+ Volume fhirant-proxycheck_caddy-config Created 
+ Volume fhirant-proxycheck_clamav-db Created 
+ Volume fhirant-proxycheck_clamav-db Created 
+ Network fhirant-proxycheck_default Created 
+ Network fhirant-proxycheck_default Created 
+ Container fhirant-proxycheck-clamav-1 Creating 
+ Network fhirant-proxycheck_edge Created 
+ Network fhirant-proxycheck_edge Created 
+ Container fhirant-proxycheck-clamav-1 Created 
+ Container fhirant-proxycheck-fhirant-1 Creating 
+ Container fhirant-proxycheck-fhirant-1 Created 
+ Container fhirant-proxycheck-caddy-1 Creating 
+ Container fhirant-proxycheck-caddy-1 Created 
+ Container fhirant-proxycheck-clamav-1 Starting 
+ Container fhirant-proxycheck-clamav-1 Started 
+ Container fhirant-proxycheck-clamav-1 Waiting 
+ Container fhirant-proxycheck-clamav-1 Healthy 
+ Container fhirant-proxycheck-fhirant-1 Starting 
+ Container fhirant-proxycheck-fhirant-1 Started 
+ Container fhirant-proxycheck-caddy-1 Starting 
+ Container fhirant-proxycheck-caddy-1 Started 
