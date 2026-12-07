@@ -211,9 +211,13 @@ void main() {
         'all after the place (review 2026-12-06)', () async {
       // The store's clock 30 s ahead of the device's, as after the
       // device's clock is set back: every later stamp is the last + 1 us.
+      // Set to the start of a millisecond, so the 45 stamps after it share
+      // one: from anywhere in it, 45 us crossed into the next 4.5% of the
+      // time (seen once in a full run; a start at +990 us failed 1 of 1).
       await db.saveResource(_event('first'));
       await db.customStatement(
-        'UPDATE store_clock SET last_stamp = last_stamp + 30000000',
+        'UPDATE store_clock '
+        'SET last_stamp = ((last_stamp + 30000000) / 1000) * 1000',
       );
       for (var i = 0; i < 5; i++) {
         await db.saveResource(_event('early-$i'));

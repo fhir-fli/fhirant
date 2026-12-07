@@ -44,14 +44,20 @@ class AuditQueue {
   /// Where the events are written.
   final FhirAntDb db;
 
-  Future<String>? _device;
+  String? _device;
 
   /// This device's client_id ([DeviceIdentity]), which every event names as
   /// its `source.observer`: the site server it is sent to keeps an entry
   /// only from the device it names. Read from the store once, and made
   /// there the first time.
-  Future<String> deviceId() =>
-      _device ??= DeviceIdentity.load(db).then((d) => d.clientId);
+  ///
+  /// The id is kept, not the Future that read it: a completed Future runs
+  /// its listeners in the zone it was made in, so a caller in another zone
+  /// waited on that zone (measured 2026-12-07: the app's sign-out, in a
+  /// widget test's real-async zone, waited forever on the id read in the
+  /// test's fake-async zone, and the audit drain with it).
+  Future<String> deviceId() async =>
+      _device ??= (await DeviceIdentity.load(db)).clientId;
 
   /// How long an event waits at most before its transaction.
   final Duration tick;
@@ -60,7 +66,19 @@ class AuditQueue {
   final int flushAt;
 
   final List<fhir.Resource> _pending = [];
+  final Set<Future<void>> _building = {};
   Timer? _timer;
+
+  /// Holds [event], an event being built off the response path, until it
+  /// is queued, so [drain] waits for it. Unheld, a drain run just after a
+  /// request (the server stopping, the forwarder sending) found the event
+  /// not yet queued and wrote without it (measured 2026-12-06: a phone's
+  /// write was missing from the log after a drain, 1 of 1 runs).
+  void building(Future<void> event) {
+    _building.add(event);
+    unawaited(event.whenComplete(() => _building.remove(event)));
+  }
+
   Future<void>? _writing;
 
   /// How many events are waiting for a transaction.
@@ -85,7 +103,11 @@ class AuditQueue {
   Future<void> drain() async {
     _timer?.cancel();
     _timer = null;
-    while (_pending.isNotEmpty || _writing != null) {
+    while (_building.isNotEmpty || _pending.isNotEmpty || _writing != null) {
+      if (_building.isNotEmpty) {
+        await Future.wait(List.of(_building));
+        continue;
+      }
       await _flush();
     }
   }
@@ -163,10 +185,12 @@ Middleware auditMiddleware(FhirAntDb dbInterface, {AuditQueue? queue}) {
         // handler declares its entries in the response context and gets one
         // event per entry after the envelope's own (REVIEW-2026-09-06
         // finding 15).
-        unawaited(_queueAuditEvent(request, response, dbInterface, events));
+        events.building(
+          _queueAuditEvent(request, response, dbInterface, events),
+        );
         final entries = response.context['audit_entries'];
         if (entries is List) {
-          unawaited(
+          events.building(
             _queueBundleEntryEvents(
               request,
               response,

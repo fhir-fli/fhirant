@@ -1,0 +1,254 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart' show sha256;
+import 'package:drift/native.dart';
+import 'package:fhir_r4/fhir_r4.dart' as fhir;
+import 'package:fhirant_crypto/fhirant_crypto.dart'
+    show certificateDer, generateTlsIdentity;
+import 'package:fhirant_db/fhirant_db.dart';
+import 'package:fhirant_server/src/auth/device_identity.dart';
+import 'package:fhirant_server/src/fhirant_server.dart';
+import 'package:fhirant_server/src/sync/audit_forwarder.dart';
+import 'package:fhirant_server/src/sync/site_sync.dart';
+import 'package:fhirant_server/src/sync/sync_job.dart';
+import 'package:http/http.dart' as http;
+import 'package:test/test.dart';
+
+import 'test_helpers.dart';
+
+/// Phones that keep the site's records sync with it (Scarab SYNC-PLAN.md):
+/// a site server over HTTPS with its own certificate, pinned, and two
+/// phones, each a fhirant store with no port open, signed in at the site as
+/// themselves and registered there as devices.
+
+/// One phone: its store, its in-process request handling and its sync.
+class _Phone {
+  _Phone(this.db, this.server, this.sync);
+  final FhirAntDb db;
+  final FhirAntServer server;
+  final SiteSync sync;
+}
+
+void main() {
+  late FhirAntDb siteDb;
+  late FhirAntServer site;
+  late String siteBase;
+  late String siteCertificate;
+  late http.Client toSite;
+  late String siteAdmin;
+  final phones = <_Phone>[];
+
+  setUp(() async {
+    siteDb = FhirAntDb(NativeDatabase.memory());
+    await siteDb.initialize();
+    site = FhirAntServer(
+      siteDb,
+      jwtSecret: testJwtSecret,
+      breachedPasswords: null,
+    );
+    final tls = generateTlsIdentity();
+    siteCertificate = sha256
+        .convert(certificateDer(tls.certificatePem))
+        .bytes
+        .map((b) => b.toRadixString(16).padLeft(2, '0'))
+        .join(':');
+    await site.startHttps(0, tls.privateKeyPem, tls.certificatePem);
+    siteBase = 'https://127.0.0.1:${site.port}';
+    site.baseUrl = siteBase;
+    toSite = AuditForwarder.pinnedClient(siteCertificate);
+    siteAdmin = await issueTestToken(
+      siteDb,
+      username: 'site-admin',
+      role: 'admin',
+      scopes: ['system/*.*'],
+    );
+  });
+  tearDown(() async {
+    toSite.close();
+    await site.stop();
+    await siteDb.close();
+    for (final p in phones) {
+      await p.db.close();
+    }
+    phones.clear();
+  });
+
+  Future<_Phone> newPhone() async {
+    final db = FhirAntDb(NativeDatabase.memory());
+    await db.initialize();
+    final server = FhirAntServer(
+      db,
+      jwtSecret: testJwtSecret,
+      breachedPasswords: null,
+      keepStorageFree: false,
+    );
+    final phone = _Phone(
+      db,
+      server,
+      SiteSync(
+        db,
+        router: server.createRouter().call,
+        localBase: Uri.parse('http://127.0.0.1'),
+      ),
+    );
+    phones.add(phone);
+    return phone;
+  }
+
+  /// Registers [phone] at the site as a device with [scopes].
+  Future<void> register(
+    _Phone phone, {
+    List<String> scopes = SiteSync.scopes,
+  }) async {
+    final identity = await DeviceIdentity.load(phone.db);
+    final r = await toSite.put(
+      Uri.parse(
+        '$siteBase/admin/clients/${Uri.encodeComponent(identity.clientId)}',
+      ),
+      headers: {
+        'Authorization': 'Bearer $siteAdmin',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({
+        'name': 'Phone',
+        'jwks': identity.publicJwks,
+        'system_scopes': scopes,
+        'device': true,
+      }),
+    );
+    expect(r.statusCode, 201, reason: r.body);
+  }
+
+  /// Runs one sync of [phone] with the site to its end.
+  Future<SyncJob> syncNow(_Phone phone) async {
+    final job = await phone.sync.start(
+      site: siteBase,
+      certificate: siteCertificate,
+    );
+    expect(job, isNotNull);
+    await job!.done;
+    return job;
+  }
+
+  Future<void> save(FhirAntDb db, Map<String, dynamic> fields) async {
+    // Saves a few milliseconds apart, so "later" is unambiguous.
+    await Future<void>.delayed(const Duration(milliseconds: 3));
+    await db.saveResource(
+      fhir.Patient.fromJson({'resourceType': 'Patient', ...fields}),
+    );
+  }
+
+  Future<Map<String, dynamic>?> read(FhirAntDb db, String id) async =>
+      (await db.getResource(fhir.R4ResourceType.Patient, id))?.toJson();
+
+  test('a record saved on one phone reaches the site and the other phone',
+      () async {
+    final a = await newPhone();
+    final b = await newPhone();
+    await register(a);
+    await register(b);
+    await save(a.db, {
+      'id': 'p1',
+      'name': [
+        {'family': 'Okello'},
+      ],
+    });
+    final first = await syncNow(a);
+    expect(first.error, isNull);
+    expect(first.report.writtenToPeer, 1);
+    expect((await read(siteDb, 'p1'))!['name'], [
+      {'family': 'Okello'},
+    ]);
+    final second = await syncNow(b);
+    expect(second.error, isNull);
+    expect((await read(b.db, 'p1'))!['name'], [
+      {'family': 'Okello'},
+    ]);
+  });
+
+  test('two phones changing different fields of one record keep both',
+      () async {
+    final a = await newPhone();
+    final b = await newPhone();
+    await register(a);
+    await register(b);
+    await save(a.db, {'id': 'p1', 'gender': 'female'});
+    await syncNow(a);
+    await syncNow(b);
+    // Offline from each other: a nurse changes the phone number on A, a
+    // clerk the address on B.
+    await save(a.db, {
+      'id': 'p1',
+      'gender': 'female',
+      'telecom': [
+        {'system': 'phone', 'value': '0772 000 111'},
+      ],
+    });
+    await save(b.db, {
+      'id': 'p1',
+      'gender': 'female',
+      'address': [
+        {'city': 'Gulu'},
+      ],
+    });
+    await syncNow(a);
+    await syncNow(b);
+    await syncNow(a);
+    for (final db in [siteDb, a.db, b.db]) {
+      final p = (await read(db, 'p1'))!;
+      expect(p['telecom'], [
+        {'system': 'phone', 'value': '0772 000 111'},
+      ]);
+      expect(p['address'], [
+        {'city': 'Gulu'},
+      ]);
+    }
+  });
+
+  test('the same field changed on two phones: the later save is kept',
+      () async {
+    final a = await newPhone();
+    final b = await newPhone();
+    await register(a);
+    await register(b);
+    await save(a.db, {'id': 'p1', 'birthDate': '1990-01-01'});
+    await syncNow(a);
+    await syncNow(b);
+    await save(a.db, {'id': 'p1', 'birthDate': '1991-01-01'});
+    await save(b.db, {'id': 'p1', 'birthDate': '1992-02-02'});
+    // A syncs first, B's later save still wins.
+    await syncNow(a);
+    final job = await syncNow(b);
+    expect(job.report.conflicts, isNotEmpty);
+    await syncNow(a);
+    for (final db in [siteDb, a.db, b.db]) {
+      expect((await read(db, 'p1'))!['birthDate'], '1992-02-02');
+    }
+  });
+
+  test('a phone the site has not registered cannot sync', () async {
+    final a = await newPhone();
+    await expectLater(
+      a.sync.start(site: siteBase, certificate: siteCertificate),
+      throwsA(isA<DeviceSignInFailure>()),
+    );
+  });
+
+  test('a phone registered only to send its access log reads no records',
+      () async {
+    final a = await newPhone();
+    await register(a, scopes: const [auditForwardScope]);
+    await save(siteDb, {'id': 'p1'});
+    final job = await syncNow(a);
+    expect(job.error, isNotNull);
+    expect(await read(a.db, 'p1'), isNull);
+  });
+
+  test('only an https site', () async {
+    final a = await newPhone();
+    await expectLater(
+      a.sync.start(site: 'http://127.0.0.1:${site.port}'),
+      throwsArgumentError,
+    );
+  });
+}

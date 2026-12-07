@@ -89,6 +89,14 @@ void main() {
     expect((await second.getOAuthClient('app-before'))!.device, isTrue);
     final version =
         await second.customSelect('PRAGMA user_version').getSingle();
-    expect(version.read<int>('user_version'), 35);
+    expect(version.read<int>('user_version'), second.schemaVersion);
+    // Schema 36: the clock of the field stamps.
+    final clock = await second
+        .customSelect(
+          "SELECT name FROM sqlite_master WHERE type = 'table' "
+          "AND name = 'sync_clock'",
+        )
+        .get();
+    expect(clock, hasLength(1));
   });
 }
