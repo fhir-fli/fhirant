@@ -1,11 +1,17 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fhirant/src/config/security_config.dart';
 import 'package:fhirant/src/screens/dashboard_screen.dart';
+import 'package:fhirant/src/screens/gated.dart';
 import 'package:fhirant/src/screens/onboarding_screen.dart';
 import 'package:fhirant/src/services/database_service.dart';
 import 'package:fhirant/src/services/server_service.dart';
+import 'package:fhirant/src/services/server_task.dart' show authDisabledKey;
+import 'package:fhirant/src/services/store_locks.dart';
+import 'package:fhirant/src/services/store_vault.dart';
 import 'package:fhirant/src/state/server_state.dart';
+import 'package:fhirant/src/state/store_gate.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/fhirant_server.dart'
     show loadSpecResourcesFromAssets;
@@ -14,6 +20,7 @@ import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -64,18 +71,25 @@ class _FhirantStartupState extends State<FhirantStartup> {
       );
     }
 
-    // Initialize database
+    // The store opens behind the gate: at once in Experimentation mode, in
+    // Secure mode only with an administrator's password and the phone's
+    // screen lock (StoreGate).
+    final prefs = await SharedPreferences.getInstance();
+    final secure = !(prefs.getBool(authDisabledKey) ?? kDefaultAuthDisabled);
     final dbService = DatabaseService();
-    await dbService.initialize();
-    // The specification's canonical resources (REVIEW-2026-09-06 finding
-    // 43): loaded from the asset bundle on the first boot, in the background,
-    // so `$validate` can resolve a base type or a bound value set on the
-    // phone. The store answers requests while this runs; a `$validate` that
-    // arrives first is told what it cannot resolve, as before.
-    unawaited(_loadSpecification(dbService));
-
-    // Create server service
-    final serverService = ServerService(dbService);
+    final support = await getApplicationSupportDirectory();
+    late final ServerService serverService;
+    final gate = StoreGate(
+      database: dbService,
+      locks: StoreLocks(
+        Directory('${support.path}/store_locks'),
+        const PlatformStoreVault(),
+      ),
+      secure: secure,
+      openConsole: (gate) => appConsole(gate, serverService, loadJwtSecret),
+    );
+    serverService = ServerService(dbService, passwordWatch: gate);
+    await gate.start();
 
     // Check if onboarding has been completed
     final showOnboarding = !await isOnboardingComplete();
@@ -83,6 +97,7 @@ class _FhirantStartupState extends State<FhirantStartup> {
     return _InitResult(
       dbService: dbService,
       serverService: serverService,
+      gate: gate,
       showOnboarding: showOnboarding,
     );
   }
@@ -116,12 +131,9 @@ class _FhirantStartupState extends State<FhirantStartup> {
             return const _LoadingScreen();
           }
           final result = snapshot.data!;
-          return ChangeNotifierProvider(
-            create: (_) => ServerState(
-              dbService: result.dbService,
-              serverService: result.serverService,
-            ),
-            child: _AppShell(showOnboarding: result.showOnboarding),
+          return ChangeNotifierProvider.value(
+            value: result.gate,
+            child: _Gated(result: result),
           );
         },
       ),
@@ -133,11 +145,51 @@ class _InitResult {
   _InitResult({
     required this.dbService,
     required this.serverService,
+    required this.gate,
     required this.showOnboarding,
   });
   final DatabaseService dbService;
   final ServerService serverService;
+  final StoreGate gate;
   final bool showOnboarding;
+}
+
+/// The app behind the gate ([Gated]). The server's state is made once,
+/// when the store first opens, and kept while the gate asks for a sign-in
+/// again: the server runs on.
+class _Gated extends StatefulWidget {
+  const _Gated({required this.result});
+  final _InitResult result;
+
+  @override
+  State<_Gated> createState() => _GatedState();
+}
+
+class _GatedState extends State<_Gated> {
+  ServerState? _serverState;
+
+  @override
+  Widget build(BuildContext context) => Gated(
+        app: (context) => ChangeNotifierProvider.value(
+          value: _serverState ??= _openServerState(),
+          child: _AppShell(showOnboarding: widget.result.showOnboarding),
+        ),
+      );
+
+  ServerState _openServerState() {
+    final result = widget.result;
+    // The specification's canonical resources (REVIEW-2026-09-06 finding
+    // 43): loaded from the asset bundle on the first boot, in the
+    // background, so `$validate` can resolve a base type or a bound value
+    // set on the phone. The store answers requests while this runs; a
+    // `$validate` that arrives first is told what it cannot resolve, as
+    // before.
+    unawaited(_loadSpecification(result.dbService));
+    return ServerState(
+      dbService: result.dbService,
+      serverService: result.serverService,
+    );
+  }
 }
 
 class _AppShell extends StatefulWidget {

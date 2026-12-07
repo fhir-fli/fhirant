@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:fhirant/src/state/server_state.dart';
+import 'package:fhirant/src/state/store_gate.dart';
 import 'package:fhirant/src/widgets/admin_setup_dialog.dart';
 import 'package:fhirant/src/widgets/keep_running_dialog.dart';
 import 'package:fhirant_server/fhirant_server.dart' show AdminProvisioning;
@@ -41,8 +42,16 @@ class _ServerControlCardState extends State<ServerControlCard> {
   /// The question is "is there an admin", not "is there any user": a store
   /// holding only non-admin accounts used to count as provisioned, and the
   /// dialog was skipped (REVIEW-2026-09-08 row 13).
+  ///
+  /// Secure mode also locks the records under the administrators' passwords
+  /// and the phone's screen lock (state/store_gate.dart): a phone with no
+  /// screen lock, or no secure hardware to hold the key, is refused, and an
+  /// administrator signs in at once, which locks them. Back to
+  /// Experimentation keeps the store key in the clear again.
   Future<void> _onModeChanged(ServerState state, bool experimentation) async {
+    final gate = context.read<StoreGate>();
     if (experimentation) {
+      await gate.useExperimentation();
       state.devMode = true;
       return;
     }
@@ -51,6 +60,14 @@ class _ServerControlCardState extends State<ServerControlCard> {
       if (!mounted) return;
       final created = await showAdminSetupDialog(context, state.db);
       if (created != true) return; // no admin created — stay in Experimentation
+    }
+    final refused = await gate.useSecure();
+    if (refused != null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(refused)));
+      }
+      return;
     }
     state.devMode = false;
   }

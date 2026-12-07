@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/auth/credential_check.dart';
+import 'package:fhirant_server/src/auth/password_watch.dart';
 import 'package:fhirant_server/src/utils/jwt_service.dart';
 import 'package:fhirant_server/src/utils/no_store.dart';
 import 'package:fhirant_server/src/utils/smart_scopes.dart';
@@ -21,8 +22,9 @@ export 'package:fhirant_server/src/auth/credential_check.dart'
 Future<Response> loginHandler(
   Request request,
   FhirAntDb dbInterface,
-  JwtService jwtService,
-) async {
+  JwtService jwtService, {
+  PasswordWatch? watch,
+}) async {
   // The body is parsed outside the block below: a garbled body is the
   // client's 400 (RFC 9110 §15.5.1), and the one catch used to answer it
   // as 500 "Login failed" (every_route_refuses_a_garbled_body_test.dart,
@@ -82,6 +84,8 @@ Future<Response> loginHandler(
           context: {'attempted_username': username},
         );
     }
+
+    await tellWatch(watch, (w) => w.proven(user, password));
 
     final effectiveScopes = SmartScopeEnforcer.heldScopes(user);
     final patientId = user.patientId;

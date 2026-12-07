@@ -44,7 +44,21 @@ class ServerTaskHandler extends TaskHandler {
         return;
       }
       final db = DatabaseService();
-      await db.initialize();
+      // Secure mode keeps the store key only locked under an
+      // administrator's password and the phone's screen lock
+      // (store_locks.dart), and nobody is at the phone to give them: the
+      // server stays stopped until someone opens the app and signs in.
+      final key = await db.plainKey();
+      if (key == null) {
+        await FlutterForegroundTask.updateService(
+          notificationTitle: 'FHIR ANT Server stopped',
+          notificationText: 'Open FHIR ANT and sign in to start it again',
+        );
+        FhirantLogging().logInfo('Not restarting the server after a system '
+            'restart: the store is locked until an administrator signs in');
+        return;
+      }
+      await db.open(key);
       _db = db;
       final server = ServerService(db);
       await server.start(

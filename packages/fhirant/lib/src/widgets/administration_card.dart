@@ -1,6 +1,7 @@
 import 'package:fhirant/src/screens/administration_screen.dart';
 import 'package:fhirant/src/services/server_service.dart';
 import 'package:fhirant/src/state/server_state.dart';
+import 'package:fhirant/src/state/store_gate.dart';
 import 'package:fhirant_server/fhirant_server.dart' show DeviceConsole;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -24,22 +25,31 @@ class AdministrationCard extends StatelessWidget {
           'and the search index',
         ),
         trailing: const Icon(Icons.chevron_right),
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => AdministrationScreen(
-              openConsole: () async => DeviceConsole(
-                state.db,
-                jwtSecret: await loadJwtSecret(),
-                exportDir: await state.exportDir(),
-                syncJobs: state.syncJobs,
-                // While this screen runs the server, the section's requests
-                // go through it, so its writes reach the server's
-                // subscribers.
-                running: () => state.runningServer,
-              ),
+        onTap: () {
+          // The administrator's sign-in that opened the app: the section
+          // asks for none of its own (state/store_gate.dart).
+          final gate = context.read<StoreGate>();
+          final session = gate.session;
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => session != null && session.signedIn
+                  ? AdministrationScreen(session: session)
+                  : AdministrationScreen(
+                      openConsole: () async => DeviceConsole(
+                        state.db,
+                        jwtSecret: await loadJwtSecret(),
+                        exportDir: await state.exportDir(),
+                        syncJobs: state.syncJobs,
+                        // While this screen runs the server, the
+                        // section's requests go through it, so its writes
+                        // reach the server's subscribers.
+                        running: () => state.runningServer,
+                        passwordWatch: gate,
+                      ),
+                    ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }

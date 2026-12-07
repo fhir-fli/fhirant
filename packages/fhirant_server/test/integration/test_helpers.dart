@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:drift/native.dart';
 import 'package:fhirant_db/fhirant_db.dart';
+import 'package:fhirant_server/src/auth/password_watch.dart';
 import 'package:fhirant_server/src/fhirant_server.dart';
 import 'package:fhirant_server/src/services/disk_space.dart';
 import 'package:fhirant_server/src/utils/breached_passwords.dart';
@@ -143,6 +144,7 @@ Future<({FhirAntDb db, Handler handler, FhirAntServer server})>
   DiskSpace? diskSpace,
   String? baseUrl,
   BreachedPasswordLookup? breachedPasswords,
+  PasswordWatch? passwordWatch,
 }) async {
   final db = FhirAntDb(NativeDatabase.memory());
   await db.initialize();
@@ -157,6 +159,7 @@ Future<({FhirAntDb db, Handler handler, FhirAntServer server})>
     authMaxRequests: authMaxRequests,
     diskSpace: diskSpace,
     baseUrl: baseUrl,
+    passwordWatch: passwordWatch,
   );
   final handler = server.createHandler(server.createRouter());
   return (db: db, handler: handler, server: server);
