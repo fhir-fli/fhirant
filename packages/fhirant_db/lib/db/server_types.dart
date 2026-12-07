@@ -258,6 +258,7 @@ class OAuthClient {
     this.jwks,
     this.jwksUri,
     this.systemScopes = const [],
+    this.device = false,
   });
 
   /// The client_id the app sends.
@@ -284,6 +285,15 @@ class OAuthClient {
   /// The `system/` scopes the app may be granted when it signs in as
   /// itself; empty for an app that only signs people in.
   final List<String> systemScopes;
+
+  /// Whether this is a phone registered at the site (schema 35): signed in
+  /// as itself, it is held to its scopes on records and never given the
+  /// server's own authority (backup, restore, export, reindex, sync, search
+  /// parameters, rest-hooks), whatever `system/*` scope it holds. A phone
+  /// that keeps the site's records needs `system/*.cruds` on them; that
+  /// scope alone would otherwise be the authority to overwrite the whole
+  /// site with `$restore`.
+  final bool device;
 
   /// Whether the app may sign in as itself (`client_credentials`): it has
   /// a key set, by value or by address.

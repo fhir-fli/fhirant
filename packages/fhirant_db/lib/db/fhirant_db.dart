@@ -29,7 +29,7 @@ class FhirAntDb extends FhirDb {
   }
 
   @override
-  int get schemaVersion => 34;
+  int get schemaVersion => 35;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -451,6 +451,20 @@ class FhirAntDb extends FhirDb {
               "WHERE resource_type = 'AuditEvent' ORDER BY last_updated, id",
             );
           }
+          if (from < 35) {
+            // A phone registered at a site as a device ([OAuthClient.device]):
+            // it may hold every record, never the server's own authority.
+            final columns =
+                (await customSelect('PRAGMA table_info(oauth_clients)').get())
+                    .map((c) => c.read<String>('name'))
+                    .toSet();
+            if (!columns.contains('device')) {
+              await customStatement(
+                'ALTER TABLE oauth_clients ADD COLUMN device INTEGER NOT NULL '
+                'DEFAULT 0',
+              );
+            }
+          }
         },
       );
 
@@ -510,7 +524,8 @@ class FhirAntDb extends FhirDb {
         name TEXT NOT NULL DEFAULT '',
         jwks TEXT,
         jwks_uri TEXT,
-        system_scopes TEXT
+        system_scopes TEXT,
+        device INTEGER NOT NULL DEFAULT 0
       )
     ''');
     await customStatement('''
@@ -2502,8 +2517,8 @@ class FhirAntDb extends FhirDb {
   /// Every registered app, by client_id.
   Future<List<OAuthClient>> getOAuthClients() async {
     final rows = await customSelect(
-      'SELECT client_id, name, first_seen, jwks, jwks_uri, system_scopes '
-      'FROM oauth_clients ORDER BY client_id',
+      'SELECT client_id, name, first_seen, jwks, jwks_uri, system_scopes, '
+      'device FROM oauth_clients ORDER BY client_id',
     ).get();
     final redirects = await customSelect(
       'SELECT client_id, redirect_uri FROM oauth_client_redirects '
@@ -2531,6 +2546,7 @@ class FhirAntDb extends FhirDb {
             for (final s in (r.read<String?>('system_scopes') ?? '').split(' '))
               if (s.isNotEmpty) s,
           ],
+          device: r.read<int>('device') != 0,
         ),
     ];
   }
@@ -2557,7 +2573,8 @@ class FhirAntDb extends FhirDb {
   /// addresses it may be sent back to, replaced in one transaction.
   ///
   /// [jwks] (a JWK Set as JSON) or [jwksUri], with [systemScopes], let the
-  /// app sign in as itself; each call replaces all three.
+  /// app sign in as itself; each call replaces all three. [device] marks a
+  /// phone registered at this site ([OAuthClient.device]).
   Future<void> putOAuthClient(
     String clientId, {
     required String name,
@@ -2565,21 +2582,23 @@ class FhirAntDb extends FhirDb {
     String? jwks,
     String? jwksUri,
     List<String> systemScopes = const [],
+    bool device = false,
   }) async {
     await transaction(() async {
       await customStatement(
         'INSERT INTO oauth_clients '
-        '(client_id, name, jwks, jwks_uri, system_scopes) '
-        'VALUES (?, ?, ?, ?, ?) '
+        '(client_id, name, jwks, jwks_uri, system_scopes, device) '
+        'VALUES (?, ?, ?, ?, ?, ?) '
         'ON CONFLICT(client_id) DO UPDATE SET name = excluded.name, '
         'jwks = excluded.jwks, jwks_uri = excluded.jwks_uri, '
-        'system_scopes = excluded.system_scopes',
+        'system_scopes = excluded.system_scopes, device = excluded.device',
         [
           clientId,
           name,
           jwks,
           jwksUri,
           if (systemScopes.isEmpty) null else systemScopes.join(' '),
+          if (device) 1 else 0,
         ],
       );
       await customStatement(

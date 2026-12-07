@@ -192,6 +192,8 @@ void main() {
       'jwks',
       'jwks_uri',
       'system_scopes',
+      // Schema 35: a phone registered at the site.
+      'device',
     ]);
     await second.close();
   });

@@ -56,6 +56,12 @@ import 'package:http/io_client.dart' show IOClient;
 /// The one scope the device asks for: to add AuditEvents.
 const auditForwardScope = 'system/AuditEvent.c';
 
+/// The scope a phone that keeps the site's records is registered with, as
+/// well as [auditForwardScope]: read, write and search every record. A
+/// phone so registered is a device (`"device": true`), which never has the
+/// server's own authority (SmartScopeEnforcer.isSystemAuthorized).
+const deviceRecordsScope = 'system/*.cruds';
+
 /// What one run did.
 class AuditForwardResult {
   AuditForwardResult({this.sent = 0, this.passedOver = 0, this.error});

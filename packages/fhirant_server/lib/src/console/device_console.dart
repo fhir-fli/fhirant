@@ -319,6 +319,7 @@ class DeviceConsole {
     required List<String> redirectUris,
     Map<String, dynamic>? jwks,
     List<String> systemScopes = const [],
+    bool device = false,
   }) =>
       _done(
         send(
@@ -330,6 +331,7 @@ class DeviceConsole {
             'redirect_uris': redirectUris,
             if (jwks != null) 'jwks': jwks,
             if (jwks != null) 'system_scopes': systemScopes,
+            if (device) 'device': true,
           },
         ),
       );
@@ -726,6 +728,7 @@ class RegisteredApp {
     required this.redirectUris,
     this.jwks,
     this.systemScopes = const [],
+    this.device = false,
   });
 
   factory RegisteredApp.fromJson(Map<String, dynamic> j) => RegisteredApp(
@@ -735,6 +738,7 @@ class RegisteredApp {
         redirectUris: (j['redirect_uris'] as List? ?? const []).cast<String>(),
         jwks: j['jwks'] as Map<String, dynamic>?,
         systemScopes: (j['system_scopes'] as List? ?? const []).cast<String>(),
+        device: j['device'] == true,
       );
 
   final String clientId;
@@ -747,6 +751,10 @@ class RegisteredApp {
 
   /// The `system/` scopes it may be granted then.
   final List<String> systemScopes;
+
+  /// Whether it is a phone registered at this site, which never has the
+  /// server's own authority.
+  final bool device;
 }
 
 /// `GET /admin/audit-forwarding`: this phone's identity as an app of a

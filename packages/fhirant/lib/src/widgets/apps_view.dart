@@ -5,7 +5,12 @@ import 'package:fhirant/src/screens/administration_screen.dart';
 import 'package:fhirant/src/state/admin_session.dart';
 import 'package:fhirant/src/widgets/accounts_view.dart' show clock;
 import 'package:fhirant_server/fhirant_server.dart'
-    show ConsoleResult, DeviceConsole, RegisteredApp, auditForwardScope;
+    show
+        ConsoleResult,
+        DeviceConsole,
+        RegisteredApp,
+        auditForwardScope,
+        deviceRecordsScope;
 import 'package:material_ui/material_ui.dart';
 
 /// The apps allowed to sign people in to this server, and the addresses
@@ -107,6 +112,8 @@ class _AppsViewState extends State<AppsView> {
                               ...a.redirectUris,
                               if (a.jwks != null)
                                 'signs in as itself: ${_scopes(a)}',
+                              if (a.systemScopes.contains(deviceRecordsScope))
+                                "keeps this site's records",
                               'registered ${clock(a.registered)}',
                             ].join('\n'),
                           ),
@@ -188,8 +195,9 @@ class _AppsViewState extends State<AppsView> {
   Future<void> _edit(RegisteredApp? existing) async {
     final clientId = TextEditingController(text: existing?.clientId);
     final name = TextEditingController(text: existing?.name);
-    final addresses =
-        TextEditingController(text: existing?.redirectUris.join('\n'));
+    final addresses = TextEditingController(
+      text: existing?.redirectUris.join('\n'),
+    );
     final device = TextEditingController(
       text: existing?.jwks == null
           ? null
@@ -199,71 +207,90 @@ class _AppsViewState extends State<AppsView> {
               'system_scopes': existing.systemScopes,
             }),
     );
+    // A phone that keeps this site's records reads and writes every record.
+    // Only the administrator grants that, here; a pasted registration
+    // asking for it is the device's word, not a grant.
+    var keepsRecords =
+        existing?.systemScopes.contains(deviceRecordsScope) ?? false;
     final ok = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(existing == null ? 'Register an app' : 'Change the app'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                key: const Key('app-client-id'),
-                controller: clientId,
-                enabled: existing == null,
-                autocorrect: false,
-                decoration: const InputDecoration(
-                  labelText: 'Client id',
-                  helperText: "Exactly as the app's settings give it",
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialog) => AlertDialog(
+          title: Text(existing == null ? 'Register an app' : 'Change the app'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  key: const Key('app-client-id'),
+                  controller: clientId,
+                  enabled: existing == null,
+                  autocorrect: false,
+                  decoration: const InputDecoration(
+                    labelText: 'Client id',
+                    helperText: "Exactly as the app's settings give it",
+                  ),
                 ),
-              ),
-              TextField(
-                key: const Key('app-name'),
-                controller: name,
-                decoration: const InputDecoration(labelText: 'Name'),
-              ),
-              TextField(
-                key: const Key('app-addresses'),
-                controller: addresses,
-                autocorrect: false,
-                maxLines: 5,
-                minLines: 2,
-                decoration: const InputDecoration(
-                  labelText: 'Return addresses, one per line',
-                  helperText: 'Where the app is sent back after sign-in '
-                      '(its redirect URI). An address on this device '
-                      '(127.0.0.1, localhost) may use any port.',
-                  helperMaxLines: 4,
+                TextField(
+                  key: const Key('app-name'),
+                  controller: name,
+                  decoration: const InputDecoration(labelText: 'Name'),
                 ),
-              ),
-              TextField(
-                key: const Key('app-device'),
-                controller: device,
-                autocorrect: false,
-                maxLines: 6,
-                minLines: 2,
-                decoration: const InputDecoration(
-                  labelText: "A device's registration",
-                  helperText: 'For a phone sending its access log here: '
-                      'paste what its Access log tab copies. Its client id '
-                      'is taken from it, and no return address is needed.',
-                  helperMaxLines: 4,
+                TextField(
+                  key: const Key('app-addresses'),
+                  controller: addresses,
+                  autocorrect: false,
+                  maxLines: 5,
+                  minLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: 'Return addresses, one per line',
+                    helperText: 'Where the app is sent back after sign-in '
+                        '(its redirect URI). An address on this device '
+                        '(127.0.0.1, localhost) may use any port.',
+                    helperMaxLines: 4,
+                  ),
                 ),
-              ),
-            ],
+                TextField(
+                  key: const Key('app-device'),
+                  controller: device,
+                  autocorrect: false,
+                  maxLines: 6,
+                  minLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: "A device's registration",
+                    helperText: 'For a phone sending its access log here: '
+                        'paste what its Access log tab copies. Its client id '
+                        'is taken from it, and no return address is needed.',
+                    helperMaxLines: 4,
+                  ),
+                ),
+                CheckboxListTile(
+                  key: const Key('app-keeps-records'),
+                  value: keepsRecords,
+                  onChanged: (v) => setDialog(() => keepsRecords = v ?? false),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text("Keeps this site's records"),
+                  subtitle: const Text(
+                    'For a phone that holds a copy of every record and syncs '
+                    'with this server: it may read and write every record. '
+                    'It can never back up, restore or export this server.',
+                  ),
+                ),
+              ],
+            ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              key: const Key('app-ok'),
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Save'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            key: const Key('app-ok'),
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Save'),
-          ),
-        ],
       ),
     );
     if (ok != true || !mounted) return;
@@ -277,6 +304,7 @@ class _AppsViewState extends State<AppsView> {
         .toList();
     Map<String, dynamic>? jwks;
     var scopes = const <String>[];
+    var isDevice = false;
     if (device.text.trim().isNotEmpty) {
       final pasted = _deviceRegistration(device.text);
       if (pasted == null) {
@@ -291,24 +319,35 @@ class _AppsViewState extends State<AppsView> {
         showMessage(context, 'That registration is for another device.');
         return;
       }
-      // A device's registration grants one thing: adding its access-log
-      // records. What the pasted text asks for is the device's word, not
-      // the administrator's choice, so it grants nothing more; a wider
-      // grant (system/*.* opens backup, restore and sync) was taken from
-      // the paste unseen (review 2026-12-06).
-      if (pasted.scopes.length != 1 ||
-          pasted.scopes.single != auditForwardScope) {
+      // A device's registration grants adding its access-log records, and,
+      // when the administrator ticks it here, keeping this site's records.
+      // What the pasted text asks for is the device's word, not the
+      // administrator's choice, so it grants nothing more; a wider grant
+      // (system/*.* opens backup, restore and sync) was taken from the
+      // paste unseen (review 2026-12-06). A device never has those
+      // (`device`, fhirant_server SmartScopeEnforcer.isSystemAuthorized).
+      const allowed = {auditForwardScope, deviceRecordsScope};
+      if (!pasted.scopes.contains(auditForwardScope) ||
+          !pasted.scopes.every(allowed.contains)) {
         showMessage(
           context,
           "A device's registration may ask only to add access-log records "
-          '($auditForwardScope). This one asks for '
+          "($auditForwardScope) and to keep this site's records "
+          '($deviceRecordsScope). This one asks for '
           '${pasted.scopes.join(' ')}, so nothing was registered.',
         );
         return;
       }
       id = pasted.clientId;
       jwks = pasted.jwks;
-      scopes = const [auditForwardScope];
+      scopes = [auditForwardScope, if (keepsRecords) deviceRecordsScope];
+      isDevice = true;
+    } else if (keepsRecords) {
+      showMessage(
+        context,
+        "Only a device keeps this site's records: paste its registration.",
+      );
+      return;
     }
     await _act(
       (c) => c.putApp(
@@ -318,6 +357,7 @@ class _AppsViewState extends State<AppsView> {
         redirectUris: uris,
         jwks: jwks,
         systemScopes: scopes,
+        device: isDevice,
       ),
       existing == null ? '$id registered.' : '$id changed.',
     );

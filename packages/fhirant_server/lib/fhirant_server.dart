@@ -5,7 +5,8 @@ export 'src/fhirant_server.dart';
 export 'src/handlers/handlers.dart';
 export 'src/middlewares/middlewares.dart';
 export 'src/services/backup_service.dart';
-export 'src/sync/audit_forwarder.dart' show auditForwardScope;
+export 'src/sync/audit_forwarder.dart'
+    show auditForwardScope, deviceRecordsScope;
 export 'src/sync/sync_job.dart' show SyncJobs;
 export 'src/utils/backup_crypto.dart' show BackupDecryptionException;
 export 'src/utils/jwt_secret.dart';

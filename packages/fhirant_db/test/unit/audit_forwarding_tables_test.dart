@@ -29,8 +29,9 @@ void main() {
       name: 'Before',
       redirectUris: const ['https://app.example/cb'],
     );
-    // Back to the schema-33 shape: no key columns, none of the new tables.
-    for (final column in ['jwks', 'jwks_uri', 'system_scopes']) {
+    // Back to the schema-33 shape: no key columns, none of the new tables
+    // (nor schema 35's device column).
+    for (final column in ['jwks', 'jwks_uri', 'system_scopes', 'device']) {
       await first.customStatement(
         'ALTER TABLE oauth_clients DROP COLUMN $column',
       );
