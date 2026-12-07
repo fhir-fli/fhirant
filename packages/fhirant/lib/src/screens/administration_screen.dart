@@ -4,6 +4,7 @@ import 'package:fhirant/src/state/admin_session.dart';
 import 'package:fhirant/src/widgets/access_log_view.dart';
 import 'package:fhirant/src/widgets/accounts_view.dart';
 import 'package:fhirant/src/widgets/apps_view.dart';
+import 'package:fhirant/src/widgets/password_input.dart';
 import 'package:fhirant/src/widgets/search_index_view.dart';
 import 'package:fhirant/src/widgets/sync_view.dart';
 import 'package:fhirant_server/fhirant_server.dart'
@@ -269,11 +270,10 @@ class _SignInState extends State<_SignIn> {
           decoration: const InputDecoration(labelText: 'Username'),
           autocorrect: false,
         ),
-        TextField(
+        PasswordInput(
           key: const Key('sign-in-password'),
           controller: _password,
-          decoration: const InputDecoration(labelText: 'Password'),
-          obscureText: true,
+          label: 'Password',
           onSubmitted: (_) => _busy ? null : _signIn(),
         ),
         if (_error != null) ...[
@@ -389,28 +389,23 @@ Future<PasswordFields?> showPasswordFields(
                     autocorrect: false,
                   ),
                 if (askCurrent)
-                  TextField(
+                  PasswordInput(
                     key: const Key('fields-current'),
                     controller: current,
-                    decoration:
-                        const InputDecoration(labelText: 'Current password'),
-                    obscureText: true,
+                    label: 'Current password',
                   ),
-                TextField(
+                PasswordInput(
                   key: const Key('fields-new'),
                   controller: next,
-                  decoration: const InputDecoration(
-                    labelText: 'New password',
-                    helperText: 'At least 12 characters',
-                  ),
-                  obscureText: true,
+                  label: 'New password',
+                  helperText: 'At least 12 characters',
+                  newPassword: true,
                 ),
-                TextField(
+                PasswordInput(
                   key: const Key('fields-again'),
                   controller: again,
-                  decoration:
-                      const InputDecoration(labelText: 'New password again'),
-                  obscureText: true,
+                  label: 'New password again',
+                  newPassword: true,
                 ),
                 if (error != null) ...[
                   const SizedBox(height: 12),
