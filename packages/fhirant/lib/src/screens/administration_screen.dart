@@ -19,14 +19,24 @@ import 'package:material_ui/material_ui.dart';
 /// may change their own password here. The owner of a new or reset account
 /// sets their password from here too, without signing in, and is shown the
 /// code to give the administrator.
+///
+/// The app passes [session], the administrator's sign-in that opened the
+/// records (`state/store_gate.dart`), so the section asks for none of its
+/// own; signing out here signs out of the app. Without one it makes its
+/// own sign-in through [openConsole].
 class AdministrationScreen extends StatefulWidget {
   const AdministrationScreen({
-    required this.openConsole,
+    this.openConsole,
+    this.session,
     this.idleLimit = const Duration(hours: 1),
     super.key,
-  });
+  }) : assert(
+          openConsole != null || session != null,
+          'a console to sign in through, or a sign-in',
+        );
 
-  final Future<DeviceConsole> Function() openConsole;
+  final Future<DeviceConsole> Function()? openConsole;
+  final AdminSession? session;
   final Duration idleLimit;
 
   @override
@@ -34,12 +44,13 @@ class AdministrationScreen extends StatefulWidget {
 }
 
 class _AdministrationScreenState extends State<AdministrationScreen> {
-  late final AdminSession _session =
-      AdminSession(widget.openConsole, idleLimit: widget.idleLimit);
+  late final AdminSession _session = widget.session ??
+      AdminSession(widget.openConsole!, idleLimit: widget.idleLimit);
 
   @override
   void dispose() {
-    _session.dispose();
+    // A sign-in the app passed in is the app's, and outlives this screen.
+    if (widget.session == null) _session.dispose();
     super.dispose();
   }
 

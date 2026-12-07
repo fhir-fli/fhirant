@@ -20,8 +20,14 @@ Future<String> loadJwtSecret() async {
 }
 
 class ServerService {
-  ServerService(this._dbService);
+  ServerService(this._dbService, {this.passwordWatch});
   final DatabaseService _dbService;
+
+  /// Told when an administrator's password is proven or changes, so the
+  /// store's lock follows it (`state/store_gate.dart`); null in the
+  /// foreground service's own engine, which serves only a store kept in the
+  /// clear.
+  final PasswordWatch? passwordWatch;
   FhirAntServer? _server;
 
   /// The one record of the running sync in this app: the server and every
@@ -70,6 +76,7 @@ class ServerService {
       exportDir: exportDir,
       devMode: devMode,
       syncJobs: syncJobs,
+      passwordWatch: passwordWatch,
     );
 
     // HTTPS, not HTTP. Everything this server carries is patient data, and

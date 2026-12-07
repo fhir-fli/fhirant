@@ -1,6 +1,11 @@
 import 'dart:convert';
 
+import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
+import 'package:fhirant_server/src/auth/audit_feed.dart' show deviceIdSystem;
+import 'package:fhirant_server/src/auth/device_identity.dart';
+import 'package:fhirant_server/src/middlewares/audit_middleware.dart'
+    show AuditQueue, auditUserIdentifierSystem;
 import 'package:fhirant_server/src/utils/breached_passwords.dart';
 import 'package:fhirant_server/src/utils/password_hasher.dart';
 import 'package:fhirant_server/src/utils/password_policy.dart';
@@ -103,5 +108,84 @@ class AdminProvisioning {
     );
 
     return AdminSetupResult(AdminSetupStatus.created, userId: id);
+  }
+
+  /// Gives the active administrator [username] the password [password],
+  /// in the phone app's recovery, when nobody can sign in on the phone and
+  /// the store was opened with its recovery code. Returns null when done,
+  /// or why not: no such active administrator, or a password the policy
+  /// refuses ([breached] as at [createInitialAdmin]).
+  ///
+  /// It ends the account's wait for its owner and its sessions, clears its
+  /// lock, and records an AuditEvent naming the account: a Security Alert
+  /// (DICOM 110113), "User security Attributes Changed" (DICOM 110137), the
+  /// codes R4B's audit-event-type and audit-event-sub-type value sets list
+  /// (hl7.fhir.r4b.core 4.3.0, CodeSystem-dicom-dcim.json).
+  static Future<String?> recoverAdministrator(
+    FhirAntDb db,
+    String username,
+    String password, {
+    BreachedPasswordLookup? breached,
+  }) async {
+    final user = await db.getUserByUsername(username.trim());
+    if (user == null || !user.active || user.role != 'admin') {
+      return 'There is no active administrator by that name.';
+    }
+    final policyError =
+        await PasswordPolicy.check(password, breached: breached);
+    if (policyError != null) return policyError;
+
+    final salt = PasswordHasher.generateSalt();
+    await db.recoverPassword(
+      user.id,
+      await PasswordHasher.hashPassword(password, salt),
+      salt,
+    );
+
+    final device = (await DeviceIdentity.load(db)).clientId;
+    const dcm = 'http://dicom.nema.org/resources/ontology/DCM';
+    final queue = AuditQueue(db)
+      ..add(
+        fhir.AuditEvent.fromJson({
+          'resourceType': 'AuditEvent',
+          'type': {
+            'system': dcm,
+            'code': '110113',
+            'display': 'Security Alert',
+          },
+          'subtype': [
+            {
+              'system': dcm,
+              'code': '110137',
+              'display': 'User security Attributes Changed',
+            },
+          ],
+          'action': 'U',
+          'recorded': DateTime.now().toUtc().toIso8601String(),
+          'outcome': '0',
+          'outcomeDesc': 'The store was opened with its recovery code and '
+              'this administrator was given a new password.',
+          'agent': [
+            {
+              'who': {
+                'identifier': {
+                  'system': auditUserIdentifierSystem,
+                  'value': '${user.id}',
+                },
+                'display': user.username,
+              },
+              'requestor': true,
+            },
+          ],
+          'source': {
+            'observer': {
+              'identifier': {'system': deviceIdSystem, 'value': device},
+              'display': 'FHIRant Server',
+            },
+          },
+        }),
+      );
+    await queue.drain();
+    return null;
   }
 }

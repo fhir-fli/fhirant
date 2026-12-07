@@ -376,6 +376,17 @@ stops being true.
 
 ## Mobile
 
+- [x] **Secure mode locks the store** (HIPAA fix 1, risk R1; Grey "yes"
+      2026-12-06): the store key locked under each administrator's password
+      and the phone's screen lock, the app behind a sign-in, a recovery code.
+      CLAUDE.md, "Secure mode locks the store". Cost: after Android kills the
+      app (5-7 min after unplugging in runs 3, 5 and 8 of
+      `tool/background_survival/RESULTS.md`) the service cannot reopen the
+      store, and the server stays stopped until an administrator signs in.
+- [ ] **Secure mode on iOS** — the store lock's vault is Android's
+      (`StoreVault.kt`); on iOS `PlatformStoreVault` has no channel and
+      Secure mode is refused. The Keychain with an access control requiring
+      the device passcode is the counterpart; not built.
 - [ ] **iOS testing** — verify server lifecycle, SQLCipher, background behavior
 - [ ] **Performance** — optimize for large databases (resource count refresh, isolate-based server)
 

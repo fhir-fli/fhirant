@@ -2599,6 +2599,27 @@ class FhirAntDb extends FhirDb {
     );
   }
 
+  /// Gives the account [passwordHash] and [salt] as its password, ends any
+  /// wait for its owner and any password the owner sent, clears its failed
+  /// sign-ins and lock, and ends its sessions. The phone app's recovery,
+  /// when nobody can sign in on the phone (fhirant_server
+  /// `AdminProvisioning.recoverAdministrator`).
+  Future<void> recoverPassword(
+    int id,
+    String passwordHash,
+    String salt,
+  ) =>
+      transaction(() async {
+        await customStatement(
+          'UPDATE users SET password_hash = ?, salt = ?, '
+          'awaiting_owner_until = NULL, claim_password_hash = NULL, '
+          'claim_salt = NULL, claim_code = NULL, failed_login_count = 0, '
+          'locked_until = NULL WHERE id = ?',
+          [passwordHash, salt, id],
+        );
+        await bumpTokenGeneration(id);
+      });
+
   /// Lock an account until the given time.
   Future<void> lockAccount(int id, DateTime until) async {
     final untilEpoch = until.millisecondsSinceEpoch ~/ 1000;

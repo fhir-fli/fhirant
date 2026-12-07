@@ -1,8 +1,11 @@
 import 'dart:convert';
 
 import 'package:drift/native.dart';
+import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/admin_provisioning.dart';
+import 'package:fhirant_server/src/auth/credential_check.dart';
+import 'package:fhirant_server/src/auth/owner_claim.dart';
 import 'package:fhirant_server/src/utils/password_hasher.dart';
 import 'package:test/test.dart';
 
@@ -107,6 +110,95 @@ void main() {
       );
       expect(result.ok, isTrue);
       expect(await db.getUserByUsername('operator'), isNotNull);
+    });
+  });
+
+  group('AdminProvisioning.recoverAdministrator', () {
+    const newPassword = 'recovered at the site 2026';
+
+    Future<int> account(String name, String role, {bool active = true}) async {
+      final salt = PasswordHasher.generateSalt();
+      final id = await db.createUser(
+        username: name,
+        passwordHash: await PasswordHasher.hashPassword('forgotten-one', salt),
+        salt: salt,
+        role: role,
+      );
+      if (!active) await db.deactivateUser(id);
+      return id;
+    }
+
+    test(
+        'gives an administrator a new password, ends its wait, lock and '
+        'sessions, and records it', () async {
+      final id = await account('operator', 'admin');
+      final none = await unusablePassword();
+      await db.awaitOwner(
+        id,
+        none.hash,
+        none.salt,
+        DateTime.now().add(const Duration(hours: 1)),
+      );
+      await db.lockAccount(id, DateTime.now().add(const Duration(hours: 1)));
+      final generation = (await db.getUserById(id))!.tokenGeneration;
+
+      expect(
+        await AdminProvisioning.recoverAdministrator(
+          db,
+          'operator',
+          newPassword,
+        ),
+        isNull,
+      );
+
+      final user = (await db.getUserById(id))!;
+      expect(user.awaitingOwnerUntil, isNull);
+      expect(user.lockedUntil, isNull);
+      expect(user.tokenGeneration, generation + 1);
+      expect(
+        await checkCredentials(db, 'operator', newPassword),
+        isA<CredentialOk>(),
+      );
+      final events = await db.getResourcesByType(
+        fhir.R4ResourceType.AuditEvent,
+      );
+      final recorded = events.whereType<fhir.AuditEvent>().single;
+      expect(recorded.type.code?.valueString, '110113');
+      expect(recorded.subtype!.single.code?.valueString, '110137');
+      expect(recorded.agent.single.who?.display?.valueString, 'operator');
+      expect(
+        recorded.agent.single.who?.identifier?.value?.valueString,
+        '$id',
+      );
+    });
+
+    test('refuses an account that is not an active administrator', () async {
+      await account('clinician-one', 'clinician');
+      await account('switched-off', 'admin', active: false);
+      for (final name in ['clinician-one', 'switched-off', 'nobody-here']) {
+        expect(
+          await AdminProvisioning.recoverAdministrator(db, name, newPassword),
+          'There is no active administrator by that name.',
+          reason: name,
+        );
+        expect(
+          await checkCredentials(db, name, newPassword),
+          isNot(isA<CredentialOk>()),
+          reason: name,
+        );
+      }
+    });
+
+    test('holds the new password to the policy', () async {
+      await account('operator', 'admin');
+      expect(
+        await AdminProvisioning.recoverAdministrator(db, 'operator', 'short'),
+        isNotNull,
+      );
+      expect(
+        await checkCredentials(db, 'operator', 'forgotten-one'),
+        isA<CredentialOk>(),
+      );
     });
   });
 }
