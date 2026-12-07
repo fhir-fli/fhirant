@@ -339,6 +339,27 @@ class DeviceConsole {
         ),
       );
 
+  /// A one-time code that lets one phone join this server as a device
+  /// named [name] (`POST /admin/device-invitations`): the code, and when it
+  /// stops working. The screen puts it in a QR code with this server's
+  /// address (`DeviceInvitation.toQr`).
+  Future<ConsoleResult<({String code, DateTime expires})>> inviteDevice(
+    DeviceSession session,
+    String name,
+  ) async {
+    final r = await send(
+      'POST',
+      '/admin/device-invitations',
+      token: session.token,
+      body: {'name': name},
+    );
+    if (r.status != 201) return ConsoleResult.failed(r);
+    return ConsoleResult.ok((
+      code: r.json['code'] as String,
+      expires: DateTime.parse(r.json['expires'] as String),
+    ));
+  }
+
   // ── Access log sent to a site server ────────────────────────────────────
 
   /// Where this phone's access log goes and how far it has got
