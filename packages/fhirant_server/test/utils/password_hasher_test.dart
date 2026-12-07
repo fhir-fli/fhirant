@@ -68,26 +68,23 @@ void main() {
     });
 
     test('the hash is computed off the calling isolate', () async {
-      // A timer on this isolate fires while the hash runs; it could not if
-      // the hash held the isolate. Judged against the hash's own time, not a
-      // fixed bound: a 50 ms bound failed at load average 22.6 (timer at
-      // 61 ms). Measured 2026-10-21, 60 runs each idle and under a full
-      // suite (tool/review_2026-10-17/hasher_timing/summary.txt): timer /
-      // hash time was 0.013-0.084 off the isolate, and 0.998-1.000 with
-      // hashPasswordSync run on it.
-      final sw = Stopwatch()..start();
-      final hashing = PasswordHasher.hashPassword('p', 'salt-for-timer');
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-      final timerFiredAt = sw.elapsedMicroseconds;
-      await hashing;
-      final hashDoneAt = sw.elapsedMicroseconds;
+      // A zero timer on this isolate runs before the hash's result arrives;
+      // it could not if the hash held the isolate, because the result is
+      // then already there when the timer runs. Judged by order, not by
+      // time: a 5 ms timer against half the hash time failed in CI
+      // 2026-12-07 once the hash took 11.8 ms (timer at 5.99 ms), and a
+      // 50 ms bound failed at load average 22.6.
+      var hashDone = false;
+      final hashing = PasswordHasher.hashPassword('p', 'salt-for-timer')
+          .then((_) => hashDone = true);
+      await Future<void>.delayed(Duration.zero);
       expect(
-        timerFiredAt,
-        lessThan(hashDoneAt / 2),
-        reason: 'the isolate was held: the timer fired at '
-            '${timerFiredAt / 1000} ms, the hash ended at '
-            '${hashDoneAt / 1000} ms',
+        hashDone,
+        isFalse,
+        reason: 'the isolate was held: the hash was done before a zero '
+            'timer on this isolate could run',
       );
+      await hashing;
     });
 
     group('older formats still verify (backward compatibility)', () {
