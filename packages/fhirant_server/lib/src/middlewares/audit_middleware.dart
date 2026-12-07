@@ -44,14 +44,20 @@ class AuditQueue {
   /// Where the events are written.
   final FhirAntDb db;
 
-  Future<String>? _device;
+  String? _device;
 
   /// This device's client_id ([DeviceIdentity]), which every event names as
   /// its `source.observer`: the site server it is sent to keeps an entry
   /// only from the device it names. Read from the store once, and made
   /// there the first time.
-  Future<String> deviceId() =>
-      _device ??= DeviceIdentity.load(db).then((d) => d.clientId);
+  ///
+  /// The id is kept, not the Future that read it: a completed Future runs
+  /// its listeners in the zone it was made in, so a caller in another zone
+  /// waited on that zone (measured 2026-12-07: the app's sign-out, in a
+  /// widget test's real-async zone, waited forever on the id read in the
+  /// test's fake-async zone, and the audit drain with it).
+  Future<String> deviceId() async =>
+      _device ??= (await DeviceIdentity.load(db)).clientId;
 
   /// How long an event waits at most before its transaction.
   final Duration tick;
