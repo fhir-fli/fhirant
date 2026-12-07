@@ -458,6 +458,49 @@ void main() {
     await finish(tester);
   });
 
+  for (final ticked in [true, false]) {
+    testWidgets(
+        "a device asking to keep this site's records gets it only when the "
+        'box is ticked (ticked: $ticked)', (tester) async {
+      await pumpScreen(tester);
+      await signIn(tester, adminName, adminPassword);
+      await until(tester, find.byKey(const Key('tab-apps')));
+      await openTab(tester, 'tab-apps');
+      await until(tester, find.byKey(const Key('no-apps')));
+      await tester.pumpAndSettle();
+
+      const phone = 'urn:uuid:7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+      await tester.tap(find.byKey(const Key('new-app')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('app-name')), 'Ward 3 phone');
+      await tester.enterText(
+        find.byKey(const Key('app-device')),
+        '{"client_id":"$phone","jwks":{"keys":[{"kty":"EC","crv":"P-384",'
+        '"x":"AAAA","y":"BBBB","kid":"k1"}]},'
+        '"system_scopes":["system/AuditEvent.c","system/*.cruds"]}',
+      );
+      if (ticked) {
+        await tester.ensureVisible(find.byKey(const Key('app-keeps-records')));
+        await tester.tap(find.byKey(const Key('app-keeps-records')));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.byKey(const Key('app-ok')));
+      await until(tester, find.byKey(const Key('app-$phone')));
+      final app = await fromStore<OAuthClient?>(
+        tester,
+        () => db.getOAuthClient(phone),
+      );
+      expect(app!.device, isTrue);
+      expect(
+        app.systemScopes,
+        ticked
+            ? ['system/AuditEvent.c', 'system/*.cruds']
+            : ['system/AuditEvent.c'],
+      );
+      await finish(tester);
+    });
+  }
+
   testWidgets(
       "a pasted device's registration asking for more than the access log "
       'registers nothing', (tester) async {

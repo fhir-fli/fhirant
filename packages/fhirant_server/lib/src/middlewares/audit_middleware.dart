@@ -5,6 +5,8 @@ import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/auth/audit_feed.dart' show deviceIdSystem;
 import 'package:fhirant_server/src/auth/device_identity.dart';
+import 'package:fhirant_server/src/middlewares/auth_middleware.dart'
+    show appRole, deviceRole;
 import 'package:shelf/shelf.dart';
 
 /// Identifier system for fhirant's own user accounts.
@@ -601,8 +603,11 @@ Future<void> _queueEvent(
     // `identifier` without any resource existing, so the account id from the
     // token identifies the actor without inventing Practitioner resources.
     final userId = authUser?['userId'];
-    // An app signed in as itself has no account; its client_id names it.
-    final appId = authUser?['role'] == 'app' ? authUser!['client_id'] : null;
+    // An app signed in as itself has no account, nor a phone registered as
+    // a device; its client_id names it.
+    final role = authUser?['role'];
+    final appId =
+        role == appRole || role == deviceRole ? authUser!['client_id'] : null;
     final device = await queue.deviceId();
 
     // [interaction] is a restful-interaction code the caller knows better

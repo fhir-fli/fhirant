@@ -454,6 +454,11 @@ Future<Response> listClientsHandler(Request request, FhirAntDb db) async {
 /// body is `name` (for people) and `redirect_uris`, every address the app
 /// may be sent back to after sign-in; the list replaces the one held.
 ///
+/// `"device": true` registers a phone of this site ([OAuthClient.device]):
+/// it signs in as itself with a key set, and is never given this server's
+/// own authority, whatever `system/*` scope it holds (deviceRole,
+/// SmartScopeEnforcer.isSystemAuthorized).
+///
 /// An app that signs in as itself (SMART Backend Services; a phone sending
 /// its access log) gives instead, or as well, its public key set, by value
 /// (`jwks`, a JWK Set) or by address (`jwks_uri`), and `system_scopes`, the
@@ -491,6 +496,16 @@ Future<Response> putClientHandler(
   final keys = appKeysProblem(body);
   if (keys.problem != null) return _json(400, {'error': keys.problem});
   final signsInAsItself = keys.jwks != null || keys.jwksUri != null;
+  final device = body['device'] ?? false;
+  if (device is! bool) {
+    return _json(400, {'error': 'device must be true or false'});
+  }
+  if (device && !signsInAsItself) {
+    return _json(400, {
+      'error': 'A device signs in as itself: give its key set (jwks or '
+          'jwks_uri) and system_scopes',
+    });
+  }
   final raw =
       body['redirect_uris'] ?? (signsInAsItself ? const <String>[] : null);
   if (raw is! List ||
@@ -514,6 +529,7 @@ Future<Response> putClientHandler(
     jwks: keys.jwks,
     jwksUri: keys.jwksUri,
     systemScopes: keys.systemScopes,
+    device: device,
   );
   FhirantLogging().logInfo(
     'App ${existed ? 'changed' : 'registered'} by admin',
@@ -640,4 +656,5 @@ Map<String, dynamic> _publicClient(OAuthClient c) => {
       if (c.jwks != null) 'jwks': jsonDecode(c.jwks!),
       if (c.jwksUri != null) 'jwks_uri': c.jwksUri,
       if (c.systemScopes.isNotEmpty) 'system_scopes': c.systemScopes,
+      if (c.device) 'device': true,
     };

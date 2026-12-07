@@ -135,7 +135,7 @@ Map<String, dynamic> _appAuthUser(
     {
       ...payload,
       'username': app.clientId,
-      'role': appRole,
+      'role': roleOfApp(app),
       'scope': scopes.join(' '),
       'scopes': scopes,
       'client_id': app.clientId,
@@ -144,6 +144,14 @@ Map<String, dynamic> _appAuthUser(
 /// The role an app signed in as itself is given; no account holds it
 /// (`validRoles`).
 const appRole = 'app';
+
+/// The role a phone registered at this site is given when it signs in as
+/// itself ([OAuthClient.device]); no account holds it. It never has this
+/// server's own authority (SmartScopeEnforcer.isSystemAuthorized).
+const deviceRole = 'device';
+
+/// The role [app] is given when it signs in as itself.
+String roleOfApp(OAuthClient app) => app.device ? deviceRole : appRole;
 
 /// Middleware that validates JWT Bearer tokens, enforces SMART scopes,
 /// and injects auth_user into the request context. Every response it
@@ -259,7 +267,7 @@ Middleware authMiddleware(JwtService jwtService, FhirAntDb dbInterface) {
         final principal = Principal(
           userId: -1,
           username: clientId,
-          role: appRole,
+          role: roleOfApp(now.app),
           scopes: now.scopes,
           clientId: clientId,
         );
