@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:args/args.dart';
+import 'package:fhirant_server/src/middlewares/client_address.dart';
 import 'package:yaml/yaml.dart';
 
 /// The default deadline for one clamd scan: clamd's own limit on one scan
@@ -29,7 +30,8 @@ class CliUsageException implements Exception {
 /// The config file is a map whose keys are the long option names
 /// (`port`, `db-path`, `https`, `cert-path`, `key-path`, `spec-path`,
 /// `base-url`, `audit-retention-days`, `dev-mode`, `clamd-host`,
-/// `clamd-port`, `clamd-timeout-seconds`, `storage-floor`). A value given
+/// `clamd-port`, `clamd-timeout-seconds`, `storage-floor`,
+/// `trusted-proxy`, a list). A value given
 /// on the command line wins over the file; the file wins over the default.
 /// A key the CLI does not know is a usage error, so a misspelling is not
 /// silently ignored.
@@ -49,6 +51,7 @@ class ServerOptions {
     this.clamdPort = 3310,
     this.clamdTimeout = kClamdTimeout,
     this.storageFloor = true,
+    this.trustedProxies = const [],
   });
 
   final int port;
@@ -73,6 +76,10 @@ class ServerOptions {
   /// How long one scan may take, connect to reply, before the file is
   /// refused as unscanned.
   final Duration clamdTimeout;
+
+  /// The reverse proxies whose `X-Forwarded-For` is believed, as given
+  /// (addresses or CIDR ranges); checked when resolved. Empty: none.
+  final List<String> trustedProxies;
 
   /// Whether a store may be opened under a key this repository publishes
   /// ([publicKeys]). Its own switch, so authentication ON over a throwaway
@@ -157,6 +164,15 @@ class ServerOptions {
           '500 MiB, whichever is smaller, plus room to export every '
           'current resource. On by default.',
     )
+    ..addMultiOption(
+      'trusted-proxy',
+      help: 'A reverse proxy in front of this server, as an address or a '
+          'CIDR range; repeat for more. Its X-Forwarded-For gives the '
+          "client's address for rate limiting and the access log. Unset "
+          '(the default): the header is ignored, and the client is the '
+          'connection address. Never name a range a client can connect '
+          'from directly.',
+    )
     ..addFlag('help', abbr: 'h', negatable: false, help: 'Show usage');
 
   /// The option names a config file may carry: every option but `config`
@@ -176,6 +192,7 @@ class ServerOptions {
     'clamd-port',
     'clamd-timeout-seconds',
     'storage-floor',
+    'trusted-proxy',
   };
 
   /// Resolves [arguments] (already parsed as [args]) over the config file
@@ -240,6 +257,28 @@ class ServerOptions {
       throw CliUsageException('$name must be true or false, got "$v"');
     }
 
+    // A list on the command line (repeated); in the file, a list or one
+    // string. Each entry must parse now, not at the first request.
+    List<String> proxies() {
+      const name = 'trusted-proxy';
+      final Object? v =
+          args.wasParsed(name) ? args[name] : (fromFile[name] ?? args[name]);
+      final entries = switch (v) {
+        null => const <String>[],
+        final String one => [one],
+        final List<Object?> many => [for (final e in many) e.toString()],
+        _ => throw CliUsageException(
+            '$name must be an address, a range, or a list of them, got "$v"',
+          ),
+      };
+      try {
+        TrustedProxies.parse(entries);
+      } on FormatException catch (e) {
+        throw CliUsageException('$name: ${e.message}');
+      }
+      return entries;
+    }
+
     int integer(String name, {required int min, required int max}) {
       final v = pick(name);
       final n = v is int ? v : int.tryParse(v.toString());
@@ -272,6 +311,7 @@ class ServerOptions {
         seconds: integer('clamd-timeout-seconds', min: 1, max: 3600),
       ),
       storageFloor: flag('storage-floor'),
+      trustedProxies: proxies(),
     );
   }
 

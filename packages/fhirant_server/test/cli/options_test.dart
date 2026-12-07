@@ -214,4 +214,45 @@ audit-retention-days: 30
       expect(o.allowPublicKey, isTrue);
     });
   });
+
+  group('--trusted-proxy', () {
+    test('none by default', () {
+      expect(resolve([]).trustedProxies, isEmpty);
+    });
+
+    test('repeatable on the command line, a list or one value in the file', () {
+      expect(
+        resolve([
+          '--trusted-proxy',
+          '172.30.80.2',
+          '--trusted-proxy',
+          '10.0.0.0/8',
+        ]).trustedProxies,
+        ['172.30.80.2', '10.0.0.0/8'],
+      );
+      expect(
+        resolve(['--config', 's.yaml'], config: 'trusted-proxy: 10.0.0.1\n')
+            .trustedProxies,
+        ['10.0.0.1'],
+      );
+      expect(
+        resolve(
+          ['--config', 's.yaml'],
+          config: 'trusted-proxy:\n  - 10.0.0.1\n  - fd00::/8\n',
+        ).trustedProxies,
+        ['10.0.0.1', 'fd00::/8'],
+      );
+    });
+
+    test('a name or a bad range is a usage error at start, not later', () {
+      expect(
+        () => resolve(['--trusted-proxy', 'caddy']),
+        throwsA(isA<CliUsageException>()),
+      );
+      expect(
+        () => resolve(['--trusted-proxy', '10.0.0.0/40']),
+        throwsA(isA<CliUsageException>()),
+      );
+    });
+  });
 }

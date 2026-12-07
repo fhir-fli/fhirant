@@ -21,7 +21,7 @@ FAIL=0
 BOOT_WAIT=120
 
 # X-Forwarded-For is OVERWRITTEN by the server with the connection address
-# (_trustedClientIpMiddleware), so every request here shares one rate-limit
+# (_trustedClientIpMiddleware; this container names no --trusted-proxy), so every request here shares one rate-limit
 # bucket; the credential endpoints allow 10 per 60 s and this script makes
 # fewer than that. The three addresses are kept for readability only.
 PROBE_IP="10.0.0.99"

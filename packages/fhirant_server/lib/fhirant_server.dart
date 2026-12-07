@@ -4,6 +4,7 @@ export 'src/auth/password_watch.dart' show PasswordWatch;
 export 'src/console/device_console.dart';
 export 'src/fhirant_server.dart';
 export 'src/handlers/handlers.dart';
+export 'src/middlewares/client_address.dart' show TrustedProxies, clientAddress;
 export 'src/middlewares/middlewares.dart';
 export 'src/services/backup_service.dart';
 export 'src/sync/audit_forwarder.dart'

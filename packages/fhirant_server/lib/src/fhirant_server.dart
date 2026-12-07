@@ -12,6 +12,7 @@ import 'package:fhirant_server/src/handlers/handlers.dart';
 import 'package:fhirant_server/src/middlewares/audit_middleware.dart';
 import 'package:fhirant_server/src/middlewares/auth_middleware.dart';
 import 'package:fhirant_server/src/middlewares/body_limit_middleware.dart';
+import 'package:fhirant_server/src/middlewares/client_address.dart';
 import 'package:fhirant_server/src/middlewares/content_negotiation.dart';
 import 'package:fhirant_server/src/middlewares/cors_middleware.dart';
 import 'package:fhirant_server/src/middlewares/no_store_middleware.dart';
@@ -76,7 +77,9 @@ class FhirAntServer {
     SyncJobs? syncJobs,
     this.auditForwardEvery = const Duration(minutes: 5),
     this.passwordWatch,
-  })  : exportDir = exportDir ?? 'data/export',
+    TrustedProxies? trustedProxies,
+  })  : trustedProxies = trustedProxies ?? TrustedProxies.none,
+        exportDir = exportDir ?? 'data/export',
         syncJobs = syncJobs ?? SyncJobs(),
         _startTime = DateTime.now() {
     storageFloor = keepStorageFree
@@ -203,6 +206,10 @@ class FhirAntServer {
   /// account's password, activation or role is taken from it
   /// (`auth/password_watch.dart`): the phone app keeps its store key
   /// locked under each administrator's password. Null on the command line.
+  /// The reverse proxies whose `X-Forwarded-For` is believed
+  /// ([clientAddress]); none by default.
+  final TrustedProxies trustedProxies;
+
   final PasswordWatch? passwordWatch;
 
   /// The floor [keepStorageFree] keeps; null when it is off.
@@ -1345,8 +1352,9 @@ class FhirAntServer {
     };
   }
 
-  /// Overwrites any incoming `X-Forwarded-For` header with the real TCP
-  /// connection address.
+  /// Overwrites any incoming `X-Forwarded-For` header with the client's
+  /// address: the real TCP connection address, or, when that is one of
+  /// [trustedProxies], the address that proxy forwarded ([clientAddress]).
   ///
   /// `shelf_rate_limiter` (and our request logging) key on `X-Forwarded-For`,
   /// falling back to the connection address only when that header is absent.
@@ -1356,10 +1364,10 @@ class FhirAntServer {
   /// to the connection address (available as `HttpConnectionInfo`) removes that
   /// bypass for fhirant's direct on-device/LAN deployments.
   ///
-  /// NOTE: this intentionally does NOT trust an upstream proxy's
-  /// `X-Forwarded-For`. If fhirant is ever run behind a trusted reverse proxy
-  /// (e.g. a cloud load balancer that sets the header), this would need a
-  /// proxy-allowlist so the real client IP from the header is honored there.
+  /// Behind a reverse proxy the connection address is always the proxy's,
+  /// so the proxy is named in [trustedProxies] and only the entries it and
+  /// other named proxies appended are read; with none named (the default),
+  /// the header is never read.
   Middleware _trustedClientIpMiddleware() {
     return (Handler innerHandler) {
       return (Request request) {
@@ -1367,7 +1375,13 @@ class FhirAntServer {
         if (info is HttpConnectionInfo) {
           return innerHandler(
             request.change(
-              headers: {'x-forwarded-for': info.remoteAddress.address},
+              headers: {
+                'x-forwarded-for': clientAddress(
+                  info.remoteAddress,
+                  request.headers['x-forwarded-for'],
+                  trustedProxies,
+                ),
+              },
             ),
           );
         }
