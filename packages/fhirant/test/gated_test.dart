@@ -110,6 +110,21 @@ void main() {
       find.byKey(const Key('gate-password')),
       adminPassword,
     );
+    // The password is hidden as typed, and can be shown (NIST SP
+    // 800-63B-4 §3.1.1.2).
+    final box = find.descendant(
+      of: find.byKey(const Key('gate-password')),
+      matching: find.byType(EditableText),
+    );
+    expect(tester.widget<EditableText>(box).obscureText, isTrue);
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const Key('gate-password')),
+        matching: find.byKey(const Key('password-show')),
+      ),
+    );
+    await tester.pump();
+    expect(tester.widget<EditableText>(box).obscureText, isFalse);
     await tester.tap(find.byKey(const Key('gate-sign-in')));
     // The first sign-in locks the store and shows its recovery code once.
     await until(tester, find.byKey(const Key('recovery-code')));
