@@ -1547,10 +1547,23 @@ class FhirAntDb extends FhirDb {
     });
   }
 
-  Future<StoreClock>? _clock;
+  StoreClock? _clock;
+  Future<StoreClock>? _clockReading;
 
   /// This store's clock, read once (made at the first save).
-  Future<StoreClock> get storeClock => _clock ??= _readClock();
+  ///
+  /// The clock is kept, not the Future that read it: a completed Future
+  /// runs its listeners in the zone it was made in, so a save in another
+  /// zone waited on that zone (measured 2026-12-07: in the app's widget
+  /// test, the sign-out's audit save, in a real-async zone, waited forever
+  /// on the clock read in the test's fake-async zone). Only two first reads
+  /// at once share the reading Future, so the store has one clock.
+  Future<StoreClock> get storeClock async {
+    final held = _clock;
+    if (held != null) return held;
+    final read = await (_clockReading ??= _readClock());
+    return _clock ??= read;
+  }
 
   Future<StoreClock> _readClock() async {
     final rows =
