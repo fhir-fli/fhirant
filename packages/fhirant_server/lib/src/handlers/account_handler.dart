@@ -5,6 +5,7 @@ import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/auth/account_rules.dart';
 import 'package:fhirant_server/src/auth/credential_check.dart';
 import 'package:fhirant_server/src/auth/owner_claim.dart';
+import 'package:fhirant_server/src/auth/password_watch.dart';
 import 'package:fhirant_server/src/handlers/authorize_handler.dart'
     show redirectFormProblem;
 import 'package:fhirant_server/src/utils/breached_passwords.dart';
@@ -41,6 +42,7 @@ Future<Response> changePasswordHandler(
   FhirAntDb dbInterface,
   JwtService jwtService, {
   BreachedPasswordLookup? breached,
+  PasswordWatch? watch,
 }) async {
   try {
     final authUser = request.context['auth_user'] as Map<String, dynamic>?;
@@ -74,8 +76,10 @@ Future<Response> changePasswordHandler(
 
     await _setPassword(dbInterface, user.id, next);
     FhirantLogging().logInfo('Password changed for user ${user.id}');
+    final changed = await _fresh(dbInterface, user.id);
+    await tellWatch(watch, (w) => w.proven(changed, next));
     return Response.ok(
-      jsonEncode(_tokenPair(jwtService, await _fresh(dbInterface, user.id))),
+      jsonEncode(_tokenPair(jwtService, changed)),
       headers: jsonNoStoreHeaders,
     );
   } catch (e, stackTrace) {
@@ -108,8 +112,9 @@ Future<Response> listUsersHandler(
 Future<Response> resetPasswordHandler(
   Request request,
   int userId,
-  FhirAntDb dbInterface,
-) async {
+  FhirAntDb dbInterface, {
+  PasswordWatch? watch,
+}) async {
   final refused = requireAdmin(request);
   if (refused != null) return refused;
   final user = await dbInterface.getUserById(userId);
@@ -153,10 +158,12 @@ Future<Response> resetPasswordHandler(
   );
   await dbInterface.bumpTokenGeneration(userId);
   FhirantLogging().logInfo('Password reset for user $userId by admin');
+  final reset = await _fresh(dbInterface, userId);
+  await tellWatch(watch, (w) => w.withdrawn(reset));
   return Response.ok(
     jsonEncode({
       'message': 'Password reset',
-      ..._publicUser(await _fresh(dbInterface, userId)),
+      ..._publicUser(reset),
     }),
   );
 }
@@ -268,6 +275,7 @@ Future<Response> setActiveHandler(
   int userId,
   FhirAntDb dbInterface, {
   required bool active,
+  PasswordWatch? watch,
 }) async {
   final refused = requireAdmin(request);
   if (refused != null) return refused;
@@ -285,6 +293,7 @@ Future<Response> setActiveHandler(
   FhirantLogging().logInfo(
     'User $userId ${active ? 'activated' : 'deactivated'} by admin',
   );
+  if (!active) await tellWatch(watch, (w) => w.withdrawn(updated));
   return Response.ok(jsonEncode(_publicUser(updated)));
 }
 
@@ -292,8 +301,9 @@ Future<Response> setActiveHandler(
 Future<Response> setRoleHandler(
   Request request,
   int userId,
-  FhirAntDb dbInterface,
-) async {
+  FhirAntDb dbInterface, {
+  PasswordWatch? watch,
+}) async {
   final refused = requireAdmin(request);
   if (refused != null) return refused;
   final user = await dbInterface.getUserById(userId);
@@ -311,9 +321,11 @@ Future<Response> setRoleHandler(
   }
   await dbInterface.bumpTokenGeneration(userId);
   FhirantLogging().logInfo('Role of user $userId set to $role by admin');
-  return Response.ok(
-    jsonEncode(_publicUser(await _fresh(dbInterface, userId))),
-  );
+  final changed = await _fresh(dbInterface, userId);
+  if (role != user.role) {
+    await tellWatch(watch, (w) => w.withdrawn(changed));
+  }
+  return Response.ok(jsonEncode(_publicUser(changed)));
 }
 
 /// `PUT /admin/users/<id>/scopes`. Body: `scopes`, an array of SMART
