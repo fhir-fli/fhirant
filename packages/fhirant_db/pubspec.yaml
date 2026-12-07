@@ -7,12 +7,15 @@ environment:
   sdk: ">=3.5.0 <4.0.0"
 
 dependencies:
+  crypto: ^3.0.6
   drift: ^2.29.0
   # Direct, not only through fhir_r4_db: 0.15.8, so a SearchParameter
   # saved through the foreground service's store is seen by the app's.
   fhir_db: ^0.16.5
   fhir_r4: ^0.15.0
   fhir_r4_db: ^0.15.0
+  # The hybrid logical clock of the field stamps (lib/db/field_stamps.dart).
+  hlc_dart: ^1.2.0
   path: ^1.9.1
   sqlite3: ^3.1.5
 

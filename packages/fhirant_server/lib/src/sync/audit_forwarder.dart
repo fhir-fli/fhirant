@@ -281,53 +281,16 @@ class AuditForwarder {
     Uri base,
     DeviceIdentity identity,
   ) async {
-    // SMART App Launch 2.2.0 conformance.html: `token_endpoint` is
-    // REQUIRED in `.well-known/smart-configuration`.
-    final config = await client.get(
-      base.resolve('.well-known/smart-configuration'),
-      headers: {'Accept': 'application/json'},
-    );
-    if (config.statusCode != 200) {
-      throw _Stop(
-        'the site has no SMART configuration (${config.statusCode})',
+    try {
+      return await deviceSignIn(
+        client,
+        base,
+        identity,
+        scopes: const [auditForwardScope],
       );
+    } on DeviceSignInFailure catch (e) {
+      throw _Stop(e.message);
     }
-    final endpoint = (jsonDecode(config.body)
-        as Map<String, dynamic>)['token_endpoint'] as String?;
-    if (endpoint == null) {
-      throw _Stop('the site names no token endpoint');
-    }
-    // The signed assertion goes to the site and nowhere else.
-    final tokenUrl = Uri.parse(endpoint);
-    if (tokenUrl.scheme != base.scheme ||
-        tokenUrl.host != base.host ||
-        tokenUrl.port != base.port) {
-      throw _Stop(
-        'the site names a token endpoint elsewhere ($endpoint); '
-        "set the site's own address",
-      );
-    }
-    final reply = await client.post(
-      Uri.parse(endpoint),
-      headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-      body: {
-        'grant_type': 'client_credentials',
-        'scope': auditForwardScope,
-        'client_assertion_type': jwtBearerAssertionType,
-        'client_assertion': identity.signAssertion(endpoint),
-      },
-    );
-    if (reply.statusCode != 200) {
-      throw _Stop(
-        'the site refused this device sign-in (${reply.statusCode}): '
-        '${_short(reply.body)}. Is it registered there as '
-        '${identity.clientId}?',
-      );
-    }
-    final token =
-        (jsonDecode(reply.body) as Map<String, dynamic>)['access_token'];
-    if (token is! String) throw _Stop('the site sent no access token');
-    return token;
   }
 
   /// POSTs [records] to the site as one batch of creates.
@@ -380,4 +343,77 @@ class AuditForwarder {
 class _Stop implements Exception {
   _Stop(this.message);
   final String message;
+}
+
+/// Signs this device in at the site at [base] as itself (SMART Backend
+/// Services, client_credentials with a signed assertion) for [scopes], and
+/// returns the access token. The token endpoint must be on the site itself:
+/// the signed assertion goes nowhere else. Throws [DeviceSignInFailure].
+Future<String> deviceSignIn(
+  http.Client client,
+  Uri base,
+  DeviceIdentity identity, {
+  required List<String> scopes,
+}) async {
+  // SMART App Launch 2.2.0 conformance.html: `token_endpoint` is
+  // REQUIRED in `.well-known/smart-configuration`.
+  final config = await client.get(
+    base.resolve('.well-known/smart-configuration'),
+    headers: {'Accept': 'application/json'},
+  );
+  if (config.statusCode != 200) {
+    throw DeviceSignInFailure(
+      'the site has no SMART configuration (${config.statusCode})',
+    );
+  }
+  final endpoint = (jsonDecode(config.body)
+      as Map<String, dynamic>)['token_endpoint'] as String?;
+  if (endpoint == null) {
+    throw DeviceSignInFailure('the site names no token endpoint');
+  }
+  // The signed assertion goes to the site and nowhere else.
+  final tokenUrl = Uri.parse(endpoint);
+  if (tokenUrl.scheme != base.scheme ||
+      tokenUrl.host != base.host ||
+      tokenUrl.port != base.port) {
+    throw DeviceSignInFailure(
+      'the site names a token endpoint elsewhere ($endpoint); '
+      "set the site's own address",
+    );
+  }
+  final reply = await client.post(
+    Uri.parse(endpoint),
+    headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+    body: {
+      'grant_type': 'client_credentials',
+      'scope': scopes.join(' '),
+      'client_assertion_type': jwtBearerAssertionType,
+      'client_assertion': identity.signAssertion(endpoint),
+    },
+  );
+  if (reply.statusCode != 200) {
+    throw DeviceSignInFailure(
+      'the site refused this device sign-in (${reply.statusCode}): '
+      '${AuditForwarder._short(reply.body)}. Is it registered there as '
+      '${identity.clientId}?',
+    );
+  }
+  final token =
+      (jsonDecode(reply.body) as Map<String, dynamic>)['access_token'];
+  if (token is! String) {
+    throw DeviceSignInFailure('the site sent no access token');
+  }
+  return token;
+}
+
+/// Why a device could not sign in at its site.
+class DeviceSignInFailure implements Exception {
+  /// Creates a failure.
+  DeviceSignInFailure(this.message);
+
+  /// What went wrong, for the person setting the phone up.
+  final String message;
+
+  @override
+  String toString() => message;
 }

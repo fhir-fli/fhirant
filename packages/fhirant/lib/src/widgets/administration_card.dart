@@ -2,6 +2,7 @@ import 'package:fhirant/src/screens/administration_screen.dart';
 import 'package:fhirant/src/services/server_service.dart';
 import 'package:fhirant/src/state/server_state.dart';
 import 'package:fhirant/src/state/store_gate.dart';
+import 'package:fhirant/src/widgets/apps_view.dart' show SiteAddress;
 import 'package:fhirant_server/fhirant_server.dart' show DeviceConsole;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -26,6 +27,15 @@ class AdministrationCard extends StatelessWidget {
         ),
         trailing: const Icon(Icons.chevron_right),
         onTap: () {
+          // This server's address while it runs, for the QR code a phone
+          // scans to join it.
+          SiteAddress? site() {
+            final url = state.serverUrl;
+            return url == null
+                ? null
+                : (url: url, certificate: state.certificateFingerprint);
+          }
+
           // The administrator's sign-in that opened the app: the section
           // asks for none of its own (state/store_gate.dart).
           final gate = context.read<StoreGate>();
@@ -33,8 +43,9 @@ class AdministrationCard extends StatelessWidget {
           Navigator.of(context).push(
             MaterialPageRoute<void>(
               builder: (_) => session != null && session.signedIn
-                  ? AdministrationScreen(session: session)
+                  ? AdministrationScreen(session: session, site: site)
                   : AdministrationScreen(
+                      site: site,
                       openConsole: () async => DeviceConsole(
                         state.db,
                         jwtSecret: await loadJwtSecret(),

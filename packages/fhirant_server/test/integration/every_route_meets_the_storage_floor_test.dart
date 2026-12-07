@@ -39,6 +39,10 @@ const _expected = <String, StorageNeed>{
   'POST /auth/authorize': StorageNeed.none,
   'POST /auth/password': StorageNeed.none,
   'POST /auth/claim': StorageNeed.none,
+  // A phone registers itself with a one-time code: an app registration,
+  // a row of the server's own state.
+  'POST /auth/register-device': StorageNeed.none,
+  'POST /admin/device-invitations': StorageNeed.none,
   'POST /admin/unlock/<userId>': StorageNeed.none,
   'GET /admin/users': StorageNeed.none,
   'POST /admin/users/<userId>/password': StorageNeed.none,
@@ -176,8 +180,9 @@ void main() {
       // 2026-11-22 with the three `/admin/clients` routes; 97 with
       // `GET /admin/sync-peers`; 98 with `GET /admin/search-parameters`
       // (2026-11-28); 101 with the three `/admin/audit-forwarding` routes
-      // (2026-12-06).
-      expect(registered.length, 101);
+      // (2026-12-06); 103 with `POST /auth/register-device` and
+      // `POST /admin/device-invitations` (2026-12-07).
+      expect(registered.length, 103);
       expect(
         registered.difference(_expected.keys.toSet()),
         isEmpty,

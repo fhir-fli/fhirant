@@ -190,6 +190,57 @@ void main() {
     }
   });
 
+  test('a phone joins with the code the console makes, once', () async {
+    final invited = await console.inviteDevice(admin, 'Ward 3 phone');
+    expect(invited.ok, isTrue, reason: invited.refusal?.text);
+    final made = invited.value!;
+    expect(
+      made.expires.difference(DateTime.now()).inMinutes,
+      inInclusiveRange(9, 10),
+    );
+
+    const phone = 'urn:uuid:7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+    Future<ConsoleReply> register() => console.send(
+          'POST',
+          '/auth/register-device',
+          token: made.code,
+          body: {
+            'client_id': phone,
+            'jwks': {
+              'keys': [
+                {
+                  'kty': 'EC',
+                  'crv': 'P-384',
+                  'x': 'AAAA',
+                  'y': 'BBBB',
+                  'kid': 'k1',
+                },
+              ],
+            },
+          },
+        );
+    final joined = await register();
+    expect(joined.status, 201, reason: joined.text);
+    final app = (await console.apps(admin))
+        .value!
+        .singleWhere((a) => a.clientId == phone);
+    expect(app.name, 'Ward 3 phone');
+    expect(app.device, isTrue);
+    expect(app.systemScopes, deviceJoinScopes);
+    expect((await register()).status, 401);
+
+    final unnamed = await console.inviteDevice(admin, ' ');
+    expect(unnamed.refusal?.status, 400);
+  });
+
+  test('only an administrator makes a code to join', () async {
+    await nurse();
+    final signedIn = await console.signIn('nurse-a', nursePassword);
+    expect(signedIn.ok, isTrue, reason: signedIn.refusal?.text);
+    final refused = await console.inviteDevice(signedIn.value!, 'Phone');
+    expect(refused.refusal?.status, 403);
+  });
+
   test('register, change and remove an app (ASVS 5.0.0 V10.4.1)', () async {
     var put = await console.putApp(
       admin,

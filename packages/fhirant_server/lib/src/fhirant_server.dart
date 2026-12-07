@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:fhir_r4/fhir_r4.dart' show R4ResourceType;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
+import 'package:fhirant_server/src/auth/device_join.dart';
 import 'package:fhirant_server/src/auth/password_watch.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart';
 import 'package:fhirant_server/src/handlers/handlers.dart';
@@ -374,6 +375,17 @@ class FhirAntServer {
         '/auth/claim',
         (Request req) =>
             claimHandler(req, dbInterface, breached: breachedPasswords),
+      )
+      // A phone registers itself with a one-time code the site showed in a
+      // QR code (auth/device_join.dart). No token: the code is the
+      // credential.
+      ..post(
+        '/auth/register-device',
+        (Request req) => registerDeviceHandler(req, dbInterface),
+      )
+      ..post(
+        '/admin/device-invitations',
+        (Request req) => createDeviceInvitationHandler(req, dbInterface),
       )
       // Admin routes (protected by auth middleware — not under auth/ prefix)
       ..post('/admin/unlock/<userId>', (Request req, String userId) {
@@ -1082,6 +1094,8 @@ class FhirAntServer {
     'auth/register',
     // Takes a password from anyone, and hashes it (account_handler.dart).
     'auth/claim',
+    // Takes a one-time code from anyone (auth/device_join.dart).
+    'auth/register-device',
   };
 
   /// Applies [inner] only to requests whose path is in [paths].

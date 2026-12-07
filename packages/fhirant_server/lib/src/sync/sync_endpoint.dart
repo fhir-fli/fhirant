@@ -56,6 +56,7 @@ class RemoteEndpoint implements SyncEndpoint {
     http.Client? client,
     this.maxRetries = 20,
     this.wait = _sleep,
+    this.renewToken,
   })  : base = _directory(base),
         _client = client ?? http.Client();
 
@@ -63,7 +64,13 @@ class RemoteEndpoint implements SyncEndpoint {
   final Uri base;
 
   /// The bearer token sent to the peer, or null.
-  final String? token;
+  String? token;
+
+  /// Gets a fresh token when the peer answers 401, or null when the token
+  /// cannot be renewed. A phone's token lasts five minutes (SMART Backend
+  /// Services), and a first sync runs longer; the request is sent once
+  /// more with the new token.
+  final Future<String> Function()? renewToken;
 
   /// How many 429s in a row are waited out.
   final int maxRetries;
@@ -83,6 +90,7 @@ class RemoteEndpoint implements SyncEndpoint {
     String? body,
   }) async {
     final target = base.resolve(pathAndQuery);
+    var renewed = false;
     for (var attempt = 0;; attempt++) {
       final request = http.Request(method, target)
         ..headers.addAll({
@@ -92,6 +100,11 @@ class RemoteEndpoint implements SyncEndpoint {
         });
       if (body != null) request.body = body;
       final reply = await http.Response.fromStream(await _client.send(request));
+      if (reply.statusCode == 401 && renewToken != null && !renewed) {
+        renewed = true;
+        token = await renewToken!();
+        continue;
+      }
       if (reply.statusCode == 429 && attempt < maxRetries) {
         final seconds = int.tryParse(reply.headers['retry-after'] ?? '');
         await wait(Duration(seconds: seconds ?? 5));

@@ -1,5 +1,7 @@
 export 'src/auth/admin_provisioning.dart';
 export 'src/auth/bootstrap.dart';
+export 'src/auth/device_join.dart'
+    show DeviceInvitation, deviceInvitationLifetime, deviceJoinScopes;
 export 'src/auth/password_watch.dart' show PasswordWatch;
 export 'src/console/device_console.dart';
 export 'src/fhirant_server.dart';
@@ -8,8 +10,9 @@ export 'src/middlewares/client_address.dart' show TrustedProxies, clientAddress;
 export 'src/middlewares/middlewares.dart';
 export 'src/services/backup_service.dart';
 export 'src/sync/audit_forwarder.dart'
-    show auditForwardScope, deviceRecordsScope;
-export 'src/sync/sync_job.dart' show SyncJobs;
+    show DeviceSignInFailure, auditForwardScope, deviceRecordsScope;
+export 'src/sync/site_sync.dart';
+export 'src/sync/sync_job.dart' show SyncJob, SyncJobs, SyncReport;
 export 'src/utils/backup_crypto.dart' show BackupDecryptionException;
 export 'src/utils/jwt_secret.dart';
 export 'src/utils/spec_loader.dart'

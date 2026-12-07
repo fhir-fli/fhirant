@@ -25,11 +25,15 @@ import 'package:material_ui/material_ui.dart';
 /// records (`state/store_gate.dart`), so the section asks for none of its
 /// own; signing out here signs out of the app. Without one it makes its
 /// own sign-in through [openConsole].
+///
+/// [site] gives this server's address and certificate fingerprint while it
+/// runs, for the QR code a phone scans to join it (Apps tab).
 class AdministrationScreen extends StatefulWidget {
   const AdministrationScreen({
     this.openConsole,
     this.session,
     this.idleLimit = const Duration(hours: 1),
+    this.site,
     super.key,
   }) : assert(
           openConsole != null || session != null,
@@ -39,6 +43,7 @@ class AdministrationScreen extends StatefulWidget {
   final Future<DeviceConsole> Function()? openConsole;
   final AdminSession? session;
   final Duration idleLimit;
+  final SiteAddress? Function()? site;
 
   @override
   State<AdministrationScreen> createState() => _AdministrationScreenState();
@@ -86,7 +91,7 @@ class _AdministrationScreenState extends State<AdministrationScreen> {
               child: session == null
                   ? _SignIn(session: _session)
                   : session.isAdmin
-                      ? _AdminTabs(session: _session)
+                      ? _AdminTabs(session: _session, site: widget.site)
                       : _NotAdmin(username: session.username),
             ),
           ),
@@ -121,8 +126,9 @@ class _AdministrationScreenState extends State<AdministrationScreen> {
 /// people in, syncing with another server, where this phone's access log
 /// goes, and the search index.
 class _AdminTabs extends StatelessWidget {
-  const _AdminTabs({required this.session});
+  const _AdminTabs({required this.session, this.site});
   final AdminSession session;
+  final SiteAddress? Function()? site;
 
   @override
   Widget build(BuildContext context) => DefaultTabController(
@@ -144,7 +150,7 @@ class _AdminTabs extends StatelessWidget {
               child: TabBarView(
                 children: [
                   AccountsView(session: session),
-                  AppsView(session: session),
+                  AppsView(session: session, site: site),
                   SyncView(session: session),
                   AccessLogView(session: session),
                   SearchIndexView(session: session),
