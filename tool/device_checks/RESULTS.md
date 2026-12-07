@@ -134,3 +134,25 @@ Found on the way, not fixed:
 Left: test records deleted (Subscription/devtest, Patient/devtest-p0,
 devtest-p1), server stopped, no service, adb forward and reverse removed.
 The app stays installed, Secure mode, one account `admin`.
+
+## Secure mode locks the store: upgrade on a real phone (2026-12-07)
+
+OnePlus CPH2749, Android 16, screen lock a password. The app from
+2026-12-05 (Secure mode, account `devcheck`) was upgraded in place to a
+release build of main 6eef55c (#147), same signing key, data kept. Driven
+over USB with `ui.py`; the phone's own prompt read from uiautomator and
+logcat (`BiometricService/AuthSession`, `LockSettingsService`).
+
+| Step | Result |
+|---|---|
+| First open after the upgrade | sign-in screen (store opened with the old key kept in the clear, not yet locked) |
+| Sign in `devcheck` | in; recovery code shown once (the store is now locked; the plain key deleted) |
+| App closed (force-stop) and opened | "The records on this phone are locked…", with "No administrator can sign in" |
+| Sign in, phone prompt, right password (Grey, 13:34) | prompt dismissed reason 7 (confirmed); app opened |
+| Sign in, phone prompt, wrong password | prompt says "Wrong password", stays up; records closed |
+| Back out of the prompt | dismissed reason 3, error 10 (user cancelled); app shows "The phone's screen lock was not confirmed." |
+
+The OnePlus shows its own title ("Enter Lock screen password") in place
+of ours ("Open FHIR ANT"); our subtitle shows. Not checked here: the five
+wrong app-password tries and 15-minute wait (unit tests cover it), the
+recovery code on the phone.
