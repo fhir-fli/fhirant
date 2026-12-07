@@ -274,30 +274,43 @@ void main() {
       }
     });
 
-    test('a save carrying a stamp too far ahead stores nothing', () async {
+    test(
+        'a save carrying a stamp too far ahead is kept, its time not '
+        'trusted, and the clock does not jump', () async {
       final db = FhirAntDb(NativeDatabase.memory());
       addTearDown(db.close);
       final ahead = DateTime.now().add(const Duration(minutes: 10));
-      await expectLater(
-        db.saveResourceList([
-          fhir.Patient.fromJson(
-            withStamps({
-              'resourceType': 'Patient',
-              'id': 'p1',
-              'gender': 'male',
-            }, {
-              'gender': FieldStamp(
-                ahead.millisecondsSinceEpoch,
-                0,
-                'wrong-clock',
-                valueHash('male'),
-              ),
-            }),
-          ),
-        ]),
-        throwsA(isA<StampTooFarAhead>()),
+      await db.saveResourceList([
+        fhir.Patient.fromJson(
+          withStamps({
+            'resourceType': 'Patient',
+            'id': 'p1',
+            'gender': 'male',
+          }, {
+            'gender': FieldStamp(
+              ahead.millisecondsSinceEpoch,
+              0,
+              'wrong-clock',
+              valueHash('male'),
+            ),
+          }),
+        ),
+      ]);
+      final json =
+          (await db.getResource(fhir.R4ResourceType.Patient, 'p1'))!.toJson();
+      expect(json['gender'], 'male');
+      final stamp = readStamps(json)['gender']!;
+      expect(stamp.timeDistrusted, isTrue);
+      expect(stamp.node, 'wrong-clock');
+      expect(stamp.stamps('male'), isTrue);
+      final clock = await db.storeClock;
+      expect(clock.l, lessThan(ahead.millisecondsSinceEpoch));
+      // A save made here after it, with a trusted clock, orders after it.
+      final (l, c) = clock.tick();
+      expect(
+        FieldStamp(l, c, clock.node, 'h').compareTo(stamp),
+        greaterThan(0),
       );
-      expect(await db.getResource(fhir.R4ResourceType.Patient, 'p1'), isNull);
     });
   });
 }

@@ -31,7 +31,7 @@ class FhirAntDb extends FhirDb {
   }
 
   @override
-  int get schemaVersion => 36;
+  int get schemaVersion => 37;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -48,6 +48,7 @@ class FhirAntDb extends FhirDb {
           await _createBackendServiceTables();
           await _createAuditForwardingTables();
           await _createSyncClockTable();
+          await _createDeviceInvitationsTable();
           await _createHistoryOrderIndexes();
           await createValueIndexes();
         },
@@ -472,6 +473,11 @@ class FhirAntDb extends FhirDb {
             // The clock of the field stamps (field_stamps.dart).
             await _createSyncClockTable();
           }
+          if (from < 37) {
+            // One-time codes that let a phone register itself
+            // (device_invitations).
+            await _createDeviceInvitationsTable();
+          }
         },
       );
 
@@ -486,6 +492,21 @@ class FhirAntDb extends FhirDb {
         node TEXT NOT NULL,
         l INTEGER NOT NULL,
         c INTEGER NOT NULL
+      )
+    ''');
+  }
+
+  /// One-time codes an administrator makes so one phone can register
+  /// itself as a device of this site (`POST /auth/register-device`).
+  /// Schema 37. Only a SHA-256 of each code is kept. Not in a backup
+  /// ([deviceOnlyTables]): a code is for the minutes after it is shown.
+  Future<void> _createDeviceInvitationsTable() async {
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS device_invitations (
+        code_hash TEXT NOT NULL PRIMARY KEY,
+        name TEXT NOT NULL,
+        system_scopes TEXT NOT NULL,
+        expires INTEGER NOT NULL
       )
     ''');
   }
@@ -776,6 +797,7 @@ class FhirAntDb extends FhirDb {
     'audit_forwarding',
     'audit_outbox',
     'client_assertion_jtis',
+    'device_invitations',
     SearchParameterIndexing.leaseTable,
   };
 
@@ -1632,8 +1654,7 @@ class FhirAntDb extends FhirDb {
 
   /// [resources] with their field stamps ([stampSave]) over what the store
   /// holds of each now. A stamp received more than [maxClockDrift] ahead
-  /// of this device's clock throws [StampTooFarAhead], and nothing is
-  /// saved.
+  /// of this device's clock is kept with its time not trusted.
   Future<List<fhir.Resource>> _stamped(List<fhir.Resource> resources) async {
     final clock = await storeClock;
     final out = <fhir.Resource>[];
@@ -2748,6 +2769,83 @@ class FhirAntDb extends FhirDb {
     ).get();
     return rows.isNotEmpty;
   }
+
+  /// Keeps a one-time code, by its SHA-256 [codeHash], that lets one phone
+  /// register itself as a device named [name] with [systemScopes] until
+  /// [expires]. Codes already past their time are dropped here.
+  Future<void> addDeviceInvitation(
+    String codeHash, {
+    required String name,
+    required List<String> systemScopes,
+    required DateTime expires,
+  }) async {
+    await transaction(() async {
+      await customStatement(
+        'DELETE FROM device_invitations WHERE expires <= ?',
+        [DateTime.now().millisecondsSinceEpoch ~/ 1000],
+      );
+      await customStatement(
+        'INSERT INTO device_invitations (code_hash, name, system_scopes, '
+        'expires) VALUES (?, ?, ?, ?)',
+        [
+          codeHash,
+          name,
+          systemScopes.join(' '),
+          expires.millisecondsSinceEpoch ~/ 1000,
+        ],
+      );
+    });
+  }
+
+  /// Uses the code whose SHA-256 is [codeHash] to register [clientId] as a
+  /// device with the key set [jwks]: the code goes and the device is
+  /// registered in one transaction, so a code registers at most one
+  /// device. Returns the registration's name and scopes, or why not:
+  /// `unknown` (no such code, used, or past its time) or `taken` (an app
+  /// is already registered as [clientId]; the code stays, unused).
+  Future<({String? refused, String? name, List<String> scopes})>
+      redeemDeviceInvitation(
+    String codeHash, {
+    required String clientId,
+    required String jwks,
+    DateTime? now,
+  }) =>
+          transaction(() async {
+            final at = (now ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000;
+            final rows = await customSelect(
+              'SELECT name, system_scopes FROM device_invitations '
+              'WHERE code_hash = ? AND expires > ?',
+              variables: [
+                Variable.withString(codeHash),
+                Variable.withInt(at),
+              ],
+            ).get();
+            if (rows.isEmpty) {
+              return (refused: 'unknown', name: null, scopes: const <String>[]);
+            }
+            if (await isOAuthClientRegistered(clientId)) {
+              return (refused: 'taken', name: null, scopes: const <String>[]);
+            }
+            await customStatement(
+              'DELETE FROM device_invitations WHERE code_hash = ?',
+              [codeHash],
+            );
+            final name = rows.single.read<String>('name');
+            final scopes = rows.single
+                .read<String>('system_scopes')
+                .split(' ')
+                .where((s) => s.isNotEmpty)
+                .toList();
+            await putOAuthClient(
+              clientId,
+              name: name,
+              redirectUris: const [],
+              jwks: jwks,
+              systemScopes: scopes,
+              device: true,
+            );
+            return (refused: null, name: name, scopes: scopes);
+          });
 
   /// Registers [clientId], or changes it: its name and the whole list of
   /// addresses it may be sent back to, replaced in one transaction.

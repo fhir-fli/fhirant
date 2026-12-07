@@ -8,10 +8,16 @@ import 'package:fhirant_server/fhirant_server.dart'
     show
         ConsoleResult,
         DeviceConsole,
+        DeviceInvitation,
         RegisteredApp,
         auditForwardScope,
         deviceRecordsScope;
 import 'package:material_ui/material_ui.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+
+/// This server's address and its certificate's SHA-256 fingerprint, while
+/// it runs.
+typedef SiteAddress = ({String url, String? certificate});
 
 /// The apps allowed to sign people in to this server, and the addresses
 /// each may be sent back to after sign-in; and the devices that sign in as
@@ -22,8 +28,11 @@ import 'package:material_ui/material_ui.dart';
 /// read 2026-11-22). Each action is one of the server's own routes
 /// (`DeviceConsole`), so its checks and the audit trail apply.
 class AppsView extends StatefulWidget {
-  const AppsView({required this.session, super.key});
+  const AppsView({required this.session, this.site, super.key});
   final AdminSession session;
+
+  /// This server's address while it runs, or null; a phone joins it there.
+  final SiteAddress? Function()? site;
 
   @override
   State<AppsView> createState() => _AppsViewState();
@@ -92,6 +101,21 @@ class _AppsViewState extends State<AppsView> {
                   child: ListView(
                     padding: const EdgeInsets.only(bottom: 88),
                     children: [
+                      // An action row heads the list, as "Create group"
+                      // heads Android's new-conversation list.
+                      ListTile(
+                        key: const Key('add-phone'),
+                        leading: const Icon(Icons.qr_code_2),
+                        title: const Text('Add a phone'),
+                        subtitle: const Text(
+                          'The phone scans a code shown here and joins this '
+                          "server: it keeps this site's records and sends "
+                          'its access log here.',
+                        ),
+                        isThreeLine: true,
+                        onTap: _addPhone,
+                      ),
+                      const Divider(),
                       if (apps.isEmpty)
                         const Padding(
                           padding: EdgeInsets.all(24),
@@ -169,6 +193,81 @@ class _AppsViewState extends State<AppsView> {
       (c) => c.removeApp(session, a.clientId),
       '${a.clientId} removed.',
     );
+  }
+
+  /// Asks the phone's name, then shows the QR code it scans to join:
+  /// this server's address, its certificate fingerprint and a one-time
+  /// code (`DeviceInvitation`).
+  Future<void> _addPhone() async {
+    widget.session.touch();
+    final site = widget.site?.call();
+    if (site == null) {
+      showMessage(
+        context,
+        'Start the server first: the phone joins it at its network address.',
+      );
+      return;
+    }
+    final name = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Add a phone'),
+        content: TextField(
+          key: const Key('phone-name'),
+          controller: name,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Name',
+            helperText: 'How this list will show it, such as "Ward 3 phone"',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const Key('phone-name-ok'),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Show the code'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final session = widget.session.session;
+    if (session == null) return;
+    final console = await widget.session.console();
+    final result = await console.inviteDevice(session, name.text.trim());
+    if (!mounted) return;
+    if (!result.ok) {
+      await handleRefusal(context, widget.session, result);
+      return;
+    }
+    final made = result.value!;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Scan with ${name.text.trim()}'),
+        content: PhoneInvitationView(
+          invitation: DeviceInvitation(
+            site: site.url,
+            code: made.code,
+            certificate: site.certificate,
+          ),
+          expires: made.expires,
+        ),
+        actions: [
+          FilledButton(
+            key: const Key('phone-invitation-done'),
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Done'),
+          ),
+        ],
+      ),
+    );
+    if (mounted) await _load();
   }
 
   static String _scopes(RegisteredApp a) => a.systemScopes.join(' ');
@@ -362,4 +461,41 @@ class _AppsViewState extends State<AppsView> {
       existing == null ? '$id registered.' : '$id changed.',
     );
   }
+}
+
+/// The QR code a phone scans to join this server, and how long it works.
+class PhoneInvitationView extends StatelessWidget {
+  const PhoneInvitationView({
+    required this.invitation,
+    required this.expires,
+    super.key,
+  });
+
+  /// What the QR code carries.
+  final DeviceInvitation invitation;
+
+  /// When the code stops working.
+  final DateTime expires;
+
+  @override
+  Widget build(BuildContext context) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox.square(
+            dimension: 240,
+            child: QrImageView(
+              key: const Key('phone-invitation-qr'),
+              data: invitation.toQr(),
+              backgroundColor: Colors.white,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'It works once, until ${clock(expires)}. Anyone who '
+            'scans it before then joins this server, so show it only to '
+            'the phone being added.',
+            key: const Key('phone-invitation-until'),
+          ),
+        ],
+      );
 }

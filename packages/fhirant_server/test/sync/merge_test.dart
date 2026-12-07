@@ -335,4 +335,97 @@ void main() {
     );
     expect(mergeResource(local: local, remote: remote).json!['gender'], 'male');
   });
+
+  group('a type decided whole (not in fieldByFieldTypes)', () {
+    Map<String, dynamic> order(Map<String, dynamic> fields) => {
+          'resourceType': 'MedicationRequest',
+          'id': 'm1',
+          'status': 'active',
+          'intent': 'order',
+          'subject': {'reference': 'Patient/p1'},
+          ...fields,
+        };
+    SyncVersion o(String id, int minute, Map<String, dynamic> fields) =>
+        SyncVersion(id, t(minute), order(fields));
+    const amoxicillin = {
+      'medicationCodeableConcept': {'text': 'amoxicillin 500 mg capsule'},
+    };
+    const dose1 = {
+      'dosageInstruction': [
+        {'text': '1 capsule three times a day'},
+      ],
+    };
+    final orderBase = {...amoxicillin, ...dose1};
+
+    test(
+        'a drug changed on one phone and the dose on the other: the later '
+        'whole order is kept, never a mix', () {
+      SyncMerge run({required int drugAt, required int doseAt}) =>
+          mergeResource(
+            local: SyncSide(
+              base: o('1', 0, orderBase),
+              since: [
+                o('2', drugAt, {
+                  ...orderBase,
+                  'medicationCodeableConcept': {
+                    'text': 'azithromycin 250 mg tablet',
+                  },
+                }),
+              ],
+            ),
+            remote: SyncSide(
+              base: o('1', 0, orderBase),
+              since: [
+                o('2', doseAt, {
+                  ...orderBase,
+                  'dosageInstruction': [
+                    {'text': '2 capsules three times a day'},
+                  ],
+                }),
+              ],
+            ),
+          );
+      final drugLater = run(drugAt: 9, doseAt: 4);
+      expect(drugLater.json!['medicationCodeableConcept'], {
+        'text': 'azithromycin 250 mg tablet',
+      });
+      expect(drugLater.json!['dosageInstruction'], dose1['dosageInstruction']);
+      expect(
+        drugLater.conflicts.map((c) => c.field),
+        ['dosageInstruction', 'medicationCodeableConcept'],
+      );
+      expect(drugLater.conflicts.map((c) => c.winner).toSet(), {
+        SyncSource.local,
+      });
+      final doseLater = run(drugAt: 4, doseAt: 9);
+      expect(
+        doseLater.json!['medicationCodeableConcept'],
+        amoxicillin['medicationCodeableConcept'],
+      );
+      expect(doseLater.json!['dosageInstruction'], [
+        {'text': '2 capsules three times a day'},
+      ]);
+    });
+
+    test("changed on one side only: that side's whole record", () {
+      final changed = {
+        ...orderBase,
+        'dosageInstruction': [
+          {'text': '2 capsules three times a day'},
+        ],
+      };
+      final merged = mergeResource(
+        local: SyncSide(base: o('1', 0, orderBase), since: const []),
+        remote:
+            SyncSide(base: o('1', 0, orderBase), since: [o('2', 3, changed)]),
+      );
+      expect(merged.json, order(changed));
+      expect(merged.conflicts, isEmpty);
+    });
+
+    test('a Patient is still merged field by field', () {
+      expect(fieldByFieldTypes, contains('Patient'));
+      expect(fieldByFieldTypes, isNot(contains('MedicationRequest')));
+    });
+  });
 }

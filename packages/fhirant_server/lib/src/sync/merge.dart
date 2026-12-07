@@ -183,7 +183,26 @@ class SyncMerge {
   final List<FieldConflict> conflicts;
 }
 
+/// The resource types a sync merges field by field: records whose fields
+/// stand alone (who a person is, where a place is). Every other type is
+/// decided whole: when both sides changed it, the side saved later keeps
+/// its whole record. Grey 2026-12-07, on OpenEvidence's ruling (Scarab
+/// SYNC-PLAN.md): field-by-field later-save-wins is acceptable for
+/// single-valued demographic and administrative fields, and unsafe for
+/// fields that only make sense together (a drug and its dose); FHIR's own
+/// update replaces the whole resource (R4B http.html, "Managing Resource
+/// Contention", read 2026-12-07), as the Android FHIR SDK's resolvers keep
+/// one whole copy, local or remote.
+const fieldByFieldTypes = {
+  'Patient',
+  'Practitioner',
+  'Organization',
+  'Location',
+};
+
 /// Merges what [local] and [remote] hold of one resource.
+///
+/// A type not in [fieldByFieldTypes] is decided whole ([_wholeRecord]).
 ///
 /// Per field ([syncFields]): a field one side changed after the base takes
 /// that side's value; a field both changed to different values takes the
@@ -209,6 +228,9 @@ SyncMerge mergeResource({
 
   final l = local.current!.json!;
   final r = remote.current!.json!;
+  if (!fieldByFieldTypes.contains(l['resourceType']) && !sameContent(l, r)) {
+    return _wholeRecord(local, remote);
+  }
   final lFields = syncFields(l);
   final rFields = syncFields(r);
   final lStamps = readStamps(l);
@@ -265,6 +287,41 @@ SyncMerge mergeResource({
   return SyncMerge(
     withStamps(_assemble(l, merged), stamps),
     conflicts: conflicts,
+  );
+}
+
+/// Both sides hold the resource with different content, and its type is
+/// decided whole: a side that changed it after the base, when the other
+/// did not, keeps its record; when both did, the side whose latest change
+/// ([latestChange], the field stamps) is later keeps its whole record, and
+/// each field that differs is reported as a conflict that side won. When
+/// neither changed it, the remote record is kept, as a field neither
+/// changed takes the remote value in [mergeResource].
+SyncMerge _wholeRecord(SyncSide local, SyncSide remote) {
+  final l = local.current!.json!;
+  final r = remote.current!.json!;
+  final lAt = latestChange(local);
+  final rAt = latestChange(remote);
+  if (lAt != null && rAt == null) return SyncMerge(l);
+  if (lAt == null) return SyncMerge(r);
+  final localWins = lAt.compareTo(rAt!) > 0;
+  final lFields = syncFields(l);
+  final rFields = syncFields(r);
+  final differing = {...lFields.keys, ...rFields.keys}
+      .where((name) => !sameJson(lFields[name], rFields[name]))
+      .toList()
+    ..sort();
+  return SyncMerge(
+    localWins ? l : r,
+    conflicts: [
+      for (final name in differing)
+        FieldConflict(
+          name,
+          lAt.time,
+          rAt.time,
+          localWins ? SyncSource.local : SyncSource.remote,
+        ),
+    ],
   );
 }
 

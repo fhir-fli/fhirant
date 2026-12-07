@@ -77,8 +77,9 @@ void main() {
     // `DELETE /admin/clients/<clientId>` (registered apps); 97 with
     // `GET /admin/sync-peers`; 98 with `GET /admin/search-parameters`
     // (2026-11-28); 101 with the three `/admin/audit-forwarding` routes
-    // (2026-12-06).
-    expect(routes, hasLength(101));
+    // (2026-12-06); 103 with `POST /auth/register-device` and
+    // `POST /admin/device-invitations` (2026-12-07).
+    expect(routes, hasLength(103));
     expect(
       routes.where((r) => r.path.contains(r'$')),
       hasLength(53),
@@ -137,5 +138,28 @@ void main() {
     // above came from the credential bucket and not from the general one.
     final other = await server.handler(testRequest('GET', '/health'));
     expect(other.statusCode, isNot(429));
+  });
+
+  test('a one-time code for a phone is on the credential bucket too', () async {
+    final server = await createTestServer(
+      maxRequests: 50,
+      authMaxRequests: 2,
+    );
+    Future<int> register() async => (await server.handler(
+          testRequest(
+            'POST',
+            '/auth/register-device',
+            headers: {
+              'content-type': 'application/json',
+              'authorization': 'Bearer guess',
+            },
+            body: '{}',
+          ),
+        ))
+            .statusCode;
+    final statuses = <int>[for (var i = 0; i < 4; i++) await register()];
+    await server.db.close();
+    expect(statuses.first, isNot(429), reason: 'got $statuses');
+    expect(statuses.last, 429, reason: 'got $statuses');
   });
 }

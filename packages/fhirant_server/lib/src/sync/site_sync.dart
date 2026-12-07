@@ -15,8 +15,11 @@
 /// ([RemoteEndpoint.renewToken]).
 library;
 
+import 'dart:convert';
+
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/device_identity.dart';
+import 'package:fhirant_server/src/auth/device_join.dart';
 import 'package:fhirant_server/src/handlers/sync_handler.dart'
     show syncPeerKey, syncPeerProblem;
 import 'package:fhirant_server/src/middlewares/auth_middleware.dart'
@@ -63,8 +66,55 @@ class SiteSync {
 
   final http.Client Function(String? certificate) _client;
 
-  /// The scopes the phone signs in for.
-  static const List<String> scopes = [auditForwardScope, deviceRecordsScope];
+  /// The scopes the phone signs in for: those it is registered for when
+  /// it joins ([deviceJoinScopes]).
+  static const List<String> scopes = deviceJoinScopes;
+
+  /// Registers this phone at the site [invitation] names, with the site's
+  /// one-time code (auth/device_join.dart): its client_id and public key.
+  /// Then [start] can sign in there. Throws [DeviceJoinFailure] when the
+  /// site refuses, and [ArgumentError] for an address that is not https.
+  Future<void> join(DeviceInvitation invitation) async {
+    final site = Uri.parse(invitation.site.trim());
+    if (site.scheme != 'https' || site.host.isEmpty) {
+      throw ArgumentError.value(invitation.site, 'site', 'must be https');
+    }
+    final base = Uri.parse(site.toString().endsWith('/') ? '$site' : '$site/');
+    final identity = await DeviceIdentity.load(db);
+    final client = _client(invitation.certificate);
+    try {
+      final reply = await client.post(
+        base.resolve('auth/register-device'),
+        headers: {
+          'Authorization': 'Bearer ${invitation.code}',
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
+        body: jsonEncode({
+          'client_id': identity.clientId,
+          'jwks': identity.publicJwks,
+          'token_endpoint_auth_method': 'private_key_jwt',
+        }),
+      );
+      if (reply.statusCode != 201) {
+        String? why;
+        try {
+          final j = jsonDecode(reply.body);
+          if (j is Map<String, dynamic>) {
+            why = (j['error_description'] ?? j['error']) as String?;
+          }
+        } on FormatException {
+          why = null;
+        }
+        throw DeviceJoinFailure(
+          why ?? 'the site refused this phone (${reply.statusCode})',
+          status: reply.statusCode,
+        );
+      }
+    } finally {
+      client.close();
+    }
+  }
 
   /// Signs in at [site] (https; [certificate] is its SHA-256 fingerprint
   /// when no authority signed it) and starts a sync with it. Returns the
@@ -119,4 +169,20 @@ class SiteSync {
     if (job == null) remote.close();
     return job;
   }
+}
+
+/// The site did not register this phone: [message] says why, as the site
+/// put it; [status] is its HTTP status.
+class DeviceJoinFailure implements Exception {
+  DeviceJoinFailure(this.message, {required this.status});
+
+  /// Why.
+  final String message;
+
+  /// The site's HTTP status: 401 for a code that is unknown, used or past
+  /// its time.
+  final int status;
+
+  @override
+  String toString() => 'DeviceJoinFailure($status): $message';
 }

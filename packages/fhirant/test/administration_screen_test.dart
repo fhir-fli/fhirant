@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant/src/screens/administration_screen.dart';
+import 'package:fhirant/src/widgets/apps_view.dart';
 import 'package:fhirant/src/widgets/search_index_view.dart';
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/fhirant_server.dart';
@@ -90,12 +91,17 @@ void main() {
   Future<void> pumpScreen(
     WidgetTester tester, {
     Duration idleLimit = const Duration(hours: 1),
+    SiteAddress? Function()? site,
   }) async {
     await tester.binding.setSurfaceSize(const Size(412, 915));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
       MaterialApp(
-        home: AdministrationScreen(openConsole: open, idleLimit: idleLimit),
+        home: AdministrationScreen(
+          openConsole: open,
+          idleLimit: idleLimit,
+          site: site,
+        ),
       ),
     );
   }
@@ -527,6 +533,91 @@ void main() {
       await fromStore<OAuthClient?>(tester, () => db.getOAuthClient(phone)),
       isNull,
     );
+    await finish(tester);
+  });
+
+  testWidgets(
+      'Add a phone shows a QR code a phone joins with, once, as a device '
+      "keeping this site's records", (tester) async {
+    const fingerprint = 'ab:cd';
+    await pumpScreen(
+      tester,
+      site: () => (url: 'https://10.0.0.5:8443', certificate: fingerprint),
+    );
+    await signIn(tester, adminName, adminPassword);
+    await until(tester, find.byKey(const Key('tab-apps')));
+    await openTab(tester, 'tab-apps');
+    await until(tester, find.byKey(const Key('no-apps')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('add-phone')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('phone-name')), 'Ward 3 phone');
+    await tester.tap(find.byKey(const Key('phone-name-ok')));
+    await until(tester, find.byKey(const Key('phone-invitation-qr')));
+
+    final shown = tester
+        .widget<PhoneInvitationView>(find.byType(PhoneInvitationView))
+        .invitation;
+    final scanned = DeviceInvitation.tryParse(shown.toQr())!;
+    expect(scanned.site, 'https://10.0.0.5:8443');
+    expect(scanned.certificate, fingerprint);
+
+    // The phone registers with the scanned code, through the server's own
+    // route.
+    const phone = 'urn:uuid:7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+    final body = {
+      'client_id': phone,
+      'jwks': {
+        'keys': [
+          {'kty': 'EC', 'crv': 'P-384', 'x': 'AAAA', 'y': 'BBBB', 'kid': 'k1'},
+        ],
+      },
+    };
+    Future<int> register() => fromStore(tester, () async {
+          final c = await open();
+          final r = await c.send(
+            'POST',
+            '/auth/register-device',
+            token: scanned.code,
+            body: body,
+          );
+          await c.close();
+          return r.status;
+        });
+    expect(await register(), 201);
+    expect(await register(), 401, reason: 'the code works once');
+
+    await tester.tap(find.byKey(const Key('phone-invitation-done')));
+    await until(tester, find.byKey(const Key('app-$phone')));
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('app-$phone')),
+        matching: find.text('Ward 3 phone'),
+      ),
+      findsOneWidget,
+    );
+    final app = await fromStore<OAuthClient?>(
+      tester,
+      () => db.getOAuthClient(phone),
+    );
+    expect(app!.device, isTrue);
+    expect(app.systemScopes, deviceJoinScopes);
+    await finish(tester);
+  });
+
+  testWidgets('Add a phone with the server stopped says to start it',
+      (tester) async {
+    await pumpScreen(tester, site: () => null);
+    await signIn(tester, adminName, adminPassword);
+    await until(tester, find.byKey(const Key('tab-apps')));
+    await openTab(tester, 'tab-apps');
+    await until(tester, find.byKey(const Key('no-apps')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('add-phone')));
+    await tester.pump();
+    expect(find.textContaining('Start the server first'), findsOneWidget);
+    expect(find.byKey(const Key('phone-name')), findsNothing);
     await finish(tester);
   });
 
