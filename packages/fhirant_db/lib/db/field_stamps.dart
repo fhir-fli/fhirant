@@ -36,9 +36,17 @@ const fieldStampsUrl =
 const serverMetaFields = {'versionId', 'lastUpdated'};
 
 /// How far ahead of this device's clock a received stamp may be. Actual
-/// Budget's limit (`maxDrift`, 5 minutes, packages/crdt timestamp.ts). A
-/// stamp further ahead is refused, so one phone with its clock set wrong
-/// cannot win every clash it ever takes part in.
+/// Budget's limit (`maxDrift`, 5 minutes, packages/crdt timestamp.ts).
+///
+/// A stamp further ahead is not refused: the value is kept, with a stamp
+/// whose time is not trusted ([FieldStamp.timeDistrusted]), so it reaches
+/// every store but wins no clash, and this store's clock does not jump to
+/// it. Refusing would leave the record on the one phone with the wrong
+/// clock. OpenEvidence 2026-12-07 (Scarab SYNC-PLAN.md, its ruling):
+/// accept the data with a mark of its time's quality and deny that device
+/// clash wins; Clarke et al. 2015 (PMID 25095271) carry a timestamp's
+/// quality with the data so a receiver can "understand the quality of the
+/// timestamp". Grey agreed 2026-12-07.
 const maxClockDrift = Duration(minutes: 5);
 
 /// The elements a sync decides one by one: every top-level element of the
@@ -109,6 +117,11 @@ class FieldStamp implements Comparable<FieldStamp> {
 
   /// The time of the stamp.
   DateTime get time => DateTime.fromMillisecondsSinceEpoch(l, isUtc: true);
+
+  /// Whether the time of the save is not trusted: the stamp came from a
+  /// store whose clock was more than [maxClockDrift] ahead ([stampSave]).
+  /// Its time is 0, so it orders before every other stamp.
+  bool get timeDistrusted => l == 0;
 
   /// Whether this stamps [value].
   bool stamps(Object? value) => hash == valueHash(value);
@@ -277,7 +290,9 @@ class StampTooFarAhead implements Exception {
 /// Each field, present now or before, or stamped in either:
 /// - a stamp [incoming] carries that stamps the field's new value and is
 ///   not the one stored was received from another store: it is kept, and
-///   the clock moves past it;
+///   the clock moves past it; more than [maxClockDrift] ahead, it is kept
+///   with its time not trusted ([FieldStamp.timeDistrusted]), and the
+///   clock stays;
 /// - a field whose value is as stored keeps the stored stamp (none, for a
 ///   record stored before stamps);
 /// - any other field changed here, and takes a stamp of this save.
@@ -306,8 +321,14 @@ Map<String, FieldStamp> stampSave({
     final given = carried[name];
     final kept = stored[name];
     if (given != null && given.hash == hash && !given.same(kept)) {
-      clock.receive(given, now: now);
-      out[name] = given;
+      try {
+        clock.receive(given, now: now);
+        out[name] = given;
+      } on StampTooFarAhead {
+        // Kept, its time not trusted: it wins no clash, and the clock does
+        // not move to it ([maxClockDrift]).
+        out[name] = FieldStamp(0, 0, given.node, given.hash);
+      }
     } else if (valueHash(before[name]) == hash &&
         (previous != null || !after.containsKey(name))) {
       // As stored, or never held: the stored stamp, if any.

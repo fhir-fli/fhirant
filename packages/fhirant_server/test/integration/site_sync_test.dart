@@ -226,6 +226,61 @@ void main() {
     }
   });
 
+  test(
+      'an order changed on two phones, drug on one and dose on the other: '
+      'every store keeps the later whole order', () async {
+    final a = await newPhone();
+    final b = await newPhone();
+    await register(a);
+    await register(b);
+    Future<void> saveOrder(FhirAntDb db, Map<String, dynamic> fields) async {
+      await Future<void>.delayed(const Duration(milliseconds: 3));
+      await db.saveResource(
+        fhir.MedicationRequest.fromJson({
+          'resourceType': 'MedicationRequest',
+          'id': 'm1',
+          'status': 'active',
+          'intent': 'order',
+          'subject': {'reference': 'Patient/p1'},
+          ...fields,
+        }),
+      );
+    }
+
+    const amoxicillin = {'text': 'amoxicillin 500 mg capsule'};
+    const once = [
+      {'text': '1 capsule three times a day'},
+    ];
+    await saveOrder(a.db, {
+      'medicationCodeableConcept': amoxicillin,
+      'dosageInstruction': once,
+    });
+    await syncNow(a);
+    await syncNow(b);
+    await saveOrder(a.db, {
+      'medicationCodeableConcept': {'text': 'azithromycin 250 mg tablet'},
+      'dosageInstruction': once,
+    });
+    await saveOrder(b.db, {
+      'medicationCodeableConcept': amoxicillin,
+      'dosageInstruction': [
+        {'text': '2 capsules three times a day'},
+      ],
+    });
+    await syncNow(a);
+    await syncNow(b);
+    await syncNow(a);
+    for (final db in [siteDb, a.db, b.db]) {
+      final m =
+          (await db.getResource(fhir.R4ResourceType.MedicationRequest, 'm1'))!
+              .toJson();
+      expect(m['medicationCodeableConcept'], amoxicillin);
+      expect(m['dosageInstruction'], [
+        {'text': '2 capsules three times a day'},
+      ]);
+    }
+  });
+
   test('a phone the site has not registered cannot sync', () async {
     final a = await newPhone();
     await expectLater(

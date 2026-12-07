@@ -1641,8 +1641,7 @@ class FhirAntDb extends FhirDb {
 
   /// [resources] with their field stamps ([stampSave]) over what the store
   /// holds of each now. A stamp received more than [maxClockDrift] ahead
-  /// of this device's clock throws [StampTooFarAhead], and nothing is
-  /// saved.
+  /// of this device's clock is kept with its time not trusted.
   Future<List<fhir.Resource>> _stamped(List<fhir.Resource> resources) async {
     final clock = await storeClock;
     final out = <fhir.Resource>[];
