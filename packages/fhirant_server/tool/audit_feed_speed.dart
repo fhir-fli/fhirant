@@ -45,8 +45,10 @@ class _TimedCache extends DbResourceCache {
   Future<List<FhirNode>>? _all;
   @override
   Future<FhirNode?> getCanonicalResource(String url, [String? version]) =>
-      _timed('getCanonicalResource',
-          () => super.getCanonicalResource(url, version));
+      _timed(
+        'getCanonicalResource',
+        () => super.getCanonicalResource(url, version),
+      );
   @override
   Future<FhirNode?> getStructureDefinition(String url) =>
       _timed('getStructureDefinition', () => super.getStructureDefinition(url));
@@ -65,7 +67,7 @@ class _TimedCache extends DbResourceCache {
       _timed('getResourceNames', super.getResourceNames);
 }
 
-const _event = {
+const Map<String, Object> _event = {
   'resourceType': 'AuditEvent',
   'type': {
     'system': 'http://dicom.nema.org/resources/ontology/DCM',
@@ -139,11 +141,13 @@ Future<void> main(List<String> args) async {
     );
     final total = sw.elapsedMilliseconds;
     final store = _ms.values.fold<int>(0, (a, b) => a + b);
-    say('run $i: ${total} ms total, ${store} ms in store calls, '
-        'errors ${results.hasErrors}; '
-        '${[
-      for (final k in _calls.keys) '$k ${_calls[k]}x ${_ms[k]} ms'
-    ].join('; ')}');
+    final calls = [
+      for (final k in _calls.keys) '$k ${_calls[k]}x ${_ms[k]} ms',
+    ].join('; ');
+    say(
+      'run $i: $total ms total, $store ms in store calls, '
+      'errors ${results.hasErrors}; $calls',
+    );
   }
   await db.close();
   dir.deleteSync(recursive: true);
