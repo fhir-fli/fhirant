@@ -1,0 +1,13 @@
+spec (partial, memo) loaded in 40 s
+  getStructureDefinition took 192 ms
+  getStructureDefinitions took 1187 ms
+  getCanonicalResource took 500 ms
+run 1: 3465 ms total, 2246 ms in store calls, errors false; getStructureDefinition 13x 278 ms; getStructureDefinitions 80x 1190 ms; getCanonicalResource 21x 778 ms
+  getStructureDefinition took 608 ms
+  getStructureDefinitions took 2203 ms
+  getCanonicalResource took 776 ms
+run 2: 4480 ms total, 4069 ms in store calls, errors false; getStructureDefinition 13x 718 ms; getStructureDefinitions 80x 2214 ms; getCanonicalResource 21x 1137 ms
+  getStructureDefinition took 131 ms
+  getStructureDefinitions took 1399 ms
+  getCanonicalResource took 333 ms
+run 3: 2355 ms total, 2063 ms in store calls, errors false; getStructureDefinition 13x 201 ms; getStructureDefinitions 80x 1399 ms; getCanonicalResource 21x 463 ms
