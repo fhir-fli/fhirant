@@ -54,6 +54,44 @@ void main() {
         ),
       );
 
+  test(
+      'a restore that brings a StructureDefinition moves the count the '
+      "server's decoded definitions are kept by", () async {
+    final source = FhirAntDb(NativeDatabase.memory());
+    await source.initialize();
+    final File file;
+    try {
+      await source.saveResource(
+        fhir.StructureDefinition.fromJson({
+          'resourceType': 'StructureDefinition',
+          'id': 'restored',
+          'url': 'http://example.org/StructureDefinition/restored',
+          'name': 'Restored',
+          'status': 'active',
+          'kind': 'resource',
+          'abstract': false,
+          'type': 'Patient',
+          'baseDefinition': 'http://hl7.org/fhir/StructureDefinition/Patient',
+          'derivation': 'constraint',
+        }),
+      );
+      file = await BackupService.createFile(
+        source,
+        'correct horse',
+        '${dir.path}/backup.sqlite',
+      );
+    } finally {
+      await source.close();
+    }
+    final start = await db.structureDefinitionGeneration();
+    await BackupService.restoreFile(
+      db,
+      file.path,
+      passphrase: 'correct horse',
+    );
+    expect(await db.structureDefinitionGeneration(), greaterThan(start));
+  });
+
   test('this build has the cipher', () async {
     final rows = await db.customSelect('PRAGMA cipher').get();
     expect(rows, isNotEmpty);

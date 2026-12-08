@@ -31,7 +31,7 @@ class FhirAntDb extends FhirDb {
   }
 
   @override
-  int get schemaVersion => 37;
+  int get schemaVersion => 38;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -49,6 +49,7 @@ class FhirAntDb extends FhirDb {
           await _createAuditForwardingTables();
           await _createSyncClockTable();
           await _createDeviceInvitationsTable();
+          await _createDefinitionGenerationTable();
           await _createHistoryOrderIndexes();
           await createValueIndexes();
         },
@@ -478,6 +479,11 @@ class FhirAntDb extends FhirDb {
             // (device_invitations).
             await _createDeviceInvitationsTable();
           }
+          if (from < 38) {
+            // A count that moves whenever a StructureDefinition is
+            // written (definition_generation).
+            await _createDefinitionGenerationTable();
+          }
         },
       );
 
@@ -509,6 +515,54 @@ class FhirAntDb extends FhirDb {
         expires INTEGER NOT NULL
       )
     ''');
+  }
+
+  /// A count that moves on every write of a StructureDefinition: insert,
+  /// update or delete of its row in `resources`, by any path (a save, a
+  /// Bundle, a purge, a restore) and through any connection to the store
+  /// file. Schema 38. A server keeps every StructureDefinition decoded in
+  /// memory, as the HL7 Java validator's context does (ContextUtilities
+  /// `allStructures`, org.hl7.fhir.core), and reads them again only when
+  /// this has moved ([structureDefinitionGeneration]): read and decoded on
+  /// every ask, one AuditEvent took 18.7 minutes to validate (fhirant
+  /// tool/audit_feed_speed_2026-12-08). Not in a backup
+  /// ([deviceOnlyTables]): a restore's own writes move it.
+  Future<void> _createDefinitionGenerationTable() async {
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS definition_generation (
+        id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+        n INTEGER NOT NULL
+      )
+    ''');
+    await customStatement(
+      'INSERT OR IGNORE INTO definition_generation (id, n) VALUES (1, 0)',
+    );
+    for (final (event, row) in [
+      ('INSERT', 'NEW'),
+      ('UPDATE', 'NEW'),
+      ('DELETE', 'OLD'),
+    ]) {
+      final when = event == 'UPDATE'
+          ? "NEW.resource_type = 'StructureDefinition' "
+              "OR OLD.resource_type = 'StructureDefinition'"
+          : "$row.resource_type = 'StructureDefinition'";
+      await customStatement('''
+        CREATE TRIGGER IF NOT EXISTS definition_generation_${event.toLowerCase()}
+        AFTER $event ON resources WHEN $when
+        BEGIN
+          UPDATE definition_generation SET n = n + 1 WHERE id = 1;
+        END
+      ''');
+    }
+  }
+
+  /// The count [_createDefinitionGenerationTable] keeps: a different
+  /// number means a StructureDefinition was written since it was read.
+  Future<int> structureDefinitionGeneration() async {
+    final row = await customSelect(
+      'SELECT n FROM definition_generation WHERE id = 1',
+    ).getSingle();
+    return row.read<int>('n');
   }
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -798,6 +852,7 @@ class FhirAntDb extends FhirDb {
     'audit_outbox',
     'client_assertion_jtis',
     'device_invitations',
+    'definition_generation',
     SearchParameterIndexing.leaseTable,
   };
 

@@ -98,14 +98,14 @@ class DbResourceCache extends ResourceCache {
   Future<FhirNode?> getStructureDefinition(String url) =>
       canonical<fhir.StructureDefinition>(url);
 
+  /// Every StructureDefinition: the ones resolved during this run, then the
+  /// store's, decoded once per store and kept ([_DecodedDefinitions]).
   @override
   Future<List<FhirNode>> getStructureDefinitions() async {
-    final stored = await db.getResourcesByType(
-      fhir.R4ResourceType.StructureDefinition,
-    );
+    final stored = await _DecodedDefinitions.of(db);
     return <fhir.StructureDefinition>{
       ..._seen.values.whereType<fhir.StructureDefinition>(),
-      ...stored.whereType<fhir.StructureDefinition>(),
+      ...stored,
     }.toList();
   }
 
@@ -138,3 +138,58 @@ class DbResourceCache extends ResourceCache {
     return names.toList();
   }
 }
+
+/// The store's StructureDefinitions, decoded, one list per store and kept
+/// while [FhirAntDb.structureDefinitionGeneration] says none was written.
+///
+/// FHIRPath asks for every StructureDefinition whenever it resolves a type
+/// (fhir_path `getChildTypesByName`, `addTypeAndDescendents`), and the
+/// validator runs it for every invariant: 80 asks for one AuditEvent. Read
+/// and decoded from the store each time, the whole shipped specification
+/// (918 definitions, 40 MB) took 14 s an ask and 18.7 minutes a record
+/// (tool/audit_feed_speed_2026-12-08). The HL7 Java validator builds the list
+/// once and keeps it (org.hl7.fhir.core ContextUtilities `allStructures`,
+/// read 2026-12-08). Kept decoded it holds about 90-100 MB (same tool,
+/// result-sd-memory.txt). The count moves on every write of a
+/// StructureDefinition through any connection to the store file, a restore
+/// and a purge included (fhirant_db schema 38), so a changed definition is
+/// read again at the next ask.
+class _DecodedDefinitions {
+  _DecodedDefinitions(this.generation, this.list);
+
+  final int generation;
+  final Future<List<fhir.StructureDefinition>> list;
+
+  static final _byStore = Expando<_DecodedDefinitions>();
+
+  /// How many times the store's definitions have been read and decoded,
+  /// for tests.
+  static int reads = 0;
+
+  static Future<List<fhir.StructureDefinition>> of(FhirAntDb db) async {
+    final generation = await db.structureDefinitionGeneration();
+    final held = _byStore[db];
+    if (held != null && held.generation == generation) return held.list;
+    final list = _read(db);
+    _byStore[db] = _DecodedDefinitions(generation, list);
+    try {
+      return await list;
+    } catch (_) {
+      // A failed read is not kept: the next ask reads again.
+      if (identical(_byStore[db]?.list, list)) _byStore[db] = null;
+      rethrow;
+    }
+  }
+
+  static Future<List<fhir.StructureDefinition>> _read(FhirAntDb db) async {
+    reads++;
+    final stored = await db.getResourcesByType(
+      fhir.R4ResourceType.StructureDefinition,
+    );
+    return List.unmodifiable(stored.whereType<fhir.StructureDefinition>());
+  }
+}
+
+/// How many times [DbResourceCache] has read and decoded a store's
+/// StructureDefinitions in this process (tests).
+int get structureDefinitionReads => _DecodedDefinitions.reads;

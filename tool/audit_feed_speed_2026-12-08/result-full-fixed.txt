@@ -1,0 +1,14 @@
+spec (full) loaded in 71 s
+  getStructureDefinition took 127 ms
+  getStructureDefinitions took 9013 ms
+  getCanonicalResource took 264 ms
+run 1: 10518 ms total, 9630 ms in store calls, errors false; getStructureDefinition 13x 167 ms; getStructureDefinitions 80x 9073 ms; getCanonicalResource 21x 390 ms
+  getCanonicalResource took 235 ms
+run 2: 950 ms total, 448 ms in store calls, errors false; getStructureDefinition 13x 135 ms; getStructureDefinitions 80x 22 ms; getCanonicalResource 21x 291 ms
+  getStructureDefinition took 105 ms
+  getCanonicalResource took 369 ms
+run 3: 948 ms total, 633 ms in store calls, errors false; getStructureDefinition 13x 149 ms; getStructureDefinitions 80x 29 ms; getCanonicalResource 21x 455 ms
+  getCanonicalResource took 435 ms
+run 4: 955 ms total, 662 ms in store calls, errors false; getStructureDefinition 13x 117 ms; getStructureDefinitions 80x 17 ms; getCanonicalResource 21x 528 ms
+  getCanonicalResource took 329 ms
+run 5: 880 ms total, 563 ms in store calls, errors false; getStructureDefinition 13x 135 ms; getStructureDefinitions 80x 32 ms; getCanonicalResource 21x 396 ms
