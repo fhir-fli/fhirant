@@ -226,6 +226,54 @@ void main() {
     }
   });
 
+  // HIPAA integrity (fhir-fli/hipaa-program risk R18): a value that loses a
+  // clash is replaced, never erased. 45 CFR 164.312(c)(1) asks that ePHI
+  // not be "improperly altered or destroyed"; the site's history is where
+  // a reviewer finds what each phone wrote. Both orders: the losing phone
+  // syncing first, and the winning phone syncing first.
+  for (final losingFirst in [true, false]) {
+    test(
+        'the same field changed on two phones, the '
+        '${losingFirst ? 'losing' : 'winning'} phone syncing first: the '
+        "losing value is in the site's history of the record", () async {
+      final a = await newPhone();
+      final b = await newPhone();
+      await register(a);
+      await register(b);
+      await save(a.db, {'id': 'p1', 'birthDate': '1990-01-01'});
+      await syncNow(a);
+      await syncNow(b);
+      await save(a.db, {'id': 'p1', 'birthDate': '1991-01-01'});
+      await save(b.db, {'id': 'p1', 'birthDate': '1992-02-02'});
+      if (losingFirst) {
+        await syncNow(a);
+        await syncNow(b);
+      } else {
+        await syncNow(b);
+        await syncNow(a);
+      }
+      expect((await read(siteDb, 'p1'))!['birthDate'], '1992-02-02');
+      final onA = await a.db.getResourceHistory(
+        fhir.R4ResourceType.Patient,
+        'p1',
+      );
+      expect(
+        [for (final v in onA) v.toJson()['birthDate']],
+        contains('1991-01-01'),
+        reason: 'phone A keeps its own value in its history',
+      );
+      final history = await siteDb.getResourceHistory(
+        fhir.R4ResourceType.Patient,
+        'p1',
+      );
+      expect(
+        [for (final v in history) v.toJson()['birthDate']],
+        contains('1991-01-01'),
+        reason: "phone A's value lost the clash; the site must still hold it",
+      );
+    });
+  }
+
   test(
       'an order changed on two phones, drug on one and dose on the other: '
       'every store keeps the later whole order', () async {
