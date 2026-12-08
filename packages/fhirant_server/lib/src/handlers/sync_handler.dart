@@ -42,6 +42,19 @@ Future<Response> syncKickoffHandler(
   if (token != null && token is! String) {
     return outcomeResponse(400, 'invalid', 'token must be a string.');
   }
+  // Versions go up, current records come down (Grey 2026-12-08): the peer
+  // is sent every version saved here only when it is this server's
+  // upstream (Synchronizer.peerIsUpstream).
+  final upstreamParam = read.params['upstream'];
+  final upstream = switch (upstreamParam) {
+    null => false,
+    true || 'true' => true,
+    false || 'false' => false,
+    _ => null,
+  };
+  if (upstream == null) {
+    return outcomeResponse(400, 'invalid', 'upstream must be true or false.');
+  }
   final peerKey = syncPeerKey(peer);
   final origin = request.requestedUri;
   final localBase = baseUrl ??
@@ -68,6 +81,7 @@ Future<Response> syncKickoffHandler(
     ),
     remote: SyncClient(remoteEndpoint),
     floor: floor,
+    peerIsUpstream: upstream,
     onDone: remoteEndpoint.close,
   );
   if (job == null) {

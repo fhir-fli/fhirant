@@ -592,7 +592,11 @@ List<Map<String, Object?>> _auditEntries(
 /// or PATCH request's result is the resource itself. A DELETE entry
 /// deletes the identity its request URL names. Entries keep their
 /// positions, so the transaction-response answers them in the request's
-/// order.
+/// order. An entry's `request.ifMatch` is kept and checked as in any
+/// transaction (412, nothing written, when the resource is at another
+/// version): a sync sends one server's versions to another this way, and
+/// the first entry names the version it found there, so a save made there
+/// in between is never replaced unseen.
 ({fhir.Bundle? bundle, String? refusal}) _historyAsTransaction(
   fhir.Bundle history,
 ) {
@@ -619,6 +623,7 @@ List<Map<String, Object?>> _auditEntries(
           request: fhir.BundleRequest(
             method: fhir.HTTPVerb.dELETE,
             url: fhir.FhirUri('${parts[0]}/${parts[1]}'),
+            ifMatch: request.ifMatch,
           ),
         ),
       );
@@ -653,6 +658,7 @@ List<Map<String, Object?>> _auditEntries(
         request: fhir.BundleRequest(
           method: fhir.HTTPVerb.pUT,
           url: fhir.FhirUri(key),
+          ifMatch: request.ifMatch,
         ),
       ),
     );

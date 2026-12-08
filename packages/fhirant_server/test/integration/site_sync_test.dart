@@ -274,6 +274,60 @@ void main() {
     });
   }
 
+  Future<List<Object?>> birthDates(FhirAntDb db) async => [
+        for (final v in await db.getResourceHistory(
+          fhir.R4ResourceType.Patient,
+          'p1',
+        ))
+          v.toJson()['birthDate'],
+      ].reversed.toList();
+
+  test(
+      'two edits on a phone between syncs: the site holds both, in order '
+      '(versions go up)', () async {
+    final a = await newPhone();
+    await register(a);
+    await save(a.db, {'id': 'p1', 'birthDate': '1990-01-01'});
+    await syncNow(a);
+    await save(a.db, {'id': 'p1', 'birthDate': '1991-01-01'});
+    await save(a.db, {'id': 'p1', 'birthDate': '1993-03-03'});
+    final job = await syncNow(a);
+    expect(job.error, isNull);
+    expect(job.report.failures, isEmpty);
+    expect(await birthDates(siteDb), [
+      '1990-01-01',
+      '1991-01-01',
+      '1993-03-03',
+    ]);
+  });
+
+  test(
+      'a record only on the phone, saved twice before its first sync: the '
+      'site holds both versions', () async {
+    final a = await newPhone();
+    await register(a);
+    await save(a.db, {'id': 'p1', 'birthDate': '1990-01-01'});
+    await save(a.db, {'id': 'p1', 'birthDate': '1991-01-01'});
+    final job = await syncNow(a);
+    expect(job.error, isNull);
+    expect(job.report.failures, isEmpty);
+    expect(await birthDates(siteDb), ['1990-01-01', '1991-01-01']);
+  });
+
+  test(
+      "the site's own edits between syncs: the phone gets the current "
+      'record only (current records come down)', () async {
+    final a = await newPhone();
+    await register(a);
+    await save(a.db, {'id': 'p1', 'birthDate': '1990-01-01'});
+    await syncNow(a);
+    await save(siteDb, {'id': 'p1', 'birthDate': '1994-04-04'});
+    await save(siteDb, {'id': 'p1', 'birthDate': '1995-05-05'});
+    await syncNow(a);
+    expect((await read(a.db, 'p1'))!['birthDate'], '1995-05-05');
+    expect(await birthDates(a.db), isNot(contains('1994-04-04')));
+  });
+
   test(
       'an order changed on two phones, drug on one and dose on the other: '
       'every store keeps the later whole order', () async {

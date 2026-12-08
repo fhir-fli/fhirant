@@ -276,7 +276,10 @@ class SyncClient {
     );
     final answer = _decode(reply, what, 'POST');
     final answers = _entries(answer).toList();
-    if (answer['type'] != '$type-response' ||
+    // A history Bundle is applied as a transaction and answered as one
+    // (bundle_handler.dart `_historyAsTransaction`).
+    final answerType = type == 'history' ? 'transaction' : type;
+    if (answer['type'] != '$answerType-response' ||
         answers.length != entries.length) {
       throw SyncFailure('POST $what did not answer a $type-response with '
           'one entry each');
@@ -360,6 +363,60 @@ class SyncClient {
       versionId: etagVersion(reply.headers['etag']),
       body: reply.body,
     );
+  }
+
+  /// [versions] of one resource as the entries of a history Bundle. R4B
+  /// http.html (hl7.org/fhir/R4B/http.html, read 2026-11-19), §3.1.0.11.4:
+  /// "servers SHOULD accept a history Bundle - this makes it possible to
+  /// replicate data from one server to another"; §3.1.0.12: a history is
+  /// "sorted with oldest versions last". So [versions], given oldest
+  /// first, are listed newest first, and the oldest carries `ifMatch` on
+  /// [ifMatch] when given: the server applies them in the order they were
+  /// saved, and only over the version the sync found there.
+  static List<Map<String, dynamic>> historyEntries(
+    String key,
+    List<SyncVersion> versions, {
+    String? ifMatch,
+  }) =>
+      [
+        for (var i = versions.length - 1; i >= 0; i--)
+          {
+            if (!versions[i].deleted) 'resource': versions[i].json,
+            'request': {
+              'method': versions[i].deleted ? 'DELETE' : 'PUT',
+              'url': key,
+              if (i == 0 && ifMatch != null) 'ifMatch': 'W/"$ifMatch"',
+            },
+          },
+      ];
+
+  /// Sends [versions] of [key] (oldest first) as one history Bundle
+  /// ([historyEntries]), all applied or none. Returns the status (412 when
+  /// the resource was not at [ifMatch]), the version the newest became, and
+  /// the reply's body.
+  Future<({int status, String? versionId, String body})> replay(
+    String key,
+    List<SyncVersion> versions, {
+    String? ifMatch,
+  }) async {
+    final reply = await endpoint.send(
+      'POST',
+      '',
+      headers: {'content-type': 'application/fhir+json'},
+      body: jsonEncode({
+        'resourceType': 'Bundle',
+        'type': 'history',
+        'entry': historyEntries(key, versions, ifMatch: ifMatch),
+      }),
+    );
+    if (reply.status != 200) {
+      return (status: reply.status, versionId: null, body: reply.body);
+    }
+    final answers = _entries(_decode(reply, 'history of $key', 'POST'));
+    final newest = answers.isEmpty
+        ? null
+        : (answers.first['response'] as Map?)?['etag'] as String?;
+    return (status: 200, versionId: etagVersion(newest), body: reply.body);
   }
 
   /// Deletes [key], with `If-Match` on [ifMatch]; returns the reply.

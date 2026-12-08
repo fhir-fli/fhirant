@@ -163,6 +163,9 @@ class SiteSync {
         }),
       ),
       remote: SyncClient(remote),
+      // The site is the phone's upstream: it is sent every version the
+      // phone saved, not only the merged record (Grey 2026-12-08).
+      peerIsUpstream: true,
       floor: floor,
       onDone: remote.close,
     );

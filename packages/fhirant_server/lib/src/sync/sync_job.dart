@@ -120,6 +120,7 @@ class SyncJobs {
     required SyncClient local,
     required SyncClient remote,
     StorageFloor? floor,
+    bool peerIsUpstream = false,
     void Function()? onDone,
   }) async {
     // Two starts at once in this process both reach the claim; the store
@@ -150,6 +151,7 @@ class SyncJobs {
         local: local,
         remote: remote,
         floor: floor,
+        peerIsUpstream: peerIsUpstream,
         report: job.report,
         stillHeld: () {
           if (lost) throw const SyncLeaseLost();
@@ -194,12 +196,14 @@ class SyncLeaseLost implements Exception {
 typedef _Seen = ({String? versionId, bool deleted});
 
 /// A resource on its way to the other side in a batch: its key, the JSON,
-/// the version it was copied from, and its size in bytes.
+/// the version it was copied from, its size in bytes, and, to an upstream
+/// peer, every version this side holds, oldest first (the last is [json]).
 typedef _Copy = ({
   String key,
   Map<String, dynamic> json,
   String source,
   int bytes,
+  List<SyncVersion>? versions,
 });
 
 /// Brings this server and a peer to the same content for every resource
@@ -231,6 +235,19 @@ typedef _Copy = ({
 ///
 /// The history cursors move only when every resource went through: a
 /// refused write is tried again next time rather than skipped for good.
+///
+/// Versions go up, current records come down (Grey 2026-12-08). To a peer
+/// that is this server's upstream ([peerIsUpstream]: a phone's site, a
+/// site's cloud), every version this side saved since the last sync goes
+/// too, oldest first, before the merged result, in one history Bundle
+/// applied whole ([SyncClient.replay]); a copy carries its whole history.
+/// So a value that lost a clash, or an edit made and changed again between
+/// two syncs, is in the upstream's history of the record, whichever phone
+/// synced first: the site is where the record is reviewed (HIPAA integrity,
+/// fhir-fli/hipaa-program risk R18; Scarab SYNC-PLAN.md, "the other value
+/// stays in the record's history"). Down, only the merged record is
+/// written, as before: a phone holds the record, not the site's history of
+/// it.
 class Synchronizer {
   /// Creates one run.
   Synchronizer({
@@ -241,6 +258,7 @@ class Synchronizer {
     required this.report,
     this.floor,
     this.stillHeld,
+    this.peerIsUpstream = false,
   });
 
   /// This server's store, for the sync bookkeeping.
@@ -264,6 +282,10 @@ class Synchronizer {
   /// Called before each write to either side; throws when this run must
   /// not write any more ([SyncLeaseLost]).
   final void Function()? stillHeld;
+
+  /// Whether the peer is this server's upstream, which is sent every
+  /// version this side saved, not only the merged record.
+  final bool peerIsUpstream;
 
   /// The most bytes of resources one batch carries: under the 16 MiB body
   /// a fhirant peer takes by default (`maxRequestBody`), with room for the
@@ -325,7 +347,12 @@ class Synchronizer {
           return;
         }
         copied.add(key);
-        await _queue(key, version, toPeer: true);
+        await _queue(
+          key,
+          version,
+          toPeer: true,
+          versions: peerIsUpstream ? await local.history(key) : null,
+        );
       });
       await _flush(toPeer: true);
     }
@@ -374,8 +401,15 @@ class Synchronizer {
     String key,
     SyncVersion version, {
     required bool toPeer,
+    List<SyncVersion>? versions,
   }) async {
-    final bytes = utf8.encode(jsonEncode(version.json)).length;
+    final bytes = versions == null
+        ? utf8.encode(jsonEncode(version.json)).length
+        : versions.fold<int>(
+            0,
+            (n, v) =>
+                n + (v.deleted ? 0 : utf8.encode(jsonEncode(v.json)).length),
+          );
     final queued = toPeer ? _toPeerBytes : _toHereBytes;
     final list = toPeer ? _toPeer : _toHere;
     if (list.isNotEmpty &&
@@ -388,6 +422,7 @@ class Synchronizer {
         json: version.json!,
         source: version.versionId,
         bytes: bytes,
+        versions: versions,
       ),
     );
     if (toPeer) {
@@ -416,6 +451,10 @@ class Synchronizer {
     // (syncLocalHandler) and is refused whole when it would cut into it;
     // the peer was not written for a copy, so nothing is left half done.
     final client = toPeer ? remote : local;
+    if (copies.any((c) => c.versions != null)) {
+      await _flushHistories(copies, client, where, toPeer: toPeer);
+      return;
+    }
     final entries = [
       for (final c in copies)
         {
@@ -458,6 +497,73 @@ class Synchronizer {
           c.key,
           local: toPeer ? c.source : a.versionId,
           remote: toPeer ? a.versionId : c.source,
+        );
+      }
+    });
+  }
+
+  /// Writes [copies] with their whole histories to [client] in one history
+  /// Bundle, each resource's versions newest first, and records each one
+  /// written. A history Bundle is applied whole, and has no batch form: a
+  /// refused one is sent again a resource at a time, so one the side will
+  /// not take holds back only itself.
+  Future<void> _flushHistories(
+    List<_Copy> copies,
+    SyncClient client,
+    String where, {
+    required bool toPeer,
+  }) async {
+    final blocks = [
+      for (final c in copies)
+        SyncClient.historyEntries(
+          c.key,
+          c.versions ?? [SyncVersion(c.source, DateTime.now(), c.json)],
+        ),
+    ];
+    List<({int status, String? versionId, String detail})>? answers;
+    try {
+      answers = await client.bundle('history', [for (final b in blocks) ...b]);
+    } on SyncFailure {
+      answers = null;
+    }
+    // The newest version of each copy: the first entry of its block.
+    final written = <({_Copy copy, String? versionId})>[];
+    if (answers != null) {
+      var at = 0;
+      for (var i = 0; i < copies.length; i++) {
+        final a = answers[at];
+        at += blocks[i].length;
+        if (a.status < 200 || a.status >= 300) {
+          report.failures.add(
+            '${copies[i].key}: write $where answered ${a.status}: ${a.detail}',
+          );
+          continue;
+        }
+        written.add((copy: copies[i], versionId: a.versionId));
+      }
+    } else {
+      for (final c in copies) {
+        final r = await client.replay(
+          c.key,
+          c.versions ?? [SyncVersion(c.source, DateTime.now(), c.json)],
+        );
+        if (r.status != 200) {
+          report.failures.add(
+            '${c.key}: write $where answered ${r.status}: ${_start(r.body)}',
+          );
+          continue;
+        }
+        written.add((copy: c, versionId: r.versionId));
+      }
+    }
+    await db.transaction<void>(() async {
+      for (final w in written) {
+        toPeer ? report.writtenToPeer++ : report.writtenHere++;
+        await db.setSyncPair(
+          peer,
+          w.copy.key,
+          local: toPeer ? w.copy.source : w.versionId,
+          remote: toPeer ? w.versionId : w.copy.source,
         );
       }
     });
@@ -519,7 +625,14 @@ class Synchronizer {
 
     // The peer first.
     stillHeld?.call();
-    final peerNow = await _apply(remote, key, there, json, toPeer: true);
+    final peerNow = await _apply(
+      remote,
+      key,
+      there,
+      json,
+      toPeer: true,
+      carry: peerIsUpstream ? here.since : const [],
+    );
     if (peerNow == null) return;
     final hereNow = await _apply(local, key, here, json, toPeer: false);
     await db.setSyncPair(
@@ -536,15 +649,48 @@ class Synchronizer {
   /// something else. Returns the version the side is at afterwards
   /// (wrapped, so a side that never had the resource reads as a null
   /// version), or null when the side changed meanwhile (412) or refused.
+  ///
+  /// [carry] (to an upstream peer: this side's versions since the last
+  /// sync, oldest first) goes first, then [json] unless the last of them
+  /// already is it, all in one history Bundle; sent even when the side
+  /// already holds [json], since what it lacks is the versions.
   Future<({String? versionId})?> _apply(
     SyncClient client,
     String key,
     SyncSide side,
     Map<String, dynamic>? json, {
     required bool toPeer,
+    List<SyncVersion> carry = const [],
   }) async {
     final current = side.current;
     final where = toPeer ? 'peer' : 'here';
+    if (carry.isNotEmpty) {
+      final lastIsResult = sameContent(json, carry.last.json);
+      final versions = [
+        ...carry,
+        if (!lastIsResult) SyncVersion('merged', DateTime.now(), json),
+      ];
+      final reply = await client.replay(
+        key,
+        versions,
+        ifMatch: side.present ? current!.versionId : null,
+      );
+      if (reply.status == 412) {
+        report.retryLater.add('$key (changed $where during the sync)');
+        return null;
+      }
+      if (reply.status >= 300) {
+        throw SyncFailure('write $where answered ${reply.status}: '
+            '${_start(reply.body)}');
+      }
+      if (json == null) {
+        toPeer ? report.deletedOnPeer++ : report.deletedHere++;
+        final after = await client.history(key);
+        return (versionId: after.isEmpty ? null : after.last.versionId);
+      }
+      toPeer ? report.writtenToPeer++ : report.writtenHere++;
+      return (versionId: reply.versionId);
+    }
     if (json == null) {
       if (!side.present) return (versionId: current?.versionId);
       final reply = await client.delete(key, ifMatch: current!.versionId);

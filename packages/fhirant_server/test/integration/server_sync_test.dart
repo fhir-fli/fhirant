@@ -64,6 +64,7 @@ void main() {
     String? token,
     Handler? on,
     String? caller,
+    bool? upstream,
   }) async {
     final handler = on ?? here.handler;
     final kick = await handler(
@@ -77,6 +78,8 @@ void main() {
           'parameter': [
             {'name': 'peer', 'valueUrl': peerUrl},
             if (token != null) {'name': 'token', 'valueString': token},
+            if (upstream != null)
+              {'name': 'upstream', 'valueBoolean': upstream},
           ],
         }),
       ),
@@ -108,6 +111,12 @@ void main() {
 
   int count(Map<String, List<Object?>> r, String name) =>
       (r[name]?.single as int?) ?? 0;
+
+  Future<List<Object?>> genders(FhirAntDb db) async => [
+        for (final v
+            in await db.getResourceHistory(fhir.R4ResourceType.Patient, 'p1'))
+          v.toJson()['gender'],
+      ].reversed.toList();
 
   Future<Map<String, dynamic>?> read(FhirAntDb db, String id) async =>
       (await db.getResource(fhir.R4ResourceType.Patient, id))?.toJson();
@@ -512,6 +521,49 @@ void main() {
       expect(await here.db.syncCursor(peerUrl), isNull);
     });
 
+    test(
+        'to an upstream peer, a resource the peer changes during the sync '
+        'is not written over: none of the versions go, and next time all do',
+        () async {
+      await save(here.db, start);
+      await sync(upstream: true);
+      await save(here.db, {...start, 'gender': 'male'});
+      await save(here.db, {...start, 'gender': 'other'});
+      var raced = false;
+      final racingPeer = SyncClient(
+        _Intercept(
+          RemoteEndpoint(Uri.parse(peerUrl)),
+          (method, path) => null,
+          before: (method, path) async {
+            if (method == 'POST' && !raced) {
+              raced = true;
+              await save(there.db, {...start, 'birthDate': '1990-09-09'});
+            }
+          },
+        ),
+      );
+      final report = SyncReport();
+      await Synchronizer(
+        db: here.db,
+        peer: peerUrl,
+        local: localClient(),
+        remote: racingPeer,
+        report: report,
+        peerIsUpstream: true,
+      ).run();
+      expect(report.retryLater, hasLength(1), reason: '${report.failures}');
+      expect(await genders(there.db), ['female', 'female']);
+
+      await sync(upstream: true);
+      expect(
+        await genders(there.db),
+        containsAllInOrder(<String>['female', 'male', 'other']),
+      );
+      final p = (await read(there.db, 'p1'))!;
+      expect(p['gender'], 'other');
+      expect(p['birthDate'], '1990-09-09');
+    });
+
     test('a resource the peer changes during the sync is merged next time',
         () async {
       await save(here.db, start);
@@ -622,6 +674,41 @@ void main() {
     expect(refused.statusCode, 403);
     await secured.server.stop();
     await secured.db.close();
+  });
+
+  test(
+      'to an upstream peer, every version saved here since the last sync '
+      'goes up; to any other, only the latest', () async {
+    await save(here.db, start);
+    await sync(upstream: true);
+    await save(here.db, {...start, 'gender': 'male'});
+    await save(here.db, {...start, 'gender': 'other'});
+    final up = await sync(upstream: true);
+    expect(up['failures'], isNull);
+    expect(await genders(there.db), ['female', 'male', 'other']);
+
+    await save(here.db, {...start, 'gender': 'unknown'});
+    await save(here.db, {...start, 'gender': 'female'});
+    await sync();
+    expect(await genders(there.db), ['female', 'male', 'other', 'female']);
+  });
+
+  test('upstream must be true or false', () async {
+    final r = await here.handler(
+      testRequest(
+        'POST',
+        r'/$sync',
+        headers: {'content-type': 'application/fhir+json'},
+        body: jsonEncode({
+          'resourceType': 'Parameters',
+          'parameter': [
+            {'name': 'peer', 'valueUrl': peerUrl},
+            {'name': 'upstream', 'valueString': 'maybe'},
+          ],
+        }),
+      ),
+    );
+    expect(r.statusCode, 400);
   });
 
   test('a peer that is not an http(s) URL is refused', () async {

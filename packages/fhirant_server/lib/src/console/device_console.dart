@@ -473,6 +473,7 @@ class DeviceConsole {
     String? username,
     String? password,
     String? token,
+    bool upstream = false,
   }) async {
     final problem = syncPeerProblem(peer);
     if (problem != null) {
@@ -498,6 +499,7 @@ class DeviceConsole {
         'parameter': [
           {'name': 'peer', 'valueUrl': '$base'},
           if (runToken != null) {'name': 'token', 'valueString': runToken},
+          if (upstream) {'name': 'upstream', 'valueBoolean': true},
         ],
       },
     );
