@@ -466,7 +466,7 @@ void main() {
 
   for (final ticked in [true, false]) {
     testWidgets(
-        "a device asking to keep this site's records gets it only when the "
+        "a device asking to keep this server's records gets it only when the "
         'box is ticked (ticked: $ticked)', (tester) async {
       await pumpScreen(tester);
       await signIn(tester, adminName, adminPassword);
@@ -538,7 +538,7 @@ void main() {
 
   testWidgets(
       'Add a phone shows a QR code a phone joins with, once, as a device '
-      "keeping this site's records", (tester) async {
+      "keeping this server's records", (tester) async {
     const fingerprint = 'ab:cd';
     await pumpScreen(
       tester,

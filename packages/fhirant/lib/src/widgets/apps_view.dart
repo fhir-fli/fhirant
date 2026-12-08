@@ -109,7 +109,7 @@ class _AppsViewState extends State<AppsView> {
                         title: const Text('Add a phone'),
                         subtitle: const Text(
                           'The phone scans a code shown here and joins this '
-                          "server: it keeps this site's records and sends "
+                          "server: it keeps this server's records and sends "
                           'its access log here.',
                         ),
                         isThreeLine: true,
@@ -137,7 +137,7 @@ class _AppsViewState extends State<AppsView> {
                               if (a.jwks != null)
                                 'signs in as itself: ${_scopes(a)}',
                               if (a.systemScopes.contains(deviceRecordsScope))
-                                "keeps this site's records",
+                                "keeps this server's records",
                               'registered ${clock(a.registered)}',
                             ].join('\n'),
                           ),
@@ -306,7 +306,7 @@ class _AppsViewState extends State<AppsView> {
               'system_scopes': existing.systemScopes,
             }),
     );
-    // A phone that keeps this site's records reads and writes every record.
+    // A phone that keeps this server's records reads and writes every record.
     // Only the administrator grants that, here; a pasted registration
     // asking for it is the device's word, not a grant.
     var keepsRecords =
@@ -368,7 +368,7 @@ class _AppsViewState extends State<AppsView> {
                   value: keepsRecords,
                   onChanged: (v) => setDialog(() => keepsRecords = v ?? false),
                   contentPadding: EdgeInsets.zero,
-                  title: const Text("Keeps this site's records"),
+                  title: const Text("Keeps this server's records"),
                   subtitle: const Text(
                     'For a phone that holds a copy of every record and syncs '
                     'with this server: it may read and write every record. '
@@ -419,7 +419,7 @@ class _AppsViewState extends State<AppsView> {
         return;
       }
       // A device's registration grants adding its access-log records, and,
-      // when the administrator ticks it here, keeping this site's records.
+      // when the administrator ticks it here, keeping this server's records.
       // What the pasted text asks for is the device's word, not the
       // administrator's choice, so it grants nothing more; a wider grant
       // (system/*.* opens backup, restore and sync) was taken from the
@@ -431,7 +431,7 @@ class _AppsViewState extends State<AppsView> {
         showMessage(
           context,
           "A device's registration may ask only to add access-log records "
-          "($auditForwardScope) and to keep this site's records "
+          "($auditForwardScope) and to keep this server's records "
           '($deviceRecordsScope). This one asks for '
           '${pasted.scopes.join(' ')}, so nothing was registered.',
         );
@@ -444,7 +444,7 @@ class _AppsViewState extends State<AppsView> {
     } else if (keepsRecords) {
       showMessage(
         context,
-        "Only a device keeps this site's records: paste its registration.",
+        "Only a device keeps this server's records: paste its registration.",
       );
       return;
     }

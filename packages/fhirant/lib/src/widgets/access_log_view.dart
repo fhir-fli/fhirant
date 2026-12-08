@@ -104,9 +104,9 @@ class _AccessLogViewState extends State<AccessLogView> {
     if (!await confirmAction(
       context,
       'Stop sending the access log?',
-      'Records stay on this phone. Nothing is sent until a site is set '
+      'Records stay on this phone. Nothing is sent until a main server is set '
           'again, and the retention sweep may then remove old records '
-          'the site never received.',
+          'the main server never received.',
     )) {
       return;
     }
@@ -131,7 +131,7 @@ class _AccessLogViewState extends State<AccessLogView> {
     if (!mounted) return;
     showMessage(
       context,
-      "Copied. On the site's Apps screen: Register an app, then paste it "
+      "Copied. On the main server's Apps screen: Register an app, then paste it "
       'into "A device\'s registration".',
     );
   }
@@ -156,11 +156,11 @@ class _AccessLogViewState extends State<AccessLogView> {
               key: const Key('access-log-copy'),
               onPressed: () => _copy(s),
               icon: const Icon(Icons.copy),
-              label: const Text('Copy for the site'),
+              label: const Text('Copy for the main server'),
             ),
           ),
           const SizedBox(height: 24),
-          Text('Site server', style: theme.textTheme.titleMedium),
+          Text('Main server', style: theme.textTheme.titleMedium),
           TextField(
             key: const Key('access-log-site'),
             controller: _site,
@@ -168,7 +168,7 @@ class _AccessLogViewState extends State<AccessLogView> {
             keyboardType: TextInputType.url,
             decoration: const InputDecoration(
               labelText: 'Address',
-              hintText: 'https://site.example:8443',
+              hintText: 'https://server.example:8443',
               helperText: 'Where this phone sends its access log',
             ),
           ),
@@ -178,7 +178,8 @@ class _AccessLogViewState extends State<AccessLogView> {
             autocorrect: false,
             decoration: const InputDecoration(
               labelText: 'Certificate fingerprint (SHA-256)',
-              helperText: 'For a site on a phone: as its Network card shows '
+              helperText:
+                  'For a main server on a phone: as its Network card shows '
                   'it',
               helperMaxLines: 2,
             ),
@@ -235,7 +236,7 @@ class _AccessLogViewState extends State<AccessLogView> {
             const SizedBox(height: 8),
             const Text(
               'While the server runs, waiting records are sent every five '
-              'minutes. Records stay on this phone until the site has '
+              'minutes. Records stay on this phone until the main server has '
               'them.',
             ),
           ],
