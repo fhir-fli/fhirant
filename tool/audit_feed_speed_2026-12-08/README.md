@@ -17,3 +17,7 @@ fhir_validation 0.13.3, fhir_path 0.15.x as locked on main 29656c3. One scarab-s
 Every FHIRPath invariant the validator runs asks the store for every
 StructureDefinition (fhir_path `fhir_worker_context.dart` line 56), and
 `DbResourceCache.getStructureDefinitions` reads and parses all of them each time.
+
+Memory for one held copy (`packages/fhirant_server/tool/sd_memory.dart`, result-sd-memory.txt):
+918 StructureDefinitions, 39 MB of JSON, decoded and held: resident size rose 86 MB (a second
+run: 104 MB). Measured on this laptop's Dart VM, not on a phone.

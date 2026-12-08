@@ -1,0 +1,1 @@
+918 StructureDefinitions, 39 MB of JSON; resident 733 MB before, 820 MB holding them: 86 MB
