@@ -104,6 +104,9 @@ class PlatformStoreVault implements StoreVault {
         'sealed': sealed,
         'title': 'Open FHIR ANT',
         'subtitle': 'Use the code that unlocks this phone',
+        // The second prompt, when the phone dropped the first because it
+        // stayed open too long (StoreVault.kt, confirm).
+        'retry': 'That took too long. Please try again.',
       });
 
   static Future<T> _call<T>(String method, Map<String, Object?> args) async {

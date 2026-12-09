@@ -85,6 +85,7 @@ class StoreVault(private val activity: FragmentActivity) : MethodChannel.MethodC
                     call.argument<ByteArray>("sealed")!!,
                     call.argument<String>("title") ?: "Open FHIR ANT",
                     call.argument<String>("subtitle") ?: "Use the code that unlocks this phone",
+                    call.argument<String>("retry") ?: "That took too long. Please try again.",
                     result,
                 )
                 else -> result.notImplemented()
@@ -134,7 +135,7 @@ class StoreVault(private val activity: FragmentActivity) : MethodChannel.MethodC
         return cipher.doFinal(secret)
     }
 
-    private fun open(sealed: ByteArray, title: String, subtitle: String, result: MethodChannel.Result) {
+    private fun open(sealed: ByteArray, title: String, subtitle: String, retry: String, result: MethodChannel.Result) {
         // Something was sealed but the key is gone: Android deletes a
         // screen-lock-bound key when the screen lock is removed.
         val key = privateKey(ALIAS)
@@ -144,8 +145,8 @@ class StoreVault(private val activity: FragmentActivity) : MethodChannel.MethodC
         }
         val cipher = Cipher.getInstance(TRANSFORMATION)
         if (perUse(key)) {
-            cipher.init(Cipher.DECRYPT_MODE, key, OAEP)
-            confirm(cipher, title, subtitle, result) { c -> c.doFinal(sealed) }
+            val fresh = { Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.DECRYPT_MODE, key, OAEP) } }
+            confirm(fresh, title, subtitle, retry, result) { c -> c.doFinal(sealed) }
             return
         }
         // Below API 30 (or a key made there): confirm first, then use the
@@ -191,14 +192,31 @@ class StoreVault(private val activity: FragmentActivity) : MethodChannel.MethodC
         return true
     }
 
-    /** Asks for the screen lock, then runs [use] with the unlocked cipher. */
+    /**
+     * Asks for the screen lock, then runs [use] with the unlocked cipher.
+     *
+     * The decryption starts when [fresh] makes the cipher, before the prompt,
+     * because the confirmation is bound to that one operation. A StrongBox
+     * drops an operation left open too long: on a OnePlus CPH2749 (NXP SN220,
+     * Android 16) this key's shape decrypted after a 20 s wait and failed
+     * after 30 s and 40 s with INVALID_OPERATION_HANDLE, while the TEE worked
+     * at 40 s (measured 2026-12-09; scarab PR #23 found the same for its AES
+     * key, 20 s ok, 25 s and more failing). NXP's StrongBox closes its session
+     * 20 s after an operation begins (react-native-biometrics PR #111, merged
+     * 2026-10-21). So when the operation is found dropped after a
+     * confirmation, a fresh one is made and the prompt shown once more with
+     * [retry], as that library does; a second drop is a failure.
+     */
     private fun confirm(
-        cipher: Cipher,
+        fresh: () -> Cipher,
         title: String,
         subtitle: String,
+        retry: String,
         result: MethodChannel.Result,
+        retried: Boolean = false,
         use: (Cipher) -> ByteArray,
     ) {
+        val cipher = fresh()
         var answered = false
         fun answer(block: () -> Unit) {
             if (answered) return
@@ -213,7 +231,21 @@ class StoreVault(private val activity: FragmentActivity) : MethodChannel.MethodC
                     try {
                         result.success(use(r.cryptoObject!!.cipher!!))
                     } catch (e: Exception) {
-                        result.error("failure", "${e.javaClass.simpleName}: ${e.message}", null)
+                        when {
+                            !dropped(e) -> result.error("failure", "${e.javaClass.simpleName}: ${e.message}", null)
+                            retried -> result.error("failure", "the phone dropped the decryption twice", null)
+                            // After the first prompt has closed (500 ms, as the
+                            // library found the second prompt needs).
+                            else -> android.os.Handler(activity.mainLooper).postDelayed({
+                                try {
+                                    confirm(fresh, title, retry, retry, result, retried = true, use = use)
+                                } catch (e2: KeyPermanentlyInvalidatedException) {
+                                    result.error("invalidated", e2.message, null)
+                                } catch (e2: Exception) {
+                                    result.error("failure", "${e2.javaClass.simpleName}: ${e2.message}", null)
+                                }
+                            }, 500)
+                        }
                     }
                 }
 
@@ -235,6 +267,13 @@ class StoreVault(private val activity: FragmentActivity) : MethodChannel.MethodC
             .build()
         prompt.authenticate(info, BiometricPrompt.CryptoObject(cipher))
     }
+
+    /** Whether [e] says the Keystore had dropped the operation (seen as "Invalid operation handle"). */
+    private fun dropped(e: Throwable): Boolean =
+        generateSequence(e) { it.cause }.any {
+            it.message?.contains("INVALID_OPERATION_HANDLE") == true ||
+                it.message?.contains("invalid operation handle", ignoreCase = true) == true
+        }
 
     private fun privateKey(alias: String): PrivateKey? = keyStore.getKey(alias, null) as PrivateKey?
 
