@@ -10,7 +10,6 @@ import 'package:fhirant_server/src/sync/merge.dart';
 import 'package:fhirant_server/src/sync/sync_endpoint.dart';
 import 'package:fhirant_server/src/sync/sync_job.dart';
 import 'package:shelf/shelf.dart';
-import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:test/test.dart';
 
 import 'test_helpers.dart';
@@ -21,6 +20,8 @@ import 'test_helpers.dart';
 /// changed takes the newer save by each server's own clock, every version
 /// stays in history).
 void main() {
+  // Every peer is https; one identity serves them all here.
+  final tls = TestTls();
   late ({FhirAntDb db, Handler handler, FhirAntServer server}) here;
   late ({FhirAntDb db, Handler handler, FhirAntServer server}) there;
   late HttpServer peerSocket;
@@ -29,10 +30,10 @@ void main() {
   late List<String> peerRequests;
 
   setUp(() async {
-    here = await createTestServer(devMode: true);
-    there = await createTestServer(devMode: true);
+    here = await createTestServer(devMode: true, syncPeerClient: tls.client);
+    there = await createTestServer(devMode: true, syncPeerClient: tls.client);
     peerRequests = [];
-    peerSocket = await shelf_io.serve(
+    peerSocket = await tls.serve(
       (request) async {
         if (request.method != 'POST') {
           peerRequests.add('${request.method} ${request.url.path}');
@@ -44,10 +45,8 @@ void main() {
         peerRequests.add('POST ${request.url.path}${type ?? ''}');
         return there.handler(request.change(body: body));
       },
-      InternetAddress.loopbackIPv4,
-      0,
     );
-    peerUrl = 'http://127.0.0.1:${peerSocket.port}';
+    peerUrl = TestTls.base(peerSocket);
   });
 
   tearDown(() async {
@@ -263,7 +262,11 @@ void main() {
   test("copies this server's floor would not hold are refused, not lost",
       () async {
     final disk = _FillsUp();
-    final full = await createTestServer(devMode: true, diskSpace: disk);
+    final full = await createTestServer(
+      devMode: true,
+      diskSpace: disk,
+      syncPeerClient: tls.client,
+    );
     addTearDown(() async {
       await full.server.stop();
       await full.db.close();
@@ -447,8 +450,12 @@ void main() {
   group('runs that do not finish', () {
     /// The peer, failing every write after [allowed] writes went through,
     /// including the entries of a batch past that count.
-    SyncClient failingPeer(int allowed) =>
-        SyncClient(_GoesDown(RemoteEndpoint(Uri.parse(peerUrl)), allowed));
+    SyncClient failingPeer(int allowed) => SyncClient(
+          _GoesDown(
+            RemoteEndpoint(Uri.parse(peerUrl), client: tls.client()),
+            allowed,
+          ),
+        );
 
     SyncClient localClient() => SyncClient(
           LocalEndpoint(
@@ -514,7 +521,7 @@ void main() {
         local: localClient(),
         remote: SyncClient(
           _Intercept(
-            RemoteEndpoint(Uri.parse(peerUrl)),
+            RemoteEndpoint(Uri.parse(peerUrl), client: tls.client()),
             (method, path) => method == 'POST'
                 ? (status: 500, headers: <String, String>{}, body: 'no')
                 : null,
@@ -539,7 +546,7 @@ void main() {
       var raced = false;
       final racingPeer = SyncClient(
         _Intercept(
-          RemoteEndpoint(Uri.parse(peerUrl)),
+          RemoteEndpoint(Uri.parse(peerUrl), client: tls.client()),
           (method, path) => null,
           before: (method, path) async {
             if (method == 'POST' && !raced) {
@@ -580,7 +587,10 @@ void main() {
         db: here.db,
         peer: peerUrl,
         local: local ?? localClient(),
-        remote: remote ?? SyncClient(RemoteEndpoint(Uri.parse(peerUrl))),
+        remote: remote ??
+            SyncClient(
+              RemoteEndpoint(Uri.parse(peerUrl), client: tls.client()),
+            ),
         report: report,
         peerIsUpstream: true,
       ).run();
@@ -644,7 +654,7 @@ void main() {
       await save(here.db, {'id': 'p2', 'gender': 'female'});
       final refusing = SyncClient(
         _Intercept(
-          RemoteEndpoint(Uri.parse(peerUrl)),
+          RemoteEndpoint(Uri.parse(peerUrl), client: tls.client()),
           (method, path) => method == 'POST' && path.isEmpty
               ? (status: 405, headers: <String, String>{}, body: 'no')
               : null,
@@ -670,7 +680,7 @@ void main() {
       await save(there.db, start);
       final batch = SyncClient(
         _Intercept(
-          RemoteEndpoint(Uri.parse(peerUrl)),
+          RemoteEndpoint(Uri.parse(peerUrl), client: tls.client()),
           (method, path) => method == 'POST'
               ? (
                   status: 200,
@@ -706,7 +716,8 @@ void main() {
     test('a history too large for one request goes one version at a time',
         () async {
       peerRequests.clear();
-      final client = SyncClient(RemoteEndpoint(Uri.parse(peerUrl)));
+      final client =
+          SyncClient(RemoteEndpoint(Uri.parse(peerUrl), client: tls.client()));
       final reply = await client.replay(
         'Patient/p1',
         [
@@ -734,7 +745,7 @@ void main() {
       var raced = false;
       final racingPeer = SyncClient(
         _Intercept(
-          RemoteEndpoint(Uri.parse(peerUrl)),
+          RemoteEndpoint(Uri.parse(peerUrl), client: tls.client()),
           (method, path) {
             if (method == 'PUT' && !raced) {
               raced = true;
@@ -770,9 +781,8 @@ void main() {
   });
 
   test("a sync started from the peer's side agrees with this side", () async {
-    final hereSocket =
-        await shelf_io.serve(here.handler, InternetAddress.loopbackIPv4, 0);
-    final hereUrl = 'http://127.0.0.1:${hereSocket.port}';
+    final hereSocket = await tls.serve(here.handler);
+    final hereUrl = TestTls.base(hereSocket);
     await save(here.db, start);
     await sync();
     await save(there.db, {...start, 'gender': 'male'});
@@ -815,7 +825,7 @@ void main() {
   });
 
   test('only an administrator or a system scope may start a sync', () async {
-    final secured = await createTestServer();
+    final secured = await createTestServer(syncPeerClient: tls.client);
     final clinician = await issueTestToken(secured.db, username: 'nurse');
     final refused = await secured.handler(
       testRequest(
@@ -891,12 +901,11 @@ void main() {
   });
 
   test('a peer that needs a token gets the one given', () async {
-    final secured = await createTestServer();
-    final socket =
-        await shelf_io.serve(secured.handler, InternetAddress.loopbackIPv4, 0);
+    final secured = await createTestServer(syncPeerClient: tls.client);
+    final socket = await tls.serve(secured.handler);
     final admin =
         await issueTestToken(secured.db, username: 'peer-admin', role: 'admin');
-    peerUrl = 'http://127.0.0.1:${socket.port}';
+    peerUrl = TestTls.base(socket);
     await save(here.db, {'id': 'carried', 'gender': 'male'});
 
     final withToken = await sync(token: admin);
@@ -912,10 +921,9 @@ void main() {
   });
 
   test('without the token the peer refuses and the sync says so', () async {
-    final secured = await createTestServer();
-    final socket =
-        await shelf_io.serve(secured.handler, InternetAddress.loopbackIPv4, 0);
-    peerUrl = 'http://127.0.0.1:${socket.port}';
+    final secured = await createTestServer(syncPeerClient: tls.client);
+    final socket = await tls.serve(secured.handler);
+    peerUrl = TestTls.base(socket);
     await save(here.db, {'id': 'carried', 'gender': 'male'});
 
     final kick = await here.handler(
@@ -955,7 +963,8 @@ void main() {
         {'resourceType': 'Patient', 'id': r'a$b'},
       ]) {
         final hostile = SyncClient(
-          _Intercept(RemoteEndpoint(Uri.parse(peerUrl)), (method, path) {
+          _Intercept(RemoteEndpoint(Uri.parse(peerUrl), client: tls.client()),
+              (method, path) {
             if (method != 'GET' || !path.startsWith('_history')) return null;
             return (
               status: 200,
@@ -1012,7 +1021,7 @@ void main() {
     });
 
     test('a caller who may only read writes nothing here', () async {
-      final secured = await createTestServer();
+      final secured = await createTestServer(syncPeerClient: tls.client);
       final reader = await issueTestToken(
         secured.db,
         username: 'reader',
@@ -1033,7 +1042,7 @@ void main() {
     });
 
     test("what the sync writes here is audited as its caller's", () async {
-      final secured = await createTestServer();
+      final secured = await createTestServer(syncPeerClient: tls.client);
       final admin = await issueTestToken(
         secured.db,
         username: 'sync-admin',
@@ -1072,7 +1081,7 @@ void main() {
             'parameter': [
               {
                 'name': 'peer',
-                'valueUrl': 'http://admin:secret@127.0.0.1:${peerSocket.port}',
+                'valueUrl': 'https://admin:secret@127.0.0.1:${peerSocket.port}',
               },
             ],
           }),
@@ -1080,13 +1089,41 @@ void main() {
       );
       expect(r.statusCode, 400);
     });
+
+    // hipaa-program 02-risk-analysis.md R16: over plain http the token and
+    // every record would cross the network readable.
+    test('a peer reached by plain http is refused, and nothing is sent',
+        () async {
+      peerRequests.clear();
+      final r = await here.handler(
+        testRequest(
+          'POST',
+          r'/$sync',
+          headers: {'content-type': 'application/fhir+json'},
+          body: jsonEncode({
+            'resourceType': 'Parameters',
+            'parameter': [
+              {
+                'name': 'peer',
+                'valueUrl': 'http://127.0.0.1:${peerSocket.port}',
+              },
+              {'name': 'token', 'valueString': 'a-peer-token'},
+            ],
+          }),
+        ),
+      );
+      expect(r.statusCode, 400);
+      expect(await r.readAsString(), contains('https'));
+      expect(peerRequests, isEmpty);
+    });
   });
 
   group('a clock set back', () {
     test("a peer's history is read in its order, not by its times", () async {
       // v3 saved after the clock went back, so stamped before v2.
       final peer = SyncClient(
-        _Intercept(RemoteEndpoint(Uri.parse(peerUrl)), (method, path) {
+        _Intercept(RemoteEndpoint(Uri.parse(peerUrl), client: tls.client()),
+            (method, path) {
           if (!path.startsWith('Patient/p1/_history')) return null;
           Map<String, dynamic> entry(String v, String at, String gender) => {
                 'resource': {

@@ -11,7 +11,26 @@ IMAGE_NAME="fhirant-test"
 PORT=18080
 ENCRYPTION_KEY="test-encryption-key"
 JWT_SECRET="test-jwt-secret"
-BASE="http://localhost:$PORT"
+BASE="https://localhost:$PORT"
+# The server serves TLS or nothing (hipaa-program 02-risk-analysis.md R16):
+# each container gets this self-signed certificate, and every curl here
+# trusts it and nothing else self-signed.
+TLS_DIR=$(mktemp -d "${TMPDIR:-/tmp}/fhirant-tls-$$.XXXXXX")
+trap 'rm -rf "$TLS_DIR"' EXIT
+if ! openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+  -keyout "$TLS_DIR/key.pem" -out "$TLS_DIR/cert.pem" -days 2 \
+  -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost" \
+  2>"$TLS_DIR/openssl.log"; then
+  echo "FAIL: could not make the test certificate:"
+  cat "$TLS_DIR/openssl.log"
+  exit 1
+fi
+# The container's user (1000) reads them; a throwaway key.
+chmod 755 "$TLS_DIR"
+chmod 644 "$TLS_DIR/key.pem" "$TLS_DIR/cert.pem"
+curl() { command curl --cacert "$TLS_DIR/cert.pem" "$@"; }
+TLS_MOUNT=(-v "$TLS_DIR:/tls:ro")
+TLS_ARGS=(--https --cert-path /tls/cert.pem --key-path /tls/key.pem)
 PASS=0
 FAIL=0
 # A first boot loads the FHIR specification before the server listens:
@@ -32,7 +51,8 @@ cleanup() {
   echo ""
   echo "=== Cleaning up ==="
   docker rm -f "$CONTAINER_NAME" "fhirant-scan-$$" "fhirant-clamav-$$" \
-    >/dev/null 2>&1 || true
+    "fhirant-plain-$$" >/dev/null 2>&1 || true
+  rm -rf "$TLS_DIR"
 }
 trap cleanup EXIT
 
@@ -72,11 +92,32 @@ echo ""
 
 # --- Start ---
 echo "=== Starting container ==="
-docker run -d --name "$CONTAINER_NAME" \
-  -p "$PORT:8080" \
+# --- The image's own command, with no TLS: refused (R16) ---
+echo "=== Test: plain HTTP is refused ==="
+PLAIN_CONTAINER="fhirant-plain-$$"
+# Bounded: a server that did start would never exit by itself (124).
+PLAIN_EXIT=$(timeout 120 docker run --name "$PLAIN_CONTAINER" \
   -e "FHIRANT_ENCRYPTION_KEY=$ENCRYPTION_KEY" \
   -e "FHIRANT_JWT_SECRET=$JWT_SECRET" \
-  "$IMAGE_NAME"
+  "$IMAGE_NAME" >/dev/null 2>&1; echo $?) || true
+PLAIN_LOG=$(docker logs "$PLAIN_CONTAINER" 2>&1 || true)
+docker rm -f "$PLAIN_CONTAINER" >/dev/null 2>&1 || true
+if [ "$PLAIN_EXIT" != "0" ] && [ "$PLAIN_EXIT" != "124" ]; then
+  echo "  PASS: the server would not start without TLS (exit $PLAIN_EXIT)"
+  PASS=$((PASS + 1))
+else
+  echo "  FAIL: the server started serving plain HTTP"
+  FAIL=$((FAIL + 1))
+fi
+assert_contains "the refusal says why" "plain HTTP" "$PLAIN_LOG"
+echo ""
+
+docker run -d --name "$CONTAINER_NAME" \
+  -p "$PORT:8080" \
+  "${TLS_MOUNT[@]}" \
+  -e "FHIRANT_ENCRYPTION_KEY=$ENCRYPTION_KEY" \
+  -e "FHIRANT_JWT_SECRET=$JWT_SECRET" \
+  "$IMAGE_NAME" /app/bin/server --port 8080 --db-path /data "${TLS_ARGS[@]}"
 
 # --- Wait for healthy (uses separate IP so probes don't eat test rate-limit) ---
 echo "=== Waiting for server to be ready ==="
@@ -407,14 +448,16 @@ echo ""
 echo "=== Test: Administrator seeded from FHIRANT_ADMIN_USERNAME/PASSWORD ==="
 SEED_CONTAINER="fhirant-seed-$$"
 SEED_PORT=18081
-SEED_BASE="http://localhost:$SEED_PORT"
+SEED_BASE="https://localhost:$SEED_PORT"
 docker run -d --name "$SEED_CONTAINER" \
   -p "$SEED_PORT:8080" \
   -e "FHIRANT_ENCRYPTION_KEY=$ENCRYPTION_KEY" \
   -e "FHIRANT_JWT_SECRET=$JWT_SECRET" \
   -e "FHIRANT_ADMIN_USERNAME=seededadmin" \
   -e "FHIRANT_ADMIN_PASSWORD=SeedPass123!" \
-  "$IMAGE_NAME" >/dev/null
+  "${TLS_MOUNT[@]}" \
+  "$IMAGE_NAME" /app/bin/server --port 8080 --db-path /data \
+  "${TLS_ARGS[@]}" >/dev/null
 SEED_READY=false
 for i in $(seq 1 "$BOOT_WAIT"); do
   if curl -sf "$SEED_BASE/metadata" >/dev/null 2>&1; then
@@ -457,7 +500,7 @@ echo "=== Test: uploaded files are scanned by clamd ==="
 CLAM_CONTAINER="fhirant-clamav-$$"
 SCAN_CONTAINER="fhirant-scan-$$"
 SCAN_PORT=18082
-SCAN_BASE="http://localhost:$SCAN_PORT"
+SCAN_BASE="https://localhost:$SCAN_PORT"
 docker run -d --name "$CLAM_CONTAINER" \
   -p "$SCAN_PORT:8080" \
   --mount "type=bind,source=$PWD/clamav/clamd.conf,target=/etc/clamav/clamd.conf,readonly" \
@@ -485,8 +528,9 @@ else
     -e "FHIRANT_JWT_SECRET=$JWT_SECRET" \
     -e "FHIRANT_ADMIN_USERNAME=scanadmin" \
     -e "FHIRANT_ADMIN_PASSWORD=Scanadmin-own-7q" \
+    "${TLS_MOUNT[@]}" \
     "$IMAGE_NAME" /app/bin/server --port 8080 --db-path /data \
-    --clamd-host 127.0.0.1 >/dev/null
+    --clamd-host 127.0.0.1 "${TLS_ARGS[@]}" >/dev/null
   SCAN_READY=false
   for i in $(seq 1 "$BOOT_WAIT"); do
     if curl -sf "$SCAN_BASE/metadata" >/dev/null 2>&1; then

@@ -8,7 +8,6 @@ import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/fhirant_server.dart';
 import 'package:fhirant_server/src/sync/sync_job.dart';
 import 'package:shelf/shelf.dart';
-import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:test/test.dart';
 
 import 'test_helpers.dart';
@@ -19,6 +18,8 @@ import 'test_helpers.dart';
 /// store's lease is what they share. Two servers on one store stand for
 /// the two here.
 void main() {
+  // Every peer is https; one identity serves them here.
+  final tls = TestTls();
   late FhirAntDb db;
   late ({FhirAntDb db, Handler handler, FhirAntServer server}) peer;
   late HttpServer socket;
@@ -32,6 +33,7 @@ void main() {
         devMode: true,
         syncJobs: jobs,
         breachedPasswords: null,
+        syncPeerClient: tls.client,
       );
 
   setUp(() async {
@@ -39,15 +41,13 @@ void main() {
     await db.initialize();
     peer = await createTestServer(devMode: true);
     gate = Completer<void>();
-    socket = await shelf_io.serve(
+    socket = await tls.serve(
       (request) async {
         await gate.future;
         return peer.handler(request);
       },
-      InternetAddress.loopbackIPv4,
-      0,
     );
-    peerUrl = 'http://127.0.0.1:${socket.port}';
+    peerUrl = TestTls.base(socket);
   });
 
   tearDown(() async {
@@ -89,7 +89,7 @@ void main() {
     final hb = b.createHandler(b.createRouter());
 
     expect((await ha(kick(peerUrl))).statusCode, 202);
-    final refused = await hb(kick('http://127.0.0.1:1'));
+    final refused = await hb(kick('https://127.0.0.1:1'));
     expect(refused.statusCode, 409);
     expect(await refused.readAsString(), contains('A sync with $peerUrl'));
     final seen = await hb(testRequest('GET', r'/$sync-status'));

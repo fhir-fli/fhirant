@@ -48,6 +48,13 @@ void main(List<String> arguments) async {
     exit(1);
   }
 
+  // TLS here or at a named reverse proxy, never plain HTTP to clients.
+  final transport = transportRefusal(options);
+  if (transport != null) {
+    logger.logError(transport);
+    exit(1);
+  }
+
   final port = options.port;
   final dbPath = options.dbPath;
   final encryptionKey = Platform.environment['FHIRANT_ENCRYPTION_KEY'] ??

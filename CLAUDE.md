@@ -49,14 +49,21 @@ trunk-based development). The strict analyzer flags are on in the root
 # Install dependencies (no melos — each package resolves on its own)
 for p in packages/*/; do (cd "$p" && flutter pub get); done
 
+# The server serves TLS or does not start (HIPAA R16): --https with a
+# certificate and key, or --trusted-proxy naming the reverse proxy that ends
+# TLS in front of it (docker-compose.yml). A self-signed pair for testing:
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+  -keyout key.pem -out cert.pem -days 30 -subj /CN=localhost \
+  -addext subjectAltName=DNS:localhost
+
 # Run the server with authentication (FHIRANT_ENCRYPTION_KEY required; the
 # first administrator comes from FHIRANT_ADMIN_USERNAME/PASSWORD or the
 # one-time bootstrap token the server logs)
-FHIRANT_ENCRYPTION_KEY=... dart run packages/fhirant_server/bin/server.dart --port 8080 --db-path data/db
+FHIRANT_ENCRYPTION_KEY=... dart run packages/fhirant_server/bin/server.dart --port 8080 --db-path data/db --https --cert-path cert.pem --key-path key.pem
 
 # Run the server in dev mode: no authentication, and the public default key
-# is allowed (--dev-mode implies --allow-public-key)
-dart run packages/fhirant_server/bin/server.dart --dev-mode --port 8080 --db-path data/db
+# is allowed (--dev-mode implies --allow-public-key; it does not allow plain HTTP)
+dart run packages/fhirant_server/bin/server.dart --dev-mode --port 8080 --db-path data/db --https --cert-path cert.pem --key-path key.pem
 
 # Run all server tests (pure Dart: `dart test`, not `flutter test`)
 cd packages/fhirant_server && dart test
@@ -104,6 +111,7 @@ Shelf + shelf_router HTTP server. The main class `FhirAntServer` (in `lib/src/fh
 Requests pass through middleware in this order:
 
 1. **Trusted client IP** — overwrites `X-Forwarded-For` with the socket address, or, when the socket is a `--trusted-proxy` (Caddy in docker-compose.yml), with the address that proxy forwarded (`middlewares/client_address.dart`: MDN's trusted-proxy list, ASVS 5.0.0 V15.3.4). None named by default; phones and the main server name none
+   **HSTS**: a response that went out over TLS (the server's own, or a trusted proxy's `X-Forwarded-Proto: https`) carries `Strict-Transport-Security: max-age=63072000; includeSubDomains` (OWASP HTTP Headers Cheat Sheet, less `preload`; RFC 6797 §7.2: never over plain HTTP; `middlewares/hsts_middleware.dart`)
 2. **Logging** — logs method, path shape, status, duration, client IP; emits to `requestLog` stream
 3. **CORS** — cross-origin headers only when an origin is configured
 4. **Rate limiting (general)** — before auth and audit, so a flood is counted before it costs anything (default 600 per 60 s per address)
@@ -160,7 +168,7 @@ What each route asks a caller for (SMART permission, resource type, special rule
 | | `GET\|POST /ValueSet/$expand` | `expandHandler` | ValueSet expansion (by params) |
 | **Reindex** | `POST /$reindex` | `reindexKickoffHandler` | Rebuild the search index (admin; async, 202 + `Content-Location`) |
 | | `GET /$reindex-status` | `reindexStatusHandler` | Poll the rebuild |
-| **Sync** | `POST /$sync` | `syncKickoffHandler` | Merge with a peer server, `peer` = its base URL, `token` = a bearer token for it (admin or `system/`; async, 202 + `Content-Location`) |
+| **Sync** | `POST /$sync` | `syncKickoffHandler` | Merge with a peer server, `peer` = its https base URL (plain http is 400, HIPAA R16), `token` = a bearer token for it (admin or `system/`; async, 202 + `Content-Location`) |
 | | `GET /$sync-status` | `syncStatusHandler` | Poll the sync; 200 is a Parameters of counts, decided conflicts, retries, failures; 202 also for a sync another process on the device runs (the store's lease) |
 | | `GET /admin/sync-peers` | `syncPeersHandler` | Every server a sync completed with, and when (admin) |
 | **Search index** | `GET /admin/search-parameters` | `searchParametersHandler` | Every stored SearchParameter: `use` indexed / inactive (status not active) / rejected (with `reason`), its type, bases and expression, and the store's indexing record for its code (state waiting/running/done/failed, interrupted, times, records read, error); codes queued for a parameter no longer stored under `removed` (admin) |
@@ -292,7 +300,8 @@ Server and db tests use `package:test` + `mocktail`; the app uses `flutter_test`
 --port, -p          Server port (default: 8080)
 --db-path           Database path (default: data/db)
 --config, -c        YAML file whose keys are these option names; the command line overrides it
---https             Enable HTTPS
+--https             Serve TLS (needs --cert-path, --key-path); without it the
+                    server starts only behind a --trusted-proxy, which ends TLS
 --cert-path         HTTPS certificate path
 --key-path          HTTPS private key path
 --dev-mode          Disable authentication; implies --allow-public-key
@@ -305,6 +314,9 @@ Server and db tests use `package:test` + `mocktail`; the app uses `flutter_test`
                     scanned before it is stored (unset: nothing is scanned)
 --clamd-port        clamd's TCP port (default 3310)
 --clamd-timeout-seconds  Deadline for one scan (default 130)
+--trusted-proxy     The reverse proxy in front (address or CIDR; repeatable):
+                    its X-Forwarded-For names the client, and its
+                    X-Forwarded-Proto https earns the HSTS header
 ```
 
 Environment variable `FHIRANT_ENCRYPTION_KEY` provides the database encryption key; `FHIRANT_JWT_SECRET` the token signing secret (else one is generated and persisted beside the database; one per server: a token names its account by the account's random key (`users.account_key`, `sub`), so another store's token opens nothing here unless that account was restored here, and then it carries the role this store gives it; with `--base-url` set each token also carries it as `iss` and `aud` and another server's is refused, RFC 9068 §4; a revocation on one server never reaches another, ASVS V10.3.3); `FHIRANT_ADMIN_USERNAME` + `FHIRANT_ADMIN_PASSWORD` seed the first administrator (else the CLI prints a one-time bootstrap token the first registration must carry).
