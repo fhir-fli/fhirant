@@ -7,13 +7,18 @@
 # Usage: tool/sync_cost_2026-11-20/run.sh N
 # KEEP_A=1 keeps server A's store from an earlier run of the same N (the
 # load of all 929,047 took 38 min) and starts everything else afresh.
-# Output: .dart_tool/sync_cost/N/{progress.tsv,results.tsv,a.log,b.log}
+# PUSH=1 (2026-12-08, versions going up): A, which holds the data, runs
+# $sync with empty B as its peer, and the 100 changes are made on A, so
+# what is measured is A writing to B. With UPSTREAM=1 B is A's upstream
+# (`upstream` true): every version goes, not only the latest.
+# Output: .dart_tool/sync_cost/N[-push[-up]]/{progress.tsv,results.tsv,...}
 # progress.tsv gets a row every 10 s (flushed): elapsed seconds, requests A
 # has logged (resource routes), RSS of A and B in MB.
 set -u
 N=$1
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
-OUT=$HERE/.dart_tool/sync_cost/$N
+SUFFIX=${PUSH:+-push}${UPSTREAM:+-up}
+OUT=$HERE/.dart_tool/sync_cost/$N$SUFFIX
 MIMIC=/home/grey/Downloads/mimic-iv-clinical-database-demo-on-fhir-2.1.0/fhir
 export TMPDIR=$HERE/.dart_tool/tmp
 mkdir -p "$TMPDIR"
@@ -46,15 +51,21 @@ trap 'kill $APID $BPID 2>/dev/null' EXIT
 rss() { awk '/VmRSS/{printf "%.0f", $2/1024}' /proc/$1/status 2>/dev/null; }
 count() { curl -s "localhost:$1/$2?_summary=count" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("total"))' 2>/dev/null; }
 
+# Who runs the sync, and its peer: B pulls from A, or with PUSH=1 A
+# writes to B.
+if [ "${PUSH:-}" = 1 ]; then KICK=$PA; PEER=$PB; else KICK=$PB; PEER=$PA; fi
+UP=""
+[ "${UPSTREAM:-}" = 1 ] && UP=',{"name":"upstream","valueBoolean":true}'
+
 sync_once() { # label
   local t0=$(date +%s.%N)
-  curl -s -o /dev/null -w '%{http_code}' -X POST "localhost:$PB/\$sync" \
+  curl -s -o /dev/null -w '%{http_code}' -X POST "localhost:$KICK/\$sync" \
     -H 'content-type: application/fhir+json' \
-    -d "{\"resourceType\":\"Parameters\",\"parameter\":[{\"name\":\"peer\",\"valueString\":\"http://localhost:$PA\"}]}" \
+    -d "{\"resourceType\":\"Parameters\",\"parameter\":[{\"name\":\"peer\",\"valueString\":\"http://localhost:$PEER\"}$UP]}" \
     > "$OUT/kick_$1.code"
   while :; do
     local code
-    code=$(curl -s -o "$OUT/status_$1.json" -w '%{http_code}' "localhost:$PB/\$sync-status")
+    code=$(curl -s -o "$OUT/status_$1.json" -w '%{http_code}' "localhost:$KICK/\$sync-status")
     local el
     el=$(python3 -c "print(round($(date +%s.%N)-$t0,1))")
     echo -e "$1\t$el\t$(grep -cE '"message":"(GET|PUT|DELETE|POST) /[A-Z]' "$OUT/a.log")\t$(rss $APID)\t$(rss $BPID)\t$code" >> "$OUT/progress.tsv"
