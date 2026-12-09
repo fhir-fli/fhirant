@@ -6,26 +6,17 @@ import 'package:shelf/shelf.dart';
 import 'package:test/test.dart';
 
 /// The server runs as the CLI from any directory, in the Docker image (which
-/// copies no icon file) and inside the phone app, so the icon must not depend
-/// on the working directory.
+/// copies no icon file) and inside the phone app, so the icon must not come
+/// from a file. Every file this zone opens throws; the working directory is
+/// left alone, because it is the whole test process's.
 void main() {
-  late Directory elsewhere;
-  late Directory before;
-
-  setUp(() async {
-    before = Directory.current;
-    elsewhere = await Directory.systemTemp.createTemp('favicon_cwd_');
-    Directory.current = elsewhere;
-  });
-
-  tearDown(() async {
-    Directory.current = before;
-    await elsewhere.delete(recursive: true);
-  });
-
-  test('GET /favicon.ico answers the 32 px PNG from any directory', () async {
-    final response = await favicoHandler(
-      Request('GET', Uri.parse('http://localhost/favicon.ico')),
+  test('GET /favicon.ico answers the 32 px PNG without reading a file',
+      () async {
+    final response = await IOOverrides.runZoned(
+      () => favicoHandler(
+        Request('GET', Uri.parse('http://localhost/favicon.ico')),
+      ),
+      createFile: (path) => throw FileSystemException('no files here', path),
     );
     expect(response.statusCode, 200);
     expect(response.headers['content-type'], 'image/png');
