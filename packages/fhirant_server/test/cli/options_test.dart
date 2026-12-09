@@ -255,4 +255,41 @@ audit-retention-days: 30
       );
     });
   });
+
+  // hipaa-program 02-risk-analysis.md R16: the command line served plain
+  // HTTP unless started with --https.
+  group('the server starts only behind TLS', () {
+    test('with neither --https nor a trusted proxy it refuses', () {
+      final why = transportRefusal(resolve([]));
+      expect(why, startsWith('Refusing to start'));
+      expect(why, contains('--trusted-proxy'));
+    });
+
+    test('--https without a certificate and key refuses', () {
+      expect(
+        transportRefusal(resolve(['--https', '--cert-path', 'c.pem'])),
+        contains('--key-path'),
+      );
+    });
+
+    test('--https with a certificate and key starts', () {
+      expect(
+        transportRefusal(
+          resolve(['--https', '--cert-path', 'c.pem', '--key-path', 'k.pem']),
+        ),
+        isNull,
+      );
+    });
+
+    test('behind a named proxy that ends TLS it starts', () {
+      expect(
+        transportRefusal(resolve(['--trusted-proxy', '172.30.80.2'])),
+        isNull,
+      );
+    });
+
+    test('--dev-mode does not open plain HTTP', () {
+      expect(transportRefusal(resolve(['--dev-mode'])), isNotNull);
+    });
+  });
 }

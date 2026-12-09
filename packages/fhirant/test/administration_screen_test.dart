@@ -1,11 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:drift/native.dart';
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant/src/screens/administration_screen.dart';
 import 'package:fhirant/src/widgets/apps_view.dart';
 import 'package:fhirant/src/widgets/search_index_view.dart';
+import 'package:fhirant_crypto/fhirant_crypto.dart'
+    show certificateDer, generateTlsIdentity;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/fhirant_server.dart';
 import 'package:flutter/services.dart';
@@ -23,12 +26,18 @@ void main() {
 
   late FhirAntDb db;
   late SyncJobs syncJobs;
+  // A sync peer is https (HIPAA R16): the other server here serves this
+  // self-signed identity, and the console trusts it alone.
+  final peerTls = generateTlsIdentity();
+  final peerPin =
+      sha256.convert(certificateDer(peerTls.certificatePem)).toString();
 
   Future<DeviceConsole> open() async => DeviceConsole(
         db,
         jwtSecret: 'app-test-secret',
         syncJobs: syncJobs,
         breachedPasswords: null,
+        peerClient: () => AuditForwarder.pinnedClient(peerPin),
       );
 
   /// Real work (the store, Argon2) runs outside the test's fake clock; this
@@ -275,9 +284,13 @@ void main() {
         peer.createHandler(peer.createRouter()),
         InternetAddress.loopbackIPv4,
         0,
+        securityContext: SecurityContext()
+          ..useCertificateChainBytes(utf8.encode(peerTls.certificatePem))
+          ..usePrivateKeyBytes(utf8.encode(peerTls.privateKeyPem)),
       );
     }))!;
-    final peerUrl = 'http://127.0.0.1:${socket.port}';
+    final peerUrl = 'https://127.0.0.1:${socket.port}';
+    final plainUrl = 'http://127.0.0.1:${socket.port}';
     addTearDown(() async {
       await socket.close(force: true);
       await peer.stop();
@@ -300,9 +313,32 @@ void main() {
     );
     await tester.pump();
     expect(find.byKey(const Key('sync-unencrypted')), findsNothing);
-    await tester.enterText(find.byKey(const Key('sync-address')), peerUrl);
+    // Plain http: said, and refused before any sign-in is sent.
+    await tester.enterText(find.byKey(const Key('sync-address')), plainUrl);
     await tester.pump();
     expect(find.byKey(const Key('sync-unencrypted')), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('sync-username')), peerName);
+    await tester.enterText(
+      find.byKey(const Key('sync-password')),
+      peerPassword,
+    );
+    await tester.tap(find.byKey(const Key('sync-ok')));
+    await until(tester, find.textContaining('plain http'));
+    expect(find.byKey(const Key('tab-sync')), findsOneWidget);
+    expect(
+      await fromStore(
+        tester,
+        () async => (await peerDb.getUserByUsername(peerName))!.lastLogin,
+      ),
+      isNull,
+      reason: 'nothing was sent to the other server',
+    );
+
+    await tester.tap(find.byKey(const Key('new-sync')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('sync-address')), peerUrl);
+    await tester.pump();
+    expect(find.byKey(const Key('sync-unencrypted')), findsNothing);
     await tester.enterText(find.byKey(const Key('sync-username')), peerName);
     await tester.enterText(find.byKey(const Key('sync-password')), 'wrong');
     await tester.tap(find.byKey(const Key('sync-ok')));

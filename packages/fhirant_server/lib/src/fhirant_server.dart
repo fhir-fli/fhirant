@@ -16,6 +16,7 @@ import 'package:fhirant_server/src/middlewares/body_limit_middleware.dart';
 import 'package:fhirant_server/src/middlewares/client_address.dart';
 import 'package:fhirant_server/src/middlewares/content_negotiation.dart';
 import 'package:fhirant_server/src/middlewares/cors_middleware.dart';
+import 'package:fhirant_server/src/middlewares/hsts_middleware.dart';
 import 'package:fhirant_server/src/middlewares/no_store_middleware.dart';
 import 'package:fhirant_server/src/middlewares/redact_subscription_headers.dart';
 import 'package:fhirant_server/src/services/disk_space.dart';
@@ -30,6 +31,7 @@ import 'package:fhirant_server/src/utils/expiring_rate_limit_storage.dart';
 import 'package:fhirant_server/src/utils/jwt_secret.dart';
 import 'package:fhirant_server/src/utils/jwt_service.dart';
 import 'package:fhirant_server/src/utils/program_sandbox.dart';
+import 'package:http/http.dart' as http;
 import 'package:meta/meta.dart';
 import 'package:shelf/shelf.dart';
 import 'package:shelf/shelf_io.dart' as shelf_io;
@@ -79,6 +81,7 @@ class FhirAntServer {
     this.auditForwardEvery = const Duration(minutes: 5),
     this.passwordWatch,
     TrustedProxies? trustedProxies,
+    this.syncPeerClient,
   })  : trustedProxies = trustedProxies ?? TrustedProxies.none,
         exportDir = exportDir ?? 'data/export',
         syncJobs = syncJobs ?? SyncJobs(),
@@ -212,6 +215,14 @@ class FhirAntServer {
   final TrustedProxies trustedProxies;
 
   final PasswordWatch? passwordWatch;
+
+  /// The HTTP client `$sync` reaches its peer with; null for the default,
+  /// which trusts the system's certificate authorities. A test gives one
+  /// that trusts its own peer's certificate.
+  final http.Client Function()? syncPeerClient;
+
+  /// Whether this server serves TLS itself ([startHttps]).
+  bool _servesTls = false;
 
   /// The floor [keepStorageFree] keeps; null when it is off.
   late final StorageFloor? storageFloor;
@@ -669,6 +680,7 @@ class FhirAntServer {
           router: () => syncLocalHandler(_router.call),
           baseUrl: baseUrl,
           floor: storageFloor,
+          httpClient: syncPeerClient,
         ),
       )
       // The servers a sync completed with, for the Administration screen.
@@ -1007,6 +1019,9 @@ class FhirAntServer {
         // address so logging and rate limiting can't be fooled by a spoofed
         // X-Forwarded-For header.
         .addMiddleware(_trustedClientIpMiddleware())
+        .addMiddleware(
+          hstsMiddleware(servesTls: () => _servesTls, proxies: trustedProxies),
+        )
         .addMiddleware(_logRequestsMiddleware())
         .addMiddleware(
           corsMiddleware(config: CorsConfig(allowOrigin: corsAllowOrigin)),
@@ -1120,6 +1135,7 @@ class FhirAntServer {
       port,
     );
 
+    _servesTls = false;
     _isRunning = true;
     _handler = handler;
     _startCleanupTimer();
@@ -1154,6 +1170,7 @@ class FhirAntServer {
       securityContext: securityContext,
     );
 
+    _servesTls = true;
     _isRunning = true;
     _handler = handler;
     _startCleanupTimer();

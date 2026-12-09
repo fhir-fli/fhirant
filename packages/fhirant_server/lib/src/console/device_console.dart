@@ -61,6 +61,7 @@ class DeviceConsole {
           syncJobs: syncJobs,
           breachedPasswords: breachedPasswords,
           passwordWatch: passwordWatch,
+          syncPeerClient: peerClient,
         ) {
     _handler = _server.createHandler(_server.createRouter());
   }
