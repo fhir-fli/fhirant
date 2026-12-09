@@ -33,9 +33,19 @@ void main() {
     );
     final there = await createTestServer(devMode: true, maxRequests: 1000000);
     final requests = <String>[];
-    final socket = await tls.serve((Request r) {
+    // A refused write is the reason a sync falls back to one request
+    // per resource: its status and the start of its reply are kept.
+    final refusals = <String>[];
+    final socket = await tls.serve((Request r) async {
       requests.add('${r.method} ${r.url.path}');
-      return there.handler(r);
+      final reply = await there.handler(r);
+      if (reply.statusCode >= 300 && refusals.length < 3) {
+        final body = await reply.readAsString();
+        refusals.add('${r.method} ${r.url.path} ${reply.statusCode}: '
+            '${body.length > 300 ? body.substring(0, 300) : body}');
+        return reply.change(body: body);
+      }
+      return reply;
     });
     final peer = TestTls.base(socket);
 
@@ -71,8 +81,18 @@ void main() {
       }
       requests.clear();
       final first = await sync();
-      log('N=$n first sync (everything new): ${first} ms, '
+      log('N=$n first sync (everything new): $first ms, '
           '${requests.length} requests at the cloud');
+      final kinds = <String, int>{};
+      for (final r in requests) {
+        final k = r.replaceAll(RegExp(r'/p[0-9-]+/'), '/{id}/');
+        kinds[k] = (kinds[k] ?? 0) + 1;
+      }
+      log('  by kind: $kinds');
+      for (final r in refusals) {
+        log('  refused: $r');
+      }
+      refusals.clear();
       for (var run = 1; run <= 5; run++) {
         requests.clear();
         final ms = await sync();
