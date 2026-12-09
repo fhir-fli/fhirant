@@ -1,0 +1,12 @@
+N=100 first sync (everything new): 4615 ms, 2 requests at the cloud
+N=100 idle sync run 1: 1912 ms, 1 requests: GET _history
+N=100 idle sync run 2: 482 ms, 1 requests: GET _history
+N=100 idle sync run 3: 95 ms, 1 requests: GET _history
+N=100 idle sync run 4: 167 ms, 1 requests: GET _history
+N=100 idle sync run 5: 106 ms, 1 requests: GET _history
+N=1000 first sync (everything new): 34529 ms, 2001 requests at the cloud
+N=1000 idle sync run 1: 4790 ms, 9 requests: GET _history
+N=1000 idle sync run 2: 164 ms, 1 requests: GET _history
+N=1000 idle sync run 3: 28 ms, 1 requests: GET _history
+N=1000 idle sync run 4: 48 ms, 1 requests: GET _history
+N=1000 idle sync run 5: 56 ms, 1 requests: GET _history
