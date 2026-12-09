@@ -90,6 +90,7 @@ tables above; compare the rows with each other.
 
 Every run wrote all 10,000 on the first sync and the 100 on the last, with
 no failures or retries (`status_*.json`). Sending every version made the
-first sync about 70 s longer (each resource's history is read here before
-it is sent); a sync with nothing changed cost the same; 100 changes took 10 s
-against 30-41 s. Why the 100 got faster was not measured.
+first sync about 70 s longer; a sync with nothing changed cost the same; 100
+changes took 10 s against 30-41 s. Why either time changed was not measured
+(the code reads each copied resource's history before sending it, which
+may account for the first).
