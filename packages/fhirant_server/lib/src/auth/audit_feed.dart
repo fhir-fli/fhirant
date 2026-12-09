@@ -25,6 +25,16 @@
 ///   (`tokenAppRemoved`). An entry is kept only when the device it names as
 ///   its `source.observer` is that client: a phone reports its own log and
 ///   nobody else's.
+/// - **One app may pass on other devices' logs.** The server on the ground
+///   holds its phones' logs and sends them on to the cloud server: an
+///   Audit Record Forwarder. The same Supplement (PDF read 2026-12-08),
+///   3.20.4.2.1, trigger 2: "An Audit Record Forwarder determines that a
+///   received AuditEvent Resource should be sent to another Audit Record
+///   Repository"; 3.20.4.2.4: it "shall: apply filtering rules ... forward
+///   all AuditEvent Resources that match filters to their configured
+///   destinations". An app an administrator registered as one
+///   ([Principal.forwardsAuditTo]) may send entries naming any device but
+///   this server itself, so it cannot write this server's own log.
 /// - **Only adds.** Update, patch, delete and the meta operations stay
 ///   refused to every client ([authorizeRequest]); a copy once sent is
 ///   never changed.
@@ -64,12 +74,30 @@ String? auditFeedRefusal(Principal principal, fhir.AuditEvent event) {
   final device = principal.clientId;
   if (device == null) return auditFeedNoDevice;
   final named = event.source.observer.identifier;
+  final receiver = principal.forwardsAuditTo;
+  if (receiver != null) {
+    final value = named?.value?.valueString;
+    if (named?.system?.valueString != deviceIdSystem ||
+        value == null ||
+        value.isEmpty) {
+      return 'An AuditEvent passed on must name the device it came from: '
+          'source.observer.identifier with system "$deviceIdSystem".';
+    }
+    // RFC 4122 §3: the hex digits of a UUID are "case insensitive on
+    // input", so URN:UUID:ABC… names the same device as urn:uuid:abc….
+    if (value.toLowerCase() == receiver.toLowerCase()) {
+      return 'An AuditEvent passed on may not name this server '
+          '("$receiver"): only this server writes its own log.';
+    }
+    return null;
+  }
   if (named?.system?.valueString != deviceIdSystem ||
       named?.value?.valueString != device) {
     return 'An AuditEvent sent by device "$device" must name that device as '
         'its source: source.observer.identifier with system '
         '"$deviceIdSystem" and value "$device". A device sends only its own '
-        'log.';
+        "log; a server passing on its phones' logs must be registered here "
+        'with audit_forwarder.';
   }
   return null;
 }

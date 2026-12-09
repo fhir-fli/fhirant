@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -7,6 +8,7 @@ import 'package:fhirant/src/widgets/apps_view.dart';
 import 'package:fhirant/src/widgets/search_index_view.dart';
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/fhirant_server.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shelf/shelf_io.dart' as shelf_io;
@@ -457,6 +459,45 @@ void main() {
     await finish(tester);
   });
 
+  testWidgets(
+      'on the main server, with a phone registered, the Access log tab '
+      "sends to the cloud server and copies that it passes on its phones' "
+      'logs', (tester) async {
+    await fromStore(
+      tester,
+      () => db.putOAuthClient(
+        'urn:uuid:7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d',
+        name: 'Ward 3 phone',
+        redirectUris: const [],
+        jwks: '{"keys":[]}',
+        systemScopes: const ['system/AuditEvent.c'],
+        device: true,
+      ),
+    );
+    await pumpScreen(tester);
+    await signIn(tester, adminName, adminPassword);
+    await until(tester, find.byKey(const Key('tab-access-log')));
+    await openTab(tester, 'tab-access-log');
+    await until(tester, find.byKey(const Key('access-log-client-id')));
+    await tester.pumpAndSettle();
+    expect(find.text('Cloud server'), findsOneWidget);
+    expect(find.text('Copy for the cloud server'), findsOneWidget);
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      },
+    );
+    await tester.tap(find.byKey(const Key('access-log-copy')));
+    await tester.pumpAndSettle();
+    expect(jsonDecode(copied!)['audit_forwarder'], isTrue);
+    await finish(tester);
+  });
+
   testWidgets("a device's registration pasted on the Apps tab registers it",
       (tester) async {
     await pumpScreen(tester);
@@ -530,6 +571,50 @@ void main() {
       await finish(tester);
     });
   }
+
+  testWidgets(
+      "on the cloud server, the ground server's registration with the box "
+      "ticked passes on its phones' logs, and a change keeps it",
+      (tester) async {
+    await pumpScreen(tester);
+    await signIn(tester, adminName, adminPassword);
+    await until(tester, find.byKey(const Key('tab-apps')));
+    await openTab(tester, 'tab-apps');
+    await until(tester, find.byKey(const Key('no-apps')));
+    await tester.pumpAndSettle();
+
+    const ground = 'urn:uuid:0b6c7c38-7d55-4a43-9a51-6a1f0b8c2d11';
+    await tester.tap(find.byKey(const Key('new-app')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('app-name')), 'Ground server');
+    await tester.enterText(
+      find.byKey(const Key('app-device')),
+      '{"client_id":"$ground","jwks":{"keys":[{"kty":"EC","crv":"P-384",'
+      '"x":"AAAA","y":"BBBB","kid":"k1"}]},'
+      '"system_scopes":["system/AuditEvent.c"],"audit_forwarder":true}',
+    );
+    await tester.ensureVisible(find.byKey(const Key('app-audit-forwarder')));
+    await tester.tap(find.byKey(const Key('app-audit-forwarder')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('app-ok')));
+    await until(tester, find.byKey(const Key('app-$ground')));
+    Future<OAuthClient?> held() =>
+        fromStore<OAuthClient?>(tester, () => db.getOAuthClient(ground));
+    expect((await held())!.auditForwarder, isTrue);
+
+    // Renamed: the grant stays.
+    await tester.tap(find.byKey(const Key('app-$ground')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('app-change')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('app-name')), 'Ground');
+    await tester.tap(find.byKey(const Key('app-ok')));
+    await until(tester, find.textContaining('$ground changed.'));
+    final changed = await held();
+    expect(changed!.name, 'Ground');
+    expect(changed.auditForwarder, isTrue);
+    await finish(tester);
+  });
 
   testWidgets(
       "a pasted device's registration asking for more than the access log "

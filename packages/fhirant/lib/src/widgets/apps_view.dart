@@ -109,7 +109,7 @@ class _AppsViewState extends State<AppsView> {
                         title: const Text('Add a phone'),
                         subtitle: const Text(
                           'The phone scans a code shown here and joins this '
-                          "server: it keeps this site's records and sends "
+                          "server: it keeps this server's records and sends "
                           'its access log here.',
                         ),
                         isThreeLine: true,
@@ -137,7 +137,9 @@ class _AppsViewState extends State<AppsView> {
                               if (a.jwks != null)
                                 'signs in as itself: ${_scopes(a)}',
                               if (a.systemScopes.contains(deviceRecordsScope))
-                                "keeps this site's records",
+                                "keeps this server's records",
+                              if (a.auditForwarder)
+                                "passes on its phones' access logs",
                               'registered ${clock(a.registered)}',
                             ].join('\n'),
                           ),
@@ -311,6 +313,9 @@ class _AppsViewState extends State<AppsView> {
     // asking for it is the device's word, not a grant.
     var keepsRecords =
         existing?.systemScopes.contains(deviceRecordsScope) ?? false;
+    // On the cloud server: the server on the ground, which passes on its
+    // phones' access logs. Only the administrator grants it, here.
+    var passesOnLogs = existing?.auditForwarder ?? false;
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -368,11 +373,23 @@ class _AppsViewState extends State<AppsView> {
                   value: keepsRecords,
                   onChanged: (v) => setDialog(() => keepsRecords = v ?? false),
                   contentPadding: EdgeInsets.zero,
-                  title: const Text("Keeps this site's records"),
+                  title: const Text("Keeps this server's records"),
                   subtitle: const Text(
                     'For a phone that holds a copy of every record and syncs '
                     'with this server: it may read and write every record. '
                     'It can never back up, restore or export this server.',
+                  ),
+                ),
+                CheckboxListTile(
+                  key: const Key('app-audit-forwarder'),
+                  value: passesOnLogs,
+                  onChanged: (v) => setDialog(() => passesOnLogs = v ?? false),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text("Passes on its phones' access logs"),
+                  subtitle: const Text(
+                    'For the server on the ground, registered here at the '
+                    "cloud server: it may send its phones' access logs as "
+                    "well as its own, never this server's own.",
                   ),
                 ),
               ],
@@ -419,7 +436,7 @@ class _AppsViewState extends State<AppsView> {
         return;
       }
       // A device's registration grants adding its access-log records, and,
-      // when the administrator ticks it here, keeping this site's records.
+      // when the administrator ticks it here, keeping this server's records.
       // What the pasted text asks for is the device's word, not the
       // administrator's choice, so it grants nothing more; a wider grant
       // (system/*.* opens backup, restore and sync) was taken from the
@@ -431,7 +448,7 @@ class _AppsViewState extends State<AppsView> {
         showMessage(
           context,
           "A device's registration may ask only to add access-log records "
-          "($auditForwardScope) and to keep this site's records "
+          "($auditForwardScope) and to keep this server's records "
           '($deviceRecordsScope). This one asks for '
           '${pasted.scopes.join(' ')}, so nothing was registered.',
         );
@@ -441,10 +458,14 @@ class _AppsViewState extends State<AppsView> {
       jwks = pasted.jwks;
       scopes = [auditForwardScope, if (keepsRecords) deviceRecordsScope];
       isDevice = true;
-    } else if (keepsRecords) {
+    } else if (keepsRecords || passesOnLogs) {
       showMessage(
         context,
-        "Only a device keeps this site's records: paste its registration.",
+        keepsRecords
+            ? "Only a device keeps this server's records: paste its "
+                'registration.'
+            : "Only a server's registration passes on access logs: paste "
+                'it.',
       );
       return;
     }
@@ -457,6 +478,7 @@ class _AppsViewState extends State<AppsView> {
         jwks: jwks,
         systemScopes: scopes,
         device: isDevice,
+        auditForwarder: passesOnLogs,
       ),
       existing == null ? '$id registered.' : '$id changed.',
     );

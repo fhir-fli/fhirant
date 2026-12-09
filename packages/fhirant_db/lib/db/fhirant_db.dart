@@ -31,7 +31,7 @@ class FhirAntDb extends FhirDb {
   }
 
   @override
-  int get schemaVersion => 38;
+  int get schemaVersion => 39;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -50,6 +50,7 @@ class FhirAntDb extends FhirDb {
           await _createSyncClockTable();
           await _createDeviceInvitationsTable();
           await _createDefinitionGenerationTable();
+          await _createDeviceLogRelayTable();
           await _createHistoryOrderIndexes();
           await createValueIndexes();
         },
@@ -484,6 +485,27 @@ class FhirAntDb extends FhirDb {
             // written (definition_generation).
             await _createDefinitionGenerationTable();
           }
+          if (from < 39) {
+            // An app that passes on other devices' access logs
+            // ([OAuthClient.auditForwarder]).
+            final columns =
+                (await customSelect('PRAGMA table_info(oauth_clients)').get())
+                    .map((c) => c.read<String>('name'))
+                    .toSet();
+            if (!columns.contains('audit_forwarder')) {
+              await customStatement(
+                'ALTER TABLE oauth_clients ADD COLUMN audit_forwarder INTEGER '
+                'NOT NULL DEFAULT 0',
+              );
+            }
+            // Whether this server passes its phones' logs on
+            // ([relaysDeviceLogs]), from the phones registered now.
+            await _createDeviceLogRelayTable();
+            await customStatement(
+              'INSERT OR IGNORE INTO device_log_relay (id) '
+              'SELECT 1 FROM oauth_clients WHERE device != 0 LIMIT 1',
+            );
+          }
         },
       );
 
@@ -527,6 +549,20 @@ class FhirAntDb extends FhirDb {
   /// every ask, one AuditEvent took 18.7 minutes to validate (fhirant
   /// tool/audit_feed_speed_2026-12-08). Not in a backup
   /// ([deviceOnlyTables]): a restore's own writes move it.
+  /// One row once a phone has been registered here as a device
+  /// ([relaysDeviceLogs]). Kept when the phone is removed: its access-log
+  /// records may still wait to go on to the cloud server. Not in a backup
+  /// ([deviceOnlyTables]); a restored store with phones registered
+  /// relays from its registrations.
+  Future<void> _createDeviceLogRelayTable() async {
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS device_log_relay (
+        id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+        since INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
+      )
+    ''');
+  }
+
   Future<void> _createDefinitionGenerationTable() async {
     await customStatement('''
       CREATE TABLE IF NOT EXISTS definition_generation (
@@ -622,7 +658,8 @@ class FhirAntDb extends FhirDb {
         jwks TEXT,
         jwks_uri TEXT,
         system_scopes TEXT,
-        device INTEGER NOT NULL DEFAULT 0
+        device INTEGER NOT NULL DEFAULT 0,
+        audit_forwarder INTEGER NOT NULL DEFAULT 0
       )
     ''');
     await customStatement('''
@@ -853,6 +890,7 @@ class FhirAntDb extends FhirDb {
     'client_assertion_jtis',
     'device_invitations',
     'definition_generation',
+    'device_log_relay',
     SearchParameterIndexing.leaseTable,
   };
 
@@ -2774,7 +2812,7 @@ class FhirAntDb extends FhirDb {
   Future<List<OAuthClient>> getOAuthClients() async {
     final rows = await customSelect(
       'SELECT client_id, name, first_seen, jwks, jwks_uri, system_scopes, '
-      'device FROM oauth_clients ORDER BY client_id',
+      'device, audit_forwarder FROM oauth_clients ORDER BY client_id',
     ).get();
     final redirects = await customSelect(
       'SELECT client_id, redirect_uri FROM oauth_client_redirects '
@@ -2803,6 +2841,7 @@ class FhirAntDb extends FhirDb {
               if (s.isNotEmpty) s,
           ],
           device: r.read<int>('device') != 0,
+          auditForwarder: r.read<int>('audit_forwarder') != 0,
         ),
     ];
   }
@@ -2813,6 +2852,19 @@ class FhirAntDb extends FhirDb {
       if (c.clientId == clientId) return c;
     }
     return null;
+  }
+
+  /// Whether this is the server on the ground, which phones send their
+  /// access logs to and whose own forwarding passes them on: a phone is
+  /// registered here as a device ([OAuthClient.device]), or one ever was.
+  /// Removing the last phone does not end it, so that phone's records
+  /// still waiting go on.
+  Future<bool> relaysDeviceLogs() async {
+    final rows = await customSelect(
+      'SELECT 1 FROM device_log_relay UNION ALL '
+      'SELECT 1 FROM oauth_clients WHERE device != 0 LIMIT 1',
+    ).get();
+    return rows.isNotEmpty;
   }
 
   /// Whether [clientId] is a registered app: one indexed read, for every
@@ -2907,7 +2959,9 @@ class FhirAntDb extends FhirDb {
   ///
   /// [jwks] (a JWK Set as JSON) or [jwksUri], with [systemScopes], let the
   /// app sign in as itself; each call replaces all three. [device] marks a
-  /// phone registered at this site ([OAuthClient.device]).
+  /// phone registered at this server ([OAuthClient.device]);
+  /// [auditForwarder] an app that passes on other devices' access logs
+  /// ([OAuthClient.auditForwarder]).
   Future<void> putOAuthClient(
     String clientId, {
     required String name,
@@ -2916,15 +2970,18 @@ class FhirAntDb extends FhirDb {
     String? jwksUri,
     List<String> systemScopes = const [],
     bool device = false,
+    bool auditForwarder = false,
   }) async {
     await transaction(() async {
       await customStatement(
         'INSERT INTO oauth_clients '
-        '(client_id, name, jwks, jwks_uri, system_scopes, device) '
-        'VALUES (?, ?, ?, ?, ?, ?) '
+        '(client_id, name, jwks, jwks_uri, system_scopes, device, '
+        'audit_forwarder) '
+        'VALUES (?, ?, ?, ?, ?, ?, ?) '
         'ON CONFLICT(client_id) DO UPDATE SET name = excluded.name, '
         'jwks = excluded.jwks, jwks_uri = excluded.jwks_uri, '
-        'system_scopes = excluded.system_scopes, device = excluded.device',
+        'system_scopes = excluded.system_scopes, device = excluded.device, '
+        'audit_forwarder = excluded.audit_forwarder',
         [
           clientId,
           name,
@@ -2932,8 +2989,14 @@ class FhirAntDb extends FhirDb {
           jwksUri,
           if (systemScopes.isEmpty) null else systemScopes.join(' '),
           if (device) 1 else 0,
+          if (auditForwarder) 1 else 0,
         ],
       );
+      if (device) {
+        await customStatement(
+          'INSERT OR IGNORE INTO device_log_relay (id) VALUES (1)',
+        );
+      }
       await customStatement(
         'DELETE FROM oauth_client_redirects WHERE client_id = ?',
         [clientId],

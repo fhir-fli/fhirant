@@ -194,6 +194,8 @@ void main() {
       'system_scopes',
       // Schema 35: a phone registered at the site.
       'device',
+      // Schema 39: an app that passes on other devices' access logs.
+      'audit_forwarder',
     ]);
     await second.close();
   });

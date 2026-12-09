@@ -8,17 +8,22 @@ import 'package:fhirant_server/fhirant_server.dart'
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Where this phone's access log goes. Every record of who opened what is
-/// kept on the phone first and sent to the site server whenever the site
-/// can be reached, so a lost phone does not take its log with it and the
-/// site can review it (HIPAA 164.308(a)(1)(ii)(D); IHE ITI-20 store and
-/// forward). Each action is one of the server's own routes
-/// (`DeviceConsole`): `admin/audit-forwarding`.
+/// Where this device's access log goes. Every record of who opened what is
+/// kept here first and sent on whenever the other server can be reached,
+/// so a lost phone does not take its log with it and the log can be
+/// reviewed (HIPAA 164.308(a)(1)(ii)(D); IHE ITI-20 store and forward).
+/// Each action is one of the server's own routes (`DeviceConsole`):
+/// `admin/audit-forwarding`.
 ///
-/// The site must register this phone first: its administrator registers
-/// an app on the site's Apps screen with what "Copy for the site" copies
-/// here (this phone's id, its public key and the one permission it needs:
-/// to add access-log records).
+/// One server on the ground, its phones, one cloud server (Grey
+/// 2026-12-09). A phone sends to the main server, the server on the
+/// ground. The main server, with phones registered at it, sends its own
+/// log and its phones' to the cloud server
+/// ([AuditForwardingState.passesOnPhoneLogs]), and the screen names the
+/// one it sends to. The other server must register this one first, with
+/// what "Copy" copies here (its id, its public key, the one permission it
+/// needs: to add access-log records, and for the main server that it
+/// passes on its phones' logs).
 class AccessLogView extends StatefulWidget {
   const AccessLogView({required this.session, super.key});
   final AdminSession session;
@@ -100,13 +105,18 @@ class _AccessLogViewState extends State<AccessLogView> {
     );
   }
 
+  /// The server this one sends to: the cloud server from the main
+  /// server, the main server from a phone.
+  String get _other =>
+      _state?.passesOnPhoneLogs ?? false ? 'cloud server' : 'main server';
+
   Future<void> _stop() async {
     if (!await confirmAction(
       context,
       'Stop sending the access log?',
-      'Records stay on this phone. Nothing is sent until a site is set '
-          'again, and the retention sweep may then remove old records '
-          'the site never received.',
+      'Records stay here. Nothing is sent until the $_other is set again, '
+          'and the retention sweep may then remove old records the '
+          '$_other never received.',
     )) {
       return;
     }
@@ -131,8 +141,12 @@ class _AccessLogViewState extends State<AccessLogView> {
     if (!mounted) return;
     showMessage(
       context,
-      "Copied. On the site's Apps screen: Register an app, then paste it "
-      'into "A device\'s registration".',
+      s.passesOnPhoneLogs
+          ? "Copied. The cloud server's administrator registers it there as "
+              "an app that passes on its phones' access logs "
+              '(audit_forwarder).'
+          : "Copied. On the main server's Apps screen: Register an app, then "
+              'paste it into "A device\'s registration".',
     );
   }
 
@@ -147,7 +161,10 @@ class _AccessLogViewState extends State<AccessLogView> {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text('This phone', style: theme.textTheme.titleMedium),
+          Text(
+            s.passesOnPhoneLogs ? 'This server' : 'This phone',
+            style: theme.textTheme.titleMedium,
+          ),
           SelectableText(s.clientId, key: const Key('access-log-client-id')),
           const SizedBox(height: 8),
           Align(
@@ -156,20 +173,28 @@ class _AccessLogViewState extends State<AccessLogView> {
               key: const Key('access-log-copy'),
               onPressed: () => _copy(s),
               icon: const Icon(Icons.copy),
-              label: const Text('Copy for the site'),
+              label: Text('Copy for the $_other'),
             ),
           ),
           const SizedBox(height: 24),
-          Text('Site server', style: theme.textTheme.titleMedium),
+          Text(
+            s.passesOnPhoneLogs ? 'Cloud server' : 'Main server',
+            style: theme.textTheme.titleMedium,
+          ),
           TextField(
             key: const Key('access-log-site'),
             controller: _site,
             autocorrect: false,
             keyboardType: TextInputType.url,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               labelText: 'Address',
-              hintText: 'https://site.example:8443',
-              helperText: 'Where this phone sends its access log',
+              hintText: s.passesOnPhoneLogs
+                  ? 'https://cloud.example.org'
+                  : 'https://192.168.1.20:8443',
+              helperText: s.passesOnPhoneLogs
+                  ? "Where this server sends its access log and its phones'"
+                  : 'Where this phone sends its access log',
+              helperMaxLines: 2,
             ),
           ),
           TextField(
@@ -178,8 +203,8 @@ class _AccessLogViewState extends State<AccessLogView> {
             autocorrect: false,
             decoration: const InputDecoration(
               labelText: 'Certificate fingerprint (SHA-256)',
-              helperText: 'For a site on a phone: as its Network card shows '
-                  'it',
+              helperText: 'For a server on a phone: as its Network card '
+                  'shows it',
               helperMaxLines: 2,
             ),
           ),
@@ -233,10 +258,9 @@ class _AccessLogViewState extends State<AccessLogView> {
               ),
             ),
             const SizedBox(height: 8),
-            const Text(
+            Text(
               'While the server runs, waiting records are sent every five '
-              'minutes. Records stay on this phone until the site has '
-              'them.',
+              'minutes. Records stay here until the $_other has them.',
             ),
           ],
         ],
