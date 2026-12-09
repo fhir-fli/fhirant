@@ -519,14 +519,6 @@ Future<Response> exportFileHandler(
       );
     }
     final fileKey = job.fileKey;
-    if (fileKey == null) {
-      return outcome(
-        410,
-        fhir.IssueType.processing,
-        'This export was written before its files were encrypted at rest '
-        'and cannot be served; run it again.',
-      );
-    }
 
     // Streamed from disk and decrypted frame by frame (the file used to be
     // read into one String per download, REVIEW-2026-09-06 finding 34).
@@ -661,7 +653,7 @@ Future<void> _processExport(
     if (await _jobEnds(dbInterface, jobId, exportDir, jobs)) return;
     final job = (await dbInterface.getExportJob(jobId))!;
     // The key this job's files are written under, minted with the job.
-    final fileKey = base64Decode(job.fileKey!);
+    final fileKey = base64Decode(job.fileKey);
 
     final baseUrl = baseUrlOf(request.requestedUri);
     final since = job.since;

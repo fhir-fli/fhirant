@@ -73,7 +73,4 @@ mutate self_reset lib/src/handlers/account_handler.dart \
 # A code issued before a reset still opens a session.
 mutate code_ignores_generation lib/src/handlers/refresh_handler.dart \
   "  if (authCode.tokenGeneration != user.tokenGeneration) {" "  if (false) {"
-# The schema-28 step never runs on a schema-27 store.
-TESTCMD="(cd ../fhirant_db && dart test test/unit/schema_upgrade_test.dart)" \
-  mutate migration_off $STORE "          if (from < 28) {" "          if (from < 0) {"
 cat $OUT

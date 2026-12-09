@@ -741,6 +741,7 @@ ExportJob _fakeExportJob({
     outputJson: outputJson,
     errorJson: errorJson,
     exportLevel: exportLevel,
+    fileKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
     groupId: groupId,
     typeFilters: typeFilters,
   );

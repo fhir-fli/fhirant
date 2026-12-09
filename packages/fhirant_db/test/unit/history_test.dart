@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:drift/native.dart';
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
@@ -216,6 +214,31 @@ void main() {
     });
 
     tearDown(() async => db.close());
+
+    test('a new store pages history with the history order indexes', () async {
+      await db.saveResource(fhir.Patient(id: 'a'.toFhirString));
+      final plan = await db
+          .customSelect(
+            'EXPLAIN QUERY PLAN SELECT rowid FROM resources '
+            'ORDER BY last_updated DESC, version_id DESC, '
+            'resource_type DESC, id DESC',
+          )
+          .get();
+      expect(
+        plan.map((r) => r.read<String>('detail')).join('; '),
+        contains('idx_resources_order'),
+      );
+      final indexes = (await db
+              .customSelect(
+                "SELECT name FROM sqlite_master WHERE type = 'index'",
+              )
+              .get())
+          .map((r) => r.read<String>('name'));
+      expect(
+        indexes,
+        containsAll(['idx_resources_history_order', 'idx_resources_order']),
+      );
+    });
 
     test(
         'versions sharing a millisecond and a version id are paged in type '

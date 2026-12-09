@@ -9,8 +9,7 @@ import 'package:test/test.dart';
 /// markdown read 2026-09-17), verbatim: "Use Argon2id with a minimum
 /// configuration of 19 MiB of memory, an iteration count of 2, and 1
 /// degree of parallelism." New hashes are that, computed off the server
-/// isolate; the two older formats still verify and are re-hashed on the
-/// next login.
+/// isolate; nothing else verifies.
 void main() {
   group('PasswordHasher', () {
     test('hash + verify roundtrip succeeds', () async {

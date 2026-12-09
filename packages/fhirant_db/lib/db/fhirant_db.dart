@@ -228,10 +228,6 @@ class FhirAntDb extends FhirDb {
     ''');
   }
 
-  /// The columns schema 34 added to `oauth_clients`, in the order a fresh
-  /// store creates them, so a backup's `SELECT *` lines up either way.
-  static const _backendServiceColumns = ['jwks', 'jwks_uri', 'system_scopes'];
-
   /// The `jti` of every client assertion accepted at the token endpoint,
   /// kept until its `exp` (schema 34). SMART App Launch 2.2,
   /// client-confidential-asymmetric.html, "Signature Verification"
@@ -332,7 +328,7 @@ class FhirAntDb extends FhirDb {
         group_id TEXT,
         type_filters TEXT,
         requested_by TEXT,
-        file_key TEXT
+        file_key TEXT NOT NULL
       )
     ''');
   }
@@ -356,7 +352,7 @@ class FhirAntDb extends FhirDb {
   }
 
   /// One row per specification file the loader has finished
-  /// ([markSpecFileLoaded]); see the schema-27 step.
+  /// ([markSpecFileLoaded]).
   Future<void> _createSpecLoadsTable() async {
     await customStatement('''
       CREATE TABLE IF NOT EXISTS spec_loads (
@@ -815,8 +811,9 @@ class FhirAntDb extends FhirDb {
   /// device that already has accounts keeps them. On a replacement device
   /// every table is empty and the result is the backup, byte for byte.
   ///
-  /// A backup from another schema is refused ([BackupOtherSchema]). A wrong passphrase, or a file that is not a
-  /// backup, is [BackupUnreadable]. Returns the number of resources
+  /// A backup from another schema is refused ([BackupOtherSchema]). A
+  /// wrong passphrase, or a file that is not a backup, is
+  /// [BackupUnreadable]. Returns the number of resources
   /// restored.
   ///
   /// With [withServerState] false only the FHIR record comes in: the
@@ -2081,23 +2078,13 @@ class FhirAntDb extends FhirDb {
     );
   }
 
-  /// Replaces a user's stored password hash and salt. Used to transparently
-  /// upgrade a legacy/low-cost hash to the current KDF on a successful login.
+  /// Replaces a user's stored password hash and salt.
   Future<void> updatePassword(int id, String passwordHash, String salt) async {
     await customStatement(
       'UPDATE users SET password_hash = ?, salt = ? WHERE id = ?',
       [passwordHash, salt, id],
     );
   }
-
-  /// The columns schema 28 adds to `users` for an account waiting for its
-  /// owner, and their types.
-  static const _ownerClaimColumns = {
-    'awaiting_owner_until': 'INTEGER',
-    'claim_password_hash': 'TEXT',
-    'claim_salt': 'TEXT',
-    'claim_code': 'TEXT',
-  };
 
   /// Puts the account in wait for its owner until [until]: [passwordHash]
   /// and [salt] replace its password (the caller makes them from a secret
@@ -2910,7 +2897,7 @@ class FhirAntDb extends FhirDb {
     String? groupId,
     String? typeFilters,
     String? requestedBy,
-    String? fileKey,
+    required String fileKey,
   }) async {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final txTime = transactionTime.millisecondsSinceEpoch ~/ 1000;
