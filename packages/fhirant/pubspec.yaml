@@ -37,6 +37,8 @@ dependencies:
   url_launcher: ^6.3.1
 
 dev_dependencies:
+  # unimported: a command-line tool, run as `dart run flutter_launcher_icons`;
+  # it writes the app icons from the flutter_launcher_icons block below.
   flutter_launcher_icons: ^0.14.4
   flutter_test:
     sdk: flutter
