@@ -104,6 +104,106 @@ void main() {
     expect((await send(to.handler, 'GET', '/Patient/gone')).statusCode, 410);
   });
 
+  test(
+      'an entry with ifMatch is checked: at another version the whole '
+      'Bundle is 412 and nothing is applied; at that version it applies',
+      () async {
+    final saved = await send(to.handler, 'PUT', '/Patient/m', {
+      'resourceType': 'Patient',
+      'id': 'm',
+      'gender': 'female',
+    });
+    expect(saved.statusCode, anyOf(200, 201));
+    // Newest first, as a history is (http.html §3.1.0.12): the oldest,
+    // last, is applied first and carries the check.
+    List<Map<String, dynamic>> versions(String ifMatch) => [
+          {
+            'resource': {
+              'resourceType': 'Patient',
+              'id': 'm',
+              'gender': 'other',
+            },
+            'request': {'method': 'PUT', 'url': 'Patient/m'},
+          },
+          {
+            'resource': {
+              'resourceType': 'Patient',
+              'id': 'm',
+              'gender': 'male',
+            },
+            'request': {
+              'method': 'PUT',
+              'url': 'Patient/m',
+              'ifMatch': 'W/"$ifMatch"',
+            },
+          },
+        ];
+    final stale = await postHistory(versions('7'));
+    expect(stale.statusCode, 412, reason: await stale.readAsString());
+    expect(
+      (await to.db.getResourceHistory(fhir.R4ResourceType.Patient, 'm'))
+          .map((v) => v.toJson()['gender']),
+      ['female'],
+    );
+    final current = await postHistory(versions('1'));
+    expect(current.statusCode, 200, reason: await current.readAsString());
+    expect(
+      (await to.db.getResourceHistory(fhir.R4ResourceType.Patient, 'm'))
+          .reversed
+          .map((v) => v.toJson()['gender']),
+      ['female', 'male', 'other'],
+    );
+  });
+
+  test(
+      'a DELETE entry with ifMatch is checked too, in a transaction and in '
+      'a history Bundle', () async {
+    for (final type in ['transaction', 'history']) {
+      final id = 'd-$type';
+      final saved = await send(to.handler, 'PUT', '/Patient/$id', {
+        'resourceType': 'Patient',
+        'id': id,
+        'gender': 'female',
+      });
+      expect(saved.statusCode, anyOf(200, 201));
+      Future<Response> delete(String ifMatch) => send(to.handler, 'POST', '/', {
+            'resourceType': 'Bundle',
+            'type': type,
+            'entry': [
+              {
+                'request': {
+                  'method': 'DELETE',
+                  'url': 'Patient/$id',
+                  'ifMatch': 'W/"$ifMatch"',
+                },
+              },
+            ],
+          });
+      final stale = await delete('7');
+      expect(
+        stale.statusCode,
+        412,
+        reason: '$type: ${await stale.readAsString()}',
+      );
+      expect(
+        await to.db.getResource(fhir.R4ResourceType.Patient, id),
+        isNotNull,
+        reason: type,
+      );
+      final current = await delete('1');
+      expect(
+        current.statusCode,
+        200,
+        reason: '$type: ${await current.readAsString()}',
+      );
+      expect(
+        await to.db.getResource(fhir.R4ResourceType.Patient, id),
+        isNull,
+        reason: type,
+      );
+    }
+  });
+
   test('one entry that fails leaves nothing applied', () async {
     final reply = await postHistory([
       {

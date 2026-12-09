@@ -135,6 +135,7 @@ class _SyncViewState extends State<SyncView> {
     final password = TextEditingController();
     final token = TextEditingController();
     var notFhirant = false;
+    var upstream = false;
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -167,6 +168,20 @@ class _SyncViewState extends State<SyncView> {
                       key: Key('sync-unencrypted'),
                     ),
                   ),
+                // Versions go up, current records come down (Grey
+                // 2026-12-08): a site syncing with its cloud sends every
+                // version; a site syncing with a phone does not.
+                SwitchListTile(
+                  key: const Key('sync-upstream'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('The other server keeps the full record'),
+                  subtitle: const Text(
+                    'Send it every version saved here, not only the latest '
+                    '(for example, this site syncing with its cloud server)',
+                  ),
+                  value: upstream,
+                  onChanged: (v) => setDialog(() => upstream = v),
+                ),
                 SwitchListTile(
                   key: const Key('sync-not-fhirant'),
                   contentPadding: EdgeInsets.zero,
@@ -223,12 +238,14 @@ class _SyncViewState extends State<SyncView> {
             session,
             address.text,
             token: token.text.trim().isEmpty ? null : token.text.trim(),
+            upstream: upstream,
           )
         : await console.startSync(
             session,
             address.text,
             username: username.text.trim(),
             password: password.text,
+            upstream: upstream,
           );
     if (!mounted) return;
     if (result.ok) {

@@ -70,3 +70,27 @@ All 928,935 written in each first sync, no failures; one run of each.
   first page only. B still pages its own writes in a sync after a first
   sync; 155 s is that cost now.
 - Memory: peak 1.63 GB (A) and 1.90 GB (B) in run h, 1.64 and 1.86 in g.
+
+## Versions going up, 2026-12-08
+
+`PUSH=1 run.sh 10000`: A holds the 10,000 and runs `$sync` with empty B as
+its peer; the 100 changes are made on A. `UPSTREAM=1` adds `upstream` true,
+so A sends B every version (a first copy its whole history, each change its
+versions since the last sync, in history Bundles). Two runs of each,
+alternated, on the branch of fhirant PR #156. The machine's load average was
+15-29 throughout (other sessions), so the times are higher than in the
+tables above; compare the rows with each other.
+
+| run | first sync | nothing changed | 100 changed |
+|---|---|---|---|
+| latest only, 1 (`results_10000_push_1`) | 132.5 s | 30.6 s | 41.0 s |
+| every version, 1 (`results_10000_push_up_1`) | 203.2 s | 30.3 s | 10.1 s |
+| latest only, 2 (`results_10000_push_2`) | 142.7 s | 30.7 s | 30.4 s |
+| every version, 2 (`results_10000_push_up_2`) | 213.0 s | 30.3 s | 10.2 s |
+
+Every run wrote all 10,000 on the first sync and the 100 on the last, with
+no failures or retries (`status_*.json`). Sending every version made the
+first sync about 70 s longer; a sync with nothing changed cost the same; 100
+changes took 10 s against 30-41 s. Why either time changed was not measured
+(the code reads each copied resource's history before sending it, which
+may account for the first).

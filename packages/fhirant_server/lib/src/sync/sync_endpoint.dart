@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io' show HttpDate, HttpException;
 
 import 'package:fhir_r4/fhir_r4.dart' show R4ResourceType;
+import 'package:fhirant_server/src/middlewares/body_limit_middleware.dart'
+    show kMaxRequestBody;
 import 'package:fhirant_server/src/sync/merge.dart';
 import 'package:fhirant_server/src/utils/fhir_id.dart';
 import 'package:http/http.dart' as http;
@@ -276,7 +278,10 @@ class SyncClient {
     );
     final answer = _decode(reply, what, 'POST');
     final answers = _entries(answer).toList();
-    if (answer['type'] != '$type-response' ||
+    // A history Bundle is applied as a transaction and answered as one
+    // (bundle_handler.dart `_historyAsTransaction`).
+    final answerType = type == 'history' ? 'transaction' : type;
+    if (answer['type'] != '$answerType-response' ||
         answers.length != entries.length) {
       throw SyncFailure('POST $what did not answer a $type-response with '
           'one entry each');
@@ -359,6 +364,148 @@ class SyncClient {
       status: reply.status,
       versionId: etagVersion(reply.headers['etag']),
       body: reply.body,
+    );
+  }
+
+  /// [versions] of one resource as the entries of a history Bundle. R4B
+  /// http.html (hl7.org/fhir/R4B/http.html, read 2026-11-19), §3.1.0.11.4:
+  /// "servers SHOULD accept a history Bundle - this makes it possible to
+  /// replicate data from one server to another"; §3.1.0.12: a history is
+  /// "sorted with oldest versions last". So [versions], given oldest
+  /// first, are listed newest first, and the oldest carries `ifMatch` on
+  /// [ifMatch] when given: the server applies them in the order they were
+  /// saved, and only over the version the sync found there.
+  static List<Map<String, dynamic>> historyEntries(
+    String key,
+    List<SyncVersion> versions, {
+    String? ifMatch,
+  }) =>
+      [
+        for (var i = versions.length - 1; i >= 0; i--)
+          {
+            if (!versions[i].deleted) 'resource': versions[i].json,
+            'request': {
+              'method': versions[i].deleted ? 'DELETE' : 'PUT',
+              'url': key,
+              if (i == 0 && ifMatch != null) 'ifMatch': 'W/"$ifMatch"',
+            },
+          },
+      ];
+
+  /// Sends [versions] of [key] (oldest first) as one history Bundle
+  /// ([historyEntries]), all applied or none. Returns the status (412 when
+  /// the resource was not at [ifMatch]), the version the newest became, and
+  /// the reply's body.
+  ///
+  /// R4B http.html §3.1.0.11.4 (hl7.org/fhir/R4B/http.html, read
+  /// 2026-12-08): history Bundles "can be treated as either a transaction
+  /// or batch, so servers SHOULD accept a history Bundle"; and "A server
+  /// may choose to accept bundle types other than batch or transaction".
+  /// So the answer is taken as applied whole only when it is a
+  /// transaction-response whose every entry is 2xx, since a batch could
+  /// refuse the checked entry and apply the rest. A server that refuses
+  /// the Bundle, or a Bundle over [maxBody], gets the versions one request
+  /// at a time instead ([_replayEach]).
+  Future<({int status, String? versionId, String body})> replay(
+    String key,
+    List<SyncVersion> versions, {
+    String? ifMatch,
+    int maxBody = kMaxRequestBody,
+  }) async {
+    final body = jsonEncode({
+      'resourceType': 'Bundle',
+      'type': 'history',
+      'entry': historyEntries(key, versions, ifMatch: ifMatch),
+    });
+    if (utf8.encode(body).length > maxBody) {
+      return _replayEach(key, versions, ifMatch: ifMatch);
+    }
+    final reply = await endpoint.send(
+      'POST',
+      '',
+      headers: {'content-type': 'application/fhir+json'},
+      body: body,
+    );
+    if (reply.status == 412) {
+      return (status: 412, versionId: null, body: reply.body);
+    }
+    if (reply.status != 200) {
+      return _replayEach(key, versions, ifMatch: ifMatch);
+    }
+    final answer = _decode(reply, 'history of $key', 'POST');
+    final answers = _entries(answer).toList();
+    final statuses = [
+      for (final a in answers)
+        int.tryParse(
+              '${(a['response'] as Map?)?['status'] ?? ''}'.split(' ').first,
+            ) ??
+            0,
+    ];
+    final allApplied = answers.length == versions.length &&
+        statuses.every((s) => s >= 200 && s < 300);
+    if (answer['type'] == 'transaction-response' && allApplied) {
+      return (
+        status: 200,
+        versionId: etagVersion(
+          (answers.first['response'] as Map?)?['etag'] as String?,
+        ),
+        body: reply.body,
+      );
+    }
+    if (!allApplied) {
+      // Some entries may be applied (a batch). Never taken as written; the
+      // next sync compares content and sends what the peer lacks.
+      return (
+        status: statuses.contains(412) ? 412 : 409,
+        versionId: null,
+        body: reply.body,
+      );
+    }
+    // Every entry applied as a batch: the reply does not show which
+    // version is current, so it is read back.
+    final after = await history(key);
+    return (
+      status: 200,
+      versionId: after.isEmpty ? null : after.last.versionId,
+      body: reply.body,
+    );
+  }
+
+  /// [versions] of [key], oldest first, one request each: a PUT, or a
+  /// DELETE when the resource is there, each with `If-Match` on the version
+  /// the one before it made (the first on [ifMatch]), so a save made there
+  /// in between stops the run with 412. Not all or nothing: a stop leaves
+  /// the versions before it written, and the next sync, which compares
+  /// content, does not send them again.
+  Future<({int status, String? versionId, String body})> _replayEach(
+    String key,
+    List<SyncVersion> versions, {
+    String? ifMatch,
+  }) async {
+    var at = ifMatch;
+    var body = '';
+    for (final v in versions) {
+      if (v.deleted) {
+        if (at == null) continue;
+        final r = await delete(key, ifMatch: at);
+        if (r.status >= 300) {
+          return (status: r.status, versionId: null, body: r.body);
+        }
+        body = r.body;
+        at = null;
+        continue;
+      }
+      final r = await put(key, v.json!, ifMatch: at);
+      if (r.status >= 300) return r;
+      body = r.body;
+      at = r.versionId;
+    }
+    if (at != null) return (status: 200, versionId: at, body: body);
+    final after = await history(key);
+    return (
+      status: 200,
+      versionId: after.isEmpty ? null : after.last.versionId,
+      body: body,
     );
   }
 

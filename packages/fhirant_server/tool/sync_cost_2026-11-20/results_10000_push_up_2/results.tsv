@@ -1,0 +1,8 @@
+load start 2026-12-08T19:02:54-05:00
+load exit 0 2026-12-08T19:03:45-05:00
+pids	2343737	2349342
+sync	first	213.0	202
+counts	A_Patient	100	B_Patient	100
+sync	unchanged	30.3	202
+sync	hundred	10.2	202
+done 2026-12-08T19:10:48-05:00
