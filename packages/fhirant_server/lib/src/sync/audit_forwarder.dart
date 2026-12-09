@@ -21,9 +21,19 @@
 /// own audit trail wrote before it named its device (held when the store
 /// was upgraded to schema 34) is sent with this device named as its
 /// `source.observer`, which it was; otherwise the site refuses it and it
-/// is never sent. A record this device holds that another device wrote
-/// (one restored from a backup) is not this device's to send: the site
-/// would refuse it, and it is passed over.
+/// is never sent.
+///
+/// A record another device wrote is sent too, as it is, when phones are
+/// registered here as devices (FhirAntDb.hasRegisteredDevices): this is
+/// the server on the ground, which holds its phones' access logs, and it
+/// passes them on to the cloud server as an Audit Record Forwarder (IHE
+/// ITI Supplement "Add RESTful ATNA (Query and Feed)" Rev. 3.6, PDF read
+/// 2026-12-08, 3.20.4.2.4: it "shall: apply filtering rules ... forward
+/// all AuditEvent Resources that match filters to their configured
+/// destinations"). The cloud server takes them only from an app its
+/// administrator registered as one (audit_feed.dart). On a phone, a record
+/// another device wrote (one restored from a backup) is passed over: the
+/// ground server would refuse it.
 ///
 /// Only over TLS. backend-services.html (SMART App Launch 2.2.0, hl7.org,
 /// read 2026-12-06): "All exchanges described herein between the client
@@ -69,7 +79,8 @@ class AuditForwardResult {
   /// Records the site accepted.
   int sent;
 
-  /// Records another device wrote, not sent.
+  /// Records not sent: on a phone, those another device wrote; anywhere,
+  /// one naming no device.
   int passedOver;
 
   /// Why the run stopped early, or null.
@@ -172,6 +183,7 @@ class AuditForwarder {
     final client = _client(state.siteCertificate);
     try {
       final identity = await DeviceIdentity.load(db);
+      final relay = await db.hasRegisteredDevices();
       String? token;
       Future<String> signIn() async =>
           token = await _signIn(client, base, identity);
@@ -179,10 +191,12 @@ class AuditForwarder {
       while (true) {
         final page = await db.auditEventsAfter(mark, limit: batchSize);
         if (page.isEmpty) break;
-        // This device's own records, each as it is sent.
+        // The records sent, each as it is sent: this device's own, and on
+        // the ground server its phones'.
         final own = <(StoredResource, String)>[];
         for (final r in page) {
-          final json = _asOwn(r, identity.clientId);
+          final json = _asOwn(r, identity.clientId) ??
+              (relay && _observer(r.json) != null ? r.json : null);
           if (json != null) {
             own.add((r, json));
           } else {

@@ -18,6 +18,11 @@ import 'package:shelf/shelf.dart';
 /// processor and every handler ask this class the same questions:
 /// [may] (the scope), [compartmentFor] (the confinement), and
 /// [authorizeRequest] (a method and a path, as the middleware sees them).
+/// The `auth_user` key under which the auth middleware puts this server's
+/// own device id for an app that passes on other devices' access logs
+/// ([Principal.forwardsAuditTo]).
+const auditForwarderReceiverKey = 'audit_forwarder_receiver';
+
 class Principal {
   Principal({
     required this.userId,
@@ -26,6 +31,7 @@ class Principal {
     required this.scopes,
     this.patientId,
     this.clientId,
+    this.forwardsAuditTo,
   }) : _parsed = scopes.map(SmartScope.parse).whereType<SmartScope>().toList();
 
   /// The caller the middleware put on the request, or null when nothing
@@ -53,6 +59,9 @@ class Principal {
       clientId: authUser['client_id'] is String
           ? authUser['client_id'] as String
           : null,
+      forwardsAuditTo: authUser[auditForwarderReceiverKey] is String
+          ? authUser[auditForwarderReceiverKey] as String
+          : null,
     );
   }
 
@@ -70,6 +79,11 @@ class Principal {
   /// server itself. A phone is registered as an app of its own, under its
   /// device id, so this names the phone (see `audit_feed.dart`).
   final String? clientId;
+
+  /// When the caller is an app registered to pass on other devices' access
+  /// logs (OAuthClient.auditForwarder), this server's own device id, which
+  /// no AuditEvent it sends may name; null for every other caller.
+  final String? forwardsAuditTo;
 
   final List<SmartScope> _parsed;
 

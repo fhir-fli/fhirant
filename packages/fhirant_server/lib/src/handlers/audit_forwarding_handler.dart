@@ -18,6 +18,10 @@ Future<Map<String, dynamic>> auditForwardingStatus(FhirAntDb db) async {
     'client_id': identity.clientId,
     'jwks': identity.publicJwks,
     'system_scopes': [auditForwardScope],
+    // The server on the ground passes its phones' logs on
+    // (audit_forwarder.dart); the cloud server's administrator registers
+    // it as an app that may (`audit_forwarder`, audit_feed.dart).
+    if (await db.hasRegisteredDevices()) 'audit_forwarder': true,
     'site': state?.site,
     if (state != null) ...{
       if (state.siteCertificate != null)

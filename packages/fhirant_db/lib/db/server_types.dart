@@ -259,6 +259,7 @@ class OAuthClient {
     this.jwksUri,
     this.systemScopes = const [],
     this.device = false,
+    this.auditForwarder = false,
   });
 
   /// The client_id the app sends.
@@ -294,6 +295,15 @@ class OAuthClient {
   /// scope alone would otherwise be the authority to overwrite the whole
   /// site with `$restore`.
   final bool device;
+
+  /// Whether the app may send AuditEvents naming other devices, not only
+  /// itself (schema 39): the server on the ground, passing its phones'
+  /// access logs on to the cloud server. IHE ITI Supplement "Add RESTful
+  /// ATNA (Query and Feed)" Rev. 3.6 (2025-11-25), 3.20.4.2.4: "the Audit
+  /// Record Forwarder shall: apply filtering rules ... forward all
+  /// AuditEvent Resources that match filters to their configured
+  /// destinations". Only an administrator grants it.
+  final bool auditForwarder;
 
   /// Whether the app may sign in as itself (`client_credentials`): it has
   /// a key set, by value or by address.

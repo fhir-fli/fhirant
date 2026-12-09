@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -7,6 +8,7 @@ import 'package:fhirant/src/widgets/apps_view.dart';
 import 'package:fhirant/src/widgets/search_index_view.dart';
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/fhirant_server.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shelf/shelf_io.dart' as shelf_io;
@@ -454,6 +456,45 @@ void main() {
     );
     expect(state!.site, 'https://site.example:8443');
     expect(state.siteCertificate, 'ab:' * 31 + 'ab');
+    await finish(tester);
+  });
+
+  testWidgets(
+      'on the main server, with a phone registered, the Access log tab '
+      "sends to the cloud server and copies that it passes on its phones' "
+      'logs', (tester) async {
+    await fromStore(
+      tester,
+      () => db.putOAuthClient(
+        'urn:uuid:7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d',
+        name: 'Ward 3 phone',
+        redirectUris: const [],
+        jwks: '{"keys":[]}',
+        systemScopes: const ['system/AuditEvent.c'],
+        device: true,
+      ),
+    );
+    await pumpScreen(tester);
+    await signIn(tester, adminName, adminPassword);
+    await until(tester, find.byKey(const Key('tab-access-log')));
+    await openTab(tester, 'tab-access-log');
+    await until(tester, find.byKey(const Key('access-log-client-id')));
+    await tester.pumpAndSettle();
+    expect(find.text('Cloud server'), findsOneWidget);
+    expect(find.text('Copy for the cloud server'), findsOneWidget);
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      },
+    );
+    await tester.tap(find.byKey(const Key('access-log-copy')));
+    await tester.pumpAndSettle();
+    expect(jsonDecode(copied!)['audit_forwarder'], isTrue);
     await finish(tester);
   });
 
