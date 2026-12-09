@@ -1,17 +1,18 @@
-/// A phone's sync with its site server.
+/// A phone's sync with its main server.
 ///
-/// A phone that keeps the site's records (Scarab SYNC-PLAN.md) holds them in
-/// a fhirant store of its own. It syncs with the site by the same `$sync`
-/// merge two fhirant servers use (sync_job.dart: field by field, the later
-/// save winning a field both changed), run on the phone against its own
-/// store through fhirant's request handling in process, with no port open
+/// A phone that keeps the main server's records (Scarab SYNC-PLAN.md) holds
+/// them in a fhirant store of its own. It syncs with the main server by the
+/// same `$sync` merge two fhirant servers use (sync_job.dart: field by field,
+/// the later save winning a field both changed), run on the phone against its
+/// own store through fhirant's request handling in process, with no port open
 /// ([LocalEndpoint]).
 ///
-/// The phone signs in at the site as itself (SMART Backend Services,
-/// deviceSignIn) for [auditForwardScope] and [deviceRecordsScope]; the site
-/// registers it as a device, which never has the site's own authority
+/// The phone signs in at the main server as itself (SMART Backend Services,
+/// deviceSignIn) for [auditForwardScope] and [deviceRecordsScope]; the main
+/// server registers it as a device, which never has the main server's own
+/// authority
 /// (fhirant_server SmartScopeEnforcer.isSystemAuthorized). Its token lasts
-/// five minutes; a longer run signs in again when the site answers 401
+/// five minutes; a longer run signs in again when the main server answers 401
 /// ([RemoteEndpoint.renewToken]).
 library;
 
@@ -31,15 +32,15 @@ import 'package:fhirant_server/src/sync/sync_job.dart';
 import 'package:http/http.dart' as http;
 import 'package:shelf/shelf.dart';
 
-/// Starts this phone's syncs with its site.
-class SiteSync {
+/// Starts this phone's syncs with its main server.
+class MainServerSync {
   /// A sync of [db] through [router] (`FhirAntServer.createRouter()` over
-  /// [db]), served in process at [localBase]. [jobs] is the store's one
-  /// record of the running sync; [floor], when given, keeps writes here
-  /// above the disk's floor. [client] makes the HTTP client for the site,
-  /// given its pinned certificate fingerprint ([AuditForwarder.pinnedClient]
-  /// unless replaced, in tests).
-  SiteSync(
+  /// [db]), served in process at [localBase]. [jobs] is the store's one record
+  /// of the running sync; [floor], when given, keeps writes here above the
+  /// disk's floor. [client] makes the HTTP client for the main server, given
+  /// its pinned certificate fingerprint ([AuditForwarder.pinnedClient] unless
+  /// replaced, in tests).
+  MainServerSync(
     this.db, {
     required this.router,
     required this.localBase,
@@ -70,16 +71,22 @@ class SiteSync {
   /// it joins ([deviceJoinScopes]).
   static const List<String> scopes = deviceJoinScopes;
 
-  /// Registers this phone at the site [invitation] names, with the site's
+  /// Registers this phone at the main server [invitation] names, with its
   /// one-time code (auth/device_join.dart): its client_id and public key.
   /// Then [start] can sign in there. Throws [DeviceJoinFailure] when the
-  /// site refuses, and [ArgumentError] for an address that is not https.
+  /// main server refuses, and [ArgumentError] for an address that is not https.
   Future<void> join(DeviceInvitation invitation) async {
-    final site = Uri.parse(invitation.site.trim());
-    if (site.scheme != 'https' || site.host.isEmpty) {
-      throw ArgumentError.value(invitation.site, 'site', 'must be https');
+    final mainServer = Uri.parse(invitation.mainServer.trim());
+    if (mainServer.scheme != 'https' || mainServer.host.isEmpty) {
+      throw ArgumentError.value(
+        invitation.mainServer,
+        'mainServer',
+        'must be https',
+      );
     }
-    final base = Uri.parse(site.toString().endsWith('/') ? '$site' : '$site/');
+    final base = Uri.parse(
+      '$mainServer'.endsWith('/') ? '$mainServer' : '$mainServer/',
+    );
     final identity = await DeviceIdentity.load(db);
     final client = _client(invitation.certificate);
     try {
@@ -107,7 +114,7 @@ class SiteSync {
           why = null;
         }
         throw DeviceJoinFailure(
-          why ?? 'the site refused this phone (${reply.statusCode})',
+          why ?? 'the main server refused this phone (${reply.statusCode})',
           status: reply.statusCode,
         );
       }
@@ -116,19 +123,26 @@ class SiteSync {
     }
   }
 
-  /// Signs in at [site] (https; [certificate] is its SHA-256 fingerprint
+  /// Signs in at [mainServer] (https; [certificate] is its SHA-256 fingerprint
   /// when no authority signed it) and starts a sync with it. Returns the
   /// job, or null when one is already running on this store. Throws
-  /// [DeviceSignInFailure] when the site does not let the phone in, and
-  /// [ArgumentError] for an address that is not a site's.
-  Future<SyncJob?> start({required String site, String? certificate}) async {
-    final problem = syncPeerProblem(site);
+  /// [DeviceSignInFailure] when the main server does not let the phone in,
+  /// and [ArgumentError] for an address that is not a main server's.
+  Future<SyncJob?> start({
+    required String mainServer,
+    String? certificate,
+  }) async {
+    final problem = syncPeerProblem(mainServer);
     if (problem != null) {
-      throw ArgumentError.value(site, 'site', problem.message);
+      throw ArgumentError.value(mainServer, 'mainServer', problem.message);
     }
-    final peer = Uri.parse(syncPeerKey(Uri.parse(site.trim())));
+    final peer = Uri.parse(syncPeerKey(Uri.parse(mainServer.trim())));
     if (peer.scheme != 'https') {
-      throw ArgumentError.value(site, 'site', 'must be an https address');
+      throw ArgumentError.value(
+        mainServer,
+        'mainServer',
+        'must be an https address',
+      );
     }
     final identity = await DeviceIdentity.load(db);
     final client = _client(certificate);
@@ -152,7 +166,7 @@ class SiteSync {
       db: db,
       peer: '$peer',
       // The phone's own store, written as the phone itself: its client_id
-      // names it in the access log, as the site names it there.
+      // names it in the access log, as the main server names it there.
       local: SyncClient(
         LocalEndpoint(router, localBase, {
           'userId': -1,
@@ -163,7 +177,7 @@ class SiteSync {
         }),
       ),
       remote: SyncClient(remote),
-      // The site is the phone's upstream: it is sent every version the
+      // The main server is the phone's upstream: it is sent every version the
       // phone saved, not only the merged record (Grey 2026-12-08).
       peerIsUpstream: true,
       floor: floor,
@@ -174,16 +188,16 @@ class SiteSync {
   }
 }
 
-/// The site did not register this phone: [message] says why, as the site
-/// put it; [status] is its HTTP status.
+/// The main server did not register this phone: [message] says why, as
+/// the main server put it; [status] is its HTTP status.
 class DeviceJoinFailure implements Exception {
   DeviceJoinFailure(this.message, {required this.status});
 
   /// Why.
   final String message;
 
-  /// The site's HTTP status: 401 for a code that is unknown, used or past
-  /// its time.
+  /// The main server's HTTP status: 401 for a code that is unknown, used or
+  /// past its time.
   final int status;
 
   @override

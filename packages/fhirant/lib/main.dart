@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:fhirant/src/config/security_config.dart';
+import 'package:fhirant/src/screens/app_shell.dart';
 import 'package:fhirant/src/screens/dashboard_screen.dart';
 import 'package:fhirant/src/screens/gated.dart';
 import 'package:fhirant/src/screens/onboarding_screen.dart';
@@ -91,14 +92,15 @@ class _FhirantStartupState extends State<FhirantStartup> {
     serverService = ServerService(dbService, passwordWatch: gate);
     await gate.start();
 
-    // Check if onboarding has been completed
-    final showOnboarding = !await isOnboardingComplete();
+    // Whether the introduction still shows. Kept here, above the gate,
+    // because the gate rebuilds the app at every sign-in (AppShell).
+    final showIntro = ValueNotifier<bool>(!await isOnboardingComplete());
 
     return _InitResult(
       dbService: dbService,
       serverService: serverService,
       gate: gate,
-      showOnboarding: showOnboarding,
+      showIntro: showIntro,
     );
   }
 
@@ -146,12 +148,12 @@ class _InitResult {
     required this.dbService,
     required this.serverService,
     required this.gate,
-    required this.showOnboarding,
+    required this.showIntro,
   });
   final DatabaseService dbService;
   final ServerService serverService;
   final StoreGate gate;
-  final bool showOnboarding;
+  final ValueNotifier<bool> showIntro;
 }
 
 /// The app behind the gate ([Gated]). The server's state is made once,
@@ -172,7 +174,10 @@ class _GatedState extends State<_Gated> {
   Widget build(BuildContext context) => Gated(
         app: (context) => ChangeNotifierProvider.value(
           value: _serverState ??= _openServerState(),
-          child: _AppShell(showOnboarding: widget.result.showOnboarding),
+          child: AppShell(
+            showIntro: widget.result.showIntro,
+            dashboard: const DashboardScreen(),
+          ),
         ),
       );
 
@@ -189,53 +194,6 @@ class _GatedState extends State<_Gated> {
       dbService: result.dbService,
       serverService: result.serverService,
     );
-  }
-}
-
-class _AppShell extends StatefulWidget {
-  const _AppShell({required this.showOnboarding});
-  final bool showOnboarding;
-
-  @override
-  State<_AppShell> createState() => _AppShellState();
-}
-
-class _AppShellState extends State<_AppShell> with WidgetsBindingObserver {
-  late bool _showOnboarding = widget.showOnboarding;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (Platform.isIOS && state == AppLifecycleState.paused) {
-      unawaited(context.read<ServerState>().stopServer(byUser: false));
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    // Both screens stay inside the ServerState provider (this subtree). On
-    // completion we swap in place rather than pushing a new route, which would
-    // land outside the provider scope.
-    var home = _showOnboarding
-        ? OnboardingScreen(
-            onComplete: () => setState(() => _showOnboarding = false),
-          )
-        : const DashboardScreen();
-    if (Platform.isAndroid) {
-      home = WithForegroundTask(child: home);
-    }
-    return home;
   }
 }
 

@@ -93,7 +93,7 @@ class NetworkInfoCard extends StatelessWidget {
                     const SizedBox(height: 2),
                     // The connection is TLS with a self-signed certificate, so
                     // a joining device cannot check it by name. It checks this
-                    // instead — which means the operator has to be able to
+                    // instead — which means the administrator has to be able to
                     // read it out, and the QR carries it so they usually will
                     // not have to.
                     SelectableText(

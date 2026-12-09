@@ -57,7 +57,7 @@ class ReindexJob {
   String? error;
 
   /// Definitions the store holds but could not index by (id, reason),
-  /// reported so an operator sees them.
+  /// reported so an administrator sees them.
   List<(String, String)> rejected = const [];
 
   /// Whether the rebuild is still running.

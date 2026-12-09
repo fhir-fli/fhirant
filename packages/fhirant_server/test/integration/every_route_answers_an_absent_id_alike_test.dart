@@ -17,7 +17,7 @@ import 'test_helpers.dart';
 /// R4B http.html, read whole 2026-09-22, verbatim: "a GET for an unknown
 /// resource returns 404"; and "The correct mime type SHALL be used by
 /// clients and servers: … application/fhir+json". Before the shared lookup
-/// (2026-09-22), the load-and-404 step was written at 17 sites in 7 files
+/// (2026-09-22), the load-and-404 step was written in 17 places in 7 files
 /// with four wordings.
 ///
 /// The route list is read from the registrations, as in

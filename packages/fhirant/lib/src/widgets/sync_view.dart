@@ -12,7 +12,7 @@ import 'package:material_ui/material_ui.dart';
 /// running now, and what the last one did. A sync merges the two record
 /// sets field by field; nobody decides a clash by hand (CLAUDE.md, `$sync`).
 ///
-/// The operator signs in at the other fhirant server with an account
+/// The administrator signs in at the other fhirant server with an account
 /// there; that sign-in is ended when the sync does. Only a server that is
 /// not fhirant takes a token pasted in. Each action is one of the server's
 /// own routes (`DeviceConsole`): `$sync`, `$sync-status` and
@@ -152,18 +152,20 @@ class _SyncViewState extends State<SyncView> {
                   onChanged: (_) => setDialog(() {}),
                   decoration: const InputDecoration(
                     labelText: "The other server's address",
-                    hintText: 'http://192.168.1.20:8080',
+                    hintText: 'https://fhir.example.org',
                   ),
                 ),
                 // OWASP ASVS 5.0.0 V12.3.1 (fhirant REVIEW-2026-10-17: a
                 // FINDING, `$sync` over plain HTTP): said where it applies.
+                // The server refuses it since HIPAA R16 (sync_handler.dart
+                // syncPeerProblem); said here before a sign-in is tried.
                 if (address.text.trim().toLowerCase().startsWith('http:'))
                   const Padding(
                     padding: EdgeInsets.only(top: 8),
                     child: Text(
-                      'This address is not encrypted (http, not https): '
-                      'your password there and the records go over the '
-                      'network readable by anyone on it.',
+                      'This address is not encrypted (http, not https), so '
+                      'it is refused: your password there and the records '
+                      'would go over the network readable by anyone on it.',
                       key: Key('sync-unencrypted'),
                     ),
                   ),

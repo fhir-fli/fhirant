@@ -1,13 +1,20 @@
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:drift/native.dart';
+import 'package:fhirant_crypto/fhirant_crypto.dart'
+    show TlsIdentity, certificateDer, generateTlsIdentity;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/password_watch.dart';
 import 'package:fhirant_server/src/fhirant_server.dart';
 import 'package:fhirant_server/src/services/disk_space.dart';
+import 'package:fhirant_server/src/sync/audit_forwarder.dart';
 import 'package:fhirant_server/src/utils/breached_passwords.dart';
 import 'package:fhirant_server/src/utils/jwt_service.dart';
+import 'package:http/http.dart' as http;
 import 'package:shelf/shelf.dart';
+import 'package:shelf/shelf_io.dart' as shelf_io;
 
 const testJwtSecret = 'test-secret';
 
@@ -145,6 +152,7 @@ Future<({FhirAntDb db, Handler handler, FhirAntServer server})>
   String? baseUrl,
   BreachedPasswordLookup? breachedPasswords,
   PasswordWatch? passwordWatch,
+  http.Client Function()? syncPeerClient,
 }) async {
   final db = FhirAntDb(NativeDatabase.memory());
   await db.initialize();
@@ -160,6 +168,7 @@ Future<({FhirAntDb db, Handler handler, FhirAntServer server})>
     diskSpace: diskSpace,
     baseUrl: baseUrl,
     passwordWatch: passwordWatch,
+    syncPeerClient: syncPeerClient,
   );
   final handler = server.createHandler(server.createRouter());
   return (db: db, handler: handler, server: server);
@@ -231,3 +240,44 @@ Future<void> registerTestApp(
   List<String> redirectUris = const ['http://localhost/cb'],
 }) =>
     db.putOAuthClient(clientId, name: 'Test app', redirectUris: redirectUris);
+
+/// A self-signed TLS identity for test servers on loopback, and clients
+/// that trust it alone: every sync peer is https (sync_handler.dart
+/// `syncPeerProblem`), so a test peer is served over TLS too.
+class TestTls {
+  factory TestTls() {
+    final identity = generateTlsIdentity();
+    final fingerprint =
+        sha256.convert(certificateDer(identity.certificatePem)).toString();
+    return TestTls._(identity, fingerprint);
+  }
+
+  TestTls._(this._identity, this.fingerprint);
+
+  final TlsIdentity _identity;
+
+  /// The certificate, PEM, for [FhirAntServer.startHttps].
+  String get certificatePem => _identity.certificatePem;
+
+  /// The private key, PEM, for [FhirAntServer.startHttps].
+  String get privateKeyPem => _identity.privateKeyPem;
+
+  /// The certificate's SHA-256, lower-case hex.
+  final String fingerprint;
+
+  /// A client that trusts this certificate and no other self-signed one.
+  http.Client client() => AuditForwarder.pinnedClient(fingerprint);
+
+  /// [handler] served over TLS on a free loopback port.
+  Future<HttpServer> serve(Handler handler) => shelf_io.serve(
+        handler,
+        InternetAddress.loopbackIPv4,
+        0,
+        securityContext: SecurityContext()
+          ..useCertificateChainBytes(utf8.encode(_identity.certificatePem))
+          ..usePrivateKeyBytes(utf8.encode(_identity.privateKeyPem)),
+      );
+
+  /// The https base URL of [socket].
+  static String base(HttpServer socket) => 'https://127.0.0.1:${socket.port}';
+}

@@ -16,7 +16,7 @@ void main() {
   ]) =>
       clientAddress(peer, header, proxies ?? caddy);
 
-  group('with no proxy named (phones, site servers)', () {
+  group('with no proxy named (phones, the main server)', () {
     test('the header is never read', () {
       expect(
         clientAddress(proxy, '203.0.113.7', TrustedProxies.none),

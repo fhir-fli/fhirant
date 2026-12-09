@@ -25,7 +25,7 @@ import 'package:test/test.dart';
 /// encryption parameters", and `ATTACH … KEY` takes those defaults, so a
 /// production store wrote its backup with `legacy = 4` and
 /// `restoreEncrypted` opened it without: "file is not a database",
-/// reported to the operator as a wrong passphrase.
+/// reported to the administrator as a wrong passphrase.
 void main() {
   late Directory dir;
 
@@ -169,47 +169,6 @@ void main() {
     expect(await families(prod), ['Alpha', 'Amber']);
     await prod.close();
     await plain.close();
-  });
-
-  test(
-      'a backup written before this fix by a store with no legacy setting '
-      'still restores', () async {
-    // What `copyEncrypted` used to do on a connection whose cipher defaults
-    // were never set (every test store, and any store opened without
-    // `legacy`): a bare ATTACH … KEY.
-    final old = FhirAntDb(NativeDatabase.memory());
-    await old.initialize();
-    await old.saveResource(patient('p1', 'Alpha'));
-    final path = '${dir.path}/old-format.sqlite';
-    await old.customStatement("PRAGMA cipher = 'sqlcipher'");
-    await old
-        .customStatement("ATTACH DATABASE '$path' AS bk KEY 'correct horse'");
-    final tables = await old
-        .customSelect(
-          "SELECT name, sql FROM main.sqlite_master WHERE type = 'table' "
-          "AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%'",
-        )
-        .get();
-    for (final t in tables) {
-      final name = t.read<String>('name');
-      await old.customStatement(
-        t.read<String>('sql').replaceFirst(
-              RegExp('^CREATE TABLE\\s+(IF NOT EXISTS\\s+)?"?$name"?'),
-              'CREATE TABLE bk."$name"',
-            ),
-      );
-      await old.customStatement(
-        'INSERT INTO bk."$name" SELECT * FROM main."$name"',
-      );
-    }
-    await old.customStatement('PRAGMA bk.user_version = ${old.schemaVersion}');
-    await old.customStatement('DETACH DATABASE bk');
-    await old.close();
-
-    final target = await production('target.db');
-    expect(await target.restoreEncrypted(path, 'correct horse'), 1);
-    expect(await families(target), ['Alpha']);
-    await target.close();
   });
 
   test('a wrong passphrase is still refused, from a production store',

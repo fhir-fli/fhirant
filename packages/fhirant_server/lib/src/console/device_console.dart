@@ -13,7 +13,7 @@ import 'package:fhirant_server/src/utils/breached_passwords.dart';
 import 'package:http/http.dart' as http;
 import 'package:shelf/shelf.dart';
 
-/// The account work an operator does on the phone itself, through the
+/// The account work an administrator does on the phone itself, through the
 /// server's own routes, in this process, with no network (Grey 2026-11-21:
 /// "anything requiring the command line is wrong for this app").
 ///
@@ -61,6 +61,7 @@ class DeviceConsole {
           syncJobs: syncJobs,
           breachedPasswords: breachedPasswords,
           passwordWatch: passwordWatch,
+          syncPeerClient: peerClient,
         ) {
     _handler = _server.createHandler(_server.createRouter());
   }
@@ -323,6 +324,7 @@ class DeviceConsole {
     Map<String, dynamic>? jwks,
     List<String> systemScopes = const [],
     bool device = false,
+    bool auditForwarder = false,
   }) =>
       _done(
         send(
@@ -335,6 +337,7 @@ class DeviceConsole {
             if (jwks != null) 'jwks': jwks,
             if (jwks != null) 'system_scopes': systemScopes,
             if (device) 'device': true,
+            if (auditForwarder) 'audit_forwarder': true,
           },
         ),
       );
@@ -360,7 +363,7 @@ class DeviceConsole {
     ));
   }
 
-  // ── Access log sent to a site server ────────────────────────────────────
+  // ── Access log sent to a receiving server ───────────────────────────────
 
   /// Where this phone's access log goes and how far it has got
   /// (`GET /admin/audit-forwarding`).
@@ -373,12 +376,13 @@ class DeviceConsole {
     return ConsoleResult.ok(AuditForwardingState.fromJson(r.json));
   }
 
-  /// Sends the access log to [site] from now on; null stops sending
+  /// Sends the access log to [receiver] from now on; null stops sending
   /// (`PUT /admin/audit-forwarding`). [certificate] is the SHA-256
-  /// fingerprint the site shows, for a site on a phone.
-  Future<ConsoleResult<AuditForwardingState>> setAuditForwardingSite(
+  /// fingerprint the receiving server shows, for one whose certificate no
+  /// authority signed.
+  Future<ConsoleResult<AuditForwardingState>> setAuditForwardingReceiver(
     DeviceSession session,
-    String? site, {
+    String? receiver, {
     String? certificate,
   }) async {
     final r = await send(
@@ -386,9 +390,9 @@ class DeviceConsole {
       '/admin/audit-forwarding',
       token: session.token,
       body: {
-        'site': site,
+        'receiver': receiver,
         if (certificate != null && certificate.isNotEmpty)
-          'site_certificate': certificate,
+          'receiver_certificate': certificate,
       },
     );
     if (r.status != 200) return ConsoleResult.failed(r);
@@ -755,6 +759,7 @@ class RegisteredApp {
     this.jwks,
     this.systemScopes = const [],
     this.device = false,
+    this.auditForwarder = false,
   });
 
   factory RegisteredApp.fromJson(Map<String, dynamic> j) => RegisteredApp(
@@ -765,6 +770,7 @@ class RegisteredApp {
         jwks: j['jwks'] as Map<String, dynamic>?,
         systemScopes: (j['system_scopes'] as List? ?? const []).cast<String>(),
         device: j['device'] == true,
+        auditForwarder: j['audit_forwarder'] == true,
       );
 
   final String clientId;
@@ -778,24 +784,29 @@ class RegisteredApp {
   /// The `system/` scopes it may be granted then.
   final List<String> systemScopes;
 
-  /// Whether it is a phone registered at this site, which never has the
+  /// Whether it is a phone registered at this server, which never has the
   /// server's own authority.
   final bool device;
+
+  /// Whether it may pass on other devices' access logs: the server on the
+  /// ground, registered at the cloud server.
+  final bool auditForwarder;
 }
 
 /// `GET /admin/audit-forwarding`: this phone's identity as an app of a
-/// site server, where its access log goes, and how far it has got.
+/// receiving server, where its access log goes, and how far it has got.
 class AuditForwardingState {
   const AuditForwardingState({
     required this.clientId,
     required this.jwks,
     required this.systemScopes,
-    this.site,
-    this.siteCertificate,
+    this.receiver,
+    this.receiverCertificate,
     this.waiting,
     this.lastAttempt,
     this.lastSuccess,
     this.lastError,
+    this.passesOnPhoneLogs = false,
   });
 
   factory AuditForwardingState.fromJson(Map<String, dynamic> j) =>
@@ -803,28 +814,35 @@ class AuditForwardingState {
         clientId: j['client_id'] as String,
         jwks: j['jwks'] as Map<String, dynamic>,
         systemScopes: (j['system_scopes'] as List).cast<String>(),
-        site: j['site'] as String?,
-        siteCertificate: j['site_certificate'] as String?,
+        receiver: j['receiver'] as String?,
+        receiverCertificate: j['receiver_certificate'] as String?,
         waiting: j['waiting'] as int?,
         lastAttempt: DateTime.tryParse(j['last_attempt'] as String? ?? ''),
         lastSuccess: DateTime.tryParse(j['last_success'] as String? ?? ''),
         lastError: j['last_error'] as String?,
+        passesOnPhoneLogs: j['audit_forwarder'] == true,
       );
+
+  /// Whether this is the server on the ground, with phones registered at
+  /// it, whose sending passes their access logs on to the cloud server.
+  final bool passesOnPhoneLogs;
 
   /// This phone's client_id, a `urn:uuid:`.
   final String clientId;
 
-  /// Its public key set, for the site's administrator to register.
+  /// Its public key set, for the receiving server's administrator to
+  /// register.
   final Map<String, dynamic> jwks;
 
-  /// The scopes it asks the site for.
+  /// The scopes it asks the receiving server for.
   final List<String> systemScopes;
 
-  /// The site server, or null when the log goes nowhere.
-  final String? site;
+  /// The receiving server, or null when the log goes nowhere.
+  final String? receiver;
 
-  /// The SHA-256 fingerprint pinned for the site's certificate, or null.
-  final String? siteCertificate;
+  /// The SHA-256 fingerprint pinned for the receiving server's
+  /// certificate, or null.
+  final String? receiverCertificate;
 
   /// Records not yet sent.
   final int? waiting;
@@ -836,12 +854,13 @@ class AuditForwardingState {
   /// Why the last send stopped, or null.
   final String? lastError;
 
-  /// What the site's administrator pastes into its Apps screen: one JSON
-  /// object with everything the registration needs.
+  /// What the receiving server's administrator pastes into its Apps screen: one
+  /// JSON object with everything the registration needs.
   String get registration => const JsonEncoder.withIndent('  ').convert({
         'client_id': clientId,
         'jwks': jwks,
         'system_scopes': systemScopes,
+        if (passesOnPhoneLogs) 'audit_forwarder': true,
       });
 }
 

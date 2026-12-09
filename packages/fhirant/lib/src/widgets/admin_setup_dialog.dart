@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 /// Shows the admin-account setup dialog. Returns `true` if an admin account
 /// now exists (freshly created, or already present), `false`/`null` if the
-/// operator cancelled without one.
+/// administrator cancelled without one.
 Future<bool?> showAdminSetupDialog(BuildContext context, FhirAntDb db) {
   return showDialog<bool>(
     context: context,

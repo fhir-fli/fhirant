@@ -88,7 +88,7 @@ Response _error(String error, String description) => Response(
 /// as the intended audience", and the audience values "must be configured
 /// out of band". The address a request's `Host` header names is the
 /// caller's word, not this server's identity: accepting it let an
-/// assertion made for another site be posted here with that site's
+/// assertion made for another server be posted here with that server's
 /// `Host` and be taken (review 2026-12-06, reproduced over HTTP).
 Set<String> tokenEndpointUrls(String? baseUrl) {
   final base = baseUrl?.trim();

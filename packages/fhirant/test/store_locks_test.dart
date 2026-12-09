@@ -12,7 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/fake_vault.dart';
 
 /// The store key locked under each administrator's password and the
-/// phone's screen lock (HIPAA risk R1: a lost site phone opened its
+/// phone's screen lock (HIPAA risk R1: a lost phone opened its
 /// records to anyone who could unlock the phone).
 void main() {
   const storeKey = 'the-store-key-0123456789abcdef0123456789abcdef';

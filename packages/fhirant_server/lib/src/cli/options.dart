@@ -109,7 +109,11 @@ class ServerOptions {
       help: 'Path to a YAML config file whose keys are these option names; '
           'the command line overrides it',
     )
-    ..addFlag('https', help: 'Enable HTTPS')
+    ..addFlag(
+      'https',
+      help: 'Serve TLS with --cert-path and --key-path. Without it the '
+          'server starts only behind a --trusted-proxy that ends TLS.',
+    )
     ..addOption('cert-path', help: 'Path to HTTPS certificate file')
     ..addOption('key-path', help: 'Path to HTTPS private key file')
     ..addFlag(
@@ -326,6 +330,39 @@ const Set<String> publicKeys = {
   'default-development-key',
   'change-me-in-production',
 };
+
+/// Why the server must not start with [options]' transport, or null.
+///
+/// It serves TLS itself (`--https`), or plain HTTP to a reverse proxy named
+/// by `--trusted-proxy` that ends TLS for it (Caddy in docker-compose.yml).
+/// Anything else would carry passwords, tokens and records readable across
+/// the network (HIPAA 164.312(e)(1); hipaa-program 02-risk-analysis.md
+/// R16). No flag allows it: a server for testing serves TLS with a
+/// self-signed certificate. Decided before anything is written: the
+/// certificate and key must exist ([exists]), or the store would be set up
+/// and a bootstrap token issued for a server that then cannot start.
+String? transportRefusal(
+  ServerOptions options, {
+  bool Function(String path)? exists,
+}) {
+  if (options.https) {
+    final certPath = options.certPath;
+    final keyPath = options.keyPath;
+    if (certPath == null || keyPath == null) {
+      return 'Refusing to start: --https needs --cert-path and --key-path.';
+    }
+    final found = exists ?? (String p) => File(p).existsSync();
+    for (final path in [certPath, keyPath]) {
+      if (!found(path)) return 'Refusing to start: $path does not exist.';
+    }
+    return null;
+  }
+  if (options.trustedProxies.isNotEmpty) return null;
+  return 'Refusing to start: plain HTTP would send passwords, tokens and '
+      'records readable across the network. Pass --https with --cert-path '
+      'and --key-path, or --trusted-proxy naming the reverse proxy that '
+      'ends TLS in front of this server.';
+}
 
 /// Why the server must not open a store under [encryptionKey], or null.
 /// Decided by [allowPublicKey] alone, never by whether authentication is

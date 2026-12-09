@@ -27,7 +27,7 @@ void main() {
 
     /// A handler wired with an explicit wide-open policy, which is what the
     /// default used to be. Kept because publishing `*` is still a supported
-    /// choice — it is just no longer one an operator inherits silently.
+    /// choice — it is just no longer one an administrator inherits silently.
     Handler wrapPermissive() {
       final permissive =
           corsMiddleware(config: const CorsConfig(allowOrigin: '*'));
@@ -168,11 +168,11 @@ void main() {
     });
     test('by default no cross-origin policy is published', () async {
       // Bearer-token auth means a wide-open policy does not leak authenticated
-      // data by itself. What it does do is let any page the operator visits
-      // use their browser to reach this server on their local network — which
-      // the page's author cannot reach directly — and read what comes back.
-      // Publishing nothing is the safer starting point; a browser client is an
-      // explicit choice.
+      // data by itself. What it does do is let any page the administrator
+      // visits use their browser to reach this server on their local network —
+      // which the page's author cannot reach directly — and read what comes
+      // back. Publishing nothing is the safer starting point; a browser client
+      // is an explicit choice.
       final handler = wrapHandler();
       final response = await handler(
         Request('GET', Uri.parse('http://localhost:8080/Patient')),

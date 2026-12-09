@@ -20,75 +20,6 @@ void main() {
     await dir.delete(recursive: true);
   });
 
-  test('a schema-33 store gains the columns and tables when it is opened',
-      () async {
-    final file = File('${dir.path}/fhirant.sqlite');
-    final first = FhirAntDb(NativeDatabase(file));
-    await first.putOAuthClient(
-      'app-before',
-      name: 'Before',
-      redirectUris: const ['https://app.example/cb'],
-    );
-    // Back to the schema-33 shape: no key columns, none of the new tables
-    // (nor schema 35's device column).
-    for (final column in ['jwks', 'jwks_uri', 'system_scopes', 'device']) {
-      await first.customStatement(
-        'ALTER TABLE oauth_clients DROP COLUMN $column',
-      );
-    }
-    for (final trigger in ['audit_outbox_insert', 'audit_outbox_update']) {
-      await first.customStatement('DROP TRIGGER $trigger');
-    }
-    for (final table in [
-      'client_assertion_jtis',
-      'device_identity',
-      'audit_forwarding',
-      'audit_outbox',
-    ]) {
-      await first.customStatement('DROP TABLE $table');
-    }
-    // An AuditEvent written at schema 33, which the upgrade numbers.
-    await first.saveResource(_event('before'));
-    await first.customStatement('PRAGMA user_version = 33');
-    await first.close();
-
-    final second = FhirAntDb(NativeDatabase(file));
-    final kept = await second.getOAuthClient('app-before');
-    expect(kept!.redirectUris, ['https://app.example/cb']);
-    expect(kept.signsInAsItself, isFalse);
-    expect(kept.systemScopes, isEmpty);
-    await second.putOAuthClient(
-      'app-before',
-      name: 'Before',
-      redirectUris: const [],
-      jwks: '{"keys":[]}',
-      systemScopes: const ['system/AuditEvent.c'],
-    );
-    final changed = await second.getOAuthClient('app-before');
-    expect(changed!.jwks, '{"keys":[]}');
-    expect(changed.systemScopes, ['system/AuditEvent.c']);
-    expect(
-      await second.claimAssertionJti(
-        'app-before',
-        'j1',
-        DateTime.now().add(const Duration(minutes: 5)),
-      ),
-      isTrue,
-    );
-    expect(await second.auditForwarding(), isNull);
-    expect(
-      (await second.auditEventsAfter(0)).map((r) => r.id),
-      ['before'],
-    );
-    await second.saveResource(_event('after'));
-    final held = await second.auditEventsAfter(0);
-    expect(held.map((r) => r.id), ['before', 'after']);
-    // Only what the upgrade found was written here before the device was
-    // named.
-    expect(held.map((r) => r.writtenHereUnnamed), [true, false]);
-    await second.close();
-  });
-
   group('on a fresh store', () {
     late FhirAntDb db;
 
@@ -133,48 +64,59 @@ void main() {
     });
 
     test(
-        'forwarding keeps its place for the same site and restarts for a new '
-        'one', () async {
-      await db.setAuditForwardingSite('https://site', certificate: 'aa:bb');
-      await db.recordAuditForwarding('https://site', sentThrough: 1000);
+        'forwarding keeps its place for the same receiving server and '
+        'restarts for a new one', () async {
+      await db.setAuditForwardingReceiver(
+        'https://main-server',
+        certificate: 'aa:bb',
+      );
+      await db.recordAuditForwarding('https://main-server', sentThrough: 1000);
       var held = await db.auditForwarding();
       expect(held!.sentThrough, 1000);
-      expect(held.siteCertificate, 'aa:bb');
+      expect(held.receiverCertificate, 'aa:bb');
       expect(held.lastSuccess, isNotNull);
       expect(held.lastError, isNull);
 
-      await db.setAuditForwardingSite('https://site', certificate: 'cc:dd');
+      await db.setAuditForwardingReceiver(
+        'https://main-server',
+        certificate: 'cc:dd',
+      );
       held = await db.auditForwarding();
       expect(held!.sentThrough, 1000);
-      expect(held.siteCertificate, 'cc:dd');
+      expect(held.receiverCertificate, 'cc:dd');
 
       await db.recordAuditForwarding(
-        'https://site',
+        'https://main-server',
         sentThrough: 1000,
         error: 'unreachable',
       );
       held = await db.auditForwarding();
       expect(held!.lastError, 'unreachable');
 
-      await db.setAuditForwardingSite('https://other');
+      await db.setAuditForwardingReceiver('https://other');
       held = await db.auditForwarding();
-      expect(held!.site, 'https://other');
+      expect(held!.receiver, 'https://other');
       expect(held.sentThrough, 0);
-      expect(held.siteCertificate, isNull);
+      expect(held.receiverCertificate, isNull);
       expect(held.lastError, isNull);
 
-      // A send to the old site, finishing after the change, moves nothing.
-      await db.recordAuditForwarding('https://site', sentThrough: 5000);
+      // A send to the old receiving server, finishing after the change, moves
+      // nothing.
+      await db.recordAuditForwarding('https://main-server', sentThrough: 5000);
       expect((await db.auditForwarding())!.sentThrough, 0);
 
-      await db.setAuditForwardingSite(null);
+      await db.setAuditForwardingReceiver(null);
       expect(await db.auditForwarding(), isNull);
     });
 
     test('one send at a time holds the right to send', () async {
       const hold = Duration(minutes: 10);
-      expect(await db.claimAuditForwarding(hold), isFalse, reason: 'no site');
-      await db.setAuditForwardingSite('https://site');
+      expect(
+        await db.claimAuditForwarding(hold),
+        isFalse,
+        reason: 'no receiving server',
+      );
+      await db.setAuditForwardingReceiver('https://main-server');
       expect(await db.claimAuditForwarding(hold), isTrue);
       expect(await db.claimAuditForwarding(hold), isFalse);
       await db.releaseAuditForwarding();

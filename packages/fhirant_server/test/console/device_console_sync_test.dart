@@ -10,17 +10,18 @@ import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/fhirant_server.dart';
 import 'package:shelf/shelf.dart';
-import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:test/test.dart';
 
 import '../integration/test_helpers.dart';
 
-/// A sync from the phone's Administration screen: the operator signs in
+/// A sync from the phone's Administration screen: the administrator signs in
 /// at the other fhirant server with an account there, never pastes a
 /// token (Grey 2026-11-21: "anything requiring the command line is wrong
 /// for this app"). Both servers run here, the other over a real socket on
 /// the loopback address.
 void main() {
+  // Every peer is https; one identity serves them here.
+  final tls = TestTls();
   const adminName = 'admin-one';
   const adminPassword = 'Admin-own-pass-7q';
   const peerName = 'peer-admin';
@@ -42,6 +43,7 @@ void main() {
         jwtSecret: 'console-test-secret',
         syncJobs: jobs,
         breachedPasswords: null,
+        peerClient: tls.client,
       );
 
   setUp(() async {
@@ -59,15 +61,13 @@ void main() {
       peerPassword,
     );
     hold = null;
-    socket = await shelf_io.serve(
+    socket = await tls.serve(
       (request) async {
         if (!request.url.path.startsWith('auth/')) await hold?.future;
         return peer.handler(request);
       },
-      InternetAddress.loopbackIPv4,
-      0,
     );
-    peerUrl = 'http://127.0.0.1:${socket.port}';
+    peerUrl = TestTls.base(socket);
   });
 
   tearDown(() async {
@@ -166,7 +166,13 @@ void main() {
 
   test('an address the route would refuse is refused before any sign-in',
       () async {
-    for (final bad in ['ftp://x', 'not a url', 'http://u:p@127.0.0.1:1']) {
+    for (final bad in [
+      'ftp://x',
+      'not a url',
+      'https://u:p@127.0.0.1:1',
+      // Plain http: the sign-in and every record would cross readable.
+      'http://127.0.0.1:1',
+    ]) {
       final r = await console.startSync(
         admin,
         bad,
@@ -185,7 +191,7 @@ void main() {
     await closed.close();
     final r = await console.startSync(
       admin,
-      'http://127.0.0.1:$port',
+      'https://127.0.0.1:$port',
       username: peerName,
       password: peerPassword,
     );

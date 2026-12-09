@@ -19,7 +19,7 @@ import 'test_helpers.dart';
 ///
 /// - `$restore` merged the backup's `users` (and OAuth client pins and the
 ///   other server tables). From the laptop, a backup holding an admin was
-///   restored to the phone with no credential; the operator's switch to
+///   restored to the phone with no credential; the administrator's switch to
 ///   Secure then found an admin, skipped the setup dialog, and the phone ran
 ///   Secure with the planted account as its only admin (its login 200, a
 ///   Patient search 200).

@@ -126,20 +126,20 @@ Future<Response> syncKickoffHandler(
 }
 
 /// Why [peerText] cannot be a peer to sync with (its issue code and the
-/// explanation), or null when it can: the base URL of a server, http or
-/// https, with no user name or password in it. Credentials go in `token`:
-/// in the URL they would be logged, returned by `$sync-status` and kept as
-/// the bookkeeping key. The Administration screen checks the address with
-/// this before it signs in at the peer.
+/// explanation), or null when it can: the https base URL of a server, with
+/// no user name or password in it. Plain http is refused: the sign-in, the
+/// token and every record would cross the network readable (HIPAA
+/// 164.312(e)(1); hipaa-program 02-risk-analysis.md R16). Credentials go
+/// in `token`: in the URL they would be logged, returned by `$sync-status`
+/// and kept as the bookkeeping key. The Administration screen checks the
+/// address with this before it signs in at the peer.
 ({String code, String message})? syncPeerProblem(Object? peerText) {
   final peer = peerText is String ? Uri.tryParse(peerText.trim()) : null;
-  if (peer == null ||
-      !(peer.scheme == 'http' || peer.scheme == 'https') ||
-      peer.host.isEmpty) {
+  if (peer == null || peer.scheme != 'https' || peer.host.isEmpty) {
     return (
       code: 'required',
-      message: 'peer must be the base URL of the server to sync with '
-          '(http or https).',
+      message: 'peer must be the https base URL of the server to sync with; '
+          'plain http would send the sign-in and every record readable.',
     );
   }
   if (peer.userInfo.isNotEmpty) {

@@ -148,6 +148,7 @@ void main() {
         requestUrl: r'http://x/$export',
         transactionTime: DateTime.now(),
         exportLevel: 'system',
+        fileKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
       );
       if (completedAt != null || status != 'pending') {
         await db.updateExportJob(id, status: status, completedAt: completedAt);

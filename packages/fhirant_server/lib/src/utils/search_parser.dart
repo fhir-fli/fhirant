@@ -37,7 +37,7 @@ int pageSize(String? count, {int defaultCount = 20}) =>
 
 /// What [SearchParameterParser.parseQueryParameters] read from a query
 /// string, typed. It was a `Map<String, dynamic>` read back with casts at
-/// 40 sites in four files (fhirant REVIEW-2026-09-17 ST3); a wrong key or
+/// 40 places in four files (fhirant REVIEW-2026-09-17 ST3); a wrong key or
 /// type there was a runtime throw, here it is a compile error. A list or
 /// map the query did not use is null, as the map's entry was.
 class ParsedSearch {

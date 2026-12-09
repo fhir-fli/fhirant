@@ -48,18 +48,25 @@ void main(List<String> arguments) async {
     exit(1);
   }
 
+  // TLS here or at a named reverse proxy, never plain HTTP to clients.
+  final transport = transportRefusal(options);
+  if (transport != null) {
+    logger.logError(transport);
+    exit(1);
+  }
+
   final port = options.port;
   final dbPath = options.dbPath;
   final encryptionKey = Platform.environment['FHIRANT_ENCRYPTION_KEY'] ??
       'default-development-key';
 
   // Resolve the JWT signing secret. Preference: FHIRANT_JWT_SECRET, for an
-  // operator who manages the secret; otherwise a strong secret is generated
-  // once and persisted next to the database, so an offline, zero-config
-  // deployment gets a stable, unguessable secret without contacting anything.
-  // Every server needs its own. A token names its account by the account's
-  // random key (JwtService), so two servers sharing a secret take each
-  // other's tokens only for an account restored from one into the other,
+  // administrator who manages the secret; otherwise a strong secret is
+  // generated once and persisted next to the database, so an offline,
+  // zero-config deployment gets a stable, unguessable secret without contacting
+  // anything. Every server needs its own. A token names its account by the
+  // account's random key (JwtService), so two servers sharing a secret take
+  // each other's tokens only for an account restored from one into the other,
   // with this server's role for it; a logout or revocation on one never
   // reaches the other. Ids, which restart at 1 in every store, named the
   // account until 2026-11-21, and a shared secret let one server's tokens
@@ -133,7 +140,7 @@ void main(List<String> arguments) async {
   // seeded from FHIRANT_ADMIN_USERNAME / FHIRANT_ADMIN_PASSWORD when set,
   // otherwise the first registration must carry a one-time token issued
   // here, logged, and written owner-only beside the database. In dev mode
-  // registration is refused anyway (accounts are the operator's), so
+  // registration is refused anyway (accounts are the administrator's), so
   // neither applies.
   String? bootstrapToken;
   if (!devMode) {

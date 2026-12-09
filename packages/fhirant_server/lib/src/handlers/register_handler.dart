@@ -28,8 +28,8 @@ const Set<String> _validRoles = validRoles;
 /// refused outright: the endpoint is public, and with no users the first
 /// registrant is forced to admin, so anyone on the network could register
 /// the account Secure mode later trusts as its administrator
-/// (REVIEW-2026-09-08 row 13). The operator provisions accounts through the
-/// app (`AdminProvisioning`) or by starting the server with authentication.
+/// (REVIEW-2026-09-08 row 13). The administrator provisions accounts through
+/// the app (`AdminProvisioning`) or by starting the server with authentication.
 ///
 /// With a [bootstrapToken] (the CLI issues one at start when the store has
 /// no account; `auth/bootstrap.dart`) the first registration must present
@@ -50,7 +50,7 @@ Future<Response> registerHandler(
       403,
       body: jsonEncode({
         'error': 'Registration is disabled while authentication is off; '
-            'accounts are provisioned by the operator.',
+            'accounts are provisioned by the administrator.',
       }),
       headers: {'Content-Type': 'application/json'},
     );

@@ -16,7 +16,7 @@ void main() {
         .whereType<File>()
         .where((f) => f.path.endsWith('.dart'));
     final missing = <String>[];
-    var sites = 0;
+    var calls = 0;
     // DeviceConsole builds a server too, with the same default.
     final call = RegExp(r'(FhirAntServer|DeviceConsole)\(');
     for (final f in files) {
@@ -25,7 +25,7 @@ void main() {
       }
       final text = f.readAsStringSync();
       for (final m in call.allMatches(text)) {
-        sites++;
+        calls++;
         // The call's argument list: up to the matching parenthesis.
         var depth = 0;
         var end = m.end - 1;
@@ -43,7 +43,7 @@ void main() {
       }
     }
     // 21 when written (2026-11-21): one in test_helpers.dart, 20 elsewhere.
-    expect(sites, greaterThanOrEqualTo(21));
+    expect(calls, greaterThanOrEqualTo(21));
     expect(missing, isEmpty);
   });
 }

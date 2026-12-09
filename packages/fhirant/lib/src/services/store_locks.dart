@@ -107,7 +107,7 @@ class VaultRefused extends UnlockResult {
 /// The store key, locked under each phone administrator's password and
 /// under the phone's screen lock, so the store cannot be opened without
 /// both (HIPAA risk R1 in fhir-fli/hipaa-program 02-risk-analysis.md: a lost
-/// site phone opened its records to anyone who could unlock the phone).
+/// phone opened its records to anyone who could unlock the phone).
 ///
 /// Each lock is the store key encrypted with AES-256-GCM under a key
 /// Argon2id makes from the password ([KdfParams.owaspMinimum]), the

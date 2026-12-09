@@ -1,4 +1,5 @@
 import 'package:fhirant_db/fhirant_db.dart';
+import 'package:fhirant_server/src/auth/device_identity.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart';
 import 'package:fhirant_server/src/auth/token_bound.dart';
 import 'package:fhirant_server/src/utils/jwt_service.dart';
@@ -106,7 +107,10 @@ List<String> _scopesNow(List<String>? requested, User account) =>
 /// gone, no longer signs in as itself, or the token was revoked. The scopes
 /// are the token's narrowed to the app's registration as it is now, so an
 /// administrator's narrowing takes effect at once, as for an account.
-Future<({OAuthClient app, List<String> scopes})?> _appNow(
+/// For an app that passes on other devices' access logs
+/// ([OAuthClient.auditForwarder]), `receiver` is this server's own device
+/// id, which no entry it sends may name (audit_feed.dart).
+Future<({OAuthClient app, List<String> scopes, String? receiver})?> _appNow(
   Map<String, dynamic> payload,
   String rawToken,
   FhirAntDb db,
@@ -116,6 +120,8 @@ Future<({OAuthClient app, List<String> scopes})?> _appNow(
   if (await db.isTokenRevoked(TokenHasher.hash(rawToken))) return null;
   return (
     app: app,
+    receiver:
+        app.auditForwarder ? (await DeviceIdentity.load(db)).clientId : null,
     scopes: SmartScopeEnforcer.grantScopes(
       _tokenScopes(payload) ?? const [],
       app.systemScopes,
@@ -131,6 +137,7 @@ Map<String, dynamic> _appAuthUser(
   Map<String, dynamic> payload,
   OAuthClient app,
   List<String> scopes,
+  String? receiver,
 ) =>
     {
       ...payload,
@@ -139,13 +146,14 @@ Map<String, dynamic> _appAuthUser(
       'scope': scopes.join(' '),
       'scopes': scopes,
       'client_id': app.clientId,
+      if (receiver != null) auditForwarderReceiverKey: receiver,
     };
 
 /// The role an app signed in as itself is given; no account holds it
 /// (`validRoles`).
 const appRole = 'app';
 
-/// The role a phone registered at this site is given when it signs in as
+/// The role a phone registered at this server is given when it signs in as
 /// itself ([OAuthClient.device]); no account holds it. It never has this
 /// server's own authority (SmartScopeEnforcer.isSystemAuthorized).
 const deviceRole = 'device';
@@ -187,7 +195,8 @@ Middleware authMiddleware(JwtService jwtService, FhirAntDb dbInterface) {
               SmartScopeEnforcer.allScopesParse(requested ?? const [])) {
             final now = await _appNow(payload, rawToken, dbInterface);
             if (now != null) {
-              final authUser = _appAuthUser(payload, now.app, now.scopes);
+              final authUser =
+                  _appAuthUser(payload, now.app, now.scopes, now.receiver);
               final updatedRequest =
                   request.change(context: {'auth_user': authUser});
               return _withAgent(await innerHandler(updatedRequest), authUser);
@@ -273,7 +282,8 @@ Middleware authMiddleware(JwtService jwtService, FhirAntDb dbInterface) {
         );
         final refused = authorizeRequest(principal, request.method, path);
         if (refused != null) return _withAgent(refused, named);
-        final authUser = _appAuthUser(payload, now.app, now.scopes);
+        final authUser =
+            _appAuthUser(payload, now.app, now.scopes, now.receiver);
         final updatedRequest = request.change(context: {'auth_user': authUser});
         return _withAgent(await innerHandler(updatedRequest), authUser);
       }

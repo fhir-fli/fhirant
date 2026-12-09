@@ -1,12 +1,13 @@
-/// A phone joins a site with one scan.
+/// A phone joins the main server with one scan.
 ///
-/// The site's administrator taps "Add a phone" and the site shows a QR code
+/// The main server's administrator taps "Add a phone" and the main server
+/// shows a QR code
 /// carrying its address, its certificate fingerprint and a one-time code
 /// ([DeviceInvitation]). The phone scans it and registers itself with the
-/// code: its client_id and public key ([registerDeviceHandler]). The site
-/// registers it as a device, which never has the site's own authority
-/// (SmartScopeEnforcer.isSystemAuthorized), with the scopes a site phone
-/// signs in for ([deviceJoinScopes]).
+/// code: its client_id and public key ([registerDeviceHandler]). The main
+/// server registers it as a device, which never has the main server's own
+/// authority (SmartScopeEnforcer.isSystemAuthorized), with the scopes a
+/// phone signs in for ([deviceJoinScopes]).
 ///
 /// The pattern is ODK Central's: an App User's QR code "contains
 /// information about how to find your ODK Central server" and "how to
@@ -21,14 +22,14 @@
 /// or developer is generally out of band". It is sent as RFC 6750 §2.1
 /// says a client "SHOULD": the `Authorization` header, `Bearer` scheme.
 ///
-/// One departure, and why: RFC 7591 §3.2.1 has the server issue the
-/// client_id. Here the phone proposes its own (`client_id` in the
-/// request), because that id is already in every record of its access
-/// log (`AuditEvent.source.observer`, written from first start) and the
-/// site's audit feed keeps an entry only when the device sending it is the
-/// one it names (audit_feed.dart). §2 lets the server "reject any
-/// requested client metadata values"; this server refuses an id already
-/// registered, so a code can never replace an existing app's key.
+/// One departure, and why: RFC 7591 §3.2.1 has the server issue the client_id.
+/// Here the phone proposes its own (`client_id` in the request), because that
+/// id is already in every record of its access log
+/// (`AuditEvent.source.observer`, written from first start) and the main
+/// server's audit feed keeps an entry only when the device sending it is the
+/// one it names (audit_feed.dart). §2 lets the server "reject any requested
+/// client metadata values"; this server refuses an id already registered, so a
+/// code can never replace an existing app's key.
 library;
 
 import 'dart:convert';
@@ -42,15 +43,16 @@ import 'package:fhirant_server/src/sync/audit_forwarder.dart'
     show auditForwardScope, deviceRecordsScope;
 import 'package:shelf/shelf.dart';
 
-/// The scopes a phone that joins a site is registered for: to send its
-/// access log, and to read and write the site's records (SiteSync).
+/// The scopes a phone that joins the main server is registered for: to
+/// send its access log, and to read and write the main server's records
+/// (MainServerSync).
 const List<String> deviceJoinScopes = [auditForwardScope, deviceRecordsScope];
 
 /// How long a one-time code stays usable. NIST SP 800-63A-4 §3.8
 /// (pages.nist.gov/800-63-4/sp800-63a.html, read 2026-12-07) gives a
-/// confirmation code at most "10 minutes when sent to a validated
-/// telephone number (SMS or voice)"; a code shown on the site's own screen
-/// to the person holding the phone is nearest that channel.
+/// confirmation code at most "10 minutes when sent to a validated telephone
+/// number (SMS or voice)"; a code shown on the main server's own screen to the
+/// person holding the phone is nearest that channel.
 const Duration deviceInvitationLifetime = Duration(minutes: 10);
 
 /// Random bytes in a code: 128 bits. NIST SP 800-63A-4 §3.9: a
@@ -64,11 +66,11 @@ const int _codeBytes = 16;
 String deviceInvitationHash(String code) =>
     sha256.convert(utf8.encode(code)).toString();
 
-/// What the site's QR code carries: where the site is, the fingerprint of
-/// its certificate, and a one-time code.
+/// What the main server's QR code carries: where the main server is, the
+/// fingerprint of its certificate, and a one-time code.
 class DeviceInvitation {
   const DeviceInvitation({
-    required this.site,
+    required this.mainServer,
     required this.code,
     this.certificate,
   });
@@ -91,26 +93,26 @@ class DeviceInvitation {
     final uri = Uri.tryParse(url);
     if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) return null;
     return DeviceInvitation(
-      site: url,
+      mainServer: url,
       code: code,
       certificate: sha as String?,
     );
   }
 
-  /// The site's base address, https.
-  final String site;
+  /// The main server's base address, https.
+  final String mainServer;
 
   /// The one-time code.
   final String code;
 
-  /// The SHA-256 fingerprint of the site's certificate, for a site whose
-  /// certificate no authority signed.
+  /// The SHA-256 fingerprint of the main server's certificate, for one
+  /// whose certificate no authority signed.
   final String? certificate;
 
-  /// The QR code's text: the same `url` and `sha256` the site's network
+  /// The QR code's text: the same `url` and `sha256` the main server's network
   /// card already carries, and the code.
   String toQr() => jsonEncode({
-        'url': site,
+        'url': mainServer,
         if (certificate != null) 'sha256': certificate,
         'code': code,
       });
@@ -130,7 +132,7 @@ Response _json(
 /// `POST /admin/device-invitations` `{"name": "Ward 3 phone"}`: a one-time
 /// code that lets one phone register itself as a device named `name`,
 /// for [deviceInvitationLifetime]. Answers `{"code", "expires"}`; the
-/// screen puts the code in a QR code with the site's address
+/// screen puts the code in a QR code with the main server's address
 /// ([DeviceInvitation.toQr]). The code is shown once: only its SHA-256 is
 /// kept.
 Future<Response> createDeviceInvitationHandler(
@@ -198,7 +200,8 @@ Future<Response> registerDeviceHandler(
         {
           'error': 'invalid_token',
           'error_description': 'The one-time code is missing, unknown, '
-              'used or past its time. Ask the site for a new one.',
+              'used or past its time. Ask the administrator of the main server '
+              'for a new one.',
         },
         {'WWW-Authenticate': 'Bearer error="invalid_token"'},
       );
@@ -250,7 +253,7 @@ Future<Response> registerDeviceHandler(
     case 'taken':
       return _metadataError(
         'An app is already registered as $clientId. Remove it on the '
-        "site's Apps screen first.",
+        "main server's Apps screen first.",
       );
   }
   final issuedAt = (now ?? DateTime.now)();

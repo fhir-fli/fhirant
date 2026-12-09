@@ -114,7 +114,7 @@ class ExportJob {
     this.groupId,
     this.typeFilters,
     this.requestedBy,
-    this.fileKey,
+    required this.fileKey,
   });
 
   factory ExportJob.fromRow(QueryRow row) {
@@ -134,7 +134,7 @@ class ExportJob {
       groupId: row.readNullable<String>('group_id'),
       typeFilters: row.readNullable<String>('type_filters'),
       requestedBy: row.readNullable<String>('requested_by'),
-      fileKey: row.readNullable<String>('file_key'),
+      fileKey: row.read<String>('file_key'),
     );
   }
   final String jobId;
@@ -155,8 +155,8 @@ class ExportJob {
 
   /// The key the job's files on disk are encrypted under, base64, held
   /// here inside the encrypted store and nowhere else (fhirant
-  /// REVIEW-2026-09-17 A8). Null for a job written before schema 24.
-  final String? fileKey;
+  /// REVIEW-2026-09-17 A8).
+  final String fileKey;
 
   @override
   String toString() =>
@@ -259,17 +259,16 @@ class OAuthClient {
     this.jwksUri,
     this.systemScopes = const [],
     this.device = false,
+    this.auditForwarder = false,
   });
 
   /// The client_id the app sends.
   final String clientId;
 
-  /// A name for people; may be empty for a registration carried from
-  /// before schema 32.
+  /// A name for people.
   final String name;
 
-  /// When it was registered (for one carried from before schema 32: when
-  /// its client_id was first seen).
+  /// When it was registered.
   final DateTime registered;
 
   /// Every address it may be sent back to after sign-in.
@@ -286,14 +285,23 @@ class OAuthClient {
   /// itself; empty for an app that only signs people in.
   final List<String> systemScopes;
 
-  /// Whether this is a phone registered at the site (schema 35): signed in
-  /// as itself, it is held to its scopes on records and never given the
+  /// Whether this is a phone registered at the main server (schema 35): signed
+  /// in as itself, it is held to its scopes on records and never given the
   /// server's own authority (backup, restore, export, reindex, sync, search
-  /// parameters, rest-hooks), whatever `system/*` scope it holds. A phone
-  /// that keeps the site's records needs `system/*.cruds` on them; that
-  /// scope alone would otherwise be the authority to overwrite the whole
-  /// site with `$restore`.
+  /// parameters, rest-hooks), whatever `system/*` scope it holds. A phone that
+  /// keeps the main server's records needs `system/*.cruds` on them; that scope
+  /// alone would otherwise be the authority to overwrite the whole main server
+  /// with `$restore`.
   final bool device;
+
+  /// Whether the app may send AuditEvents naming other devices, not only
+  /// itself (schema 39): the server on the ground, passing its phones'
+  /// access logs on to the cloud server. IHE ITI Supplement "Add RESTful
+  /// ATNA (Query and Feed)" Rev. 3.6 (2025-11-25), 3.20.4.2.4: "the Audit
+  /// Record Forwarder shall: apply filtering rules ... forward all
+  /// AuditEvent Resources that match filters to their configured
+  /// destinations". Only an administrator grants it.
+  final bool auditForwarder;
 
   /// Whether the app may sign in as itself (`client_credentials`): it has
   /// a key set, by value or by address.
@@ -304,24 +312,24 @@ class OAuthClient {
 /// and how far it has got.
 class AuditForwarding {
   const AuditForwarding({
-    required this.site,
+    required this.receiver,
     required this.sentThrough,
-    this.siteCertificate,
+    this.receiverCertificate,
     this.lastAttempt,
     this.lastSuccess,
     this.lastError,
   });
 
-  /// The site server's base URL.
-  final String site;
+  /// The receiving server's base URL.
+  final String receiver;
 
-  /// SHA-256 fingerprint of the site's certificate, colon-separated hex,
-  /// when the site's certificate is its own (a phone's); null when an
-  /// authority the device trusts signed it.
-  final String? siteCertificate;
+  /// SHA-256 fingerprint of the receiving server's certificate, colon-separated
+  /// hex, when that certificate is its own (a phone's); null when an authority
+  /// the device trusts signed it.
+  final String? receiverCertificate;
 
-  /// The place (`audit_outbox.seq`) of the last AuditEvent the site
-  /// accepted, or passed over; the next send starts after it.
+  /// The place (`audit_outbox.seq`) of the last AuditEvent the receiving
+  /// server accepted, or passed over; the next send starts after it.
   final int sentThrough;
 
   /// When a send was last tried, and when one last got through.
@@ -340,18 +348,12 @@ class StoredResource {
     this.lastUpdated,
     this.json, {
     this.seq = 0,
-    this.writtenHereUnnamed = false,
   });
 
   final String id;
 
   /// Its place in the order written (`audit_outbox.seq`).
   final int seq;
-
-  /// An AuditEvent this store's own audit trail wrote before it named
-  /// this device as each record's observer (held at the schema-34
-  /// upgrade).
-  final bool writtenHereUnnamed;
 
   /// Milliseconds since 1970.
   final int lastUpdated;

@@ -16,6 +16,7 @@ import 'package:fhirant_server/src/middlewares/body_limit_middleware.dart';
 import 'package:fhirant_server/src/middlewares/client_address.dart';
 import 'package:fhirant_server/src/middlewares/content_negotiation.dart';
 import 'package:fhirant_server/src/middlewares/cors_middleware.dart';
+import 'package:fhirant_server/src/middlewares/hsts_middleware.dart';
 import 'package:fhirant_server/src/middlewares/no_store_middleware.dart';
 import 'package:fhirant_server/src/middlewares/redact_subscription_headers.dart';
 import 'package:fhirant_server/src/services/disk_space.dart';
@@ -30,6 +31,7 @@ import 'package:fhirant_server/src/utils/expiring_rate_limit_storage.dart';
 import 'package:fhirant_server/src/utils/jwt_secret.dart';
 import 'package:fhirant_server/src/utils/jwt_service.dart';
 import 'package:fhirant_server/src/utils/program_sandbox.dart';
+import 'package:http/http.dart' as http;
 import 'package:meta/meta.dart';
 import 'package:shelf/shelf.dart';
 import 'package:shelf/shelf_io.dart' as shelf_io;
@@ -79,6 +81,7 @@ class FhirAntServer {
     this.auditForwardEvery = const Duration(minutes: 5),
     this.passwordWatch,
     TrustedProxies? trustedProxies,
+    this.syncPeerClient,
   })  : trustedProxies = trustedProxies ?? TrustedProxies.none,
         exportDir = exportDir ?? 'data/export',
         syncJobs = syncJobs ?? SyncJobs(),
@@ -100,8 +103,8 @@ class FhirAntServer {
         : (envSecret != null && envSecret.isNotEmpty)
             ? envSecret
             : JwtSecret.generate();
-    // The operator's base URL, when one is given here, is the tokens' `iss`
-    // and `aud` (JwtService). The app sets [baseUrl] later, from the
+    // The administrator's base URL, when one is given here, is the tokens'
+    // `iss` and `aud` (JwtService). The app sets [baseUrl] later, from the
     // address it shows, which changes with the network: that one is not an
     // issuer, or every session would end at each change of network.
     final issuer = baseUrl?.trim();
@@ -213,6 +216,14 @@ class FhirAntServer {
 
   final PasswordWatch? passwordWatch;
 
+  /// The HTTP client `$sync` reaches its peer with; null for the default,
+  /// which trusts the system's certificate authorities. A test gives one
+  /// that trusts its own peer's certificate.
+  final http.Client Function()? syncPeerClient;
+
+  /// Whether this server serves TLS itself ([startHttps]).
+  bool _servesTls = false;
+
   /// The floor [keepStorageFree] keeps; null when it is off.
   late final StorageFloor? storageFloor;
   late final JwtService _jwtService;
@@ -228,12 +239,12 @@ class FhirAntServer {
   /// stop so no audited request goes unrecorded.
   late final AuditQueue _audit = AuditQueue(dbInterface);
 
-  /// Sends this device's access log to the site set on the Administration
-  /// screen (sync/audit_forwarder.dart).
+  /// Sends this device's access log to the receiving server set on the
+  /// Administration screen (sync/audit_forwarder.dart).
   late final AuditForwarder auditForwarder = AuditForwarder(dbInterface);
 
-  /// How often the access log is sent while the server runs, when a site is
-  /// set. A choice, not a specification number. IHE ITI TF-2 ITI-20
+  /// How often the access log is sent while the server runs, when a receiving
+  /// server is set. A choice, not a specification number. IHE ITI TF-2 ITI-20
   /// 3.20.4.1.1 (profiles.ihe.net, Rev 20.2, read 2026-12-06): a forwarder
   /// "shall forward the Audit Event message to the Audit Record Repository
   /// as soon as possible". A run with nothing waiting is one count of the
@@ -376,8 +387,8 @@ class FhirAntServer {
         (Request req) =>
             claimHandler(req, dbInterface, breached: breachedPasswords),
       )
-      // A phone registers itself with a one-time code the site showed in a
-      // QR code (auth/device_join.dart). No token: the code is the
+      // A phone registers itself with a one-time code the main server showed in
+      // a QR code (auth/device_join.dart). No token: the code is the
       // credential.
       ..post(
         '/auth/register-device',
@@ -669,6 +680,7 @@ class FhirAntServer {
           router: () => syncLocalHandler(_router.call),
           baseUrl: baseUrl,
           floor: storageFloor,
+          httpClient: syncPeerClient,
         ),
       )
       // The servers a sync completed with, for the Administration screen.
@@ -1007,6 +1019,9 @@ class FhirAntServer {
         // address so logging and rate limiting can't be fooled by a spoofed
         // X-Forwarded-For header.
         .addMiddleware(_trustedClientIpMiddleware())
+        .addMiddleware(
+          hstsMiddleware(servesTls: () => _servesTls, proxies: trustedProxies),
+        )
         .addMiddleware(_logRequestsMiddleware())
         .addMiddleware(
           corsMiddleware(config: CorsConfig(allowOrigin: corsAllowOrigin)),
@@ -1120,6 +1135,7 @@ class FhirAntServer {
       port,
     );
 
+    _servesTls = false;
     _isRunning = true;
     _handler = handler;
     _startCleanupTimer();
@@ -1154,6 +1170,7 @@ class FhirAntServer {
       securityContext: securityContext,
     );
 
+    _servesTls = true;
     _isRunning = true;
     _handler = handler;
     _startCleanupTimer();
@@ -1265,8 +1282,8 @@ class FhirAntServer {
           final retention = auditRetention;
           if (retention == null) return;
           var cutoff = DateTime.now().toUtc().subtract(retention);
-          // A record not yet sent to the site stays, whatever its age:
-          // ITI-20 3.20.4.1.1 lets a forwarder delete its copy only "after
+          // A record not yet sent to the receiving server stays, whatever its
+          // age: ITI-20 3.20.4.1.1 lets a forwarder delete its copy only "after
           // this record has been transmitted" (sync/audit_forwarder.dart).
           final forwarding = await dbInterface.auditForwarding();
           if (forwarding != null) {
@@ -1348,7 +1365,7 @@ class FhirAntServer {
             body: jsonEncode({
               'error': 'Account management is disabled while '
                   'authentication is off; accounts are provisioned by the '
-                  'operator.',
+                  'administrator.',
             }),
             headers: {'Content-Type': 'application/json'},
           );

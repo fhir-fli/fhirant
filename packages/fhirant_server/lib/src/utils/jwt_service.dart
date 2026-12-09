@@ -43,8 +43,8 @@ const String accessTokenType = 'at+jwt';
 /// store's `/admin/users` as its id 16, a clinician (REVIEW-2026-10-17,
 /// OWASP ASVS 5.0.0 V10.3.3; `tool/review_2026-10-17/asvs_notprobed.py`).
 ///
-/// [issuer] is the operator's `--base-url`. With it, every token carries it
-/// as `iss` and `aud`, and one carrying any other value, or none, is
+/// [issuer] is the administrator's `--base-url`. With it, every token carries
+/// it as `iss` and `aud`, and one carrying any other value, or none, is
 /// refused (RFC 9068 §4: the `iss` "MUST exactly match", and a token whose
 /// `aud` does not contain this server "MUST be rejected"). Without it (the
 /// phone, whose address changes with each network) neither is written nor
@@ -70,7 +70,7 @@ class JwtService {
   /// The one way a session is minted: an access token and a refresh token
   /// for [user], naming it by its account key and carrying its current
   /// token generation, [scopes] and, from an OAuth client, [clientId].
-  /// Before 2026-09-22 the pair was minted at five sites, and
+  /// Before 2026-09-22 the pair was minted in five places, and
   /// registration's carried no generation.
   ///
   /// [notAfter] caps both tokens' lifetimes: a refresh passes the presented

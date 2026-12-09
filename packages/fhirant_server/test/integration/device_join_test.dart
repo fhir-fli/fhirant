@@ -11,63 +11,63 @@ import 'package:fhirant_server/src/auth/device_identity.dart';
 import 'package:fhirant_server/src/auth/device_join.dart';
 import 'package:fhirant_server/src/fhirant_server.dart';
 import 'package:fhirant_server/src/sync/audit_forwarder.dart';
-import 'package:fhirant_server/src/sync/site_sync.dart';
+import 'package:fhirant_server/src/sync/main_server_sync.dart';
 import 'package:http/http.dart' as http;
 import 'package:shelf/shelf.dart';
 import 'package:test/test.dart';
 
 import 'test_helpers.dart';
 
-/// A phone joins a site with one scan (auth/device_join.dart): the site's
-/// administrator makes a one-time code, the site shows it in a QR code
-/// with its address and certificate fingerprint, and the phone registers
-/// itself with it.
+/// A phone joins the main server with one scan (auth/device_join.dart): the
+/// main server's administrator makes a one-time code, the main server shows it
+/// in a QR code with its address and certificate fingerprint, and the phone
+/// registers itself with it.
 
 void main() {
-  late FhirAntDb siteDb;
-  late FhirAntServer site;
-  late String siteBase;
-  late String siteCertificate;
-  late http.Client toSite;
-  late String siteAdmin;
+  late FhirAntDb mainServerDb;
+  late FhirAntServer mainServer;
+  late String mainServerBase;
+  late String mainServerCertificate;
+  late http.Client toMainServer;
+  late String mainServerAdmin;
   final phones = <FhirAntDb>[];
 
   setUp(() async {
-    siteDb = FhirAntDb(NativeDatabase.memory());
-    await siteDb.initialize();
-    site = FhirAntServer(
-      siteDb,
+    mainServerDb = FhirAntDb(NativeDatabase.memory());
+    await mainServerDb.initialize();
+    mainServer = FhirAntServer(
+      mainServerDb,
       jwtSecret: testJwtSecret,
       breachedPasswords: null,
     );
     final tls = generateTlsIdentity();
-    siteCertificate = sha256
+    mainServerCertificate = sha256
         .convert(certificateDer(tls.certificatePem))
         .bytes
         .map((b) => b.toRadixString(16).padLeft(2, '0'))
         .join(':');
-    await site.startHttps(0, tls.privateKeyPem, tls.certificatePem);
-    siteBase = 'https://127.0.0.1:${site.port}';
-    site.baseUrl = siteBase;
-    toSite = AuditForwarder.pinnedClient(siteCertificate);
-    siteAdmin = await issueTestToken(
-      siteDb,
-      username: 'site-admin',
+    await mainServer.startHttps(0, tls.privateKeyPem, tls.certificatePem);
+    mainServerBase = 'https://127.0.0.1:${mainServer.port}';
+    mainServer.baseUrl = mainServerBase;
+    toMainServer = AuditForwarder.pinnedClient(mainServerCertificate);
+    mainServerAdmin = await issueTestToken(
+      mainServerDb,
+      username: 'main-server-admin',
       role: 'admin',
       scopes: ['system/*.*'],
     );
   });
   tearDown(() async {
-    toSite.close();
-    await site.stop();
-    await siteDb.close();
+    toMainServer.close();
+    await mainServer.stop();
+    await mainServerDb.close();
     for (final db in phones) {
       await db.close();
     }
     phones.clear();
   });
 
-  Future<SiteSync> newPhone() async {
+  Future<MainServerSync> newPhone() async {
     final db = FhirAntDb(NativeDatabase.memory());
     await db.initialize();
     phones.add(db);
@@ -77,20 +77,20 @@ void main() {
       breachedPasswords: null,
       keepStorageFree: false,
     );
-    return SiteSync(
+    return MainServerSync(
       db,
       router: server.createRouter().call,
       localBase: Uri.parse('http://127.0.0.1'),
     );
   }
 
-  /// What the site's QR code carries after its administrator taps "Add a
+  /// What the main server's QR code carries after its administrator taps "Add a
   /// phone".
   Future<String> invite({String? token, String name = 'Ward 3 phone'}) async {
-    final r = await toSite.post(
-      Uri.parse('$siteBase/admin/device-invitations'),
+    final r = await toMainServer.post(
+      Uri.parse('$mainServerBase/admin/device-invitations'),
       headers: {
-        'Authorization': 'Bearer ${token ?? siteAdmin}',
+        'Authorization': 'Bearer ${token ?? mainServerAdmin}',
         'Content-Type': 'application/json',
       },
       body: jsonEncode({'name': name}),
@@ -98,15 +98,15 @@ void main() {
     expect(r.statusCode, 201, reason: r.body);
     final code = (jsonDecode(r.body) as Map<String, dynamic>)['code'] as String;
     return DeviceInvitation(
-      site: siteBase,
+      mainServer: mainServerBase,
       code: code,
-      certificate: siteCertificate,
+      certificate: mainServerCertificate,
     ).toQr();
   }
 
   Future<Map<String, dynamic>?> registered(FhirAntDb phone) async {
     final id = (await DeviceIdentity.load(phone)).clientId;
-    final rows = await siteDb.customSelect(
+    final rows = await mainServerDb.customSelect(
       'SELECT name, system_scopes, device FROM oauth_clients '
       'WHERE client_id = ?',
       variables: [Variable.withString(id)],
@@ -123,12 +123,12 @@ void main() {
       'system_scopes': deviceJoinScopes.join(' '),
       'device': 1,
     });
-    await siteDb.saveResource(
+    await mainServerDb.saveResource(
       fhir.Patient.fromJson({'resourceType': 'Patient', 'id': 'p1'}),
     );
     final invitation = DeviceInvitation.tryParse(qr)!;
     final job = await phone.start(
-      site: invitation.site,
+      mainServer: invitation.mainServer,
       certificate: invitation.certificate,
     );
     await job!.done;
@@ -154,22 +154,22 @@ void main() {
     expect(await registered(b.db), isNull);
   });
 
-  test('a code the site never made is refused, and says how', () async {
+  test('a code the main server never made is refused, and says how', () async {
     final a = await newPhone();
     await expectLater(
       a.join(
         DeviceInvitation(
-          site: siteBase,
+          mainServer: mainServerBase,
           code: 'not-a-code',
-          certificate: siteCertificate,
+          certificate: mainServerCertificate,
         ),
       ),
       throwsA(
         isA<DeviceJoinFailure>().having((e) => e.status, 'status', 401),
       ),
     );
-    final r = await toSite.post(
-      Uri.parse('$siteBase/auth/register-device'),
+    final r = await toMainServer.post(
+      Uri.parse('$mainServerBase/auth/register-device'),
       headers: {'Content-Type': 'application/json'},
       body: '{}',
     );
@@ -183,13 +183,13 @@ void main() {
     final created = await createDeviceInvitationHandler(
       Request(
         'POST',
-        Uri.parse('$siteBase/admin/device-invitations'),
+        Uri.parse('$mainServerBase/admin/device-invitations'),
         body: jsonEncode({'name': 'Late phone'}),
         context: {
-          'auth_user': {'role': 'admin', 'username': 'site-admin'},
+          'auth_user': {'role': 'admin', 'username': 'main-server-admin'},
         },
       ),
-      siteDb,
+      mainServerDb,
       now: () => made,
     );
     final createdBody = await created.readAsString();
@@ -201,14 +201,14 @@ void main() {
     Future<Response> registerAt(DateTime at) => registerDeviceHandler(
           Request(
             'POST',
-            Uri.parse('$siteBase/auth/register-device'),
+            Uri.parse('$mainServerBase/auth/register-device'),
             headers: {'Authorization': 'Bearer $code'},
             body: jsonEncode({
               'client_id': identity.clientId,
               'jwks': identity.publicJwks,
             }),
           ),
-          siteDb,
+          mainServerDb,
           now: () => at,
         );
     expect(
@@ -230,8 +230,8 @@ void main() {
     await a.join(first);
     final second = DeviceInvitation.tryParse(await invite())!;
     final identity = await DeviceIdentity.load(a.db);
-    final r = await toSite.post(
-      Uri.parse('$siteBase/auth/register-device'),
+    final r = await toMainServer.post(
+      Uri.parse('$mainServerBase/auth/register-device'),
       headers: {
         'Authorization': 'Bearer ${second.code}',
         'Content-Type': 'application/json',
@@ -256,7 +256,7 @@ void main() {
       (jsonDecode(r.body) as Map<String, dynamic>)['error'],
       'invalid_client_metadata',
     );
-    final rows = await siteDb.customSelect(
+    final rows = await mainServerDb.customSelect(
       'SELECT jwks FROM oauth_clients WHERE client_id = ?',
       variables: [Variable.withString(identity.clientId)],
     ).get();
@@ -269,12 +269,12 @@ void main() {
 
   test('only an administrator makes a code', () async {
     final clinician = await issueTestToken(
-      siteDb,
+      mainServerDb,
       username: 'nurse',
       scopes: ['user/*.*'],
     );
-    final r = await toSite.post(
-      Uri.parse('$siteBase/admin/device-invitations'),
+    final r = await toMainServer.post(
+      Uri.parse('$mainServerBase/admin/device-invitations'),
       headers: {
         'Authorization': 'Bearer $clinician',
         'Content-Type': 'application/json',
@@ -282,8 +282,8 @@ void main() {
       body: jsonEncode({'name': 'x'}),
     );
     expect(r.statusCode, 403, reason: r.body);
-    final none = await toSite.post(
-      Uri.parse('$siteBase/admin/device-invitations'),
+    final none = await toMainServer.post(
+      Uri.parse('$mainServerBase/admin/device-invitations'),
       headers: {'Content-Type': 'application/json'},
       body: jsonEncode({'name': 'x'}),
     );
@@ -292,7 +292,7 @@ void main() {
 
   test('the store keeps only a hash of the code', () async {
     final invitation = DeviceInvitation.tryParse(await invite())!;
-    final rows = await siteDb
+    final rows = await mainServerDb
         .customSelect('SELECT code_hash FROM device_invitations')
         .get();
     expect(rows, hasLength(1));

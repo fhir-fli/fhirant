@@ -95,20 +95,28 @@ USER 1000:1000
 
 EXPOSE 8080
 
-# Asks the RUNNING server, over HTTP, at the public /health route. It ran
+# Asks the RUNNING server at the public /health route: over HTTP when a
+# --trusted-proxy ends TLS in front of it (docker-compose.yml), else over
+# HTTPS (--https); the server starts no other way (cli/options.dart
+# transportRefusal). The certificate is not checked: this is the container
+# asking itself on localhost whether it answers, and sends nothing. It ran
 # `server --help`, which starts a second binary and asks nothing of this
 # one (REVIEW-2026-09-17 S5). The Dockerfile reference (buildkit
 # frontend/dockerfile/docs/reference.md, HEALTHCHECK, read whole
 # 2026-09-19, verbatim): "0: success - the container is healthy and ready
 # for use", "1: unhealthy - the container isn't working correctly", "2:
 # reserved - don't use this exit code". busybox wget exits 1 on any
-# failure (refused, timed out, an HTTP error status), so it is used as is,
-# in exec form, with no shell. The body goes to standard output, which
+# failure (refused, timed out, an HTTP error status), and busybox's sh
+# returns the last command's status, so the second try's 1 is the answer.
+# busybox:musl's wget speaks TLS (checked 2026-12-09 against example.com). The body goes to standard output, which
 # Docker keeps in the health log; test_docker.sh reads it there.
 # start-period: a first boot loads the FHIR specification before the
 # server listens, 31 s measured 2026-10-18 (REVIEW-2026-10-17 finding 20);
 # 90 s keeps a slower host's first boot from counting as failures.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=90s \
-  CMD ["/bin/busybox", "wget", "-q", "-O", "-", "http://localhost:8080/health"]
+  CMD ["/bin/busybox", "sh", "-c", "/bin/busybox wget -q -O - http://localhost:8080/health || /bin/busybox wget -q --no-check-certificate -O - https://localhost:8080/health"]
 
+# Refuses to start until given --https with --cert-path and --key-path, or
+# --trusted-proxy naming the reverse proxy that ends TLS in front of it:
+# docker-compose.yml passes the second.
 CMD ["/app/bin/server", "--port", "8080", "--db-path", "/data"]

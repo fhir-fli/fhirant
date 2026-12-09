@@ -7,14 +7,14 @@ import 'package:hlc_dart/hlc_dart.dart';
 /// store: the stamps a sync compares to keep the later save of a field.
 ///
 /// A server stamps its own `meta.lastUpdated` on every save (R4B http.html
-/// §3.1.0.4, hl7.org/fhir/R4B/http.html, read 2026-12-06), so a change
-/// relayed through a site took the site's time, and whichever phone synced
-/// first won a clash, not the later save (measured 2026-12-06: phone A saved
-/// at .471, phone B at .484, the site stamped A's value .577, B's lost). The
-/// stamp of each field travels with the record instead, as last-writer-wins
-/// stores do (Actual Budget: a hybrid clock stamp per row and column, which
-/// the server passes on unchanged), and a store never restamps a value it
-/// received.
+/// §3.1.0.4, hl7.org/fhir/R4B/http.html, read 2026-12-06), so a change relayed
+/// through the main server took the main server's time, and whichever phone
+/// synced first won a clash, not the later save (measured 2026-12-06: phone A
+/// saved at .471, phone B at .484, the main server stamped A's value .577, B's
+/// lost). The stamp of each field travels with the record instead, as
+/// last-writer-wins stores do (Actual Budget: a hybrid clock stamp per row and
+/// column, which the server passes on unchanged), and a store never restamps a
+/// value it received.
 ///
 /// The clock is a hybrid logical clock (Kulkarni et al., "Logical Physical
 /// Clocks and Consistent Snapshots in Globally Distributed Databases", 2014,

@@ -114,7 +114,7 @@ void main() {
   });
 
   group('AdminProvisioning.recoverAdministrator', () {
-    const newPassword = 'recovered at the site 2026';
+    const newPassword = 'recovered at the main server 2026';
 
     Future<int> account(String name, String role, {bool active = true}) async {
       final salt = PasswordHasher.generateSalt();

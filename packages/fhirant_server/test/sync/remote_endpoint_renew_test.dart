@@ -18,7 +18,7 @@ void main() {
     });
     var renewals = 0;
     final endpoint = RemoteEndpoint(
-      Uri.parse('https://site.example'),
+      Uri.parse('https://main-server.example'),
       token: 'old',
       client: client,
       renewToken: () async {
@@ -39,7 +39,7 @@ void main() {
       return http.Response('{}', 401);
     });
     final endpoint = RemoteEndpoint(
-      Uri.parse('https://site.example'),
+      Uri.parse('https://main-server.example'),
       token: 'old',
       client: client,
       renewToken: () async => 'still refused',

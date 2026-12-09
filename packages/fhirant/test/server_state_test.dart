@@ -77,7 +77,7 @@ void main() {
       expect(state.devMode, kDefaultAuthDisabled);
     });
 
-    test('an operator choice overrides the ship default and is persisted',
+    test('an administrator choice overrides the ship default and is persisted',
         () async {
       final state = _state(_FakeServerService())
         ..devMode = !kDefaultAuthDisabled;

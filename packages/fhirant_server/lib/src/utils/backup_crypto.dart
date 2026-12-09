@@ -17,9 +17,9 @@ import 'package:meta/meta.dart';
 /// it out in the clear.
 ///
 /// The envelope here is self-describing and carries no key material: the
-/// operator's passphrase plus the file is everything needed to restore, and
-/// nothing else is. That is what makes the file safe to move by any means to
-/// hand — a network transfer, or an SD card, which in a disaster setting is
+/// administrator's passphrase plus the file is everything needed to restore,
+/// and nothing else is. That is what makes the file safe to move by any means
+/// to hand — a network transfer, or an SD card, which in a disaster setting is
 /// often the only one available.
 ///
 /// PBKDF2-HMAC-SHA256 for derivation (fhir_db's `pbkdf2`, the one
@@ -180,7 +180,7 @@ class BackupCrypto {
 
   /// Whether [content] looks like an envelope rather than a bare Bundle.
   ///
-  /// Used by restore so it can tell an operator "this needs a passphrase"
+  /// Used by restore so it can tell an administrator "this needs a passphrase"
   /// instead of failing to parse it as FHIR.
   static bool isEnvelope(String content) {
     try {

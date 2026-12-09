@@ -8,7 +8,7 @@ import 'package:shelf/shelf.dart';
 /// The one answer to "the resource this URL names, under this caller's
 /// scope". Every route that names `[type]/[id]` decides the same three
 /// things: is the type real, is the resource there, may this caller reach
-/// it. Before 2026-09-22 that decision was written at 17 sites in 7 files,
+/// it. Before 2026-09-22 that decision was written in 17 places in 7 files,
 /// with four private scope helpers and four wordings of the 404; DELETE's
 /// not-found carried issue code `exception`.
 ///

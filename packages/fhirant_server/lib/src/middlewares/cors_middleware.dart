@@ -36,13 +36,13 @@ class CorsConfig {
   /// Null is the default, and it means browsers will not let a page read this
   /// server's responses. That is the safer starting point here: authentication
   /// is by bearer token rather than cookie, so a wide-open policy does not leak
-  /// authenticated data by itself — but it does let any page the operator
+  /// authenticated data by itself — but it does let any page the administrator
   /// visits use their browser to reach a server on their local network that
   /// the page's author could not reach directly, and read what comes back.
   ///
   /// A browser-based client (a SMART app) needs this set to its origin, or to
-  /// `*`. That is a deliberate choice an operator makes, not a default they
-  /// inherit without knowing.
+  /// `*`. That is a deliberate choice an administrator makes, not a default
+  /// they inherit without knowing.
   final String? allowOrigin;
   final List<String> allowMethods;
   final List<String> allowHeaders;

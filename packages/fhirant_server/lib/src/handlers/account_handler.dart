@@ -454,10 +454,16 @@ Future<Response> listClientsHandler(Request request, FhirAntDb db) async {
 /// body is `name` (for people) and `redirect_uris`, every address the app
 /// may be sent back to after sign-in; the list replaces the one held.
 ///
-/// `"device": true` registers a phone of this site ([OAuthClient.device]):
+/// `"device": true` registers a phone of this server ([OAuthClient.device]):
 /// it signs in as itself with a key set, and is never given this server's
 /// own authority, whatever `system/*` scope it holds (deviceRole,
 /// SmartScopeEnforcer.isSystemAuthorized).
+///
+/// `"audit_forwarder": true` lets the app send AuditEvents naming other
+/// devices, not only itself ([OAuthClient.auditForwarder], audit_feed.dart):
+/// the server on the ground, registered at the cloud server, passing its
+/// phones' access logs on. Only an administrator grants it, here; it too
+/// signs in as itself.
 ///
 /// An app that signs in as itself (SMART Backend Services; a phone sending
 /// its access log) gives instead, or as well, its public key set, by value
@@ -506,6 +512,16 @@ Future<Response> putClientHandler(
           'jwks_uri) and system_scopes',
     });
   }
+  final forwarder = body['audit_forwarder'] ?? false;
+  if (forwarder is! bool) {
+    return _json(400, {'error': 'audit_forwarder must be true or false'});
+  }
+  if (forwarder && !signsInAsItself) {
+    return _json(400, {
+      'error': 'An app that passes on access logs signs in as itself: give '
+          'its key set (jwks or jwks_uri) and system_scopes',
+    });
+  }
   final raw =
       body['redirect_uris'] ?? (signsInAsItself ? const <String>[] : null);
   if (raw is! List ||
@@ -530,6 +546,7 @@ Future<Response> putClientHandler(
     jwksUri: keys.jwksUri,
     systemScopes: keys.systemScopes,
     device: device,
+    auditForwarder: forwarder,
   );
   FhirantLogging().logInfo(
     'App ${existed ? 'changed' : 'registered'} by admin',
@@ -657,4 +674,5 @@ Map<String, dynamic> _publicClient(OAuthClient c) => {
       if (c.jwksUri != null) 'jwks_uri': c.jwksUri,
       if (c.systemScopes.isNotEmpty) 'system_scopes': c.systemScopes,
       if (c.device) 'device': true,
+      if (c.auditForwarder) 'audit_forwarder': true,
     };

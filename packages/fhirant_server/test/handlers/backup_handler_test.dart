@@ -10,7 +10,7 @@ import 'package:test/test.dart';
 
 class MockFhirAntDb extends Mock implements FhirAntDb {}
 
-const _passphrase = 'a passphrase the operator chose';
+const _passphrase = 'a passphrase the administrator chose';
 
 /// A `\$backup` request carrying the passphrase, the way a caller must now
 /// send it, asking for the Bundle envelope: these tests run against a mocked
