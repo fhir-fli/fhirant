@@ -155,6 +155,55 @@ void main() {
     );
   });
 
+  test(
+      'a DELETE entry with ifMatch is checked too, in a transaction and in '
+      'a history Bundle', () async {
+    for (final type in ['transaction', 'history']) {
+      final id = 'd-$type';
+      final saved = await send(to.handler, 'PUT', '/Patient/$id', {
+        'resourceType': 'Patient',
+        'id': id,
+        'gender': 'female',
+      });
+      expect(saved.statusCode, anyOf(200, 201));
+      Future<Response> delete(String ifMatch) => send(to.handler, 'POST', '/', {
+            'resourceType': 'Bundle',
+            'type': type,
+            'entry': [
+              {
+                'request': {
+                  'method': 'DELETE',
+                  'url': 'Patient/$id',
+                  'ifMatch': 'W/"$ifMatch"',
+                },
+              },
+            ],
+          });
+      final stale = await delete('7');
+      expect(
+        stale.statusCode,
+        412,
+        reason: '$type: ${await stale.readAsString()}',
+      );
+      expect(
+        await to.db.getResource(fhir.R4ResourceType.Patient, id),
+        isNotNull,
+        reason: type,
+      );
+      final current = await delete('1');
+      expect(
+        current.statusCode,
+        200,
+        reason: '$type: ${await current.readAsString()}',
+      );
+      expect(
+        await to.db.getResource(fhir.R4ResourceType.Patient, id),
+        isNull,
+        reason: type,
+      );
+    }
+  });
+
   test('one entry that fails leaves nothing applied', () async {
     final reply = await postHistory([
       {

@@ -1574,8 +1574,25 @@ Future<_BundleOperation?> _processBundleEntry(
         resourceId,
       );
 
-      final deleteSuccess =
-          await dbInterface.deleteResource(resourceTypeEnum, resourceId);
+      // Bundle.entry.request.ifMatch, R4B StructureDefinition-Bundle.json
+      // (hl7.fhir.r4b.core 4.3.0, read 2026-12-08): "Only perform the
+      // operation if the Etag value matches". Checked inside the delete,
+      // as the REST DELETE's If-Match is (resource_handler.dart); a DELETE
+      // entry dropped it before 2026-12-08.
+      final bool deleteSuccess;
+      try {
+        deleteSuccess = await dbInterface.deleteResource(
+          resourceTypeEnum,
+          resourceId,
+          ifMatchVersion: FhirHttpHeaders.parseETag(req.ifMatch?.valueString),
+        );
+      } on VersionConflict {
+        throw BundleEntryException(
+          412,
+          'Bundle entry $entryIndex: version mismatch (ifMatch precondition '
+          'failed)',
+        );
+      }
       if (!deleteSuccess) {
         throw BundleEntryException(
           500,

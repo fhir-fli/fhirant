@@ -645,15 +645,45 @@ class Synchronizer {
     );
   }
 
+  /// What of [carry], then [json], [side] lacks, oldest first; empty when
+  /// it lacks nothing or [carry] is empty.
+  ///
+  /// A version is left out when [side] held the same content at the last
+  /// sync or saved it since: the value is in its history already. So when
+  /// both sides deleted a resource, the delete is not sent again (deleting
+  /// what is gone is refused, 404, and failed the sync every run).
+  static List<SyncVersion> _toSend(
+    List<SyncVersion> carry,
+    SyncSide side,
+    Map<String, dynamic>? json,
+  ) {
+    if (carry.isEmpty) return const [];
+    final held = [if (side.base != null) side.base!, ...side.since];
+    final lacking = [
+      for (final v in carry)
+        if (!held.any((t) => sameContent(t.json, v.json))) v,
+    ];
+    if (lacking.isEmpty) return const [];
+    return [
+      ...lacking,
+      if (!sameContent(json, lacking.last.json))
+        SyncVersion('merged', DateTime.now(), json),
+    ];
+  }
+
   /// Writes [json] (null: delete) to [side] through [client] when it holds
   /// something else. Returns the version the side is at afterwards
   /// (wrapped, so a side that never had the resource reads as a null
   /// version), or null when the side changed meanwhile (412) or refused.
   ///
-  /// [carry] (to an upstream peer: this side's versions since the last
-  /// sync, oldest first) goes first, then [json] unless the last of them
-  /// already is it, all in one history Bundle; sent even when the side
-  /// already holds [json], since what it lacks is the versions.
+  /// [carry] (to an upstream peer: the other side's versions since the
+  /// last sync, oldest first) goes first, then [json] unless the last of
+  /// them already is it, all in one history Bundle ([_toSend]); sent even
+  /// when the side already holds [json], since what it lacks is the
+  /// versions. When the side holds them all already, by content, this is
+  /// the plain write below: so a run whose versions reached the peer but
+  /// whose write here failed, or whose answer was lost, sends nothing
+  /// twice.
   Future<({String? versionId})?> _apply(
     SyncClient client,
     String key,
@@ -664,12 +694,8 @@ class Synchronizer {
   }) async {
     final current = side.current;
     final where = toPeer ? 'peer' : 'here';
-    if (carry.isNotEmpty) {
-      final lastIsResult = sameContent(json, carry.last.json);
-      final versions = [
-        ...carry,
-        if (!lastIsResult) SyncVersion('merged', DateTime.now(), json),
-      ];
+    final versions = _toSend(carry, side, json);
+    if (versions.isNotEmpty) {
       final reply = await client.replay(
         key,
         versions,
