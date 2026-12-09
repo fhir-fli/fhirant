@@ -254,8 +254,20 @@ void main() {
       await peerDb.saveResource(
         fhir.Patient.fromJson({'resourceType': 'Patient', 'id': 'there'}),
       );
+      // Saved twice here: the cloud server gets both versions.
       await db.saveResource(
-        fhir.Patient.fromJson({'resourceType': 'Patient', 'id': 'here'}),
+        fhir.Patient.fromJson({
+          'resourceType': 'Patient',
+          'id': 'here',
+          'gender': 'male',
+        }),
+      );
+      await db.saveResource(
+        fhir.Patient.fromJson({
+          'resourceType': 'Patient',
+          'id': 'here',
+          'gender': 'female',
+        }),
       );
       return shelf_io.serve(
         peer.createHandler(peer.createRouter()),
@@ -318,6 +330,18 @@ void main() {
       ],
     );
     expect(both, everyElement(isNotNull));
+    // The ground server's every version reaches the cloud server.
+    final upThere = await fromStore(
+      tester,
+      () async => [
+        for (final v in await peerDb.getResourceHistory(
+          fhir.R4ResourceType.Patient,
+          'here',
+        ))
+          v.toJson()['gender'],
+      ],
+    );
+    expect(upThere.reversed, ['male', 'female']);
     await finish(tester);
   });
 
