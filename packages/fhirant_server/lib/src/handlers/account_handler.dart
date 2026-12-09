@@ -454,7 +454,7 @@ Future<Response> listClientsHandler(Request request, FhirAntDb db) async {
 /// body is `name` (for people) and `redirect_uris`, every address the app
 /// may be sent back to after sign-in; the list replaces the one held.
 ///
-/// `"device": true` registers a phone of this site ([OAuthClient.device]):
+/// `"device": true` registers a phone of this server ([OAuthClient.device]):
 /// it signs in as itself with a key set, and is never given this server's
 /// own authority, whatever `system/*` scope it holds (deviceRole,
 /// SmartScopeEnforcer.isSystemAuthorized).

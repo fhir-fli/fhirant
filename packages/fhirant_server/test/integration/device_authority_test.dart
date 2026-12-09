@@ -12,13 +12,13 @@ import 'package:test/test.dart';
 
 import 'test_helpers.dart';
 
-/// A phone that keeps the site's records signs in as itself with
+/// A phone that keeps the main server's records signs in as itself with
 /// `system/*.cruds` (sync, Scarab SYNC-PLAN.md). Registered as a device, it
 /// reads and writes every record and never has the server's own authority:
 /// `system/*` alone opens `$backup`, `$restore`, `$export`, `$reindex`,
 /// `$sync`, SearchParameters and rest-hooks (SmartScopeEnforcer
 /// .isSystemAuthorized), and a lost phone must not be able to overwrite the
-/// site (OWASP ASVS 5.0.0 V8.2.1).
+/// main server (OWASP ASVS 5.0.0 V8.2.1).
 
 const _tokenUrl = 'http://localhost:8080/auth/token';
 const List<String> _scopes = [auditForwardScope, deviceRecordsScope];
@@ -26,20 +26,20 @@ const List<String> _scopes = [auditForwardScope, deviceRecordsScope];
 void main() {
   late FhirAntDb db;
   late Handler handler;
-  late FhirAntServer site;
+  late FhirAntServer mainServer;
   late String admin;
   late FhirAntDb phoneDb;
   late DeviceIdentity phone;
 
   setUp(() async {
     final server = await createTestServer();
-    site = server.server;
+    mainServer = server.server;
     db = server.db;
     handler = server.handler;
     server.server.baseUrl = 'http://localhost:8080';
     admin = await issueTestToken(
       db,
-      username: 'site-admin',
+      username: 'main-server-admin',
       role: 'admin',
       scopes: ['system/*.*'],
     );
@@ -192,7 +192,7 @@ void main() {
         (await asPhone(token, 'PUT', '/Patient/p1', patient)).statusCode,
         anyOf(200, 201),
       );
-      await site.auditQueue.drain();
+      await mainServer.auditQueue.drain();
       final rows = await db
           .customSelect(
             "SELECT resource FROM resources WHERE resource_type = 'AuditEvent'",

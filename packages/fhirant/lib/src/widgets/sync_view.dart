@@ -12,7 +12,7 @@ import 'package:material_ui/material_ui.dart';
 /// running now, and what the last one did. A sync merges the two record
 /// sets field by field; nobody decides a clash by hand (CLAUDE.md, `$sync`).
 ///
-/// The operator signs in at the other fhirant server with an account
+/// The administrator signs in at the other fhirant server with an account
 /// there; that sign-in is ended when the sync does. Only a server that is
 /// not fhirant takes a token pasted in. Each action is one of the server's
 /// own routes (`DeviceConsole`): `$sync`, `$sync-status` and

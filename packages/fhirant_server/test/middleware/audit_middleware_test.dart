@@ -84,7 +84,7 @@ void main() {
       expect(json['resourceType'], equals('AuditEvent'));
       expect(json['action'], equals('C'));
       expect(json['subtype'][0]['code'], equals('create'));
-      // The device that recorded it, which the site's feed checks.
+      // The device that recorded it, which the receiving server's feed checks.
       expect(json['source']['observer']['identifier'], {
         'system': 'urn:ietf:rfc:3986',
         'value': _device,

@@ -153,7 +153,7 @@ Map<String, dynamic> _appAuthUser(
 /// (`validRoles`).
 const appRole = 'app';
 
-/// The role a phone registered at this site is given when it signs in as
+/// The role a phone registered at this server is given when it signs in as
 /// itself ([OAuthClient.device]); no account holds it. It never has this
 /// server's own authority (SmartScopeEnforcer.isSystemAuthorized).
 const deviceRole = 'device';

@@ -25,8 +25,8 @@ void main() {
     db = server.db;
     handler = server.handler;
     stopExports = server.server.exportJobs.stop;
-    // System-level $export requires system-level authorization; the operator
-    // running these bulk exports is an admin.
+    // System-level $export requires system-level authorization; the
+    // administrator running these bulk exports is an admin.
     token = await issueTestToken(db, role: 'admin', scopes: ['system/*.*']);
   });
 

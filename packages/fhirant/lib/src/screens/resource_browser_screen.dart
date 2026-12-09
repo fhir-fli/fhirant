@@ -283,7 +283,7 @@ class _ResourceBrowserScreenState extends State<ResourceBrowserScreen> {
     if (reference.startsWith('http://') || reference.startsWith('https://')) {
       final uri = Uri.tryParse(reference);
       if (uri == null) return;
-      // A URL stored in a resource is data a client wrote; the operator
+      // A URL stored in a resource is data a client wrote; the administrator
       // confirms before the phone opens it (REVIEW-2026-09-08 row 49).
       final open = await showDialog<bool>(
         context: context,

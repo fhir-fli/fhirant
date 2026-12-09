@@ -74,8 +74,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
       // The load writes to the store directly; it needs no server. It used
       // to start one in Experimentation mode first, and that setter persists
-      // the mode as the operator's choice, so loading the sample data during
-      // onboarding silently committed the install to authentication off
+      // the mode as the administrator's choice, so loading the sample data
+      // during onboarding silently committed the install to authentication off
       // (REVIEW-2026-09-08 row 13).
 
       // Parse JSON off the main isolate to avoid ANR

@@ -92,7 +92,7 @@ FHIRant is an on-device FHIR R4 server written in Dart. It runs as a standalone 
       DB encryption key.
 - [x] Default posture is a single documented constant `kDefaultAuthDisabled`
       (currently `true` for the pre-release/beta phase; flip to `false` for a
-      production/PHI ship). The operator's chosen mode is persisted.
+      production/PHI ship). The administrator's chosen mode is persisted.
 - [x] Android: `allowBackup=false` + `FLAG_SECURE` (keeps PHI out of cloud
       backups, screenshots, and the recent-apps thumbnail).
 

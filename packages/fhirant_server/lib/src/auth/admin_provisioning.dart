@@ -41,15 +41,15 @@ class AdminSetupResult {
 /// Creates the single initial administrator account for a fresh server.
 ///
 /// This is the one credential a real (Secure-mode) deployment needs: the
-/// operator sets it up on first launch, and external LAN clients authenticate
-/// with it. It is the same first-user bootstrap the HTTP `/auth/register`
-/// endpoint performs, factored out so the app can provision the admin directly
-/// against the local database without a running server.
+/// administrator sets it up on first launch, and external LAN clients
+/// authenticate with it. It is the same first-user bootstrap the HTTP
+/// `/auth/register` endpoint performs, factored out so the app can provision
+/// the admin directly against the local database without a running server.
 class AdminProvisioning {
   AdminProvisioning._();
 
   /// Whether an active account with the admin role exists: the condition
-  /// under which Secure mode has an operator who can log in.
+  /// under which Secure mode has an administrator who can log in.
   static Future<bool> hasActiveAdmin(FhirAntDb db) async {
     final users = await db.getAllUsers();
     return users.any((u) => u.active && u.role == 'admin');

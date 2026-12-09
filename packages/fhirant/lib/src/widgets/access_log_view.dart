@@ -36,7 +36,7 @@ class _AccessLogViewState extends State<AccessLogView> {
   AuditForwardingState? _state;
   String? _error;
   bool _sending = false;
-  final _site = TextEditingController();
+  final _receiver = TextEditingController();
   final _certificate = TextEditingController();
 
   @override
@@ -47,7 +47,7 @@ class _AccessLogViewState extends State<AccessLogView> {
 
   @override
   void dispose() {
-    _site.dispose();
+    _receiver.dispose();
     _certificate.dispose();
     super.dispose();
   }
@@ -64,8 +64,8 @@ class _AccessLogViewState extends State<AccessLogView> {
     if (result.ok) {
       setState(() {
         _state = result.value;
-        _site.text = result.value!.site ?? '';
-        _certificate.text = result.value!.siteCertificate ?? '';
+        _receiver.text = result.value!.receiver ?? '';
+        _certificate.text = result.value!.receiverCertificate ?? '';
         _error = null;
       });
     } else if (result.refusal!.status == 401) {
@@ -91,15 +91,15 @@ class _AccessLogViewState extends State<AccessLogView> {
     await _show(result);
   }
 
-  Future<void> _saveSite() async {
+  Future<void> _saveReceiver() async {
     final session = widget.session.session;
     if (session == null) return;
-    final site = _site.text.trim();
+    final receiver = _receiver.text.trim();
     final certificate = _certificate.text.trim();
     await _act(
-      (c) => c.setAuditForwardingSite(
+      (c) => c.setAuditForwardingReceiver(
         session,
-        site,
+        receiver,
         certificate: certificate.isEmpty ? null : certificate,
       ),
     );
@@ -122,7 +122,7 @@ class _AccessLogViewState extends State<AccessLogView> {
     }
     final session = widget.session.session;
     if (session == null) return;
-    await _act((c) => c.setAuditForwardingSite(session, null));
+    await _act((c) => c.setAuditForwardingReceiver(session, null));
   }
 
   Future<void> _send() async {
@@ -182,8 +182,8 @@ class _AccessLogViewState extends State<AccessLogView> {
             style: theme.textTheme.titleMedium,
           ),
           TextField(
-            key: const Key('access-log-site'),
-            controller: _site,
+            key: const Key('access-log-receiver'),
+            controller: _receiver,
             autocorrect: false,
             keyboardType: TextInputType.url,
             decoration: InputDecoration(
@@ -214,10 +214,10 @@ class _AccessLogViewState extends State<AccessLogView> {
             children: [
               FilledButton(
                 key: const Key('access-log-save'),
-                onPressed: _saveSite,
+                onPressed: _saveReceiver,
                 child: const Text('Save'),
               ),
-              if (s.site != null)
+              if (s.receiver != null)
                 TextButton(
                   key: const Key('access-log-stop'),
                   onPressed: _stop,
@@ -225,7 +225,7 @@ class _AccessLogViewState extends State<AccessLogView> {
                 ),
             ],
           ),
-          if (s.site != null) ...[
+          if (s.receiver != null) ...[
             const SizedBox(height: 24),
             Text('Sending', style: theme.textTheme.titleMedium),
             Text(

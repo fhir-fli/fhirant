@@ -44,7 +44,7 @@ enum GateState {
 
 /// Stands between the phone and its records (HIPAA risk R1 in
 /// fhir-fli/hipaa-program 02-risk-analysis.md: anyone who could unlock a
-/// lost site phone read every record, exported or restored the store).
+/// lost phone read every record, exported or restored the store).
 ///
 /// Experimentation mode (`kDefaultAuthDisabled`, Grey 2026-07-20) is as it
 /// was: the store key is kept by the phone in the clear and nothing asks who

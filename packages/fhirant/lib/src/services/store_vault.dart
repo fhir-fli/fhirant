@@ -23,7 +23,7 @@ class VaultStatus {
   bool get usable =>
       screenLockSet && (securityLevel == 'strongbox' || securityLevel == 'tee');
 
-  /// Why [usable] is false, in words for the operator; null when usable.
+  /// Why [usable] is false, in words for the administrator; null when usable.
   String? get refusal {
     if (!screenLockSet) {
       return 'Set a screen lock (PIN, pattern or password) on this phone '

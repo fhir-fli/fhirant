@@ -17,7 +17,7 @@ import 'package:fhirant_db/fhirant_db.dart';
 /// The one way an artefact is found by its canonical URL: the stored
 /// resources of [type] whose `url` is the canonical's, narrowed to its
 /// `|version` when it carries one. Before 2026-09-22 this search was
-/// written at eight sites (five terminology, CQL, mapping, validation, and
+/// written in eight places (five terminology, CQL, mapping, validation, and
 /// the two resource caches), each splitting the version itself or not.
 ///
 /// R4B references.html, verbatim: "Servers SHOULD support version specific

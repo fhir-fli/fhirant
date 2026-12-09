@@ -82,7 +82,7 @@ class FhirAntDb extends FhirDb {
   }
 
   /// One-time codes an administrator makes so one phone can register
-  /// itself as a device of this site (`POST /auth/register-device`).
+  /// itself as a device of this server (`POST /auth/register-device`).
   /// Schema 37. Only a SHA-256 of each code is kept. Not in a backup
   /// ([deviceOnlyTables]): a code is for the minutes after it is shown.
   Future<void> _createDeviceInvitationsTable() async {
@@ -244,7 +244,7 @@ class FhirAntDb extends FhirDb {
     ''');
   }
 
-  /// This device's own identity as an app of a site server
+  /// This device's own identity as an app of its receiving server
   /// (`device_identity`: its client_id and private key, made once), and
   /// where its access log goes and how far it has got there
   /// (`audit_forwarding`). Schema 34. Neither travels in a backup
@@ -262,8 +262,8 @@ class FhirAntDb extends FhirDb {
     await customStatement('''
       CREATE TABLE IF NOT EXISTS audit_forwarding (
         id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
-        site TEXT NOT NULL,
-        site_certificate TEXT,
+        receiver TEXT NOT NULL,
+        receiver_certificate TEXT,
         sent_through INTEGER NOT NULL DEFAULT 0,
         last_attempt INTEGER,
         last_success INTEGER,
@@ -278,7 +278,7 @@ class FhirAntDb extends FhirDb {
     // microseconds, so once a phone's clock was set back every later
     // record shared one millisecond, and a record whose random id sorted
     // before the saved one was never sent (review 2026-12-06: 12, 14 and
-    // 23 of 45 reached the site). CouchDB's change feed keeps its place
+    // 23 of 45 reached the main server). CouchDB's change feed keeps its place
     // the same way, by counting (docs.couchdb.org, `_changes`, `since`).
     // A trigger fills it, so every write path counts: the audit queue,
     // a Bundle, a restore. A new version of an AuditEvent takes a new
@@ -737,7 +737,8 @@ class FhirAntDb extends FhirDb {
         // The table, not its rows: what it holds describes this device
         // (the restore leaves it alone), and `device_identity` holds this
         // device's private key, which must never leave it: a copy would
-        // let whoever opens the backup sign in to a site as this phone.
+        // let whoever opens the backup sign in to its receiving server as
+        // this device.
         if (deviceOnlyTables.contains(name)) continue;
         await customStatement(
           'INSERT INTO bk."$name" SELECT * FROM main."$name" AS s'
@@ -2547,7 +2548,7 @@ class FhirAntDb extends FhirDb {
   }
 
   // ──────────────────────────────────────────────────────────────────────────
-  // This device's identity, and its access log sent to a site server
+  // This device's identity, and its access log sent to a receiving server
   // ──────────────────────────────────────────────────────────────────────────
 
   /// This device's client_id and private key (a JWK as JSON), made by
@@ -2581,7 +2582,7 @@ class FhirAntDb extends FhirDb {
   /// Where this device's access log goes, or null when nowhere.
   Future<AuditForwarding?> auditForwarding() async {
     final rows = await customSelect(
-      'SELECT site, site_certificate, sent_through, last_attempt, '
+      'SELECT receiver, receiver_certificate, sent_through, last_attempt, '
       'last_success, last_error FROM audit_forwarding WHERE id = 1',
     ).get();
     if (rows.isEmpty) return null;
@@ -2594,8 +2595,8 @@ class FhirAntDb extends FhirDb {
     }
 
     return AuditForwarding(
-      site: r.read<String>('site'),
-      siteCertificate: r.read<String?>('site_certificate'),
+      receiver: r.read<String>('receiver'),
+      receiverCertificate: r.read<String?>('receiver_certificate'),
       sentThrough: r.read<int>('sent_through'),
       lastAttempt: at('last_attempt'),
       lastSuccess: at('last_success'),
@@ -2603,36 +2604,38 @@ class FhirAntDb extends FhirDb {
     );
   }
 
-  /// Sends this device's access log to [site] from now on, or to nowhere
-  /// when [site] is null. [certificate] is the SHA-256 fingerprint of the
-  /// site's own certificate, for a site whose certificate no authority
-  /// signed (a phone's). A new site starts from the beginning of the log
-  /// this device holds; the same site keeps its place.
-  Future<void> setAuditForwardingSite(
-    String? site, {
+  /// Sends this device's access log to [receiver] from now on, or to
+  /// nowhere when [receiver] is null. [certificate] is the SHA-256
+  /// fingerprint of the receiving server's own certificate, for one whose
+  /// certificate no authority signed (a phone's). A new receiving server
+  /// starts from the beginning of the log this device holds; the same one
+  /// keeps its place.
+  Future<void> setAuditForwardingReceiver(
+    String? receiver, {
     String? certificate,
   }) async {
-    if (site == null) {
+    if (receiver == null) {
       await customStatement('DELETE FROM audit_forwarding WHERE id = 1');
       return;
     }
     await customStatement(
-      'INSERT INTO audit_forwarding (id, site, site_certificate) '
+      'INSERT INTO audit_forwarding (id, receiver, receiver_certificate) '
       'VALUES (1, ?, ?) '
-      'ON CONFLICT(id) DO UPDATE SET site = excluded.site, '
-      'site_certificate = excluded.site_certificate, '
-      'sent_through = CASE WHEN audit_forwarding.site = excluded.site '
+      'ON CONFLICT(id) DO UPDATE SET receiver = excluded.receiver, '
+      'receiver_certificate = excluded.receiver_certificate, '
+      'sent_through = CASE WHEN audit_forwarding.receiver = '
+      'excluded.receiver '
       'THEN audit_forwarding.sent_through ELSE 0 END, '
       'last_error = NULL',
-      [site, certificate],
+      [receiver, certificate],
     );
   }
 
-  /// Takes the right to send the access log for [hold], unless a send
-  /// that took it has not yet run out: one send at a time across every
-  /// process and isolate on the store, so no record goes twice because two
-  /// sends read the same place. False when no site is set or a send holds
-  /// it. One statement, so two claims cannot both win.
+  /// Takes the right to send the access log for [hold], unless a send that took
+  /// it has not yet run out: one send at a time across every process and
+  /// isolate on the store, so no record goes twice because two sends read the
+  /// same place. False when no receiving server is set or a send holds it. One
+  /// statement, so two claims cannot both win.
   Future<bool> claimAuditForwarding(Duration hold) async {
     final n = await customUpdate(
       "UPDATE audit_forwarding SET busy_until = strftime('%s', 'now') + ? "
@@ -2661,11 +2664,11 @@ class FhirAntDb extends FhirDb {
     );
   }
 
-  /// Records a send to [site]: the place it reached, when it got through,
-  /// or [error] when it did not. Nothing when the site was changed or
-  /// cleared meanwhile.
+  /// Records a send to [receiver]: the place it reached, when it got
+  /// through, or [error] when it did not. Nothing when the receiving server
+  /// was changed or cleared meanwhile.
   Future<void> recordAuditForwarding(
-    String site, {
+    String receiver, {
     required int sentThrough,
     String? error,
   }) async {
@@ -2673,8 +2676,8 @@ class FhirAntDb extends FhirDb {
       'UPDATE audit_forwarding SET sent_through = ?, '
       "last_attempt = strftime('%s', 'now'), "
       "last_success = CASE WHEN ? IS NULL THEN strftime('%s', 'now') "
-      'ELSE last_success END, last_error = ? WHERE id = 1 AND site = ?',
-      [sentThrough, error, error, site],
+      'ELSE last_success END, last_error = ? WHERE id = 1 AND receiver = ?',
+      [sentThrough, error, error, receiver],
     );
   }
 

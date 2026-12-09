@@ -100,8 +100,8 @@ class FhirAntServer {
         : (envSecret != null && envSecret.isNotEmpty)
             ? envSecret
             : JwtSecret.generate();
-    // The operator's base URL, when one is given here, is the tokens' `iss`
-    // and `aud` (JwtService). The app sets [baseUrl] later, from the
+    // The administrator's base URL, when one is given here, is the tokens'
+    // `iss` and `aud` (JwtService). The app sets [baseUrl] later, from the
     // address it shows, which changes with the network: that one is not an
     // issuer, or every session would end at each change of network.
     final issuer = baseUrl?.trim();
@@ -228,12 +228,12 @@ class FhirAntServer {
   /// stop so no audited request goes unrecorded.
   late final AuditQueue _audit = AuditQueue(dbInterface);
 
-  /// Sends this device's access log to the site set on the Administration
-  /// screen (sync/audit_forwarder.dart).
+  /// Sends this device's access log to the receiving server set on the
+  /// Administration screen (sync/audit_forwarder.dart).
   late final AuditForwarder auditForwarder = AuditForwarder(dbInterface);
 
-  /// How often the access log is sent while the server runs, when a site is
-  /// set. A choice, not a specification number. IHE ITI TF-2 ITI-20
+  /// How often the access log is sent while the server runs, when a receiving
+  /// server is set. A choice, not a specification number. IHE ITI TF-2 ITI-20
   /// 3.20.4.1.1 (profiles.ihe.net, Rev 20.2, read 2026-12-06): a forwarder
   /// "shall forward the Audit Event message to the Audit Record Repository
   /// as soon as possible". A run with nothing waiting is one count of the
@@ -376,8 +376,8 @@ class FhirAntServer {
         (Request req) =>
             claimHandler(req, dbInterface, breached: breachedPasswords),
       )
-      // A phone registers itself with a one-time code the site showed in a
-      // QR code (auth/device_join.dart). No token: the code is the
+      // A phone registers itself with a one-time code the main server showed in
+      // a QR code (auth/device_join.dart). No token: the code is the
       // credential.
       ..post(
         '/auth/register-device',
@@ -1265,8 +1265,8 @@ class FhirAntServer {
           final retention = auditRetention;
           if (retention == null) return;
           var cutoff = DateTime.now().toUtc().subtract(retention);
-          // A record not yet sent to the site stays, whatever its age:
-          // ITI-20 3.20.4.1.1 lets a forwarder delete its copy only "after
+          // A record not yet sent to the receiving server stays, whatever its
+          // age: ITI-20 3.20.4.1.1 lets a forwarder delete its copy only "after
           // this record has been transmitted" (sync/audit_forwarder.dart).
           final forwarding = await dbInterface.auditForwarding();
           if (forwarding != null) {
@@ -1348,7 +1348,7 @@ class FhirAntServer {
             body: jsonEncode({
               'error': 'Account management is disabled while '
                   'authentication is off; accounts are provisioned by the '
-                  'operator.',
+                  'administrator.',
             }),
             headers: {'Content-Type': 'application/json'},
           );

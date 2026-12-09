@@ -8,7 +8,7 @@ import 'dart:typed_data';
 /// Empty (the default) believes no proxy: the client is the address the
 /// connection came from, and a caller cannot choose its own rate-limit
 /// bucket or its own address in the access log by writing the header
-/// (the fix of 2026-07-20). A phone or site server, which clients reach
+/// (the fix of 2026-07-20). A phone or main server, which clients reach
 /// directly, keeps it empty. A server behind a reverse proxy names that
 /// proxy, or its rate limiter sees one caller and its access log one
 /// address (hipaa-program 02-risk-analysis.md, risk plan item 3).

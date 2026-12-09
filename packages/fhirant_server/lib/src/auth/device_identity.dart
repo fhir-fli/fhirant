@@ -1,15 +1,16 @@
-/// This device's identity as an app of a site server: a client_id and an
+/// This device's identity as an app of a receiving server (the main server
+/// for a phone, the cloud server for the main server): a client_id and an
 /// ES384 key pair, made once and kept in the store (`device_identity`,
 /// fhirant_db schema 34), never carried by a backup.
 ///
 /// The client_id is a `urn:uuid:`, so it is also the identifier the device
 /// writes as `AuditEvent.source.observer` on every record of its access log
-/// (system `urn:ietf:rfc:3986`, [deviceIdSystem]): the site's audit feed
-/// keeps an entry only when the device that sends it is the one it names
-/// (audit_feed.dart). The administrator of the site registers the device
-/// under this client_id with [publicJwks] and `system/AuditEvent.c`; the
+/// (system `urn:ietf:rfc:3986`, [deviceIdSystem]): the receiving server's audit
+/// feed keeps an entry only when the device that sends it is the one it names
+/// (audit_feed.dart). The administrator of the receiving server registers the
+/// device under this client_id with [publicJwks] and `system/AuditEvent.c`; the
 /// device then signs in as itself (auth/client_credentials.dart on the
-/// site) with [signAssertion].
+/// receiving server) with [signAssertion].
 library;
 
 import 'dart:convert';
@@ -119,7 +120,7 @@ class DeviceIdentity {
   /// The key's id.
   String get kid => _jwk['kid'] as String;
 
-  /// The public key set the site's administrator registers for this
+  /// The public key set the receiving server's administrator registers for this
   /// device: one EC P-384 key, for ES384 signatures.
   Map<String, dynamic> get publicJwks => {
         'keys': [

@@ -285,13 +285,13 @@ class OAuthClient {
   /// itself; empty for an app that only signs people in.
   final List<String> systemScopes;
 
-  /// Whether this is a phone registered at the site (schema 35): signed in
-  /// as itself, it is held to its scopes on records and never given the
+  /// Whether this is a phone registered at the main server (schema 35): signed
+  /// in as itself, it is held to its scopes on records and never given the
   /// server's own authority (backup, restore, export, reindex, sync, search
-  /// parameters, rest-hooks), whatever `system/*` scope it holds. A phone
-  /// that keeps the site's records needs `system/*.cruds` on them; that
-  /// scope alone would otherwise be the authority to overwrite the whole
-  /// site with `$restore`.
+  /// parameters, rest-hooks), whatever `system/*` scope it holds. A phone that
+  /// keeps the main server's records needs `system/*.cruds` on them; that scope
+  /// alone would otherwise be the authority to overwrite the whole main server
+  /// with `$restore`.
   final bool device;
 
   /// Whether the app may send AuditEvents naming other devices, not only
@@ -312,24 +312,24 @@ class OAuthClient {
 /// and how far it has got.
 class AuditForwarding {
   const AuditForwarding({
-    required this.site,
+    required this.receiver,
     required this.sentThrough,
-    this.siteCertificate,
+    this.receiverCertificate,
     this.lastAttempt,
     this.lastSuccess,
     this.lastError,
   });
 
-  /// The site server's base URL.
-  final String site;
+  /// The receiving server's base URL.
+  final String receiver;
 
-  /// SHA-256 fingerprint of the site's certificate, colon-separated hex,
-  /// when the site's certificate is its own (a phone's); null when an
-  /// authority the device trusts signed it.
-  final String? siteCertificate;
+  /// SHA-256 fingerprint of the receiving server's certificate, colon-separated
+  /// hex, when that certificate is its own (a phone's); null when an authority
+  /// the device trusts signed it.
+  final String? receiverCertificate;
 
-  /// The place (`audit_outbox.seq`) of the last AuditEvent the site
-  /// accepted, or passed over; the next send starts after it.
+  /// The place (`audit_outbox.seq`) of the last AuditEvent the receiving
+  /// server accepted, or passed over; the next send starts after it.
   final int sentThrough;
 
   /// When a send was last tried, and when one last got through.

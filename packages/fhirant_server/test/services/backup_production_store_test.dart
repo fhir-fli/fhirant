@@ -25,7 +25,7 @@ import 'package:test/test.dart';
 /// encryption parameters", and `ATTACH … KEY` takes those defaults, so a
 /// production store wrote its backup with `legacy = 4` and
 /// `restoreEncrypted` opened it without: "file is not a database",
-/// reported to the operator as a wrong passphrase.
+/// reported to the administrator as a wrong passphrase.
 void main() {
   late Directory dir;
 

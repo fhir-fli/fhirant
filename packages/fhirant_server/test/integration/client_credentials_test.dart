@@ -36,7 +36,7 @@ void main() {
     server.server.baseUrl = 'http://localhost:8080';
     admin = await issueTestToken(
       db,
-      username: 'site-admin',
+      username: 'server-admin',
       role: 'admin',
       scopes: ['system/*.*'],
     );
@@ -171,7 +171,7 @@ void main() {
     test(
         "an assertion naming the Host the caller sent, not this server's "
         'address, is refused (review 2026-12-06)', () async {
-      const elsewhere = 'http://other-site.example/auth/token';
+      const elsewhere = 'http://other-server.example/auth/token';
       final r = await handler(
         Request(
           'POST',
