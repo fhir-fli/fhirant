@@ -16,9 +16,15 @@ BASE="https://localhost:$PORT"
 # each container gets this self-signed certificate, and every curl here
 # trusts it and nothing else self-signed.
 TLS_DIR=$(mktemp -d "${TMPDIR:-/tmp}/fhirant-tls-$$.XXXXXX")
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+trap 'rm -rf "$TLS_DIR"' EXIT
+if ! openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
   -keyout "$TLS_DIR/key.pem" -out "$TLS_DIR/cert.pem" -days 2 \
-  -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost" 2>/dev/null
+  -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost" \
+  2>"$TLS_DIR/openssl.log"; then
+  echo "FAIL: could not make the test certificate:"
+  cat "$TLS_DIR/openssl.log"
+  exit 1
+fi
 # The container's user (1000) reads them; a throwaway key.
 chmod 755 "$TLS_DIR"
 chmod 644 "$TLS_DIR/key.pem" "$TLS_DIR/cert.pem"

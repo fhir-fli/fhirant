@@ -272,12 +272,16 @@ audit-retention-days: 30
       );
     });
 
+    final withTls = ['--https', '--cert-path', 'c.pem', '--key-path', 'k.pem'];
+
     test('--https with a certificate and key starts', () {
+      expect(transportRefusal(resolve(withTls), exists: (_) => true), isNull);
+    });
+
+    test('--https naming a file that is not there refuses', () {
       expect(
-        transportRefusal(
-          resolve(['--https', '--cert-path', 'c.pem', '--key-path', 'k.pem']),
-        ),
-        isNull,
+        transportRefusal(resolve(withTls), exists: (p) => p != 'k.pem'),
+        contains('k.pem does not exist'),
       );
     });
 

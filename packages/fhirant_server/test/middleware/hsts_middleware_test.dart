@@ -44,6 +44,22 @@ void main() {
     }
   });
 
+  test('a refusal by the rate limiter carries it too', () async {
+    server = (await createTestServer(maxRequests: 1)).server;
+    final tls = TestTls();
+    await server.startHttps(0, tls.privateKeyPem, tls.certificatePem);
+    final client = tls.client();
+    try {
+      final url = Uri.parse('https://127.0.0.1:${server.port}/health');
+      await client.get(url);
+      final refused = await client.get(url);
+      expect(refused.statusCode, 429);
+      expect(refused.headers['strict-transport-security'], hstsValue);
+    } finally {
+      client.close();
+    }
+  });
+
   test('over plain HTTP with no proxy named, none, whatever the caller says',
       () async {
     server = await make();

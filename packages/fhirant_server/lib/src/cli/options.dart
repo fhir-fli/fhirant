@@ -338,11 +338,22 @@ const Set<String> publicKeys = {
 /// Anything else would carry passwords, tokens and records readable across
 /// the network (HIPAA 164.312(e)(1); hipaa-program 02-risk-analysis.md
 /// R16). No flag allows it: a server for testing serves TLS with a
-/// self-signed certificate.
-String? transportRefusal(ServerOptions options) {
+/// self-signed certificate. Decided before anything is written: the
+/// certificate and key must exist ([exists]), or the store would be set up
+/// and a bootstrap token issued for a server that then cannot start.
+String? transportRefusal(
+  ServerOptions options, {
+  bool Function(String path)? exists,
+}) {
   if (options.https) {
-    if (options.certPath == null || options.keyPath == null) {
+    final certPath = options.certPath;
+    final keyPath = options.keyPath;
+    if (certPath == null || keyPath == null) {
       return 'Refusing to start: --https needs --cert-path and --key-path.';
+    }
+    final found = exists ?? (String p) => File(p).existsSync();
+    for (final path in [certPath, keyPath]) {
+      if (!found(path)) return 'Refusing to start: $path does not exist.';
     }
     return null;
   }
