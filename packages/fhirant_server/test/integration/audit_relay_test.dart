@@ -8,6 +8,7 @@ import 'package:fhirant_crypto/fhirant_crypto.dart'
     show certificateDer, generateTlsIdentity;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/audit_feed.dart';
+import 'package:fhirant_server/src/auth/device_identity.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart';
 import 'package:fhirant_server/src/fhirant_server.dart';
 import 'package:fhirant_server/src/sync/audit_forwarder.dart';
@@ -243,6 +244,9 @@ void main() {
     expect(status['audit_forwarder'], isTrue);
     final groundId = status['client_id'] as String;
 
+    // Every record of the requests so far written, so what waits after
+    // the send is only that send's own.
+    await ground.server.auditQueue.drain();
     final sent = await ground.call(
       'POST',
       '/admin/audit-forwarding/send',
@@ -274,14 +278,91 @@ void main() {
       timeout: const Timeout(Duration(minutes: 10)), () async {
     final phoneId = await phoneLogOnTheGround();
     await groundToCloud(forwarder: false);
+    // Every record of the requests so far written, so what waits after
+    // the send is only that send's own.
+    await ground.server.auditQueue.drain();
     final sent = await ground.call(
       'POST',
       '/admin/audit-forwarding/send',
       expect: 200,
     );
     expect(sent['error'], contains('did not accept'));
+    // The cloud server's reason travels, naming what to fix.
+    expect(sent['error'], contains('audit_forwarder'));
     expect((sent['status'] as Map)['waiting'], greaterThan(0));
     expect(await cloud.naming(phoneId), isEmpty);
+  });
+
+  test(
+      'a phone removed from the ground server: its records still waiting '
+      'go on to the cloud server',
+      timeout: const Timeout(Duration(minutes: 10)), () async {
+    final phoneId = await phoneLogOnTheGround();
+    await ground.call(
+      'DELETE',
+      '/admin/clients/${Uri.encodeComponent(phoneId)}',
+      expect: 204,
+    );
+    await groundToCloud(forwarder: true);
+    // Every record of the requests so far written, so what waits after
+    // the send is only that send's own.
+    await ground.server.auditQueue.drain();
+    final sent = await ground.call(
+      'POST',
+      '/admin/audit-forwarding/send',
+      expect: 200,
+    );
+    expect(sent['error'], isNull, reason: '$sent');
+    expect(
+      await cloud.naming(phoneId),
+      hasLength((await ground.naming(phoneId)).length),
+    );
+  });
+
+  test(
+      'the ground server, signed in at the cloud server, may not add to the '
+      "cloud server's own log, in any case of its id",
+      timeout: const Timeout(Duration(minutes: 5)), () async {
+    await groundToCloud(forwarder: true);
+    final cloudId = (await DeviceIdentity.load(cloud.db)).clientId;
+    final client = AuditForwarder.pinnedClient(cloud.certificate);
+    addTearDown(client.close);
+    final token = await deviceSignIn(
+      client,
+      Uri.parse('${cloud.base}/'),
+      await DeviceIdentity.load(ground.db),
+      scopes: const [auditForwardScope],
+    );
+    Future<http.Response> add(String device) => client.post(
+          Uri.parse('${cloud.base}/AuditEvent'),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Content-Type': 'application/fhir+json',
+          },
+          body: jsonEncode({
+            'resourceType': 'AuditEvent',
+            'type': {
+              'system':
+                  'http://terminology.hl7.org/CodeSystem/audit-event-type',
+              'code': 'rest',
+            },
+            'recorded': '2026-12-09T00:00:00Z',
+            'agent': [
+              {'requestor': true},
+            ],
+            'source': {
+              'observer': {
+                'identifier': {'system': deviceIdSystem, 'value': device},
+              },
+            },
+          }),
+        );
+    for (final named in [cloudId, cloudId.toUpperCase()]) {
+      final r = await add(named);
+      expect(r.statusCode, 403, reason: '$named: ${r.body}');
+    }
+    final other = await add('urn:uuid:55555555-5555-4555-8555-555555555555');
+    expect(other.statusCode, 201, reason: other.body);
   });
 
   group('what an app that passes logs on may send', () {

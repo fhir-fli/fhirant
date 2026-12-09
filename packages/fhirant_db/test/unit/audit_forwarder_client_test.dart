@@ -42,11 +42,11 @@ void main() {
     expect((await db.getOAuthClient(ground))!.auditForwarder, isFalse);
   });
 
-  test('a store with a phone registered as a device has registered devices',
+  test('a store that has had a phone registered as a device relays device logs',
       () async {
     final db = FhirAntDb(NativeDatabase(File('${dir.path}/b.sqlite')));
     addTearDown(db.close);
-    expect(await db.hasRegisteredDevices(), isFalse);
+    expect(await db.relaysDeviceLogs(), isFalse);
     await db.putOAuthClient(
       'backend',
       name: 'Backend',
@@ -54,7 +54,7 @@ void main() {
       jwks: '{"keys":[]}',
       systemScopes: const ['system/*.rs'],
     );
-    expect(await db.hasRegisteredDevices(), isFalse);
+    expect(await db.relaysDeviceLogs(), isFalse);
     await db.putOAuthClient(
       'urn:uuid:4f6d0c1e-8a5b-4c3d-9e2f-1a2b3c4d5e6f',
       name: 'Phone',
@@ -63,7 +63,10 @@ void main() {
       systemScopes: const ['system/AuditEvent.c'],
       device: true,
     );
-    expect(await db.hasRegisteredDevices(), isTrue);
+    expect(await db.relaysDeviceLogs(), isTrue);
+    // The phone removed: its records may still wait to go on.
+    await db.deleteOAuthClient('urn:uuid:4f6d0c1e-8a5b-4c3d-9e2f-1a2b3c4d5e6f');
+    expect(await db.relaysDeviceLogs(), isTrue);
   });
 
   test('a schema-38 store gains the column; its apps do not forward', () async {
@@ -76,9 +79,18 @@ void main() {
       jwks: '{"keys":[]}',
       systemScopes: const ['system/AuditEvent.c'],
     );
+    await first.putOAuthClient(
+      'urn:uuid:4f6d0c1e-8a5b-4c3d-9e2f-1a2b3c4d5e6f',
+      name: 'Phone',
+      redirectUris: const [],
+      jwks: '{"keys":[]}',
+      systemScopes: const ['system/AuditEvent.c'],
+      device: true,
+    );
     await first.customStatement(
       'ALTER TABLE oauth_clients DROP COLUMN audit_forwarder',
     );
+    await first.customStatement('DROP TABLE device_log_relay');
     await first.customStatement('PRAGMA user_version = 38');
     await first.close();
 
@@ -95,5 +107,11 @@ void main() {
         c.read<String>('name'),
     ];
     expect(columns.last, 'audit_forwarder');
+    // A phone was registered before the upgrade: the marker is set, and
+    // stays when the phone goes.
+    await second.deleteOAuthClient(
+      'urn:uuid:4f6d0c1e-8a5b-4c3d-9e2f-1a2b3c4d5e6f',
+    );
+    expect(await second.relaysDeviceLogs(), isTrue);
   });
 }

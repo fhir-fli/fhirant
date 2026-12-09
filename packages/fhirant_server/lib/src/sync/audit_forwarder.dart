@@ -24,7 +24,8 @@
 /// is never sent.
 ///
 /// A record another device wrote is sent too, as it is, when phones are
-/// registered here as devices (FhirAntDb.hasRegisteredDevices): this is
+/// registered here as devices, or ever were (FhirAntDb.relaysDeviceLogs):
+/// this is
 /// the server on the ground, which holds its phones' access logs, and it
 /// passes them on to the cloud server as an Audit Record Forwarder (IHE
 /// ITI Supplement "Add RESTful ATNA (Query and Feed)" Rev. 3.6, PDF read
@@ -183,7 +184,7 @@ class AuditForwarder {
     final client = _client(state.siteCertificate);
     try {
       final identity = await DeviceIdentity.load(db);
-      final relay = await db.hasRegisteredDevices();
+      final relay = await db.relaysDeviceLogs();
       String? token;
       Future<String> signIn() async =>
           token = await _signIn(client, base, identity);
@@ -196,7 +197,7 @@ class AuditForwarder {
         final own = <(StoredResource, String)>[];
         for (final r in page) {
           final json = _asOwn(r, identity.clientId) ??
-              (relay && _observer(r.json) != null ? r.json : null);
+              (relay && _namesADevice(r.json) ? r.json : null);
           if (json != null) {
             own.add((r, json));
           } else {
@@ -218,15 +219,17 @@ class AuditForwarder {
             );
           }
           final statuses = _entryStatuses(reply.body);
+          final reasons = _entryReasons(reply.body);
           for (var i = 0; i < own.length; i++) {
             final status = i < statuses.length ? statuses[i] : null;
             if (status == null || !status.startsWith('201')) {
               // Everything before it in the page, own or passed over, is
               // done; the place stops just before it.
               mark = own[i].$1.seq - 1;
+              final why = i < reasons.length ? reasons[i] : null;
               throw _Stop(
                 'the site did not accept record AuditEvent/${own[i].$1.id}: '
-                '${status ?? 'no answer for it'}',
+                '${status ?? 'no answer for it'}${why == null ? '' : ' $why'}',
               );
             }
             result.sent++;
@@ -273,6 +276,24 @@ class AuditForwarder {
       return jsonEncode(event);
     } catch (_) {
       return null;
+    }
+  }
+
+  /// Whether an AuditEvent names a device as its `source.observer`, as
+  /// the receiving server's feed requires of it (audit_feed.dart): an
+  /// identifier with the device id system and a value.
+  static bool _namesADevice(String json) {
+    try {
+      final r = jsonDecode(json) as Map<String, dynamic>;
+      final source = r['source'] as Map<String, dynamic>?;
+      final observer = source?['observer'] as Map<String, dynamic>?;
+      final id = observer?['identifier'] as Map<String, dynamic>?;
+      final value = id?['value'];
+      return id?['system'] == deviceIdSystem &&
+          value is String &&
+          value.isNotEmpty;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -336,6 +357,29 @@ class AuditForwarder {
       return [
         for (final e in (bundle['entry'] as List? ?? const <Object?>[]))
           _status(e),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Each entry's `response.outcome` diagnostics of a batch-response, in
+  /// order: why the receiving server refused it.
+  static List<String?> _entryReasons(String body) {
+    try {
+      final bundle = jsonDecode(body) as Map<String, dynamic>;
+      return [
+        for (final e in (bundle['entry'] as List? ?? const <Object?>[]))
+          () {
+            if (e is! Map<String, dynamic>) return null;
+            final outcome = (e['response'] as Map?)?['outcome'] as Map?;
+            final issues = outcome?['issue'] as List?;
+            final first = issues == null || issues.isEmpty ? null : issues[0];
+            final text = first is Map ? first['diagnostics'] : null;
+            // Whole up to 600 characters: the fix is said at the end.
+            if (text is! String) return null;
+            return text.length <= 600 ? text : '${text.substring(0, 600)}…';
+          }(),
       ];
     } catch (_) {
       return const [];

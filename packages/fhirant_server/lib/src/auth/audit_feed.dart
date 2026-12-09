@@ -83,7 +83,9 @@ String? auditFeedRefusal(Principal principal, fhir.AuditEvent event) {
       return 'An AuditEvent passed on must name the device it came from: '
           'source.observer.identifier with system "$deviceIdSystem".';
     }
-    if (value == receiver) {
+    // RFC 4122 §3: the hex digits of a UUID are "case insensitive on
+    // input", so URN:UUID:ABC… names the same device as urn:uuid:abc….
+    if (value.toLowerCase() == receiver.toLowerCase()) {
       return 'An AuditEvent passed on may not name this server '
           '("$receiver"): only this server writes its own log.';
     }
@@ -94,7 +96,8 @@ String? auditFeedRefusal(Principal principal, fhir.AuditEvent event) {
     return 'An AuditEvent sent by device "$device" must name that device as '
         'its source: source.observer.identifier with system '
         '"$deviceIdSystem" and value "$device". A device sends only its own '
-        'log.';
+        "log; a server passing on its phones' logs must be registered here "
+        'with audit_forwarder.';
   }
   return null;
 }

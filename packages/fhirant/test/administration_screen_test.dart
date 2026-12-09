@@ -573,6 +573,50 @@ void main() {
   }
 
   testWidgets(
+      "on the cloud server, the ground server's registration with the box "
+      "ticked passes on its phones' logs, and a change keeps it",
+      (tester) async {
+    await pumpScreen(tester);
+    await signIn(tester, adminName, adminPassword);
+    await until(tester, find.byKey(const Key('tab-apps')));
+    await openTab(tester, 'tab-apps');
+    await until(tester, find.byKey(const Key('no-apps')));
+    await tester.pumpAndSettle();
+
+    const ground = 'urn:uuid:0b6c7c38-7d55-4a43-9a51-6a1f0b8c2d11';
+    await tester.tap(find.byKey(const Key('new-app')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('app-name')), 'Ground server');
+    await tester.enterText(
+      find.byKey(const Key('app-device')),
+      '{"client_id":"$ground","jwks":{"keys":[{"kty":"EC","crv":"P-384",'
+      '"x":"AAAA","y":"BBBB","kid":"k1"}]},'
+      '"system_scopes":["system/AuditEvent.c"],"audit_forwarder":true}',
+    );
+    await tester.ensureVisible(find.byKey(const Key('app-audit-forwarder')));
+    await tester.tap(find.byKey(const Key('app-audit-forwarder')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('app-ok')));
+    await until(tester, find.byKey(const Key('app-$ground')));
+    Future<OAuthClient?> held() =>
+        fromStore<OAuthClient?>(tester, () => db.getOAuthClient(ground));
+    expect((await held())!.auditForwarder, isTrue);
+
+    // Renamed: the grant stays.
+    await tester.tap(find.byKey(const Key('app-$ground')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('app-change')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('app-name')), 'Ground');
+    await tester.tap(find.byKey(const Key('app-ok')));
+    await until(tester, find.textContaining('$ground changed.'));
+    final changed = await held();
+    expect(changed!.name, 'Ground');
+    expect(changed.auditForwarder, isTrue);
+    await finish(tester);
+  });
+
+  testWidgets(
       "a pasted device's registration asking for more than the access log "
       'registers nothing', (tester) async {
     await pumpScreen(tester);

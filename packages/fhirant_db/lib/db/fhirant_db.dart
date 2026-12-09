@@ -50,6 +50,7 @@ class FhirAntDb extends FhirDb {
           await _createSyncClockTable();
           await _createDeviceInvitationsTable();
           await _createDefinitionGenerationTable();
+          await _createDeviceLogRelayTable();
           await _createHistoryOrderIndexes();
           await createValueIndexes();
         },
@@ -497,6 +498,13 @@ class FhirAntDb extends FhirDb {
                 'NOT NULL DEFAULT 0',
               );
             }
+            // Whether this server passes its phones' logs on
+            // ([relaysDeviceLogs]), from the phones registered now.
+            await _createDeviceLogRelayTable();
+            await customStatement(
+              'INSERT OR IGNORE INTO device_log_relay (id) '
+              'SELECT 1 FROM oauth_clients WHERE device != 0 LIMIT 1',
+            );
           }
         },
       );
@@ -541,6 +549,20 @@ class FhirAntDb extends FhirDb {
   /// every ask, one AuditEvent took 18.7 minutes to validate (fhirant
   /// tool/audit_feed_speed_2026-12-08). Not in a backup
   /// ([deviceOnlyTables]): a restore's own writes move it.
+  /// One row once a phone has been registered here as a device
+  /// ([relaysDeviceLogs]). Kept when the phone is removed: its access-log
+  /// records may still wait to go on to the cloud server. Not in a backup
+  /// ([deviceOnlyTables]); a restored store with phones registered
+  /// relays from its registrations.
+  Future<void> _createDeviceLogRelayTable() async {
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS device_log_relay (
+        id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+        since INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
+      )
+    ''');
+  }
+
   Future<void> _createDefinitionGenerationTable() async {
     await customStatement('''
       CREATE TABLE IF NOT EXISTS definition_generation (
@@ -868,6 +890,7 @@ class FhirAntDb extends FhirDb {
     'client_assertion_jtis',
     'device_invitations',
     'definition_generation',
+    'device_log_relay',
     SearchParameterIndexing.leaseTable,
   };
 
@@ -2831,12 +2854,14 @@ class FhirAntDb extends FhirDb {
     return null;
   }
 
-  /// Whether a phone is registered here as a device
-  /// ([OAuthClient.device]): this is the server on the ground, which the
-  /// phones send their access logs to, and its own forwarding passes
-  /// them on.
-  Future<bool> hasRegisteredDevices() async {
+  /// Whether this is the server on the ground, which phones send their
+  /// access logs to and whose own forwarding passes them on: a phone is
+  /// registered here as a device ([OAuthClient.device]), or one ever was.
+  /// Removing the last phone does not end it, so that phone's records
+  /// still waiting go on.
+  Future<bool> relaysDeviceLogs() async {
     final rows = await customSelect(
+      'SELECT 1 FROM device_log_relay UNION ALL '
       'SELECT 1 FROM oauth_clients WHERE device != 0 LIMIT 1',
     ).get();
     return rows.isNotEmpty;
@@ -2967,6 +2992,11 @@ class FhirAntDb extends FhirDb {
           if (auditForwarder) 1 else 0,
         ],
       );
+      if (device) {
+        await customStatement(
+          'INSERT OR IGNORE INTO device_log_relay (id) VALUES (1)',
+        );
+      }
       await customStatement(
         'DELETE FROM oauth_client_redirects WHERE client_id = ?',
         [clientId],
