@@ -114,7 +114,7 @@ class ExportJob {
     this.groupId,
     this.typeFilters,
     this.requestedBy,
-    this.fileKey,
+    required this.fileKey,
   });
 
   factory ExportJob.fromRow(QueryRow row) {
@@ -134,7 +134,7 @@ class ExportJob {
       groupId: row.readNullable<String>('group_id'),
       typeFilters: row.readNullable<String>('type_filters'),
       requestedBy: row.readNullable<String>('requested_by'),
-      fileKey: row.readNullable<String>('file_key'),
+      fileKey: row.read<String>('file_key'),
     );
   }
   final String jobId;
@@ -155,8 +155,8 @@ class ExportJob {
 
   /// The key the job's files on disk are encrypted under, base64, held
   /// here inside the encrypted store and nowhere else (fhirant
-  /// REVIEW-2026-09-17 A8). Null for a job written before schema 24.
-  final String? fileKey;
+  /// REVIEW-2026-09-17 A8).
+  final String fileKey;
 
   @override
   String toString() =>
@@ -265,12 +265,10 @@ class OAuthClient {
   /// The client_id the app sends.
   final String clientId;
 
-  /// A name for people; may be empty for a registration carried from
-  /// before schema 32.
+  /// A name for people.
   final String name;
 
-  /// When it was registered (for one carried from before schema 32: when
-  /// its client_id was first seen).
+  /// When it was registered.
   final DateTime registered;
 
   /// Every address it may be sent back to after sign-in.
@@ -350,18 +348,12 @@ class StoredResource {
     this.lastUpdated,
     this.json, {
     this.seq = 0,
-    this.writtenHereUnnamed = false,
   });
 
   final String id;
 
   /// Its place in the order written (`audit_outbox.seq`).
   final int seq;
-
-  /// An AuditEvent this store's own audit trail wrote before it named
-  /// this device as each record's observer (held at the schema-34
-  /// upgrade).
-  final bool writtenHereUnnamed;
 
   /// Milliseconds since 1970.
   final int lastUpdated;

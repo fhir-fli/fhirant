@@ -173,9 +173,9 @@ must use `flutter test`; the pure Dart ones must use `dart test`.
 | File | Description |
 |------|-------------|
 | `test/unit/fhirant_db_test.dart` | CRUD operations |
-| `test/unit/history_test.dart` | Version history; schema 30: a schema-29 store gains the history order indexes; versions sharing a millisecond and a version id paged in one total order, by offset and by position; a position pages with `_since`, not with `_at` or an offset |
+| `test/unit/history_test.dart` | Version history; a new store pages history with the history order indexes; versions sharing a millisecond and a version id paged in one total order, by offset and by position; a position pages with `_since`, not with `_at` or an offset |
 | `test/unit/search_test.dart` | Search parameter indexing + querying |
-| `test/unit/schema_upgrade_test.dart` | Schema 14 rebuilds the search index from the stored resources |
+| `test/unit/account_owner_claim_test.dart` | An account waiting for its owner: the held password, the code, the wait running out |
 | `test/unit/backup_file_test.dart` | `copyEncrypted`/`restoreEncrypted` refuse a build without the cipher (3) |
 | `test/unit/export_stream_test.dart` | `exportJson` streams the stored JSON by rowid keyset, `since` and `ids` chunks; finished-job and stale-job queries for the export sweep (7) |
 | `test/unit/sync_tables_test.dart` | Schema 29: a schema-28 store gains `sync_peers`/`sync_pairs`; cursors and pairs kept per peer; many pairs read in one query; both are server state (5) |

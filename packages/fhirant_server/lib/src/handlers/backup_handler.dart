@@ -171,7 +171,7 @@ Future<Response> restoreHandler(
         fhir.IssueType.transient,
         '${e.message}. Nothing was restored.',
       );
-    } on BackupSchemaTooNew catch (e) {
+    } on BackupOtherSchema catch (e) {
       return outcome(400, fhir.IssueType.notSupported, e.toString());
     } on BackupPassphraseRequired {
       return outcome(

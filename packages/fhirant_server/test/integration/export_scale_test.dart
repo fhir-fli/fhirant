@@ -133,6 +133,7 @@ void main() {
       requestUrl: r'http://localhost:8080/$export',
       transactionTime: DateTime.now(),
       exportLevel: 'system',
+      fileKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
     );
     expect(await db.failStaleExportJobs('restarted'), 1);
     final r = await handler(

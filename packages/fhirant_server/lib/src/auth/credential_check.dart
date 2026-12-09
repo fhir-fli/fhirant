@@ -11,9 +11,9 @@ const lockoutDuration = Duration(minutes: 15);
 ///
 /// `/auth/login` and both `/auth/authorize` handlers used to check
 /// credentials separately, and only login counted failures: six wrong
-/// passwords through the OAuth form left the account unlocked, and a login
-/// there never upgraded a legacy hash (REVIEW-2026-09-06 finding 7). Every
-/// caller now gets the same lockout, the same reset, and the same rehash.
+/// passwords through the OAuth form left the account unlocked
+/// (REVIEW-2026-09-06 finding 7). Every caller now gets the same lockout
+/// and the same reset.
 sealed class CredentialResult {
   const CredentialResult();
 }
@@ -115,18 +115,6 @@ Future<CredentialResult> checkCredentials(
     await db.resetFailedLogins(user.id);
   }
   await db.updateLastLogin(user.id);
-
-  // A legacy HMAC or an under-iterated PBKDF2 is re-hashed now that the
-  // plaintext is in hand, so accounts migrate to the current KDF as they
-  // are used.
-  if (PasswordHasher.needsRehash(user.passwordHash)) {
-    final salt = PasswordHasher.generateSalt();
-    await db.updatePassword(
-      user.id,
-      await PasswordHasher.hashPassword(password, salt),
-      salt,
-    );
-  }
 
   return CredentialOk(user);
 }

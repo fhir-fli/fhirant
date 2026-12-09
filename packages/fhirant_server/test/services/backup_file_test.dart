@@ -372,22 +372,24 @@ void main() {
     await target.close();
   });
 
-  test('a backup from a newer schema is refused before anything is read',
-      () async {
-    await db.saveResource(patient('p1', 'Alpha'));
-    final file = await BackupService.createFile(
-      db,
-      'correct horse',
-      '${dir.path}/backup.sqlite',
-    );
-    final future = openCopy(file.path, 'correct horse');
-    await future.customStatement('PRAGMA user_version = 99');
-    await future.close();
-    await expectLater(
-      db.restoreEncrypted(file.path, 'correct horse'),
-      throwsA(isA<BackupSchemaTooNew>()),
-    );
-  });
+  for (final other in [99, 1]) {
+    test('a backup from schema $other is refused before anything is read',
+        () async {
+      await db.saveResource(patient('p1', 'Alpha'));
+      final file = await BackupService.createFile(
+        db,
+        'correct horse',
+        '${dir.path}/backup.sqlite',
+      );
+      final copy = openCopy(file.path, 'correct horse');
+      await copy.customStatement('PRAGMA user_version = $other');
+      await copy.close();
+      await expectLater(
+        db.restoreEncrypted(file.path, 'correct horse'),
+        throwsA(isA<BackupOtherSchema>()),
+      );
+    });
+  }
 
   test('an encrypted backup that happens to start with "{" is not JSON',
       () async {

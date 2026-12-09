@@ -289,6 +289,7 @@ void main() {
         requestUrl: r'http://localhost/$export',
         transactionTime: DateTime.now().toUtc(),
         exportLevel: 'system',
+        fileKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
       );
       final dir = Directory('$exportDir/11111111-2222-4333-8444-555555555555')
         ..createSync(recursive: true);
@@ -324,6 +325,7 @@ void main() {
         requestUrl: r'http://localhost/$export',
         transactionTime: DateTime.now().toUtc(),
         exportLevel: 'system',
+        fileKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
       );
       final dir = Directory('$exportDir/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee')
         ..createSync(recursive: true);

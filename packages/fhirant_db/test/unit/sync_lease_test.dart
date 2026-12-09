@@ -78,17 +78,4 @@ void main() {
       inInclusiveRange(3599, 3601),
     );
   });
-
-  test('a schema-32 store gains the lease when opened', () async {
-    await a.customStatement('DROP TABLE sync_lease');
-    await a.customStatement('PRAGMA user_version = 32');
-    await a.close();
-    await b.close();
-    a = FhirAntDb(NativeDatabase(file));
-    b = FhirAntDb(NativeDatabase(file));
-    expect(await a.claimSyncLease('one', 'http://p', staleAfter: fresh), true);
-    final version = await a.customSelect('PRAGMA user_version').getSingle();
-    // Opened, the store is at the current schema, the lease's and after.
-    expect(version.read<int>('user_version'), a.schemaVersion);
-  });
 }
