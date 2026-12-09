@@ -244,7 +244,7 @@ class FhirAntDb extends FhirDb {
     ''');
   }
 
-  /// This device's own identity as an app of a main server
+  /// This device's own identity as an app of its receiving server
   /// (`device_identity`: its client_id and private key, made once), and
   /// where its access log goes and how far it has got there
   /// (`audit_forwarding`). Schema 34. Neither travels in a backup
@@ -737,7 +737,8 @@ class FhirAntDb extends FhirDb {
         // The table, not its rows: what it holds describes this device
         // (the restore leaves it alone), and `device_identity` holds this
         // device's private key, which must never leave it: a copy would
-        // let whoever opens the backup sign in to a main server as this phone.
+        // let whoever opens the backup sign in to its receiving server as
+        // this device.
         if (deviceOnlyTables.contains(name)) continue;
         await customStatement(
           'INSERT INTO bk."$name" SELECT * FROM main."$name" AS s'

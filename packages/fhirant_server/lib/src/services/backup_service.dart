@@ -241,7 +241,7 @@ class BackupService {
   /// commits on its own, measured at 71.7ms per resource against 2.2ms inside
   /// a shared transaction, so a five-thousand-resource backup would take
   /// minutes rather than seconds. Restoring onto a replacement device is the
-  /// recovery path the design rests on and cannot be something an operator
+  /// recovery path the design rests on and cannot be something an administrator
   /// waits out.
   ///
   /// Per-entry failures are collected rather than aborting. A restore reports

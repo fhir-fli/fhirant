@@ -31,7 +31,7 @@ class ServerState extends ChangeNotifier {
   final ServerService _serverService;
 
   /// SharedPreferences key for the persisted auth posture. Absent until the
-  /// operator has explicitly chosen a mode.
+  /// administrator has explicitly chosen a mode.
   static const String _authDisabledKey = authDisabledKey;
 
   /// Fingerprint of a server this screen did not start: one the foreground
@@ -45,7 +45,7 @@ class ServerState extends ChangeNotifier {
 
   /// Whether authentication is disabled (Experimentation mode). Seeded from
   /// [kDefaultAuthDisabled] for a fresh install and overwritten by the
-  /// operator's persisted choice once they pick a mode.
+  /// administrator's persisted choice once they pick a mode.
   bool _devMode = kDefaultAuthDisabled;
 
   Future<void> _loadPersistedMode() async {
@@ -183,8 +183,8 @@ class ServerState extends ChangeNotifier {
   set devMode(bool value) {
     if (_status != ServerStatus.stopped) return;
     _devMode = value;
-    // Persist the operator's explicit choice so it survives restarts and no
-    // longer follows the ship default.
+    // Persist the administrator's explicit choice so it survives restarts and
+    // no longer follows the ship default.
     unawaited(_persistMode(value));
     notifyListeners();
   }

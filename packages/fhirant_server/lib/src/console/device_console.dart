@@ -13,7 +13,7 @@ import 'package:fhirant_server/src/utils/breached_passwords.dart';
 import 'package:http/http.dart' as http;
 import 'package:shelf/shelf.dart';
 
-/// The account work an operator does on the phone itself, through the
+/// The account work an administrator does on the phone itself, through the
 /// server's own routes, in this process, with no network (Grey 2026-11-21:
 /// "anything requiring the command line is wrong for this app").
 ///

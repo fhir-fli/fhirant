@@ -70,8 +70,8 @@ class SeedAlreadyProvisioned extends SeedOutcome {
 
 /// The variables were set but cannot be applied: only one of the two, or
 /// a username or password outside the policy. The server should refuse to
-/// start rather than run with the administrator the operator asked for
-/// missing.
+/// start rather than run with the administrator the person starting it asked
+/// for missing.
 class SeedRefused extends SeedOutcome {
   const SeedRefused(this.message);
   final String message;

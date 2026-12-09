@@ -36,8 +36,8 @@ class _ServerControlCardState extends State<ServerControlCard> {
 
   /// Handles the Experimentation/Secure switch. Switching to Secure requires
   /// an active ADMIN account to exist first — otherwise the server would
-  /// enforce auth with no operator who can log in. Prompts to create one when
-  /// none exists; the switch only completes if an admin then exists.
+  /// enforce auth with no administrator who can log in. Prompts to create one
+  /// when none exists; the switch only completes if an admin then exists.
   ///
   /// The question is "is there an admin", not "is there any user": a store
   /// holding only non-admin accounts used to count as provisioned, and the

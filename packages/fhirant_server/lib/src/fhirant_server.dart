@@ -100,8 +100,8 @@ class FhirAntServer {
         : (envSecret != null && envSecret.isNotEmpty)
             ? envSecret
             : JwtSecret.generate();
-    // The operator's base URL, when one is given here, is the tokens' `iss`
-    // and `aud` (JwtService). The app sets [baseUrl] later, from the
+    // The administrator's base URL, when one is given here, is the tokens'
+    // `iss` and `aud` (JwtService). The app sets [baseUrl] later, from the
     // address it shows, which changes with the network: that one is not an
     // issuer, or every session would end at each change of network.
     final issuer = baseUrl?.trim();
@@ -1348,7 +1348,7 @@ class FhirAntServer {
             body: jsonEncode({
               'error': 'Account management is disabled while '
                   'authentication is off; accounts are provisioned by the '
-                  'operator.',
+                  'administrator.',
             }),
             headers: {'Content-Type': 'application/json'},
           );

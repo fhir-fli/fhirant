@@ -39,7 +39,7 @@ void main() {
       expect(response.statusCode, equals(204));
       // No cross-origin policy is published unless one is configured, so the
       // preflight is answered without permission in it. A browser client is
-      // an explicit choice an operator makes — see CorsConfig.allowOrigin.
+      // an explicit choice an administrator makes — see CorsConfig.allowOrigin.
       expect(response.headers['access-control-allow-origin'], isNull);
       expect(response.headers['access-control-allow-methods'], isNull);
     });

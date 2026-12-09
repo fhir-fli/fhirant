@@ -14,7 +14,7 @@ import 'package:fhirant_logging/fhirant_logging.dart';
 /// centralizes secure handling.
 ///
 /// [resolveForServer] is designed for headless (CLI/container) deployments
-/// that may run **completely offline in the field with no operator to set
+/// that may run **completely offline in the field with no administrator to set
 /// environment variables**: when nothing is configured it generates a strong
 /// secret and persists it locally, so a zero-config deployment still gets a
 /// stable, unguessable secret without contacting anything.
@@ -34,8 +34,8 @@ class JwtSecret {
   /// Precedence:
   /// 1. [explicit] — a value the caller already holds (e.g. from secure
   ///    storage on mobile), used verbatim when non-empty.
-  /// 2. [envValue] — e.g. `FHIRANT_JWT_SECRET`, for an operator who manages
-  ///    the secret. One per server: a server accepts every token signed
+  /// 2. [envValue] — e.g. `FHIRANT_JWT_SECRET`, for an administrator who
+  /// manages    the secret. One per server: a server accepts every token signed
   ///    with it whose account key (`sub`) it holds, which after a restore
   ///    includes the other server's accounts, and a revocation on one never
   ///    reaches the other (REVIEW-2026-10-17, ASVS V10.3.3; JwtService).

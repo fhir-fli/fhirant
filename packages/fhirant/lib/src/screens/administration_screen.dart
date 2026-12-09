@@ -11,7 +11,7 @@ import 'package:fhirant_server/fhirant_server.dart'
     show ConsoleResult, DeviceConsole;
 import 'package:material_ui/material_ui.dart';
 
-/// The Administration section: everything an operator does with accounts
+/// The Administration section: everything an administrator does with accounts
 /// and the apps allowed to sign people in, on the phone itself (Grey
 /// 2026-11-21: "anything requiring the command line is wrong for this
 /// app"). Shown in Secure mode only.

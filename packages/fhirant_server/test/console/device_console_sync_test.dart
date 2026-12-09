@@ -15,7 +15,7 @@ import 'package:test/test.dart';
 
 import '../integration/test_helpers.dart';
 
-/// A sync from the phone's Administration screen: the operator signs in
+/// A sync from the phone's Administration screen: the administrator signs in
 /// at the other fhirant server with an account there, never pastes a
 /// token (Grey 2026-11-21: "anything requiring the command line is wrong
 /// for this app"). Both servers run here, the other over a real socket on
