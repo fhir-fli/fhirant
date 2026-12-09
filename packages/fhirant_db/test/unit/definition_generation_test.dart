@@ -77,18 +77,4 @@ void main() {
       await other.close();
     }
   });
-
-  test('a store from schema 37 gets the count on opening', () async {
-    await db.customStatement('DROP TABLE definition_generation');
-    for (final e in ['insert', 'update', 'delete']) {
-      await db.customStatement('DROP TRIGGER definition_generation_$e');
-    }
-    await db.customStatement('PRAGMA user_version = 37');
-    await db.close();
-    db = FhirAntDb(NativeDatabase(file));
-    await db.initialize();
-    final start = await db.structureDefinitionGeneration();
-    await db.saveResource(definition('four'));
-    expect(await db.structureDefinitionGeneration(), greaterThan(start));
-  });
 }

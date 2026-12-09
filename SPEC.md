@@ -65,8 +65,8 @@ FHIRant is an on-device FHIR R4 server written in Dart. It runs as a standalone 
 
 ### Authentication & Authorization — DONE
 
-- [x] User registration with PBKDF2-HMAC-SHA256 password hashing (120k iters;
-      legacy hashes auto-upgraded on next login)
+- [x] User registration with Argon2id password hashing (OWASP minimum:
+      19 MiB, 2 passes, 1 lane)
 - [x] Login with JWT access token (8h) + refresh token (7d); JWT algorithm
       pinned to HS256 on verify (rejects alg:none / algorithm confusion)
 - [x] Token refresh flow

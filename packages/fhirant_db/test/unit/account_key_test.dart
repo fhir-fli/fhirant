@@ -48,37 +48,4 @@ void main() {
       isNot((await b.getUserById(ib))!.accountKey),
     );
   });
-
-  test('opening a schema-30 store gives its accounts keys', () async {
-    final dir = await Directory.systemTemp.createTemp('fhirant_account_key_');
-    addTearDown(() => dir.delete(recursive: true));
-    final file = File('${dir.path}/fhirant.sqlite');
-    final first = FhirAntDb(NativeDatabase(file));
-    await first.initialize();
-    for (var k = 0; k < 3; k++) {
-      await first.createUser(username: 'old$k', passwordHash: 'h', salt: 's');
-    }
-    // What a schema-30 store held: no key column, no index.
-    await first.customStatement('DROP INDEX idx_users_account_key');
-    await first.customStatement('ALTER TABLE users DROP COLUMN account_key');
-    await first.customStatement('PRAGMA user_version = 30');
-    await first.close();
-
-    final second = FhirAntDb(NativeDatabase(file));
-    addTearDown(second.close);
-    final users = await second.getAllUsers();
-    expect(users, hasLength(3));
-    expect(users.map((u) => u.accountKey), everyElement(matches(hex32)));
-    expect(users.map((u) => u.accountKey).toSet(), hasLength(3));
-    final index = await second
-        .customSelect(
-          "SELECT name FROM sqlite_master WHERE name = 'idx_users_account_key'",
-        )
-        .get();
-    expect(index, hasLength(1));
-    final version =
-        await second.customSelect('PRAGMA user_version').getSingle();
-    // Upgraded to the current schema, not stopped at 31.
-    expect(version.read<int>('user_version'), second.schemaVersion);
-  });
 }

@@ -64,449 +64,6 @@ class FhirAntDb extends FhirDb {
         // froze the phone's server 8 of 8 times
         // (tool/server_hang_2026-12-05).
         beforeOpen: prepareStore,
-        onUpgrade: (m, from, to) async {
-          if (from < 2) {
-            await _createUsersTable();
-          }
-          if (from < 3) {
-            await _createExportJobsTable();
-          }
-          if (from < 4) {
-            await customStatement(
-              'ALTER TABLE export_jobs ADD COLUMN group_id TEXT',
-            );
-          }
-          if (from < 5) {
-            await customStatement(
-              'ALTER TABLE export_jobs ADD COLUMN type_filters TEXT',
-            );
-          }
-          if (from < 6) {
-            await customStatement('ALTER TABLE users ADD COLUMN scopes TEXT');
-          }
-          if (from < 7) {
-            // FhirDb tables that didn't exist in schema version ≤6
-            await m.createTable(syncResources);
-            await m.createTable(canonicalResources);
-            await m.createTable(generalStorage);
-            await createValueIndexes();
-          }
-          if (from < 8) {
-            await _createAuthorizationCodesTable();
-          }
-          if (from < 9) {
-            await _createRevokedTokensTable();
-          }
-          if (from < 10) {
-            await customStatement(
-              'ALTER TABLE users ADD COLUMN failed_login_count '
-              'INTEGER NOT NULL DEFAULT 0',
-            );
-            await customStatement(
-              'ALTER TABLE users ADD COLUMN locked_until INTEGER',
-            );
-          }
-          if (from < 11) {
-            // Make referenceValue nullable for identifier-only references
-            await customStatement(
-              'CREATE TABLE reference_search_parameters_new ( '
-              'resource_type TEXT NOT NULL, '
-              'id TEXT NOT NULL, '
-              'last_updated INTEGER NOT NULL, '
-              'search_path TEXT NOT NULL, '
-              "search_name TEXT NOT NULL DEFAULT '', "
-              'param_index INTEGER NOT NULL, '
-              'reference_value TEXT, '
-              'reference_resource_type TEXT, '
-              'reference_id_part TEXT, '
-              'reference_version TEXT, '
-              'reference_base_url TEXT, '
-              'identifier_system TEXT, '
-              'identifier_value TEXT, '
-              'PRIMARY KEY (resource_type, id, search_path, param_index) '
-              ')',
-            );
-            await customStatement(
-              'INSERT INTO reference_search_parameters_new '
-              'SELECT * FROM reference_search_parameters',
-            );
-            await customStatement(
-              'DROP TABLE reference_search_parameters',
-            );
-            await customStatement(
-              'ALTER TABLE reference_search_parameters_new '
-              'RENAME TO reference_search_parameters',
-            );
-          }
-          if (from < 12) {
-            // Add versionId column to resources_history with new primary key.
-            await customStatement(
-              'CREATE TABLE resources_history_new ( '
-              'resource_type TEXT NOT NULL, '
-              'id TEXT NOT NULL, '
-              'version_id TEXT NOT NULL, '
-              'resource TEXT NOT NULL, '
-              'last_updated INTEGER NOT NULL, '
-              'PRIMARY KEY (resource_type, id, version_id) '
-              ')',
-            );
-            await customStatement(
-              'INSERT OR IGNORE INTO resources_history_new '
-              '(resource_type, id, version_id, resource, last_updated) '
-              'SELECT resource_type, id, '
-              'COALESCE('
-              r"json_extract(resource, '$.meta.versionId'), "
-              'CAST(last_updated AS TEXT) '
-              '), '
-              'resource, last_updated '
-              'FROM resources_history',
-            );
-            await customStatement('DROP TABLE resources_history');
-            await customStatement(
-              'ALTER TABLE resources_history_new '
-              'RENAME TO resources_history',
-            );
-          }
-          if (from < 13) {
-            // Convert lastUpdated from seconds to milliseconds.
-            const tables = [
-              'resources',
-              'resources_history',
-              'string_search_parameters',
-              'token_search_parameters',
-              'reference_search_parameters',
-              'date_search_parameters',
-              'number_search_parameters',
-              'quantity_search_parameters',
-              'uri_search_parameters',
-              'composite_search_parameters',
-              'special_search_parameters',
-              'sync_resources',
-            ];
-            for (final table in tables) {
-              await customStatement(
-                'UPDATE $table SET last_updated = last_updated * 1000',
-              );
-            }
-          }
-          if (from < 14) {
-            // fhir_r4_db schema 7: the search index is derived data and its
-            // extraction changed under this version (dates as [low, high)
-            // ranges at their own precision, Period and Timing indexed,
-            // quantities with low/high, exact and normalized string values,
-            // contained resources under `#Type`, composites, `near`). Every
-            // row is re-extracted from the stored resources; the value
-            // indexes and planner statistics are rebuilt at the end. Paged,
-            // so the 5 GB MIMIC load takes 467s and bounded memory.
-            // Re-extracted below, once, by the schema-18 step.
-          }
-          if (from < 15) {
-            // fhir_r4_db schema 8: partial indexes on id for contained rows,
-            // so re-saving a container deletes its contained rows through an
-            // index instead of scanning every index table (measured 4× on
-            // the save path, fhir_r4_db 2026-09-06). Created below by the
-            // schema-18 rebuild, on the tables in their current shape.
-          }
-          if (from < 16) {
-            // The patient an account is about, set by an administrator at
-            // registration. The SERVER puts it in the token's `patient`
-            // claim; until this column existed the login body did, so any
-            // caller with patient/ scopes chose its own compartment
-            // (REVIEW-2026-09-06 finding 6).
-            // Guarded: a database created at the current schema and stamped
-            // back (the upgrade tests do this) already has the column, and
-            // ALTER TABLE ADD COLUMN on an existing column is an error.
-            final columns =
-                await customSelect('PRAGMA table_info(users)').get();
-            if (!columns.any((c) => c.read<String>('name') == 'patient_id')) {
-              await customStatement(
-                'ALTER TABLE users ADD COLUMN patient_id TEXT',
-              );
-            }
-            // The redirect_uri first seen for each OAuth client_id, so a
-            // later authorize request naming the same client and a different
-            // redirect is refused (finding 10: there was no client registry,
-            // so an authorization code could be sent anywhere).
-            await _createOAuthClientsTable();
-          }
-          if (from < 17) {
-            // fhir_r4_db schema 9: Address and ContactPoint string rows
-            // moved onto the whole-value param_index convention `_sort`
-            // relies on, so the search index is re-extracted from the
-            // stored resources (derived data, as the schema-14 step did).
-            // Re-extracted below, once, by the schema-18 step.
-          }
-          if (from < 18) {
-            // fhir_r4_db schema 10 (REVIEW-2026-09-06 §4): the index tables
-            // lose search_path and their five-column key, the single-column
-            // value indexes give way to covering composites, and resources
-            // gains (resource_type, last_updated). The tables are dropped
-            // and re-extracted in the new shape; this one rebuild also
-            // serves the 14 and 17 steps.
-            await dropLegacyValueIndexes();
-            // Not the uploaded SearchParameters: the store is still opening
-            // (fhir_db.rebuildSearchIndex); a \$reindex after the upgrade adds
-            // their rows.
-            await rebuildSearchIndex(includeUploaded: false);
-          }
-          if (from < 19) {
-            // fhir_r4_db schema 11: open number and quantity bounds are
-            // stored as ±infinity, so each prefix is one index range.
-            await storeOpenBoundsAsInfinity();
-          }
-          if (from < 20) {
-            // fhir_r4_db schema 12: the same for open date bounds and the
-            // composite table's slots.
-            await storeOpenDateBoundsAsSentinels();
-          }
-          if (from < 21) {
-            // fhir_r4_db schema 13: the tombstone flag is a column of
-            // resources_history, back-filled from the tombstone JSON
-            // (REVIEW-2026-09-08 row 36).
-            await addHistoryDeletedColumn();
-          }
-          if (from < 22) {
-            // The `logs` table was created on every store and never written
-            // (REVIEW-2026-09-08 row 38); the log is a file, and the audit
-            // trail is AuditEvent.
-            await customStatement('DROP TABLE IF EXISTS logs');
-          }
-          if (from < 23) {
-            // fhir_r4_db schema 14: the current version is stored once, in
-            // `resources`; history keeps superseded versions and tombstones
-            // (REVIEW-2026-09-06 §4.5: 1.07 GB of the 6.21 GB MIMIC store
-            // was the second copy).
-            await moveCurrentVersionsOutOfHistory();
-          }
-          if (from < 24) {
-            // The key an export job's files are encrypted under
-            // (REVIEW-2026-09-17 A8). Jobs from before have none and their
-            // files were written in the clear; they expire within a day.
-            // An upgrade from before schema 3 created the table whole above,
-            // column included.
-            final columns =
-                await customSelect('PRAGMA table_info(export_jobs)').get();
-            if (!columns.any((c) => c.read<String>('name') == 'file_key')) {
-              await customStatement(
-                'ALTER TABLE export_jobs ADD COLUMN file_key TEXT',
-              );
-            }
-          }
-          if (from < 25) {
-            // The account's token generation: every token carries the
-            // generation it was issued under, and one from an earlier
-            // generation is refused. Bumped on a password, role, scope or
-            // activation change so that every session from before it ends
-            // (OWASP Session Management Cheat Sheet, "Renew the Session ID
-            // After Any Privilege Level Change"; fhirant REVIEW-2026-09-17
-            // A14). A counter, not an instant: a token issued in the same
-            // second as the change would be on the wrong side of a
-            // timestamp. A fresh store creates the column above.
-            final columns =
-                await customSelect('PRAGMA table_info(users)').get();
-            if (!columns
-                .any((c) => c.read<String>('name') == 'token_generation')) {
-              await customStatement(
-                'ALTER TABLE users ADD COLUMN token_generation INTEGER NOT '
-                'NULL DEFAULT 0',
-              );
-            }
-          }
-          if (from < 26) {
-            // fhir_db schema 15: one `<param>:of-type` token row per
-            // Identifier.type.coding (R4B search.html 3.1.1.4.10), which
-            // only a re-extraction writes for resources already stored.
-            // fhir_db's own step does this; this override has to repeat it.
-            await rebuildSearchIndex(includeUploaded: false);
-          }
-          if (from < 27) {
-            // Which specification files the loader has finished, so a file
-            // added to a later release is loaded into a store that already
-            // holds the others. The loader used to skip everything once
-            // any CodeSystem was held, so stores from before 2026-09-18
-            // never received fhirant-operations.ndjson (fhirant
-            // REVIEW-2026-10-06 finding 12). An upgraded store starts with
-            // no rows here: every file is checked once, line by line, and
-            // only what is missing is written.
-            await _createSpecLoadsTable();
-          }
-          if (from < 28) {
-            // An account waiting for its owner to set a password, and the
-            // password the owner sent (OWASP ASVS 5.0.0 V6.4.1, V6.4.6;
-            // [awaitOwner]). Guarded, as token_generation is: a fresh store
-            // creates the columns.
-            final columns =
-                (await customSelect('PRAGMA table_info(users)').get())
-                    .map((c) => c.read<String>('name'))
-                    .toSet();
-            for (final column in _ownerClaimColumns.entries) {
-              if (!columns.contains(column.key)) {
-                await customStatement(
-                  'ALTER TABLE users ADD COLUMN ${column.key} ${column.value}',
-                );
-              }
-            }
-            // The account's token generation when a code was issued: a
-            // code from before a password, role, scope or activation change
-            // opens no session ([createAuthorizationCode]).
-            final codeColumns =
-                (await customSelect('PRAGMA table_info(authorization_codes)')
-                        .get())
-                    .map((c) => c.read<String>('name'))
-                    .toSet();
-            if (!codeColumns.contains('token_generation')) {
-              await customStatement(
-                'ALTER TABLE authorization_codes ADD COLUMN token_generation '
-                'INTEGER NOT NULL DEFAULT 0',
-              );
-            }
-          }
-          if (from < 29) {
-            // What `$sync` remembers about each peer server: where its last
-            // pull stopped on each side, and per resource the versions the
-            // two sides last agreed on ([syncPair]).
-            await _createSyncTables();
-          }
-          if (from < 30) {
-            await _createHistoryOrderIndexes();
-          }
-          if (from < 31) {
-            // Each account's own random name, which a token carries as
-            // `sub` ([User.accountKey]). Every token from before it names
-            // its account by id only, and is refused: everyone signs in
-            // once more. Guarded, as token_generation is: a fresh store
-            // creates the column.
-            final columns =
-                (await customSelect('PRAGMA table_info(users)').get())
-                    .map((c) => c.read<String>('name'))
-                    .toSet();
-            if (!columns.contains('account_key')) {
-              await customStatement(
-                'ALTER TABLE users ADD COLUMN account_key TEXT',
-              );
-            }
-            await customStatement(
-              'UPDATE users SET account_key = $_newAccountKeySql '
-              'WHERE account_key IS NULL',
-            );
-            await _createAccountKeyIndex();
-          }
-          if (from < 32) {
-            // An app is registered by an administrator, with every address
-            // it may be sent back to (OWASP ASVS 5.0.0 V10.4.1: "a
-            // client-specific allowlist of pre-registered URIs"); a
-            // client_id is no longer pinned on its first sign-in. The pins
-            // taken so far become registrations with that one address.
-            // Guarded: a store created between 16 and 32 by this code
-            // already has the new shape.
-            await _createOAuthClientsTable();
-            final columns =
-                (await customSelect('PRAGMA table_info(oauth_clients)').get())
-                    .map((c) => c.read<String>('name'))
-                    .toSet();
-            if (columns.contains('redirect_uri')) {
-              await customStatement(
-                'INSERT OR IGNORE INTO oauth_client_redirects '
-                '(client_id, redirect_uri) '
-                'SELECT client_id, redirect_uri FROM oauth_clients',
-              );
-              await customStatement(
-                'ALTER TABLE oauth_clients DROP COLUMN redirect_uri',
-              );
-            }
-            if (!columns.contains('name')) {
-              await customStatement(
-                'ALTER TABLE oauth_clients ADD COLUMN name TEXT NOT NULL '
-                "DEFAULT ''",
-              );
-            }
-          }
-          if (from < 33) {
-            // One `$sync` at a time across every process and isolate on
-            // the store: the phone's Administration screen and the server
-            // each run their own pipeline.
-            await _createSyncLeaseTable();
-          }
-          if (from < 34) {
-            // Apps that sign in as themselves (SMART Backend Services): a
-            // registered public key set and the system scopes they may
-            // hold. And this device's own identity and the forwarding of
-            // its access log to a site server.
-            final columns =
-                (await customSelect('PRAGMA table_info(oauth_clients)').get())
-                    .map((c) => c.read<String>('name'))
-                    .toSet();
-            for (final column in _backendServiceColumns) {
-              if (!columns.contains(column)) {
-                await customStatement(
-                  'ALTER TABLE oauth_clients ADD COLUMN $column TEXT',
-                );
-              }
-            }
-            await _createBackendServiceTables();
-            await _createAuditForwardingTables();
-            // The AuditEvents already held, in the order they were written
-            // as near as the store can tell. Each was written by this
-            // store's own audit trail before it named its device
-            // (`written_here_unnamed`): the forwarder names this device in
-            // the copy it sends, or the site refuses them and they are
-            // never sent (review 2026-12-06).
-            await customStatement(
-              'INSERT INTO audit_outbox (id, written_here_unnamed) '
-              'SELECT id, 1 FROM resources '
-              "WHERE resource_type = 'AuditEvent' ORDER BY last_updated, id",
-            );
-          }
-          if (from < 35) {
-            // A phone registered at a site as a device ([OAuthClient.device]):
-            // it may hold every record, never the server's own authority.
-            final columns =
-                (await customSelect('PRAGMA table_info(oauth_clients)').get())
-                    .map((c) => c.read<String>('name'))
-                    .toSet();
-            if (!columns.contains('device')) {
-              await customStatement(
-                'ALTER TABLE oauth_clients ADD COLUMN device INTEGER NOT NULL '
-                'DEFAULT 0',
-              );
-            }
-          }
-          if (from < 36) {
-            // The clock of the field stamps (field_stamps.dart).
-            await _createSyncClockTable();
-          }
-          if (from < 37) {
-            // One-time codes that let a phone register itself
-            // (device_invitations).
-            await _createDeviceInvitationsTable();
-          }
-          if (from < 38) {
-            // A count that moves whenever a StructureDefinition is
-            // written (definition_generation).
-            await _createDefinitionGenerationTable();
-          }
-          if (from < 39) {
-            // An app that passes on other devices' access logs
-            // ([OAuthClient.auditForwarder]).
-            final columns =
-                (await customSelect('PRAGMA table_info(oauth_clients)').get())
-                    .map((c) => c.read<String>('name'))
-                    .toSet();
-            if (!columns.contains('audit_forwarder')) {
-              await customStatement(
-                'ALTER TABLE oauth_clients ADD COLUMN audit_forwarder INTEGER '
-                'NOT NULL DEFAULT 0',
-              );
-            }
-            // Whether this server passes its phones' logs on
-            // ([relaysDeviceLogs]), from the phones registered now.
-            await _createDeviceLogRelayTable();
-            await customStatement(
-              'INSERT OR IGNORE INTO device_log_relay (id) '
-              'SELECT 1 FROM oauth_clients WHERE device != 0 LIMIT 1',
-            );
-          }
-        },
       );
 
   /// This store's hybrid logical clock and its id, for the field stamps a
@@ -733,8 +290,7 @@ class FhirAntDb extends FhirDb {
     await customStatement('''
       CREATE TABLE IF NOT EXISTS audit_outbox (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
-        id TEXT NOT NULL,
-        written_here_unnamed INTEGER NOT NULL DEFAULT 0
+        id TEXT NOT NULL
       )
     ''');
     await customStatement(
@@ -1259,9 +815,7 @@ class FhirAntDb extends FhirDb {
   /// device that already has accounts keeps them. On a replacement device
   /// every table is empty and the result is the backup, byte for byte.
   ///
-  /// A backup written by an older schema is upgraded first, in place, by
-  /// opening it as a [FhirAntDb]; one from a newer schema is refused
-  /// ([BackupSchemaTooNew]). A wrong passphrase, or a file that is not a
+  /// A backup from another schema is refused ([BackupOtherSchema]). A wrong passphrase, or a file that is not a
   /// backup, is [BackupUnreadable]. Returns the number of resources
   /// restored.
   ///
@@ -1298,58 +852,27 @@ class FhirAntDb extends FhirDb {
     await _requireCipher();
     // The passphrase and the schema version, read raw: drift stamps its own
     // version on open, so a newer backup would look current by then.
-    // The file's `legacy` setting is found by opening it: [copyEncrypted]
-    // writes [storeCipherLegacy], and before REVIEW-2026-09-17 R1 it wrote
-    // whatever the source connection's default was, which was 0 for a store
-    // opened without the setting. Measured 2026-09-17
-    // (tool/review_2026-09-17/fix_r1/00d_format_matrix_mc.log): a file
-    // written under one of the two does not open under the other.
-    int? version;
-    var legacy = storeCipherLegacy;
-    Object? failure;
-    for (final candidate in const [storeCipherLegacy, 0]) {
+    // [copyEncrypted] writes the file with [storeCipherLegacy].
+    final int version;
+    try {
+      final raw = sqlite3.open(path);
       try {
-        final raw = sqlite3.open(path);
-        try {
-          _configureBackup(raw, passphrase, candidate);
-          version =
-              raw.select('PRAGMA user_version').first.values.first! as int;
-          // `user_version` alone reads as 0 from a file the key does not
-          // open; the schema read is what fails.
-          raw.select('SELECT count(*) FROM sqlite_master');
-          legacy = candidate;
-          failure = null;
-          break;
-        } finally {
-          raw.close();
-        }
-      } catch (e) {
-        version = null;
-        failure ??= e;
-      }
-    }
-    if (version == null) {
-      throw BackupUnreadable('$failure');
-    }
-    if (version > schemaVersion) {
-      throw BackupSchemaTooNew(version, schemaVersion);
-    }
-    if (version < schemaVersion) {
-      // Upgrade the backup to this schema, in place, before merging it.
-      final backup = FhirAntDb(
-        NativeDatabase(
-          File(path),
-          setup: (raw) => _configureBackup(raw, passphrase, legacy),
-        ),
-      );
-      try {
-        await backup.customSelect('PRAGMA user_version').getSingle();
+        _configureBackup(raw, passphrase, storeCipherLegacy);
+        version = raw.select('PRAGMA user_version').first.values.first! as int;
+        // `user_version` alone reads as 0 from a file the key does not
+        // open; the schema read is what fails.
+        raw.select('SELECT count(*) FROM sqlite_master');
       } finally {
-        await backup.close();
+        raw.close();
       }
+    } catch (e) {
+      throw BackupUnreadable('$e');
+    }
+    if (version != schemaVersion) {
+      throw BackupOtherSchema(version, schemaVersion);
     }
 
-    await _attachBackup(path, passphrase, legacy);
+    await _attachBackup(path, passphrase, storeCipherLegacy);
     try {
       if (admit != null) await _screenBackup(admit);
       final tables = (await customSelect(
@@ -3175,7 +2698,7 @@ class FhirAntDb extends FhirDb {
     int limit = 100,
   }) async {
     final rows = await customSelect(
-      'SELECT o.seq, o.written_here_unnamed, r.id, r.last_updated, '
+      'SELECT o.seq, r.id, r.last_updated, '
       'r.resource FROM audit_outbox o '
       "JOIN resources r ON r.resource_type = 'AuditEvent' AND r.id = o.id "
       'WHERE o.seq > ? ORDER BY o.seq LIMIT ?',
@@ -3188,7 +2711,6 @@ class FhirAntDb extends FhirDb {
           r.read<int>('last_updated'),
           r.read<String>('resource'),
           seq: r.read<int>('seq'),
-          writtenHereUnnamed: r.read<int>('written_here_unnamed') == 1,
         ),
     ];
   }
@@ -3532,10 +3054,10 @@ class FhirAntDb extends FhirDb {
   }
 }
 
-/// The backup was written by a newer FHIRant than this one.
-class BackupSchemaTooNew implements Exception {
+/// The backup was written by a FHIRant with another schema than this one.
+class BackupOtherSchema implements Exception {
   /// Creates the refusal for a backup at [backupVersion].
-  const BackupSchemaTooNew(this.backupVersion, this.thisVersion);
+  const BackupOtherSchema(this.backupVersion, this.thisVersion);
 
   /// The backup's schema version.
   final int backupVersion;
@@ -3545,8 +3067,9 @@ class BackupSchemaTooNew implements Exception {
 
   @override
   String toString() =>
-      'This backup was made by a newer FHIRant (schema $backupVersion; this '
-      'one is $thisVersion). Update the app, then restore.';
+      'This backup was made by another version of FHIRant (schema '
+      '$backupVersion; this one is $thisVersion). Restore it with the '
+      'version that made it.';
 }
 
 /// The passphrase does not open the file, or it is not a FHIRant backup.

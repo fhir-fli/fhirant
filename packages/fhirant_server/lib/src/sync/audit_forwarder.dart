@@ -17,11 +17,8 @@
 /// The device signs in with SMART Backend Services
 /// (auth/client_credentials.dart on the site), scope `system/AuditEvent.c`.
 ///
-/// Records are sent as written, with one exception: a record this store's
-/// own audit trail wrote before it named its device (held when the store
-/// was upgraded to schema 34) is sent with this device named as its
-/// `source.observer`, which it was; otherwise the site refuses it and it
-/// is never sent.
+/// Records are sent as written: this device's own, which name it as their
+/// `source.observer`.
 ///
 /// A record another device wrote is sent too, as it is, when phones are
 /// registered here as devices, or ever were (FhirAntDb.relaysDeviceLogs):
@@ -196,8 +193,10 @@ class AuditForwarder {
         // the ground server its phones'.
         final own = <(StoredResource, String)>[];
         for (final r in page) {
-          final json = _asOwn(r, identity.clientId) ??
-              (relay && _namesADevice(r.json) ? r.json : null);
+          final json = _observer(r.json) == identity.clientId ||
+                  (relay && _namesADevice(r.json))
+              ? r.json
+              : null;
           if (json != null) {
             own.add((r, json));
           } else {
@@ -257,26 +256,6 @@ class AuditForwarder {
       );
     }
     return result;
-  }
-
-  /// [r] as this device sends it, or null when it is not this device's
-  /// record: one naming this device as its observer, as written; one this
-  /// store wrote before it named its device, with this device named.
-  static String? _asOwn(StoredResource r, String device) {
-    final named = _observer(r.json);
-    if (named == device) return r.json;
-    if (named != null || !r.writtenHereUnnamed) return null;
-    try {
-      final event = jsonDecode(r.json) as Map<String, dynamic>;
-      final source = (event['source'] as Map<String, dynamic>?) ?? {};
-      final observer = (source['observer'] as Map<String, dynamic>?) ?? {};
-      observer['identifier'] = {'system': deviceIdSystem, 'value': device};
-      source['observer'] = observer;
-      event['source'] = source;
-      return jsonEncode(event);
-    } catch (_) {
-      return null;
-    }
   }
 
   /// Whether an AuditEvent names a device as its `source.observer`, as

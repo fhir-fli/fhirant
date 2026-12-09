@@ -58,45 +58,4 @@ void main() {
       isFalse,
     );
   });
-
-  test('a schema-34 store gains the column; its apps are not devices',
-      () async {
-    final file = File('${dir.path}/b.sqlite');
-    final first = FhirAntDb(NativeDatabase(file));
-    await first.putOAuthClient(
-      'app-before',
-      name: 'Before',
-      redirectUris: const [],
-      jwks: '{"keys":[]}',
-      systemScopes: const ['system/AuditEvent.c'],
-    );
-    await first.customStatement('ALTER TABLE oauth_clients DROP COLUMN device');
-    await first.customStatement('PRAGMA user_version = 34');
-    await first.close();
-
-    final second = FhirAntDb(NativeDatabase(file));
-    addTearDown(second.close);
-    final kept = await second.getOAuthClient('app-before');
-    expect(kept!.device, isFalse);
-    expect(kept.systemScopes, ['system/AuditEvent.c']);
-    await second.putOAuthClient(
-      'app-before',
-      name: 'Before',
-      redirectUris: const [],
-      jwks: '{"keys":[]}',
-      device: true,
-    );
-    expect((await second.getOAuthClient('app-before'))!.device, isTrue);
-    final version =
-        await second.customSelect('PRAGMA user_version').getSingle();
-    expect(version.read<int>('user_version'), second.schemaVersion);
-    // Schema 36: the clock of the field stamps.
-    final clock = await second
-        .customSelect(
-          "SELECT name FROM sqlite_master WHERE type = 'table' "
-          "AND name = 'sync_clock'",
-        )
-        .get();
-    expect(clock, hasLength(1));
-  });
 }

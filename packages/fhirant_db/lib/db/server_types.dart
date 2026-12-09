@@ -350,18 +350,12 @@ class StoredResource {
     this.lastUpdated,
     this.json, {
     this.seq = 0,
-    this.writtenHereUnnamed = false,
   });
 
   final String id;
 
   /// Its place in the order written (`audit_outbox.seq`).
   final int seq;
-
-  /// An AuditEvent this store's own audit trail wrote before it named
-  /// this device as each record's observer (held at the schema-34
-  /// upgrade).
-  final bool writtenHereUnnamed;
 
   /// Milliseconds since 1970.
   final int lastUpdated;

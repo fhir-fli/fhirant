@@ -1,5 +1,5 @@
 import 'package:fhirant/src/state/server_state.dart';
-import 'package:fhirant_db/fhirant_db.dart' show BackupSchemaTooNew;
+import 'package:fhirant_db/fhirant_db.dart' show BackupOtherSchema;
 import 'package:fhirant_server/fhirant_server.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -192,7 +192,7 @@ class _BackupCardState extends State<BackupCard> {
         'altered.',
         error: true,
       );
-    } on BackupSchemaTooNew catch (e) {
+    } on BackupOtherSchema catch (e) {
       _say(e.toString(), error: true);
     } on BackupPassphraseRequired catch (e) {
       _say(e.message, error: true);

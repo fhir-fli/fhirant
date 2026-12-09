@@ -87,84 +87,16 @@ void main() {
       await hashing;
     });
 
-    group('older formats still verify (backward compatibility)', () {
-      String legacyHmac(String password, String salt) =>
-          Hmac(sha256, utf8.encode(salt))
-              .convert(utf8.encode(password))
-              .toString();
-
-      test('a correct password verifies against a legacy HMAC hash', () async {
-        const salt = 'legacy-salt';
-        final stored = legacyHmac('OldPassword1!', salt);
-        expect(
-          await PasswordHasher.verifyPassword('OldPassword1!', salt, stored),
-          isTrue,
-        );
-      });
-
-      test('a wrong password fails against a legacy HMAC hash', () async {
-        const salt = 'legacy-salt';
-        final stored = legacyHmac('OldPassword1!', salt);
-        expect(
-          await PasswordHasher.verifyPassword('nope', salt, stored),
-          isFalse,
-        );
-      });
-
-      test('a PBKDF2 hash written by the previous hasher verifies', () async {
-        // pbkdf2$1000$<hex>: PBKDF2-HMAC-SHA256('p', 'salt', 1000, 32),
-        // computed independently with package:crypto below, so the
-        // expectation is the algorithm's and not this class's.
-        final salt = utf8.encode('salt');
-        final pw = utf8.encode('p');
-        final hmac = Hmac(sha256, pw);
-        var u = hmac.convert([...salt, 0, 0, 0, 1]).bytes;
-        final t = List<int>.from(u);
-        for (var i = 1; i < 1000; i++) {
-          u = hmac.convert(u).bytes;
-          for (var j = 0; j < t.length; j++) {
-            t[j] ^= u[j];
-          }
-        }
-        final hex = t.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
-        final stored = 'pbkdf2\$1000\$$hex';
-        expect(
-          await PasswordHasher.verifyPassword('p', 'salt', stored),
-          isTrue,
-        );
-        expect(
-          await PasswordHasher.verifyPassword('q', 'salt', stored),
-          isFalse,
-        );
-      });
-    });
-
-    group('needsRehash', () {
-      test('flags a legacy HMAC hash', () {
-        final legacy =
-            Hmac(sha256, utf8.encode('s')).convert(utf8.encode('p')).toString();
-        expect(PasswordHasher.needsRehash(legacy), isTrue);
-      });
-
-      test('flags a PBKDF2 hash, at any iteration count', () {
-        expect(PasswordHasher.needsRehash(r'pbkdf2$120000$abcd'), isTrue);
-        expect(PasswordHasher.needsRehash(r'pbkdf2$600000$abcd'), isTrue);
-      });
-
-      test('flags Argon2id below the current parameters', () {
-        expect(
-          PasswordHasher.needsRehash(r'argon2id$m=7168,t=5,p=1$ab'),
-          isTrue,
-        );
-      });
-
-      test('does not flag a current hash', () async {
-        final hash = await PasswordHasher.hashPassword(
-          'p',
-          PasswordHasher.generateSalt(),
-        );
-        expect(PasswordHasher.needsRehash(hash), isFalse);
-      });
+    test('a hash in any other format does not verify', () async {
+      // A bare HMAC-SHA256 of the password with its salt is the right
+      // digest of the right inputs, and still not a hash this server wrote.
+      final hmac = Hmac(sha256, utf8.encode('salt-123'))
+          .convert(utf8.encode('p'))
+          .toString();
+      expect(
+        await PasswordHasher.verifyPassword('p', 'salt-123', hmac),
+        isFalse,
+      );
     });
   });
 }

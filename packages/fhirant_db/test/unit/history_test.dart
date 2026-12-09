@@ -217,42 +217,6 @@ void main() {
 
     tearDown(() async => db.close());
 
-    test('a schema-29 store gains the history order indexes', () async {
-      final dir = await Directory.systemTemp.createTemp('fhirant_db_hist_');
-      addTearDown(() => dir.delete(recursive: true));
-      final file = File('${dir.path}/fhirant.sqlite');
-      final first = FhirAntDb(NativeDatabase(file));
-      await first.saveResource(fhir.Patient(id: 'a'.toFhirString));
-      await first.customStatement('DROP INDEX idx_resources_history_order');
-      await first.customStatement('DROP INDEX idx_resources_order');
-      await first.customStatement('PRAGMA user_version = 29');
-      await first.close();
-
-      final second = FhirAntDb(NativeDatabase(file));
-      final plan = await second
-          .customSelect(
-            'EXPLAIN QUERY PLAN SELECT rowid FROM resources '
-            'ORDER BY last_updated DESC, version_id DESC, '
-            'resource_type DESC, id DESC',
-          )
-          .get();
-      expect(
-        plan.map((r) => r.read<String>('detail')).join('; '),
-        contains('idx_resources_order'),
-      );
-      final indexes = (await second
-              .customSelect(
-                "SELECT name FROM sqlite_master WHERE type = 'index'",
-              )
-              .get())
-          .map((r) => r.read<String>('name'));
-      expect(
-        indexes,
-        containsAll(['idx_resources_history_order', 'idx_resources_order']),
-      );
-      await second.close();
-    });
-
     test(
         'versions sharing a millisecond and a version id are paged in type '
         'and id order, none repeated or skipped', () async {

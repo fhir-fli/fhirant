@@ -16,43 +16,6 @@ void main() {
     await dir.delete(recursive: true);
   });
 
-  test('a schema-28 store gains the sync tables when it is opened', () async {
-    final file = File('${dir.path}/fhirant.sqlite');
-    final first = FhirAntDb(NativeDatabase(file));
-    await first.createUser(username: 'before', passwordHash: 'h', salt: 's');
-    await first.customStatement('DROP TABLE sync_peers');
-    await first.customStatement('DROP TABLE sync_pairs');
-    await first.customStatement('PRAGMA user_version = 28');
-    await first.close();
-
-    final second = FhirAntDb(NativeDatabase(file));
-    final tables = (await second
-            .customSelect(
-              "SELECT name FROM sqlite_master WHERE type = 'table'",
-            )
-            .get())
-        .map((r) => r.read<String>('name'))
-        .toSet();
-    expect(tables, containsAll(<String>['sync_peers', 'sync_pairs']));
-    await second.setSyncPair(
-      'http://peer',
-      'Patient/a',
-      local: '1',
-      remote: '3',
-    );
-    expect(
-      await second.syncPair('http://peer', 'Patient/a'),
-      (
-        local: '1',
-        remote: '3',
-      ),
-    );
-    final version =
-        await second.customSelect('PRAGMA user_version').getSingle();
-    expect(version.read<int>('user_version'), second.schemaVersion);
-    await second.close();
-  });
-
   group('sync bookkeeping', () {
     late FhirAntDb db;
 
