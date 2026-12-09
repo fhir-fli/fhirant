@@ -267,7 +267,10 @@ class FhirAntServer {
       // Where the in-process requests say they were made; nothing is sent
       // there.
       localBase: Uri.parse(baseUrl ?? 'https://127.0.0.1:${port ?? 0}'),
-      jobs: syncJobs,
+      // Its own record of the running sync, so the report of a sync someone
+      // started on the Sync tab is not replaced by the next upload's; the
+      // store's lease still lets only one run at a time.
+      jobs: _uploadJobs,
       floor: storageFloor,
       client: uploadClient,
     ),
@@ -282,6 +285,7 @@ class FhirAntServer {
   final http.Client Function(String? certificate)? uploadClient;
 
   Timer? _uploadTimer;
+  final SyncJobs _uploadJobs = SyncJobs();
 
   /// The `\$reindex` job of this process (one at a time).
   final ReindexJobs reindexJobs = ReindexJobs();

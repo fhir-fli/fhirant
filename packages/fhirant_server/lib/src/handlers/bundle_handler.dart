@@ -1717,7 +1717,15 @@ _BundleOperation _operationOf({
     previousResource: previousResource,
     createdResource: createdResource,
     deletedResource: deletedResource,
-    notifiableResource: method == fhir.HTTPVerb.dELETE ? null : resultResource,
+    // R4B subscription.html (hl7.org/fhir/R4B/subscription.html, read
+    // 2026-12-09, verbatim): "the server checks every resource that is
+    // created or updated". A read changes nothing, so a GET entry notifies
+    // nobody; it did, and a sync's batch of history reads ran a
+    // Subscription search per record.
+    notifiableResource: switch (method) {
+      fhir.HTTPVerb.dELETE || fhir.HTTPVerb.gET || fhir.HTTPVerb.hEAD => null,
+      _ => resultResource,
+    },
     subjectBeforeDelete: subjectBeforeDelete,
   );
 }

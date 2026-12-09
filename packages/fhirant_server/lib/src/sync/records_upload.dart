@@ -24,8 +24,9 @@ import 'package:http/http.dart' as http;
 
 /// How often the records are uploaded while the server runs. A choice, not
 /// a specification number: the access log's period. A run with nothing new
-/// is one history read at the receiving server, 28-423 ms once settled
-/// (tool/idle_sync_cost_2026-12-09/result.txt).
+/// is one history read at the receiving server, 47-457 ms from the second
+/// quiet run on (tool/idle_sync_cost_2026-12-09/result.txt and
+/// result_before_batching.txt).
 const Duration kRecordsUploadEvery = Duration(minutes: 5);
 
 /// How one upload ended.

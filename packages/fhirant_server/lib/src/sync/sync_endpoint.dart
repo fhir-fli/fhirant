@@ -348,36 +348,42 @@ class SyncClient {
   /// each (R4B http.html §3.1.0.11, local copy of hl7.org/fhir/R4B/http.html
   /// read 2026-12-09, verbatim: "In the case of a batch each entry is
   /// treated as if an individual interaction or operation"). After a first
-  /// sync, every record new on one side was read this way one request at a
-  /// time: 1,000 new patients, 2,001 requests and 50 s
-  /// (tool/idle_sync_cost_2026-12-09/result.txt).
+  /// sync, every record new on one side was read one request at a time:
+  /// 1,000 new patients, 2,001 requests and 50 s
+  /// (tool/idle_sync_cost_2026-12-09/result_before_batching.txt).
   ///
   /// A key whose entry the server does not answer with a whole history
-  /// (refused, or longer than one page) is read by [history] on its own, and
-  /// so is every key when the server refuses the Bundle: a peer that does
-  /// not take history entries is read as before.
+  /// (refused, or longer than one page), and every key when the Bundle is
+  /// refused or not answered, is left out: the caller reads it on its own
+  /// ([history]), where a failure holds back only that key. A peer that
+  /// does not take history entries is read as before.
   Future<Map<String, List<SyncVersion>>> histories(List<String> keys) async {
     final out = <String, List<SyncVersion>>{};
     if (keys.isEmpty) return out;
     List<Map<String, dynamic>>? answers;
-    final reply = await endpoint.send(
-      'POST',
-      '',
-      headers: {'content-type': 'application/fhir+json'},
-      body: jsonEncode({
-        'resourceType': 'Bundle',
-        'type': 'batch',
-        'entry': [
-          for (final key in keys)
-            {
-              'request': {
-                'method': 'GET',
-                'url': '$key/_history?_count=$pageSize',
+    final SyncReply reply;
+    try {
+      reply = await endpoint.send(
+        'POST',
+        '',
+        headers: {'content-type': 'application/fhir+json'},
+        body: jsonEncode({
+          'resourceType': 'Bundle',
+          'type': 'batch',
+          'entry': [
+            for (final key in keys)
+              {
+                'request': {
+                  'method': 'GET',
+                  'url': '$key/_history?_count=$pageSize',
+                },
               },
-            },
-        ],
-      }),
-    );
+          ],
+        }),
+      );
+    } on Exception {
+      return out;
+    }
     if (reply.status == 200) {
       try {
         final answer = jsonDecode(reply.body);
@@ -413,9 +419,7 @@ class SyncClient {
           }
         }
         out[key] = byVersion.values.toList().reversed.toList();
-        continue;
       }
-      out[key] = await history(key);
     }
     return out;
   }

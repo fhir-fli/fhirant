@@ -380,17 +380,10 @@ class Synchronizer {
         for (final key in chunk)
           if (!_settled(pairs[key], seenHere[key], seenThere[key])) key,
       ];
-      Map<String, List<SyncVersion>> mine;
-      Map<String, List<SyncVersion>> theirs;
-      try {
-        mine = await local.histories(read);
-        theirs = await remote.histories(read);
-      } on SyncFailure catch (e) {
-        for (final key in read) {
-          report.failures.add('$key: $e');
-        }
-        continue;
-      }
+      // A key either side left out is read on its own in [_syncOne],
+      // where its failure holds back only itself.
+      final mine = await local.histories(read);
+      final theirs = await remote.histories(read);
       for (final key in chunk) {
         try {
           await _syncOne(

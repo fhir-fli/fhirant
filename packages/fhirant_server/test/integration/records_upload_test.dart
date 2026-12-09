@@ -171,6 +171,8 @@ void main() {
       'the run recorded as through',
     );
     expect((await groundDb.auditForwarding())!.recordsLastError, isNull);
+    // The Sync tab's last report stays the last sync someone started.
+    expect(ground.syncJobs.current, isNull);
 
     // One saved while it runs goes on the next run.
     await save(groundDb, 'p2', 'other');

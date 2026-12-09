@@ -257,6 +257,47 @@ void main() {
   });
 
   test(
+      'one record whose history the peer will not give holds back only '
+      'itself', () async {
+    await save(here.db, {'id': 'seed'});
+    await sync();
+    final cursor = await here.db.syncCursor(peerUrl);
+    for (final id in ['a', 'bad', 'c']) {
+      await save(here.db, {'id': id});
+      await save(there.db, {'id': id, 'gender': 'other'});
+    }
+    final report = SyncReport();
+    await Synchronizer(
+      db: here.db,
+      peer: peerUrl,
+      local: SyncClient(
+        LocalEndpoint(
+          here.server.routerHandler,
+          Uri.parse('http://localhost:8080'),
+          null,
+        ),
+      ),
+      remote: SyncClient(
+        _ReadsRefused(
+          RemoteEndpoint(Uri.parse(peerUrl), client: tls.client()),
+          'Patient/bad/_history',
+        ),
+      ),
+      report: report,
+    ).run();
+    expect(report.failures, hasLength(1), reason: '${report.failures}');
+    expect(report.failures.single, startsWith('Patient/bad:'));
+    for (final id in ['a', 'c']) {
+      expect((await read(here.db, id))!['gender'], 'other');
+    }
+    // Not past the refused one: the next run takes it up again.
+    expect(
+      (await here.db.syncCursor(peerUrl))!.localSince,
+      cursor!.localSince,
+    );
+  });
+
+  test(
       'this side read whole after its clock went back copies nothing the '
       'peer already has', () async {
     for (final id in ['a', 'b', 'c']) {
@@ -1261,6 +1302,38 @@ class _Intercept implements SyncEndpoint {
     await before?.call(method, pathAndQuery);
     final canned = answer(method, pathAndQuery);
     if (canned != null) return canned;
+    return inner.send(method, pathAndQuery, headers: headers, body: body);
+  }
+}
+
+/// A peer that refuses a batch of history reads, and [refused]'s history
+/// read on its own, with 500.
+class _ReadsRefused implements SyncEndpoint {
+  _ReadsRefused(this.inner, this.refused);
+
+  final SyncEndpoint inner;
+  final String refused;
+
+  static const SyncReply _no =
+      (status: 500, headers: <String, String>{}, body: 'no');
+
+  @override
+  Uri get base => inner.base;
+
+  @override
+  Future<SyncReply> send(
+    String method,
+    String pathAndQuery, {
+    Map<String, String>? headers,
+    String? body,
+  }) async {
+    if (pathAndQuery.startsWith(refused)) return _no;
+    if (method == 'POST' &&
+        body != null &&
+        body.contains('"type":"batch"') &&
+        body.contains('"method":"GET"')) {
+      return _no;
+    }
     return inner.send(method, pathAndQuery, headers: headers, body: body);
   }
 }
