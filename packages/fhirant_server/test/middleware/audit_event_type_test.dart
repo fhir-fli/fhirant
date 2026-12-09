@@ -166,6 +166,30 @@ void main() {
     );
   });
 
+  test('a history read in a batch is its entry\'s history-instance, not a read',
+      () async {
+    final events = await recorded(
+      'POST',
+      '/',
+      body: jsonEncode({
+        'resourceType': 'Bundle',
+        'type': 'batch',
+        'entry': [
+          {
+            'request': {'method': 'GET', 'url': 'Patient/p1/_history'},
+          },
+        ],
+      }),
+    );
+    expect(
+      events,
+      unorderedEquals([
+        restEvent('batch', 'E'),
+        restEvent('history-instance', 'R'),
+      ]),
+    );
+  });
+
   test('a path that is no FHIR interaction is rest with no subtype', () async {
     expect(await recorded('GET', '/NotAType'), ['$rest - R']);
   });

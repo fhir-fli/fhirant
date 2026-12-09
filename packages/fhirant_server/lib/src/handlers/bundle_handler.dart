@@ -6,6 +6,8 @@ import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/auth/audit_feed.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart';
 import 'package:fhirant_server/src/auth/search_reach.dart';
+import 'package:fhirant_server/src/handlers/history_handler.dart'
+    show resourceHistoryHandler;
 import 'package:fhirant_server/src/handlers/resource_handler.dart'
     show
         ConditionalUpdateRefused,
@@ -236,6 +238,7 @@ Future<Response> _processTransaction(
             transaction: true,
             fileScanner: fileScanner,
             held: held,
+            context: request.context,
           );
           if (operation != null) record(i, operation);
         } catch (e) {
@@ -471,6 +474,7 @@ Future<Response> _processBatch(
           handling: handling,
           assignedId: assignedIds[i],
           fileScanner: fileScanner,
+          context: request.context,
         ))!;
       });
       operations.add(operation);
@@ -556,7 +560,10 @@ List<Map<String, Object?>> _auditEntries(
     final method = request?.method.valueString ?? 'POST';
     var url = request?.url.valueString ?? '';
     if (op != null && op.resourceId != null) {
-      url = '${op.resourceType}/${op.resourceId}';
+      // A history read stays one: the audit records it as
+      // `history-instance`, not as a read.
+      final history = Uri.parse(url).pathSegments.lastOrNull == '_history';
+      url = '${op.resourceType}/${op.resourceId}${history ? '/_history' : ''}';
     }
     final declared = op?.resultEntry.response?.status;
     final status = failedStatus[i] ??
@@ -1008,6 +1015,7 @@ Future<_BundleOperation?> _processBundleEntry(
   bool transaction = false,
   FileScanner? fileScanner,
   _HeldCreates? held,
+  Map<String, Object> context = const {},
 }) async {
   final req = entry.request!;
   final method = req.method;
@@ -1041,20 +1049,36 @@ Future<_BundleOperation?> _processBundleEntry(
   }
 
   // What this server processes inside a Bundle: `[type]` and `[type]/[id]`,
-  // either with a query. A third segment (`Patient/a/_history`,
-  // `Patient/a/$everything`) or a second one that is not an id
-  // (`Patient/$validate`, `Patient/_history`) used to be processed as the
-  // first two segments, so `GET Patient/a/_history` in a batch answered
-  // the Patient (REVIEW-2026-09-17 Q7). It is refused as unsupported now.
+  // either with a query, and a resource's history, `GET [type]/[id]/_history`.
+  // A third segment (`Patient/a/_history`, `Patient/a/$everything`) or a
+  // second one that is not an id (`Patient/$validate`, `Patient/_history`)
+  // used to be processed as the first two segments, so
+  // `GET Patient/a/_history` in a batch answered the Patient
+  // (REVIEW-2026-09-17 Q7); anything else is refused as unsupported.
   // An id is R4B datatypes.html `id`, verbatim: "Regex:
   // [A-Za-z0-9\-\.]{1,64}".
-  if (urlParts.length > 2 || (urlParts.length == 2 && !isFhirId(urlParts[1]))) {
+  //
+  // A resource's history is answered as the REST route answers it
+  // ([resourceHistoryHandler]): R4B http.html §3.1.0.11 (local copy of
+  // hl7.org/fhir/R4B/http.html, read 2026-12-09, verbatim), "In the case of
+  // a batch each entry is treated as if an individual interaction or
+  // operation". A sync reads a page of records' histories from its peer in
+  // one request this way, not one request each (sync_endpoint.dart
+  // [SyncClient.histories]).
+  final instanceHistory = method == fhir.HTTPVerb.gET &&
+      urlParts.length == 3 &&
+      isFhirId(urlParts[1]) &&
+      urlParts[2] == '_history';
+  if (!instanceHistory &&
+      (urlParts.length > 2 ||
+          (urlParts.length == 2 && !isFhirId(urlParts[1])))) {
     throw BundleEntryException(
       400,
       'Bundle entry $entryIndex: "$url" is not an interaction this server '
       'processes inside a Bundle. It processes [type] and [type]/[id], '
-      'either with a query; history, operations and compartment searches '
-      'are not supported as entries.',
+      'either with a query, and GET [type]/[id]/_history; type and system '
+      'history, operations and compartment searches are not supported as '
+      'entries.',
     );
   }
 
@@ -1080,6 +1104,27 @@ Future<_BundleOperation?> _processBundleEntry(
 
   switch (method) {
     case fhir.HTTPVerb.gET:
+      if (instanceHistory) {
+        // The REST route itself, as the caller: its compartment check,
+        // paging and parameters are the same.
+        final reply = await resourceHistoryHandler(
+          Request('GET', Uri.parse('$baseUrl/$url'), context: context),
+          resourceType,
+          resourceId!,
+          dbInterface,
+        );
+        if (reply.statusCode != 200) {
+          throw BundleEntryException(
+            reply.statusCode,
+            'Bundle entry $entryIndex: ${await _diagnostics(reply)}',
+          );
+        }
+        resultResource = fhir.Bundle.fromJson(
+          jsonDecode(await reply.readAsString()) as Map<String, dynamic>,
+        );
+        status = '200';
+        break;
+      }
       if (resourceId == null) {
         // A type-level GET is a search, answered as a searchset Bundle
         // inside the entry (http.html batch/transaction: "The response for
