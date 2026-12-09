@@ -70,7 +70,7 @@ class JwtService {
   /// The one way a session is minted: an access token and a refresh token
   /// for [user], naming it by its account key and carrying its current
   /// token generation, [scopes] and, from an OAuth client, [clientId].
-  /// Before 2026-09-22 the pair was minted at five sites, and
+  /// Before 2026-09-22 the pair was minted in five places, and
   /// registration's carried no generation.
   ///
   /// [notAfter] caps both tokens' lifetimes: a refresh passes the presented

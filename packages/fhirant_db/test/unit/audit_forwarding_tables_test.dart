@@ -64,48 +64,59 @@ void main() {
     });
 
     test(
-        'forwarding keeps its place for the same site and restarts for a new '
-        'one', () async {
-      await db.setAuditForwardingSite('https://site', certificate: 'aa:bb');
-      await db.recordAuditForwarding('https://site', sentThrough: 1000);
+        'forwarding keeps its place for the same receiving server and '
+        'restarts for a new one', () async {
+      await db.setAuditForwardingReceiver(
+        'https://main-server',
+        certificate: 'aa:bb',
+      );
+      await db.recordAuditForwarding('https://main-server', sentThrough: 1000);
       var held = await db.auditForwarding();
       expect(held!.sentThrough, 1000);
-      expect(held.siteCertificate, 'aa:bb');
+      expect(held.receiverCertificate, 'aa:bb');
       expect(held.lastSuccess, isNotNull);
       expect(held.lastError, isNull);
 
-      await db.setAuditForwardingSite('https://site', certificate: 'cc:dd');
+      await db.setAuditForwardingReceiver(
+        'https://main-server',
+        certificate: 'cc:dd',
+      );
       held = await db.auditForwarding();
       expect(held!.sentThrough, 1000);
-      expect(held.siteCertificate, 'cc:dd');
+      expect(held.receiverCertificate, 'cc:dd');
 
       await db.recordAuditForwarding(
-        'https://site',
+        'https://main-server',
         sentThrough: 1000,
         error: 'unreachable',
       );
       held = await db.auditForwarding();
       expect(held!.lastError, 'unreachable');
 
-      await db.setAuditForwardingSite('https://other');
+      await db.setAuditForwardingReceiver('https://other');
       held = await db.auditForwarding();
-      expect(held!.site, 'https://other');
+      expect(held!.receiver, 'https://other');
       expect(held.sentThrough, 0);
-      expect(held.siteCertificate, isNull);
+      expect(held.receiverCertificate, isNull);
       expect(held.lastError, isNull);
 
-      // A send to the old site, finishing after the change, moves nothing.
-      await db.recordAuditForwarding('https://site', sentThrough: 5000);
+      // A send to the old receiving server, finishing after the change, moves
+      // nothing.
+      await db.recordAuditForwarding('https://main-server', sentThrough: 5000);
       expect((await db.auditForwarding())!.sentThrough, 0);
 
-      await db.setAuditForwardingSite(null);
+      await db.setAuditForwardingReceiver(null);
       expect(await db.auditForwarding(), isNull);
     });
 
     test('one send at a time holds the right to send', () async {
       const hold = Duration(minutes: 10);
-      expect(await db.claimAuditForwarding(hold), isFalse, reason: 'no site');
-      await db.setAuditForwardingSite('https://site');
+      expect(
+        await db.claimAuditForwarding(hold),
+        isFalse,
+        reason: 'no receiving server',
+      );
+      await db.setAuditForwardingReceiver('https://main-server');
       expect(await db.claimAuditForwarding(hold), isTrue);
       expect(await db.claimAuditForwarding(hold), isFalse);
       await db.releaseAuditForwarding();

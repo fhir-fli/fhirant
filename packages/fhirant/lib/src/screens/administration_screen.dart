@@ -26,14 +26,14 @@ import 'package:material_ui/material_ui.dart';
 /// own; signing out here signs out of the app. Without one it makes its
 /// own sign-in through [openConsole].
 ///
-/// [site] gives this server's address and certificate fingerprint while it
-/// runs, for the QR code a phone scans to join it (Apps tab).
+/// [ownAddress] gives this server's address and certificate fingerprint
+/// while it runs, for the QR code a phone scans to join it (Apps tab).
 class AdministrationScreen extends StatefulWidget {
   const AdministrationScreen({
     this.openConsole,
     this.session,
     this.idleLimit = const Duration(hours: 1),
-    this.site,
+    this.ownAddress,
     super.key,
   }) : assert(
           openConsole != null || session != null,
@@ -43,7 +43,7 @@ class AdministrationScreen extends StatefulWidget {
   final Future<DeviceConsole> Function()? openConsole;
   final AdminSession? session;
   final Duration idleLimit;
-  final SiteAddress? Function()? site;
+  final ServerAddress? Function()? ownAddress;
 
   @override
   State<AdministrationScreen> createState() => _AdministrationScreenState();
@@ -91,7 +91,10 @@ class _AdministrationScreenState extends State<AdministrationScreen> {
               child: session == null
                   ? _SignIn(session: _session)
                   : session.isAdmin
-                      ? _AdminTabs(session: _session, site: widget.site)
+                      ? _AdminTabs(
+                          session: _session,
+                          ownAddress: widget.ownAddress,
+                        )
                       : _NotAdmin(username: session.username),
             ),
           ),
@@ -126,9 +129,9 @@ class _AdministrationScreenState extends State<AdministrationScreen> {
 /// people in, syncing with another server, where this phone's access log
 /// goes, and the search index.
 class _AdminTabs extends StatelessWidget {
-  const _AdminTabs({required this.session, this.site});
+  const _AdminTabs({required this.session, this.ownAddress});
   final AdminSession session;
-  final SiteAddress? Function()? site;
+  final ServerAddress? Function()? ownAddress;
 
   @override
   Widget build(BuildContext context) => DefaultTabController(
@@ -150,7 +153,7 @@ class _AdminTabs extends StatelessWidget {
               child: TabBarView(
                 children: [
                   AccountsView(session: session),
-                  AppsView(session: session, site: site),
+                  AppsView(session: session, ownAddress: ownAddress),
                   SyncView(session: session),
                   AccessLogView(session: session),
                   SearchIndexView(session: session),

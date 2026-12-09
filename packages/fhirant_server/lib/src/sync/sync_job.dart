@@ -236,18 +236,17 @@ typedef _Copy = ({
 /// The history cursors move only when every resource went through: a
 /// refused write is tried again next time rather than skipped for good.
 ///
-/// Versions go up, current records come down (Grey 2026-12-08). To a peer
-/// that is this server's upstream ([peerIsUpstream]: a phone's site, a
-/// site's cloud), every version this side saved since the last sync goes
-/// too, oldest first, before the merged result, in one history Bundle
-/// applied whole ([SyncClient.replay]); a copy carries its whole history.
-/// So a value that lost a clash, or an edit made and changed again between
-/// two syncs, is in the upstream's history of the record, whichever phone
-/// synced first: the site is where the record is reviewed (HIPAA integrity,
-/// fhir-fli/hipaa-program risk R18; Scarab SYNC-PLAN.md, "the other value
-/// stays in the record's history"). Down, only the merged record is
-/// written, as before: a phone holds the record, not the site's history of
-/// it.
+/// Versions go up, current records come down (Grey 2026-12-08). To a peer that
+/// is this server's upstream ([peerIsUpstream]: a phone's main server, the main
+/// server's cloud server), every version this side saved since the last sync
+/// goes too, oldest first, before the merged result, in one history Bundle
+/// applied whole ([SyncClient.replay]); a copy carries its whole history. So a
+/// value that lost a clash, or an edit made and changed again between two
+/// syncs, is in the upstream's history of the record, whichever phone synced
+/// first: the main server is where the record is reviewed (HIPAA integrity,
+/// fhir-fli/hipaa-program risk R18; Scarab SYNC-PLAN.md, "the other value stays
+/// in the record's history"). Down, only the merged record is written, as
+/// before: a phone holds the record, not the main server's history of it.
 class Synchronizer {
   /// Creates one run.
   Synchronizer({

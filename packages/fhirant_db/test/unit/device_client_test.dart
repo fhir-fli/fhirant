@@ -4,7 +4,7 @@ import 'package:drift/native.dart';
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:test/test.dart';
 
-/// Schema 35: an app registration may be a phone registered at the site
+/// Schema 35: an app registration may be a phone registered at the main server
 /// (`oauth_clients.device`), which the server never gives its own
 /// authority.
 void main() {

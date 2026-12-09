@@ -17,8 +17,8 @@ import 'test_helpers.dart';
 /// and "In the case of a RESTful search, these parameters are encoded in
 /// the self link"; and on `_total=none`: "none: there is no need to
 /// populate the total count". Before the shared page builder (2026-09-22)
-/// the searchset bundle, its links and its total were assembled at nine
-/// sites in two files, with the total decided four ways.
+/// the searchset bundle, its links and its total were assembled in nine
+/// places in two files, with the total decided four ways.
 ///
 /// Four routes page: the type search, the system search, the compartment
 /// search, and $everything. Each gets three matches, asks for the middle

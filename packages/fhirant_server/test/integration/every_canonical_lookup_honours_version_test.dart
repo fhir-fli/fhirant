@@ -21,7 +21,7 @@ import 'test_helpers.dart';
 /// detecting the presence of a |[version] and performing the appropriate
 /// search"; with no version, "the system using the reference should pick
 /// the latest version". Before the shared finder (2026-09-22) the search
-/// by canonical was written at eight sites, each splitting the version
+/// by canonical was written in eight places, each splitting the version
 /// itself or leaving it to the store; this test passed on all of them
 /// (measured 2026-09-22) and pins the behaviour the one finder keeps.
 void main() {

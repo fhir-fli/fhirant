@@ -71,7 +71,7 @@ class SmartScope {
 class SmartScopeEnforcer {
   /// Returns the default scopes for a given role.
   /// The scopes an account holds: the ones stored on it, else its role's
-  /// defaults. Decided here once; it used to be written at six sites, one
+  /// defaults. Decided here once; it used to be written in six places, one
   /// of which read an empty stored list as "none" rather than the defaults.
   static List<String> heldScopes(User user) {
     final stored = user.scopes;
@@ -185,10 +185,11 @@ class SmartScopeEnforcer {
   /// `system/` scope used to count, so an app holding `system/AuditEvent.c`
   /// to send its access log could run `$backup`, `$restore` and `$sync`.
   ///
-  /// A phone registered at the site (role `device`, auth_middleware.dart)
-  /// never is: it holds `system/*.cruds` to keep the site's records, and
-  /// that alone would let a lost phone overwrite the whole site with
-  /// `$restore` (OWASP ASVS 5.0.0 V8.2.1, function-level access).
+  /// A phone registered at the main server (role `device`,
+  /// auth_middleware.dart) never is: it holds `system/*.cruds` to keep the main
+  /// server's records, and that alone would let a lost phone overwrite the
+  /// whole main server with `$restore` (OWASP ASVS 5.0.0 V8.2.1, function-level
+  /// access).
   static bool isSystemAuthorized(List<String> scopes, String role) {
     if (role == 'admin') return true;
     if (role == 'device') return false;

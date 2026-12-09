@@ -31,7 +31,7 @@ class _MemoryStash implements PlainKeyStash {
 }
 
 /// The phone app's way to its records in Secure mode (HIPAA risk R1: a lost
-/// site phone opened them to anyone who could unlock it). A real store on
+/// phone opened them to anyone who could unlock it). A real store on
 /// disk, the server's own sign-in, real Argon2id; the phone's vault is a
 /// stand-in that really encrypts ([FakeVault]).
 void main() {

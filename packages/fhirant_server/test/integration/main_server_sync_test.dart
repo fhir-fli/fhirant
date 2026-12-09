@@ -9,64 +9,64 @@ import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/device_identity.dart';
 import 'package:fhirant_server/src/fhirant_server.dart';
 import 'package:fhirant_server/src/sync/audit_forwarder.dart';
-import 'package:fhirant_server/src/sync/site_sync.dart';
+import 'package:fhirant_server/src/sync/main_server_sync.dart';
 import 'package:fhirant_server/src/sync/sync_job.dart';
 import 'package:http/http.dart' as http;
 import 'package:test/test.dart';
 
 import 'test_helpers.dart';
 
-/// Phones that keep the site's records sync with it (Scarab SYNC-PLAN.md):
-/// a site server over HTTPS with its own certificate, pinned, and two
-/// phones, each a fhirant store with no port open, signed in at the site as
-/// themselves and registered there as devices.
+/// Phones that keep the main server's records sync with it (Scarab
+/// SYNC-PLAN.md): a main server over HTTPS with its own certificate, pinned,
+/// and two phones, each a fhirant store with no port open, signed in at the
+/// main server as themselves and registered there as devices.
 
 /// One phone: its store, its in-process request handling and its sync.
 class _Phone {
   _Phone(this.db, this.server, this.sync);
   final FhirAntDb db;
   final FhirAntServer server;
-  final SiteSync sync;
+  final MainServerSync sync;
 }
 
 void main() {
-  late FhirAntDb siteDb;
-  late FhirAntServer site;
-  late String siteBase;
-  late String siteCertificate;
-  late http.Client toSite;
-  late String siteAdmin;
+  late FhirAntDb mainServerDb;
+  late FhirAntServer mainServer;
+  late String mainServerBase;
+  late String mainServerCertificate;
+  late http.Client toMainServer;
+  late String mainServerAdmin;
   final phones = <_Phone>[];
 
   setUp(() async {
-    siteDb = FhirAntDb(NativeDatabase.memory());
-    await siteDb.initialize();
-    site = FhirAntServer(
-      siteDb,
+    mainServerDb = FhirAntDb(NativeDatabase.memory());
+    await mainServerDb.initialize();
+    mainServer = FhirAntServer(
+      mainServerDb,
       jwtSecret: testJwtSecret,
       breachedPasswords: null,
     );
     final tls = generateTlsIdentity();
-    siteCertificate = sha256
+    mainServerCertificate = sha256
         .convert(certificateDer(tls.certificatePem))
         .bytes
         .map((b) => b.toRadixString(16).padLeft(2, '0'))
         .join(':');
-    await site.startHttps(0, tls.privateKeyPem, tls.certificatePem);
-    siteBase = 'https://127.0.0.1:${site.port}';
-    site.baseUrl = siteBase;
-    toSite = AuditForwarder.pinnedClient(siteCertificate);
-    siteAdmin = await issueTestToken(
-      siteDb,
-      username: 'site-admin',
+    await mainServer.startHttps(0, tls.privateKeyPem, tls.certificatePem);
+    mainServerBase = 'https://127.0.0.1:${mainServer.port}';
+    mainServer.baseUrl = mainServerBase;
+    toMainServer = AuditForwarder.pinnedClient(mainServerCertificate);
+    mainServerAdmin = await issueTestToken(
+      mainServerDb,
+      username: 'main-server-admin',
       role: 'admin',
       scopes: ['system/*.*'],
     );
   });
   tearDown(() async {
-    toSite.close();
-    await site.stop();
-    await siteDb.close();
+    toMainServer.close();
+    await mainServer.stop();
+    await mainServerDb.close();
     for (final p in phones) {
       await p.db.close();
     }
@@ -85,7 +85,7 @@ void main() {
     final phone = _Phone(
       db,
       server,
-      SiteSync(
+      MainServerSync(
         db,
         router: server.createRouter().call,
         localBase: Uri.parse('http://127.0.0.1'),
@@ -95,18 +95,19 @@ void main() {
     return phone;
   }
 
-  /// Registers [phone] at the site as a device with [scopes].
+  /// Registers [phone] at the main server as a device with [scopes].
   Future<void> register(
     _Phone phone, {
-    List<String> scopes = SiteSync.scopes,
+    List<String> scopes = MainServerSync.scopes,
   }) async {
     final identity = await DeviceIdentity.load(phone.db);
-    final r = await toSite.put(
+    final r = await toMainServer.put(
       Uri.parse(
-        '$siteBase/admin/clients/${Uri.encodeComponent(identity.clientId)}',
+        '$mainServerBase/admin/clients/'
+        '${Uri.encodeComponent(identity.clientId)}',
       ),
       headers: {
-        'Authorization': 'Bearer $siteAdmin',
+        'Authorization': 'Bearer $mainServerAdmin',
         'Content-Type': 'application/json',
       },
       body: jsonEncode({
@@ -119,11 +120,11 @@ void main() {
     expect(r.statusCode, 201, reason: r.body);
   }
 
-  /// Runs one sync of [phone] with the site to its end.
+  /// Runs one sync of [phone] with the main server to its end.
   Future<SyncJob> syncNow(_Phone phone) async {
     final job = await phone.sync.start(
-      site: siteBase,
-      certificate: siteCertificate,
+      mainServer: mainServerBase,
+      certificate: mainServerCertificate,
     );
     expect(job, isNotNull);
     await job!.done;
@@ -141,7 +142,8 @@ void main() {
   Future<Map<String, dynamic>?> read(FhirAntDb db, String id) async =>
       (await db.getResource(fhir.R4ResourceType.Patient, id))?.toJson();
 
-  test('a record saved on one phone reaches the site and the other phone',
+  test(
+      'a record saved on one phone reaches the main server and the other phone',
       () async {
     final a = await newPhone();
     final b = await newPhone();
@@ -156,7 +158,7 @@ void main() {
     final first = await syncNow(a);
     expect(first.error, isNull);
     expect(first.report.writtenToPeer, 1);
-    expect((await read(siteDb, 'p1'))!['name'], [
+    expect((await read(mainServerDb, 'p1'))!['name'], [
       {'family': 'Okello'},
     ]);
     final second = await syncNow(b);
@@ -194,7 +196,7 @@ void main() {
     await syncNow(a);
     await syncNow(b);
     await syncNow(a);
-    for (final db in [siteDb, a.db, b.db]) {
+    for (final db in [mainServerDb, a.db, b.db]) {
       final p = (await read(db, 'p1'))!;
       expect(p['telecom'], [
         {'system': 'phone', 'value': '0772 000 111'},
@@ -221,21 +223,21 @@ void main() {
     final job = await syncNow(b);
     expect(job.report.conflicts, isNotEmpty);
     await syncNow(a);
-    for (final db in [siteDb, a.db, b.db]) {
+    for (final db in [mainServerDb, a.db, b.db]) {
       expect((await read(db, 'p1'))!['birthDate'], '1992-02-02');
     }
   });
 
   // HIPAA integrity (fhir-fli/hipaa-program risk R18): a value that loses a
-  // clash is replaced, never erased. 45 CFR 164.312(c)(1) asks that ePHI
-  // not be "improperly altered or destroyed"; the site's history is where
-  // a reviewer finds what each phone wrote. Both orders: the losing phone
-  // syncing first, and the winning phone syncing first.
+  // clash is replaced, never erased. 45 CFR 164.312(c)(1) asks that ePHI not be
+  // "improperly altered or destroyed"; the main server's history is where a
+  // reviewer finds what each phone wrote. Both orders: the losing phone syncing
+  // first, and the winning phone syncing first.
   for (final losingFirst in [true, false]) {
     test(
         'the same field changed on two phones, the '
         '${losingFirst ? 'losing' : 'winning'} phone syncing first: the '
-        "losing value is in the site's history of the record", () async {
+        "losing value is in the main server's history of the record", () async {
       final a = await newPhone();
       final b = await newPhone();
       await register(a);
@@ -252,7 +254,7 @@ void main() {
         await syncNow(b);
         await syncNow(a);
       }
-      expect((await read(siteDb, 'p1'))!['birthDate'], '1992-02-02');
+      expect((await read(mainServerDb, 'p1'))!['birthDate'], '1992-02-02');
       final onA = await a.db.getResourceHistory(
         fhir.R4ResourceType.Patient,
         'p1',
@@ -262,14 +264,16 @@ void main() {
         contains('1991-01-01'),
         reason: 'phone A keeps its own value in its history',
       );
-      final history = await siteDb.getResourceHistory(
+      final history = await mainServerDb.getResourceHistory(
         fhir.R4ResourceType.Patient,
         'p1',
       );
       expect(
         [for (final v in history) v.toJson()['birthDate']],
         contains('1991-01-01'),
-        reason: "phone A's value lost the clash; the site must still hold it",
+        reason:
+            "phone A's value lost the clash; the main server must still hold "
+            'it',
       );
     });
   }
@@ -283,8 +287,8 @@ void main() {
       ].reversed.toList();
 
   test(
-      'two edits on a phone between syncs: the site holds both, in order '
-      '(versions go up)', () async {
+      'two edits on a phone between syncs: the main server holds both, in '
+      'order (versions go up)', () async {
     final a = await newPhone();
     await register(a);
     await save(a.db, {'id': 'p1', 'birthDate': '1990-01-01'});
@@ -294,7 +298,7 @@ void main() {
     final job = await syncNow(a);
     expect(job.error, isNull);
     expect(job.report.failures, isEmpty);
-    expect(await birthDates(siteDb), [
+    expect(await birthDates(mainServerDb), [
       '1990-01-01',
       '1991-01-01',
       '1993-03-03',
@@ -303,7 +307,7 @@ void main() {
 
   test(
       'a record only on the phone, saved twice before its first sync: the '
-      'site holds both versions', () async {
+      'main server holds both versions', () async {
     final a = await newPhone();
     await register(a);
     await save(a.db, {'id': 'p1', 'birthDate': '1990-01-01'});
@@ -311,18 +315,18 @@ void main() {
     final job = await syncNow(a);
     expect(job.error, isNull);
     expect(job.report.failures, isEmpty);
-    expect(await birthDates(siteDb), ['1990-01-01', '1991-01-01']);
+    expect(await birthDates(mainServerDb), ['1990-01-01', '1991-01-01']);
   });
 
   test(
-      "the site's own edits between syncs: the phone gets the current "
+      "the main server's own edits between syncs: the phone gets the current "
       'record only (current records come down)', () async {
     final a = await newPhone();
     await register(a);
     await save(a.db, {'id': 'p1', 'birthDate': '1990-01-01'});
     await syncNow(a);
-    await save(siteDb, {'id': 'p1', 'birthDate': '1994-04-04'});
-    await save(siteDb, {'id': 'p1', 'birthDate': '1995-05-05'});
+    await save(mainServerDb, {'id': 'p1', 'birthDate': '1994-04-04'});
+    await save(mainServerDb, {'id': 'p1', 'birthDate': '1995-05-05'});
     await syncNow(a);
     expect((await read(a.db, 'p1'))!['birthDate'], '1995-05-05');
     expect(await birthDates(a.db), isNot(contains('1994-04-04')));
@@ -372,7 +376,7 @@ void main() {
     await syncNow(a);
     await syncNow(b);
     await syncNow(a);
-    for (final db in [siteDb, a.db, b.db]) {
+    for (final db in [mainServerDb, a.db, b.db]) {
       final m =
           (await db.getResource(fhir.R4ResourceType.MedicationRequest, 'm1'))!
               .toJson();
@@ -383,10 +387,13 @@ void main() {
     }
   });
 
-  test('a phone the site has not registered cannot sync', () async {
+  test('a phone the main server has not registered cannot sync', () async {
     final a = await newPhone();
     await expectLater(
-      a.sync.start(site: siteBase, certificate: siteCertificate),
+      a.sync.start(
+        mainServer: mainServerBase,
+        certificate: mainServerCertificate,
+      ),
       throwsA(isA<DeviceSignInFailure>()),
     );
   });
@@ -395,16 +402,16 @@ void main() {
       () async {
     final a = await newPhone();
     await register(a, scopes: const [auditForwardScope]);
-    await save(siteDb, {'id': 'p1'});
+    await save(mainServerDb, {'id': 'p1'});
     final job = await syncNow(a);
     expect(job.error, isNotNull);
     expect(await read(a.db, 'p1'), isNull);
   });
 
-  test('only an https site', () async {
+  test('only an https main server', () async {
     final a = await newPhone();
     await expectLater(
-      a.sync.start(site: 'http://127.0.0.1:${site.port}'),
+      a.sync.start(mainServer: 'http://127.0.0.1:${mainServer.port}'),
       throwsArgumentError,
     );
   });

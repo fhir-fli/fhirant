@@ -190,7 +190,10 @@ void main() {
     final status = await onPhone(
       'PUT',
       '/admin/audit-forwarding',
-      body: {'site': ground.base, 'site_certificate': ground.certificate},
+      body: {
+        'receiver': ground.base,
+        'receiver_certificate': ground.certificate,
+      },
     );
     final phoneId = status['client_id'] as String;
     await ground.call(
@@ -216,7 +219,10 @@ void main() {
     final status = await ground.call(
       'PUT',
       '/admin/audit-forwarding',
-      body: {'site': cloud.base, 'site_certificate': cloud.certificate},
+      body: {
+        'receiver': cloud.base,
+        'receiver_certificate': cloud.certificate,
+      },
       expect: 200,
     );
     await cloud.call(

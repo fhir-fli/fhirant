@@ -2,7 +2,7 @@ import 'package:fhirant/src/screens/administration_screen.dart';
 import 'package:fhirant/src/services/server_service.dart';
 import 'package:fhirant/src/state/server_state.dart';
 import 'package:fhirant/src/state/store_gate.dart';
-import 'package:fhirant/src/widgets/apps_view.dart' show SiteAddress;
+import 'package:fhirant/src/widgets/apps_view.dart' show ServerAddress;
 import 'package:fhirant_server/fhirant_server.dart' show DeviceConsole;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -29,7 +29,7 @@ class AdministrationCard extends StatelessWidget {
         onTap: () {
           // This server's address while it runs, for the QR code a phone
           // scans to join it.
-          SiteAddress? site() {
+          ServerAddress? ownAddress() {
             final url = state.serverUrl;
             return url == null
                 ? null
@@ -43,9 +43,12 @@ class AdministrationCard extends StatelessWidget {
           Navigator.of(context).push(
             MaterialPageRoute<void>(
               builder: (_) => session != null && session.signedIn
-                  ? AdministrationScreen(session: session, site: site)
+                  ? AdministrationScreen(
+                      session: session,
+                      ownAddress: ownAddress,
+                    )
                   : AdministrationScreen(
-                      site: site,
+                      ownAddress: ownAddress,
                       openConsole: () async => DeviceConsole(
                         state.db,
                         jwtSecret: await loadJwtSecret(),

@@ -362,7 +362,7 @@ class DeviceConsole {
     ));
   }
 
-  // ── Access log sent to a site server ────────────────────────────────────
+  // ── Access log sent to a receiving server ───────────────────────────────
 
   /// Where this phone's access log goes and how far it has got
   /// (`GET /admin/audit-forwarding`).
@@ -375,12 +375,13 @@ class DeviceConsole {
     return ConsoleResult.ok(AuditForwardingState.fromJson(r.json));
   }
 
-  /// Sends the access log to [site] from now on; null stops sending
+  /// Sends the access log to [receiver] from now on; null stops sending
   /// (`PUT /admin/audit-forwarding`). [certificate] is the SHA-256
-  /// fingerprint the site shows, for a site on a phone.
-  Future<ConsoleResult<AuditForwardingState>> setAuditForwardingSite(
+  /// fingerprint the receiving server shows, for one whose certificate no
+  /// authority signed.
+  Future<ConsoleResult<AuditForwardingState>> setAuditForwardingReceiver(
     DeviceSession session,
-    String? site, {
+    String? receiver, {
     String? certificate,
   }) async {
     final r = await send(
@@ -388,9 +389,9 @@ class DeviceConsole {
       '/admin/audit-forwarding',
       token: session.token,
       body: {
-        'site': site,
+        'receiver': receiver,
         if (certificate != null && certificate.isNotEmpty)
-          'site_certificate': certificate,
+          'receiver_certificate': certificate,
       },
     );
     if (r.status != 200) return ConsoleResult.failed(r);
@@ -782,7 +783,7 @@ class RegisteredApp {
   /// The `system/` scopes it may be granted then.
   final List<String> systemScopes;
 
-  /// Whether it is a phone registered at this site, which never has the
+  /// Whether it is a phone registered at this server, which never has the
   /// server's own authority.
   final bool device;
 
@@ -792,14 +793,14 @@ class RegisteredApp {
 }
 
 /// `GET /admin/audit-forwarding`: this phone's identity as an app of a
-/// site server, where its access log goes, and how far it has got.
+/// receiving server, where its access log goes, and how far it has got.
 class AuditForwardingState {
   const AuditForwardingState({
     required this.clientId,
     required this.jwks,
     required this.systemScopes,
-    this.site,
-    this.siteCertificate,
+    this.receiver,
+    this.receiverCertificate,
     this.waiting,
     this.lastAttempt,
     this.lastSuccess,
@@ -812,8 +813,8 @@ class AuditForwardingState {
         clientId: j['client_id'] as String,
         jwks: j['jwks'] as Map<String, dynamic>,
         systemScopes: (j['system_scopes'] as List).cast<String>(),
-        site: j['site'] as String?,
-        siteCertificate: j['site_certificate'] as String?,
+        receiver: j['receiver'] as String?,
+        receiverCertificate: j['receiver_certificate'] as String?,
         waiting: j['waiting'] as int?,
         lastAttempt: DateTime.tryParse(j['last_attempt'] as String? ?? ''),
         lastSuccess: DateTime.tryParse(j['last_success'] as String? ?? ''),
@@ -828,17 +829,19 @@ class AuditForwardingState {
   /// This phone's client_id, a `urn:uuid:`.
   final String clientId;
 
-  /// Its public key set, for the site's administrator to register.
+  /// Its public key set, for the receiving server's administrator to
+  /// register.
   final Map<String, dynamic> jwks;
 
-  /// The scopes it asks the site for.
+  /// The scopes it asks the receiving server for.
   final List<String> systemScopes;
 
-  /// The site server, or null when the log goes nowhere.
-  final String? site;
+  /// The receiving server, or null when the log goes nowhere.
+  final String? receiver;
 
-  /// The SHA-256 fingerprint pinned for the site's certificate, or null.
-  final String? siteCertificate;
+  /// The SHA-256 fingerprint pinned for the receiving server's
+  /// certificate, or null.
+  final String? receiverCertificate;
 
   /// Records not yet sent.
   final int? waiting;
@@ -850,8 +853,8 @@ class AuditForwardingState {
   /// Why the last send stopped, or null.
   final String? lastError;
 
-  /// What the site's administrator pastes into its Apps screen: one JSON
-  /// object with everything the registration needs.
+  /// What the receiving server's administrator pastes into its Apps screen: one
+  /// JSON object with everything the registration needs.
   String get registration => const JsonEncoder.withIndent('  ').convert({
         'client_id': clientId,
         'jwks': jwks,

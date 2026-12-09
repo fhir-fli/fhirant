@@ -93,7 +93,7 @@ void main() {
   Future<void> pumpScreen(
     WidgetTester tester, {
     Duration idleLimit = const Duration(hours: 1),
-    SiteAddress? Function()? site,
+    ServerAddress? Function()? ownAddress,
   }) async {
     await tester.binding.setSurfaceSize(const Size(412, 915));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -102,7 +102,7 @@ void main() {
         home: AdministrationScreen(
           openConsole: open,
           idleLimit: idleLimit,
-          site: site,
+          ownAddress: ownAddress,
         ),
       ),
     );
@@ -425,8 +425,8 @@ void main() {
   });
 
   testWidgets(
-      "the Access log tab shows this phone's id and sets the site "
-      '(HIPAA 164.308(a)(1)(ii)(D))', (tester) async {
+      "the Access log tab shows this phone's id and sets the receiving "
+      'server (HIPAA 164.308(a)(1)(ii)(D))', (tester) async {
     await pumpScreen(tester);
     await signIn(tester, adminName, adminPassword);
     await until(tester, find.byKey(const Key('tab-access-log')));
@@ -437,12 +437,12 @@ void main() {
         .widget<SelectableText>(find.byKey(const Key('access-log-client-id')))
         .data!;
     expect(shown, startsWith('urn:uuid:'));
-    // No site yet: nothing is sent and there is nothing to stop.
+    // No receiving server yet: nothing is sent and there is nothing to stop.
     expect(find.byKey(const Key('access-log-send')), findsNothing);
 
     await tester.enterText(
-      find.byKey(const Key('access-log-site')),
-      'https://site.example:8443',
+      find.byKey(const Key('access-log-receiver')),
+      'https://main-server.example:8443',
     );
     await tester.enterText(
       find.byKey(const Key('access-log-certificate')),
@@ -454,8 +454,8 @@ void main() {
       tester,
       () => db.auditForwarding(),
     );
-    expect(state!.site, 'https://site.example:8443');
-    expect(state.siteCertificate, 'ab:' * 31 + 'ab');
+    expect(state!.receiver, 'https://main-server.example:8443');
+    expect(state.receiverCertificate, 'ab:' * 31 + 'ab');
     await finish(tester);
   });
 
@@ -531,7 +531,7 @@ void main() {
 
   for (final ticked in [true, false]) {
     testWidgets(
-        "a device asking to keep this site's records gets it only when the "
+        "a device asking to keep this server's records gets it only when the "
         'box is ticked (ticked: $ticked)', (tester) async {
       await pumpScreen(tester);
       await signIn(tester, adminName, adminPassword);
@@ -647,11 +647,12 @@ void main() {
 
   testWidgets(
       'Add a phone shows a QR code a phone joins with, once, as a device '
-      "keeping this site's records", (tester) async {
+      "keeping this server's records", (tester) async {
     const fingerprint = 'ab:cd';
     await pumpScreen(
       tester,
-      site: () => (url: 'https://10.0.0.5:8443', certificate: fingerprint),
+      ownAddress: () =>
+          (url: 'https://10.0.0.5:8443', certificate: fingerprint),
     );
     await signIn(tester, adminName, adminPassword);
     await until(tester, find.byKey(const Key('tab-apps')));
@@ -669,7 +670,7 @@ void main() {
         .widget<PhoneInvitationView>(find.byType(PhoneInvitationView))
         .invitation;
     final scanned = DeviceInvitation.tryParse(shown.toQr())!;
-    expect(scanned.site, 'https://10.0.0.5:8443');
+    expect(scanned.mainServer, 'https://10.0.0.5:8443');
     expect(scanned.certificate, fingerprint);
 
     // The phone registers with the scanned code, through the server's own
@@ -717,7 +718,7 @@ void main() {
 
   testWidgets('Add a phone with the server stopped says to start it',
       (tester) async {
-    await pumpScreen(tester, site: () => null);
+    await pumpScreen(tester, ownAddress: () => null);
     await signIn(tester, adminName, adminPassword);
     await until(tester, find.byKey(const Key('tab-apps')));
     await openTab(tester, 'tab-apps');

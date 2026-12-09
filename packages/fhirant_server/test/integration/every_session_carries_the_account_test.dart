@@ -19,7 +19,7 @@ import 'test_helpers.dart';
 /// scope or activation change (auth/token_bound.dart; REVIEW-2026-09-17
 /// A14). A token minted without it counts as generation 0 and dies at the
 /// first such change. Before the shared minter (2026-09-22) the pair was
-/// minted at five sites; registration's carried no generation, which was
+/// minted in five places; registration's carried no generation, which was
 /// harmless only because a new account is at generation 0. Four routes
 /// mint: register (the first administrator only: an account an
 /// administrator creates waits for its owner and gets no session,

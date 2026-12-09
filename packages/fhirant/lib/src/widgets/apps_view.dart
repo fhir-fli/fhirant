@@ -17,7 +17,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 /// This server's address and its certificate's SHA-256 fingerprint, while
 /// it runs.
-typedef SiteAddress = ({String url, String? certificate});
+typedef ServerAddress = ({String url, String? certificate});
 
 /// The apps allowed to sign people in to this server, and the addresses
 /// each may be sent back to after sign-in; and the devices that sign in as
@@ -28,11 +28,11 @@ typedef SiteAddress = ({String url, String? certificate});
 /// read 2026-11-22). Each action is one of the server's own routes
 /// (`DeviceConsole`), so its checks and the audit trail apply.
 class AppsView extends StatefulWidget {
-  const AppsView({required this.session, this.site, super.key});
+  const AppsView({required this.session, this.ownAddress, super.key});
   final AdminSession session;
 
   /// This server's address while it runs, or null; a phone joins it there.
-  final SiteAddress? Function()? site;
+  final ServerAddress? Function()? ownAddress;
 
   @override
   State<AppsView> createState() => _AppsViewState();
@@ -202,8 +202,8 @@ class _AppsViewState extends State<AppsView> {
   /// code (`DeviceInvitation`).
   Future<void> _addPhone() async {
     widget.session.touch();
-    final site = widget.site?.call();
-    if (site == null) {
+    final ownAddress = widget.ownAddress?.call();
+    if (ownAddress == null) {
       showMessage(
         context,
         'Start the server first: the phone joins it at its network address.',
@@ -254,9 +254,9 @@ class _AppsViewState extends State<AppsView> {
         title: Text('Scan with ${name.text.trim()}'),
         content: PhoneInvitationView(
           invitation: DeviceInvitation(
-            site: site.url,
+            mainServer: ownAddress.url,
             code: made.code,
-            certificate: site.certificate,
+            certificate: ownAddress.certificate,
           ),
           expires: made.expires,
         ),
@@ -308,7 +308,7 @@ class _AppsViewState extends State<AppsView> {
               'system_scopes': existing.systemScopes,
             }),
     );
-    // A phone that keeps this site's records reads and writes every record.
+    // A phone that keeps this server's records reads and writes every record.
     // Only the administrator grants that, here; a pasted registration
     // asking for it is the device's word, not a grant.
     var keepsRecords =

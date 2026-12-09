@@ -16,14 +16,14 @@ import 'package:test/test.dart';
 
 import 'test_helpers.dart';
 
-/// A phone's access log reaches the site server (HIPAA 164.308(a)(1)(ii)(D),
-/// review of information system activity; the HIPAA review of 2026-12-06
-/// found it never left the phone). Two real servers over HTTPS, the site's
+/// A phone's access log reaches the main server (HIPAA 164.308(a)(1)(ii)(D),
+/// review of information system activity; the HIPAA review of 2026-12-06 found
+/// it never left the phone). Two real servers over HTTPS, the main server's
 /// certificate its own as a phone's is, pinned by its fingerprint: the phone's
-/// fhirant sends its AuditEvents to the site's audit feed, signed in as
+/// fhirant sends its AuditEvents to the main server's audit feed, signed in as
 /// itself (sync/audit_forwarder.dart, auth/client_credentials.dart).
 
-/// The definitions the site's feed validates against, as audit_feed_test
+/// The definitions the main server's feed validates against, as audit_feed_test
 /// loads them.
 Future<void> _loadDefinitions(FhirAntDb db) async {
   const dir = 'assets/fhir_spec';
@@ -48,23 +48,23 @@ Future<void> _loadDefinitions(FhirAntDb db) async {
 }
 
 void main() {
-  late FhirAntDb siteDb;
-  late FhirAntServer site;
-  late String siteBase;
-  late String siteCertificate;
-  late http.Client toSite;
-  late String siteAdmin;
+  late FhirAntDb mainServerDb;
+  late FhirAntServer mainServer;
+  late String mainServerBase;
+  late String mainServerCertificate;
+  late http.Client toMainServer;
+  late String mainServerAdmin;
   late FhirAntDb phoneDb;
   late FhirAntServer phone;
   late Handler phoneHandler;
   late String phoneAdmin;
 
   setUp(() async {
-    siteDb = FhirAntDb(NativeDatabase.memory());
-    await siteDb.initialize();
-    await _loadDefinitions(siteDb);
-    site = FhirAntServer(
-      siteDb,
+    mainServerDb = FhirAntDb(NativeDatabase.memory());
+    await mainServerDb.initialize();
+    await _loadDefinitions(mainServerDb);
+    mainServer = FhirAntServer(
+      mainServerDb,
       jwtSecret: testJwtSecret,
       breachedPasswords: null,
     );
@@ -72,19 +72,19 @@ void main() {
     // (fhirant server_service.dart), for `localhost`: reached at
     // 127.0.0.1 it does not match by name, so only the pin admits it.
     final tls = generateTlsIdentity();
-    siteCertificate = sha256
+    mainServerCertificate = sha256
         .convert(certificateDer(tls.certificatePem))
         .bytes
         .map((b) => b.toRadixString(16).padLeft(2, '0'))
         .join(':');
-    await site.startHttps(0, tls.privateKeyPem, tls.certificatePem);
-    siteBase = 'https://127.0.0.1:${site.port}';
-    // The site's own address, the audience its token endpoint takes.
-    site.baseUrl = siteBase;
-    toSite = AuditForwarder.pinnedClient(siteCertificate);
-    siteAdmin = await issueTestToken(
-      siteDb,
-      username: 'site-admin',
+    await mainServer.startHttps(0, tls.privateKeyPem, tls.certificatePem);
+    mainServerBase = 'https://127.0.0.1:${mainServer.port}';
+    // The main server's own address, the audience its token endpoint takes.
+    mainServer.baseUrl = mainServerBase;
+    toMainServer = AuditForwarder.pinnedClient(mainServerCertificate);
+    mainServerAdmin = await issueTestToken(
+      mainServerDb,
+      username: 'main-server-admin',
       role: 'admin',
       scopes: ['system/*.*'],
     );
@@ -106,9 +106,9 @@ void main() {
     );
   });
   tearDown(() async {
-    toSite.close();
-    await site.stop();
-    await siteDb.close();
+    toMainServer.close();
+    await mainServer.stop();
+    await mainServerDb.close();
     await phoneDb.close();
   });
 
@@ -141,9 +141,9 @@ void main() {
     await phone.auditQueue.drain();
   }
 
-  /// The AuditEvents on the site that the phone wrote.
-  Future<List<fhir.AuditEvent>> onSite(String phoneId) async =>
-      (await siteDb.getResourcesByType(fhir.R4ResourceType.AuditEvent))
+  /// The AuditEvents on the main server that the phone wrote.
+  Future<List<fhir.AuditEvent>> onMainServer(String phoneId) async =>
+      (await mainServerDb.getResourcesByType(fhir.R4ResourceType.AuditEvent))
           .whereType<fhir.AuditEvent>()
           .where(
             (e) => e.source.observer.identifier?.value?.valueString == phoneId,
@@ -153,34 +153,41 @@ void main() {
   Future<int> phoneAuditCount() async =>
       (await phoneDb.getResourcesByType(fhir.R4ResourceType.AuditEvent)).length;
 
-  test("the phone's access log reaches the site once the site registers it",
-      // The site validates each record, about 8.5 s apiece on this desktop
-      // (tool/audit_feed_speed_2026-12-06/result.txt).
+  test(
+      "the phone's access log reaches the main server once the main server "
+      'registers it',
+      // The main server validates each record, about 8.5 s apiece on this
+      // desktop (tool/audit_feed_speed_2026-12-06/result.txt).
       timeout: const Timeout(Duration(minutes: 5)), () async {
     await useThePhone();
     final status = await onPhone(
       'PUT',
       '/admin/audit-forwarding',
-      body: {'site': siteBase, 'site_certificate': siteCertificate},
+      body: {
+        'receiver': mainServerBase,
+        'receiver_certificate': mainServerCertificate,
+      },
     );
     final phoneId = status['client_id'] as String;
     expect(phoneId, startsWith('urn:uuid:'));
     final waiting = status['waiting'] as int;
     expect(waiting, isPositive);
 
-    // Not registered on the site yet: nothing goes, the place stays, and
+    // Not registered on the main server yet: nothing goes, the place stays, and
     // the reason is shown.
     final refused = await onPhone('POST', '/admin/audit-forwarding/send');
     expect(refused['sent'], 0);
     expect(refused['error'], contains(phoneId));
-    expect(await onSite(phoneId), isEmpty);
+    expect(await onMainServer(phoneId), isEmpty);
 
-    // The site's administrator registers the phone with what its screen
+    // The main server's administrator registers the phone with what its screen
     // shows.
-    final registered = await toSite.put(
-      Uri.parse('$siteBase/admin/clients/${Uri.encodeComponent(phoneId)}'),
+    final registered = await toMainServer.put(
+      Uri.parse(
+        '$mainServerBase/admin/clients/${Uri.encodeComponent(phoneId)}',
+      ),
       headers: {
-        'Authorization': 'Bearer $siteAdmin',
+        'Authorization': 'Bearer $mainServerAdmin',
         'Content-Type': 'application/json',
       },
       body: jsonEncode({
@@ -197,7 +204,7 @@ void main() {
     final sent = await onPhone('POST', '/admin/audit-forwarding/send');
     expect(sent['error'], isNull, reason: '$sent');
     expect(sent['sent'], recorded);
-    final kept = await onSite(phoneId);
+    final kept = await onMainServer(phoneId);
     expect(kept, hasLength(sent['sent']));
     expect(
       kept.map((e) => e.source.observer.identifier!.system!.valueString),
@@ -210,32 +217,32 @@ void main() {
     await phone.auditQueue.drain();
     final again = await onPhone('POST', '/admin/audit-forwarding/send');
     final more = again['sent'] as int;
-    expect(await onSite(phoneId), hasLength(kept.length + more));
+    expect(await onMainServer(phoneId), hasLength(kept.length + more));
     expect(again['sent'], lessThanOrEqualTo(1));
   });
 
-  test('a site whose certificate is not the pinned one is sent nothing',
+  test('a main server whose certificate is not the pinned one is sent nothing',
       () async {
     await useThePhone();
     await onPhone(
       'PUT',
       '/admin/audit-forwarding',
-      body: {'site': siteBase, 'site_certificate': 'ab' * 32},
+      body: {'receiver': mainServerBase, 'receiver_certificate': 'ab' * 32},
     );
     final waiting =
         (await onPhone('GET', '/admin/audit-forwarding'))['waiting'] as int;
     final r = await onPhone('POST', '/admin/audit-forwarding/send');
     expect(r['sent'], 0);
-    expect(r['error'], contains('could not reach the site'));
+    expect(r['error'], contains('could not reach the receiving server'));
     expect((r['status'] as Map)['waiting'], greaterThanOrEqualTo(waiting));
   });
 
-  test('a site address that is not https is refused', () async {
+  test('a main server address that is not https is refused', () async {
     final r = await phoneHandler(
       testRequest(
         'PUT',
         '/admin/audit-forwarding',
-        body: jsonEncode({'site': 'http://127.0.0.1:${site.port}'}),
+        body: jsonEncode({'receiver': 'http://127.0.0.1:${mainServer.port}'}),
         headers: {'content-type': 'application/json'},
         authToken: phoneAdmin,
       ),
@@ -244,13 +251,14 @@ void main() {
     expect(await phoneDb.auditForwarding(), isNull);
   });
 
-  test('the retention sweep keeps what the site has not received', () async {
+  test('the retention sweep keeps what the main server has not received',
+      () async {
     await useThePhone();
-    // The site is unreachable: nothing is sent.
+    // The main server is unreachable: nothing is sent.
     await onPhone(
       'PUT',
       '/admin/audit-forwarding',
-      body: {'site': 'https://127.0.0.1:9'},
+      body: {'receiver': 'https://127.0.0.1:9'},
     );
     await phone.auditQueue.drain();
     final before = await phoneAuditCount();
@@ -259,8 +267,9 @@ void main() {
     expect(await phoneAuditCount(), before);
   });
 
-  test('with no site set the retention sweep removes as it always did',
-      () async {
+  test(
+      'with no receiving server set the retention sweep removes as it always '
+      'did', () async {
     await useThePhone();
     expect(await phoneAuditCount(), greaterThanOrEqualTo(3));
     await Future<void>.delayed(const Duration(milliseconds: 5));

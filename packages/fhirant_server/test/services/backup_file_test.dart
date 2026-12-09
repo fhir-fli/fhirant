@@ -161,12 +161,12 @@ void main() {
   });
 
   test("a backup carries no row of this device's own tables", () async {
-    // This device's private key signs it in to a site; whoever opens a
-    // copy must not be able to sign as it.
+    // This device's private key signs it in to a receiving server; whoever
+    // opens a copy must not be able to sign as it.
     await db.deviceIdentity(
       () => (clientId: 'urn:uuid:me', privateJwk: '{"d":"secret-part"}'),
     );
-    await db.setAuditForwardingSite('https://site.example');
+    await db.setAuditForwardingReceiver('https://main-server.example');
     final file = await BackupService.createFile(
       db,
       'correct horse',

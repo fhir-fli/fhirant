@@ -11,7 +11,7 @@ export 'src/middlewares/middlewares.dart';
 export 'src/services/backup_service.dart';
 export 'src/sync/audit_forwarder.dart'
     show DeviceSignInFailure, auditForwardScope, deviceRecordsScope;
-export 'src/sync/site_sync.dart';
+export 'src/sync/main_server_sync.dart';
 export 'src/sync/sync_job.dart' show SyncJob, SyncJobs, SyncReport;
 export 'src/utils/backup_crypto.dart' show BackupDecryptionException;
 export 'src/utils/jwt_secret.dart';

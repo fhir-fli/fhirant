@@ -47,7 +47,7 @@ class AuditQueue {
   String? _device;
 
   /// This device's client_id ([DeviceIdentity]), which every event names as
-  /// its `source.observer`: the site server it is sent to keeps an entry
+  /// its `source.observer`: the receiving server it is sent to keeps an entry
   /// only from the device it names. Read from the store once, and made
   /// there the first time.
   ///
@@ -696,8 +696,8 @@ Future<void> _queueEvent(
             },
         },
       ],
-      // The device that recorded the event, by its client_id: the site
-      // server this log is sent to checks it (audit_feed.dart).
+      // The device that recorded the event, by its client_id: the
+      // receiving server this log is sent to checks it (audit_feed.dart).
       'source': {
         'observer': {
           'identifier': {'system': deviceIdSystem, 'value': device},
