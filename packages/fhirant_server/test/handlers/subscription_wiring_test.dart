@@ -253,6 +253,41 @@ void main() {
     expect(sent, isEmpty);
   });
 
+  test('a GET in a batch notifies nobody: a read changes nothing', () async {
+    // R4B subscription.html (hl7.org/fhir/R4B/subscription.html, read
+    // 2026-12-09, verbatim): "the server checks every resource that is
+    // created or updated".
+    await activeSubscriptionOnObservations();
+    await db.saveResource(fhir.Observation.fromJson(observationJson()));
+    await subscriptions.drain();
+    sent.clear();
+
+    final response = await bundleHandler(
+      Request(
+        'POST',
+        Uri.parse('http://localhost:8080/'),
+        body: jsonEncode({
+          'resourceType': 'Bundle',
+          'type': 'batch',
+          'entry': [
+            {
+              'request': {'method': 'GET', 'url': 'Observation/o1'},
+            },
+            {
+              'request': {'method': 'GET', 'url': 'Observation/o1/_history'},
+            },
+          ],
+        }),
+      ),
+      db,
+      subscriptions: subscriptions,
+    );
+
+    expect(response.statusCode, equals(200));
+    await subscriptions.drain();
+    expect(sent, isEmpty);
+  });
+
   test('a Subscription created in a Bundle is activated, like a POST is',
       () async {
     // Without this a Bundle was a way to store a subscription the server had

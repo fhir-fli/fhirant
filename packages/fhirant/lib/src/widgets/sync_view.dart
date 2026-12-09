@@ -5,7 +5,12 @@ import 'package:fhirant/src/state/admin_session.dart';
 import 'package:fhirant/src/widgets/accounts_view.dart' show clock;
 import 'package:fhirant/src/widgets/password_input.dart';
 import 'package:fhirant_server/fhirant_server.dart'
-    show SyncState, SyncStatus, SyncedPeer;
+    show
+        AuditForwardingState,
+        SyncState,
+        SyncStatus,
+        SyncedPeer,
+        kRecordsUploadEvery;
 import 'package:material_ui/material_ui.dart';
 
 /// Sync with another server: the servers synced with before, a sync
@@ -18,6 +23,11 @@ import 'package:material_ui/material_ui.dart';
 /// own routes (`DeviceConsole`): `$sync`, `$sync-status` and
 /// `admin/sync-peers`. A sync goes on after this screen is signed out of
 /// or closed, and only one runs on the phone at a time.
+///
+/// At the top, the automatic upload: while the server runs, its records
+/// go to the server its access log goes to (fhirant_server
+/// sync/records_upload.dart), and this says when that last got through or
+/// why it did not.
 class SyncView extends StatefulWidget {
   const SyncView({
     required this.session,
@@ -36,6 +46,7 @@ class SyncView extends StatefulWidget {
 class _SyncViewState extends State<SyncView> {
   List<SyncedPeer>? _peers;
   SyncStatus? _status;
+  AuditForwardingState? _upload;
   String? _error;
   Timer? _poll;
 
@@ -57,8 +68,9 @@ class _SyncViewState extends State<SyncView> {
     final console = await widget.session.console();
     final peers = await console.syncPeers(session);
     final status = await console.syncStatus(session);
+    final upload = await console.auditForwarding(session);
     if (!mounted) return;
-    for (final r in [peers, status]) {
+    for (final r in [peers, status, upload]) {
       if (!r.ok) {
         if (r.refusal!.status == 401) {
           await handleRefusal(context, widget.session, r);
@@ -71,6 +83,7 @@ class _SyncViewState extends State<SyncView> {
     setState(() {
       _peers = peers.value;
       _status = status.value;
+      _upload = upload.value;
       _error = null;
     });
     _poll?.cancel();
@@ -99,6 +112,7 @@ class _SyncViewState extends State<SyncView> {
                   child: ListView(
                     padding: const EdgeInsets.only(bottom: 88),
                     children: [
+                      if (_upload != null) _UploadCard(state: _upload!),
                       _StatusCard(status: status),
                       if (peers.isNotEmpty)
                         Padding(
@@ -249,6 +263,76 @@ class _SyncViewState extends State<SyncView> {
 }
 
 /// What the sync is doing, or what the last one did.
+/// The automatic upload of this server's records to its receiving server.
+class _UploadCard extends StatelessWidget {
+  const _UploadCard({required this.state});
+  final AuditForwardingState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final receiver = state.receiver;
+    final every = kRecordsUploadEvery.inMinutes;
+    final lines = <Widget>[
+      Text(
+        'Automatic upload',
+        style: Theme.of(context).textTheme.titleSmall,
+      ),
+      const SizedBox(height: 8),
+    ];
+    if (receiver == null) {
+      lines.add(
+        Text(
+          'Off: no cloud server is set. Set it on the Access log tab, and '
+          "this server's records go there every $every minutes.",
+          key: const Key('upload-off'),
+        ),
+      );
+    } else {
+      lines.add(
+        Text(
+          "This server's records go to $receiver every $every minutes "
+          'while the server runs, and when it starts.',
+        ),
+      );
+      final attempt = state.recordsLastAttempt;
+      final success = state.recordsLastSuccess;
+      final error = state.recordsLastError;
+      if (attempt == null) {
+        lines.add(
+          const Text('Not tried yet.', key: Key('upload-not-yet')),
+        );
+      }
+      if (success != null) {
+        lines.add(
+          Text(
+            'Last got through at ${clock(success)}.',
+            key: const Key('upload-through'),
+          ),
+        );
+      }
+      if (error != null && attempt != null) {
+        lines.add(
+          SelectableText(
+            'The last try, at ${clock(attempt)}, did not get through: '
+            '$error',
+            key: const Key('upload-failed'),
+          ),
+        );
+      }
+    }
+    return Card(
+      margin: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: lines,
+        ),
+      ),
+    );
+  }
+}
+
 class _StatusCard extends StatelessWidget {
   const _StatusCard({required this.status});
   final SyncStatus status;

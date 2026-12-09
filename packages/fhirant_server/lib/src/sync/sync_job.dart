@@ -374,6 +374,16 @@ class Synchronizer {
       // changed nothing took 10.2 s with one query a key, 5.3 s with this
       // (measured 2026-11-20).
       final pairs = await db.syncPairs(peer, chunk);
+      // Both sides' histories of every key the pairs do not settle, a
+      // page of keys in one request each side ([SyncClient.histories]).
+      final read = [
+        for (final key in chunk)
+          if (!_settled(pairs[key], seenHere[key], seenThere[key])) key,
+      ];
+      // A key either side left out is read on its own in [_syncOne],
+      // where its failure holds back only itself.
+      final mine = await local.histories(read);
+      final theirs = await remote.histories(read);
       for (final key in chunk) {
         try {
           await _syncOne(
@@ -381,12 +391,18 @@ class Synchronizer {
             pairs[key],
             seenHere: seenHere[key],
             seenThere: seenThere[key],
+            mine: mine[key],
+            theirs: theirs[key],
           );
         } on SyncFailure catch (e) {
           report.failures.add('$key: $e');
         }
       }
     }
+    // What [_syncOne] found only one side has, in batches like a first
+    // sync's copies.
+    await _flush(toPeer: true);
+    await _flush(toPeer: false);
     if (report.failures.isEmpty) {
       await db.setSyncCursor(
         peer,
@@ -576,20 +592,47 @@ class Synchronizer {
   static bool _unchangedSince(_Seen? seen, String? pairVersion) =>
       seen == null || (seen.versionId != null && seen.versionId == pairVersion);
 
+  /// Whether [pair] shows neither side changed the resource since the last
+  /// sync, so nothing more is read.
+  static bool _settled(
+    ({String? local, String? remote})? pair,
+    _Seen? seenHere,
+    _Seen? seenThere,
+  ) =>
+      pair != null &&
+      _unchangedSince(seenHere, pair.local) &&
+      _unchangedSince(seenThere, pair.remote);
+
   Future<void> _syncOne(
     String key,
     ({String? local, String? remote})? pair, {
     required _Seen? seenHere,
     required _Seen? seenThere,
+    List<SyncVersion>? mine,
+    List<SyncVersion>? theirs,
   }) async {
-    if (pair != null &&
-        _unchangedSince(seenHere, pair.local) &&
-        _unchangedSince(seenThere, pair.remote)) {
+    if (_settled(pair, seenHere, seenThere)) {
       report.unchanged++;
       return;
     }
-    final mine = await local.history(key);
-    final theirs = await remote.history(key);
+    mine ??= await local.history(key);
+    theirs ??= await remote.history(key);
+    // Never synced, and only one side has ever had it: a copy, written
+    // with the others in one Bundle ([_queue]), as a first sync writes
+    // its copies. The merge of one side with nothing is that side.
+    if (pair == null &&
+        (mine.isEmpty != theirs.isEmpty) &&
+        !(mine.isEmpty ? theirs : mine).last.deleted) {
+      final toPeer = theirs.isEmpty;
+      final versions = toPeer ? mine : theirs;
+      await _queue(
+        key,
+        versions.last,
+        toPeer: toPeer,
+        versions: toPeer && peerIsUpstream ? versions : null,
+      );
+      return;
+    }
     if (pair != null &&
         mine.isNotEmpty &&
         theirs.isNotEmpty &&

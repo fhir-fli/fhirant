@@ -29,6 +29,7 @@ import 'package:fhirant_server/src/services/storage_floor.dart';
 import 'package:fhirant_server/src/sync/audit_forwarder.dart';
 import 'package:fhirant_server/src/sync/sync_endpoint.dart';
 import 'package:fhirant_server/src/sync/sync_job.dart';
+import 'package:fhirant_server/src/utils/smart_scopes.dart';
 import 'package:http/http.dart' as http;
 import 'package:shelf/shelf.dart';
 
@@ -151,7 +152,32 @@ class MainServerSync {
         deviceSignIn(client, base, identity, scopes: scopes);
     final String token;
     try {
-      token = await signIn();
+      final grant = await deviceGrant(client, base, identity, scopes: scopes);
+      // Registered there for the access log alone: a sync would be refused
+      // record by record, so it stops here and says what to change. The
+      // server writes a grant of all five permissions as `system/*.*`
+      // (SmartScopeEnforcer.grantScopes), so the grant is compared by what
+      // it permits, not as text.
+      const records = [deviceRecordsScope];
+      final permitted = SmartScopeEnforcer.grantScopes(
+        records,
+        grant.scopes,
+        patientContext: false,
+      );
+      final needed = SmartScopeEnforcer.grantScopes(
+        records,
+        records,
+        patientContext: false,
+      );
+      if (!(permitted.length == needed.length &&
+          needed.every(permitted.contains))) {
+        throw DeviceSignInFailure(
+          '$peer lets this device send its access log but not keep its '
+          "records: its administrator ticks \"Keeps this server's records\" "
+          "on this device's registration there (Apps tab).",
+        );
+      }
+      token = grant.token;
     } catch (_) {
       client.close();
       rethrow;

@@ -403,9 +403,23 @@ void main() {
     final a = await newPhone();
     await register(a, scopes: const [auditForwardScope]);
     await save(mainServerDb, {'id': 'p1'});
-    final job = await syncNow(a);
-    expect(job.error, isNotNull);
+    // Stopped at the sign-in, before any sync starts, saying what the
+    // main server's administrator changes.
+    await expectLater(
+      a.sync.start(
+        mainServer: mainServerBase,
+        certificate: mainServerCertificate,
+      ),
+      throwsA(
+        isA<DeviceSignInFailure>().having(
+          (e) => e.message,
+          'message',
+          contains("Keeps this server's records"),
+        ),
+      ),
+    );
     expect(await read(a.db, 'p1'), isNull);
+    expect(a.sync.jobs.current, isNull);
   });
 
   test('only an https main server', () async {
