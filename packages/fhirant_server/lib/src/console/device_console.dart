@@ -807,6 +807,9 @@ class AuditForwardingState {
     this.lastSuccess,
     this.lastError,
     this.passesOnPhoneLogs = false,
+    this.recordsLastAttempt,
+    this.recordsLastSuccess,
+    this.recordsLastError,
   });
 
   factory AuditForwardingState.fromJson(Map<String, dynamic> j) =>
@@ -821,7 +824,19 @@ class AuditForwardingState {
         lastSuccess: DateTime.tryParse(j['last_success'] as String? ?? ''),
         lastError: j['last_error'] as String?,
         passesOnPhoneLogs: j['audit_forwarder'] == true,
+        recordsLastAttempt:
+            DateTime.tryParse(j['records_last_attempt'] as String? ?? ''),
+        recordsLastSuccess:
+            DateTime.tryParse(j['records_last_success'] as String? ?? ''),
+        recordsLastError: j['records_last_error'] as String?,
       );
+
+  /// When this server's records were last uploaded to the receiving server
+  /// automatically, when an upload last got through, and why the last one
+  /// stopped (null when it got through).
+  final DateTime? recordsLastAttempt;
+  final DateTime? recordsLastSuccess;
+  final String? recordsLastError;
 
   /// Whether this is the server on the ground, with phones registered at
   /// it, whose sending passes their access logs on to the cloud server.

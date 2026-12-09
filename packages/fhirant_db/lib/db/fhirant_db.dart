@@ -31,7 +31,7 @@ class FhirAntDb extends FhirDb {
   }
 
   @override
-  int get schemaVersion => 39;
+  int get schemaVersion => 40;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -247,7 +247,9 @@ class FhirAntDb extends FhirDb {
   /// This device's own identity as an app of its receiving server
   /// (`device_identity`: its client_id and private key, made once), and
   /// where its access log goes and how far it has got there
-  /// (`audit_forwarding`). Schema 34. Neither travels in a backup
+  /// (`audit_forwarding`, schema 34; and, schema 40, how the automatic
+  /// upload of records to it last went, `records_*`). Neither travels in a
+  /// backup
   /// ([deviceOnlyTables]): a restored copy on another phone is another
   /// device, and must not sign as this one.
   Future<void> _createAuditForwardingTables() async {
@@ -268,7 +270,10 @@ class FhirAntDb extends FhirDb {
         last_attempt INTEGER,
         last_success INTEGER,
         last_error TEXT,
-        busy_until INTEGER
+        busy_until INTEGER,
+        records_last_attempt INTEGER,
+        records_last_success INTEGER,
+        records_last_error TEXT
       )
     ''');
     // The order AuditEvents were written in, as a count that only goes up
@@ -2583,7 +2588,9 @@ class FhirAntDb extends FhirDb {
   Future<AuditForwarding?> auditForwarding() async {
     final rows = await customSelect(
       'SELECT receiver, receiver_certificate, sent_through, last_attempt, '
-      'last_success, last_error FROM audit_forwarding WHERE id = 1',
+      'last_success, last_error, records_last_attempt, '
+      'records_last_success, records_last_error '
+      'FROM audit_forwarding WHERE id = 1',
     ).get();
     if (rows.isEmpty) return null;
     final r = rows.single;
@@ -2601,6 +2608,9 @@ class FhirAntDb extends FhirDb {
       lastAttempt: at('last_attempt'),
       lastSuccess: at('last_success'),
       lastError: r.read<String?>('last_error'),
+      recordsLastAttempt: at('records_last_attempt'),
+      recordsLastSuccess: at('records_last_success'),
+      recordsLastError: r.read<String?>('records_last_error'),
     );
   }
 
@@ -2626,8 +2636,27 @@ class FhirAntDb extends FhirDb {
       'sent_through = CASE WHEN audit_forwarding.receiver = '
       'excluded.receiver '
       'THEN audit_forwarding.sent_through ELSE 0 END, '
-      'last_error = NULL',
+      'last_error = NULL, '
+      'records_last_attempt = CASE WHEN audit_forwarding.receiver = '
+      'excluded.receiver THEN audit_forwarding.records_last_attempt END, '
+      'records_last_success = CASE WHEN audit_forwarding.receiver = '
+      'excluded.receiver THEN audit_forwarding.records_last_success END, '
+      'records_last_error = NULL',
       [receiver, certificate],
+    );
+  }
+
+  /// Records an automatic upload of records to [receiver]: when it was
+  /// tried, when it got through, or [error] when it did not. Nothing when
+  /// the receiving server was changed or cleared meanwhile.
+  Future<void> recordRecordsUpload(String receiver, {String? error}) async {
+    await customStatement(
+      'UPDATE audit_forwarding SET '
+      "records_last_attempt = strftime('%s', 'now'), "
+      "records_last_success = CASE WHEN ? IS NULL THEN strftime('%s', 'now') "
+      'ELSE records_last_success END, records_last_error = ? '
+      'WHERE id = 1 AND receiver = ?',
+      [error, error, receiver],
     );
   }
 

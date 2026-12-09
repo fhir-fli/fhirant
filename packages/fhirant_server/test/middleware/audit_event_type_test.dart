@@ -166,7 +166,7 @@ void main() {
     );
   });
 
-  test('a history read in a batch is its entry\'s history-instance, not a read',
+  test("a history read in a batch is its entry's history-instance, not a read",
       () async {
     final events = await recorded(
       'POST',

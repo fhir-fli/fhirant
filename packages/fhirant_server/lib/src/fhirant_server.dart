@@ -25,6 +25,8 @@ import 'package:fhirant_server/src/services/storage_floor.dart';
 import 'package:fhirant_server/src/services/subscription_service.dart';
 import 'package:fhirant_server/src/services/websocket_subscriptions.dart';
 import 'package:fhirant_server/src/sync/audit_forwarder.dart';
+import 'package:fhirant_server/src/sync/main_server_sync.dart';
+import 'package:fhirant_server/src/sync/records_upload.dart';
 import 'package:fhirant_server/src/sync/sync_job.dart';
 import 'package:fhirant_server/src/utils/breached_passwords.dart';
 import 'package:fhirant_server/src/utils/expiring_rate_limit_storage.dart';
@@ -79,6 +81,8 @@ class FhirAntServer {
     DiskSpace? diskSpace,
     SyncJobs? syncJobs,
     this.auditForwardEvery = const Duration(minutes: 5),
+    this.uploadEvery = kRecordsUploadEvery,
+    this.uploadClient,
     this.passwordWatch,
     TrustedProxies? trustedProxies,
     this.syncPeerClient,
@@ -252,6 +256,32 @@ class FhirAntServer {
   final Duration auditForwardEvery;
 
   Timer? _auditForwardTimer;
+
+  /// Sends this server's records to the same receiving server
+  /// (sync/records_upload.dart, hipaa-program risk R3).
+  late final RecordsUpload recordsUpload = RecordsUpload(
+    dbInterface,
+    sync: () => MainServerSync(
+      dbInterface,
+      router: syncLocalHandler(_router.call),
+      // Where the in-process requests say they were made; nothing is sent
+      // there.
+      localBase: Uri.parse(baseUrl ?? 'https://127.0.0.1:${port ?? 0}'),
+      jobs: syncJobs,
+      floor: storageFloor,
+      client: uploadClient,
+    ),
+  );
+
+  /// How often the records are uploaded while the server runs, and once at
+  /// its start, when a receiving server is set ([kRecordsUploadEvery]).
+  final Duration uploadEvery;
+
+  /// The HTTP client for the receiving server, given its pinned certificate
+  /// fingerprint ([AuditForwarder.pinnedClient] when null).
+  final http.Client Function(String? certificate)? uploadClient;
+
+  Timer? _uploadTimer;
 
   /// The `\$reindex` job of this process (one at a time).
   final ReindexJobs reindexJobs = ReindexJobs();
@@ -1192,6 +1222,15 @@ class FhirAntServer {
     _cleanupTimer = null;
     _auditForwardTimer?.cancel();
     _auditForwardTimer = null;
+    _uploadTimer?.cancel();
+    _uploadTimer = null;
+    // An upload going on writes to the store: it ends before the store
+    // can be closed, or is left to its lease after a minute.
+    await recordsUpload.idle.timeout(
+      const Duration(minutes: 1),
+      onTimeout: () =>
+          FhirantLogging().logWarning('Stopping with a records upload running'),
+    );
     // Queued notifications get a moment to go out; what a dead subscriber
     // still holds after that is logged and lost, which the spec allows ("The
     // server may retry the notification a fixed number of times").
@@ -1238,6 +1277,14 @@ class FhirAntServer {
     unawaited(_reconcileExports(atStart: true));
     _cleanupTimer =
         Timer.periodic(const Duration(hours: 1), (_) => hourlyCleanup());
+    void upload() => unawaited(
+          recordsUpload.run().catchError((Object e, StackTrace st) {
+            FhirantLogging().logError('Records upload failed', e, st);
+            return RecordsUploadResult()..error = '$e';
+          }),
+        );
+    upload();
+    _uploadTimer = Timer.periodic(uploadEvery, (_) => upload());
     _auditForwardTimer = Timer.periodic(auditForwardEvery, (_) {
       unawaited(
         auditForwarder.run().catchError((Object e, StackTrace st) {

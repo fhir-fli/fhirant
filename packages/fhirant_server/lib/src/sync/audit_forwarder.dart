@@ -395,6 +395,20 @@ Future<String> deviceSignIn(
   Uri base,
   DeviceIdentity identity, {
   required List<String> scopes,
+}) async =>
+    (await deviceGrant(client, base, identity, scopes: scopes)).token;
+
+/// [deviceSignIn], with the scopes the server granted: what was asked,
+/// narrowed to what the device is registered for there
+/// (auth/client_credentials.dart). RFC 6749 §5.1 (rfc-editor.org/rfc/rfc6749,
+/// read 2026-12-09): `scope` is "OPTIONAL, if identical to the scope
+/// requested by the client; otherwise, REQUIRED", so a reply without it
+/// granted all of [scopes].
+Future<({String token, List<String> scopes})> deviceGrant(
+  http.Client client,
+  Uri base,
+  DeviceIdentity identity, {
+  required List<String> scopes,
 }) async {
   // SMART App Launch 2.2.0 conformance.html: `token_endpoint` is
   // REQUIRED in `.well-known/smart-configuration`.
@@ -439,12 +453,18 @@ Future<String> deviceSignIn(
       '${identity.clientId}?',
     );
   }
-  final token =
-      (jsonDecode(reply.body) as Map<String, dynamic>)['access_token'];
+  final body = jsonDecode(reply.body) as Map<String, dynamic>;
+  final token = body['access_token'];
   if (token is! String) {
     throw DeviceSignInFailure('the server sent no access token');
   }
-  return token;
+  final granted = body['scope'];
+  return (
+    token: token,
+    scopes: granted is String
+        ? granted.split(' ').where((s) => s.isNotEmpty).toList()
+        : scopes,
+  );
 }
 
 /// Why a device could not sign in at its server.
