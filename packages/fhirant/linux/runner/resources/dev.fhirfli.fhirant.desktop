@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=FHIR ANT
+Exec=fhirant
+Icon=dev.fhirfli.fhirant
+StartupWMClass=dev.fhirfli.fhirant
+Terminal=false
+Categories=Utility;
