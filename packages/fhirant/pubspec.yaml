@@ -37,6 +37,9 @@ dependencies:
   url_launcher: ^6.3.1
 
 dev_dependencies:
+  # unimported: a command-line tool, run as `dart run flutter_launcher_icons`;
+  # it writes the app icons from the flutter_launcher_icons block below.
+  flutter_launcher_icons: ^0.14.4
   flutter_test:
     sdk: flutter
   integration_test:
@@ -60,3 +63,17 @@ flutter:
     # phone (REVIEW-2026-09-06 finding 43). A symlink to the server
     # package's copy, so there is one set.
     - assets/fhir_spec/
+
+# App icon: fhirfli-icons set. Regenerate with
+# `dart run flutter_launcher_icons`, then apply_app_icons.py for the and the rest.
+# Linux has no generator; its icon is
+# linux/runner/resources/app_icon.png (the rounded 512 tile).
+flutter_launcher_icons:
+  image_path: "assets/icon/fhirant-launcher-1024.png"
+  android: true
+  ios: true
+  remove_alpha_ios: true
+  adaptive_icon_background: "#0E1726"
+  adaptive_icon_foreground: "assets/icon/fhirant-adaptive-foreground-1024.png"
+  # Brings the insect inside Android's 66 dp safe zone (measured).
+  adaptive_icon_foreground_inset: 3
