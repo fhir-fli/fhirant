@@ -1,0 +1,4 @@
+setup cloud_up expected=yes got=yes PASS
+setup phone_health expected=200 got=200 PASS
+setup register_at_cloud expected=201 got=201 PASS
+setup set_receiver expected=200 got=200 PASS

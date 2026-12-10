@@ -1,0 +1,2 @@
+record put_r3-screen-off expected=201 got=201 PASS
+record screen_off_r3-screen-off expected=false got=false PASS

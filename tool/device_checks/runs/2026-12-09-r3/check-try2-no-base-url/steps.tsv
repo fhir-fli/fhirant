@@ -1,0 +1,7 @@
+phase	step	expected	got	verdict	time
+setup	cloud_up	yes	yes	PASS	21:40:56
+setup	phone_health	200	200	PASS	21:40:56
+setup	register_at_cloud	201	201	PASS	21:40:58
+setup	set_receiver	200	200	PASS	21:40:58
+record	put_r3-screen-off	201	201	PASS	21:41:04
+record	screen_off_r3-screen-off	false	false	PASS	21:41:05

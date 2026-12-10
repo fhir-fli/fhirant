@@ -1,0 +1,4 @@
+FHIR ANT	(469, 190, 803, 288)
+Sign in as an administrator to see this server.	(84, 421, 1188, 491)
+Show	(1020, 757, 1188, 925)
+Sign in	(84, 995, 1188, 1163)
