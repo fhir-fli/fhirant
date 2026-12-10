@@ -318,7 +318,17 @@ class AuditForwarding {
     this.lastAttempt,
     this.lastSuccess,
     this.lastError,
+    this.recordsLastAttempt,
+    this.recordsLastSuccess,
+    this.recordsLastError,
   });
+
+  /// When the automatic upload of records to the receiving server was last
+  /// tried, when one last got through, and why the last one stopped (null
+  /// when it got through).
+  final DateTime? recordsLastAttempt;
+  final DateTime? recordsLastSuccess;
+  final String? recordsLastError;
 
   /// The receiving server's base URL.
   final String receiver;

@@ -220,6 +220,84 @@ void main() {
   });
 
   test(
+      'after a first sync, records new on either side are read and written '
+      'a page at a time, not one request each', () async {
+    await save(here.db, {'id': 'seed'});
+    await sync();
+    for (final id in ['h1', 'h2', 'h3']) {
+      await save(here.db, {'id': id});
+    }
+    for (final id in ['t1', 't2']) {
+      await save(there.db, {'id': id});
+    }
+    peerRequests.clear();
+
+    final r = await sync();
+
+    expect(r['failures'], isNull);
+    expect(count(r, 'writtenToPeer'), 3);
+    expect(count(r, 'writtenHere'), 2);
+    // 1,000 new patients were 2,001 requests at the peer, a history read
+    // and a write each (tool/idle_sync_cost_2026-12-09/result.txt).
+    final perResource = RegExp('^GET [A-Za-z]+/[^/]+/_history');
+    expect(peerRequests.where(perResource.hasMatch), isEmpty);
+    expect(peerRequests.where((r) => r.startsWith('PUT ')), isEmpty);
+    expect(peerRequests.where((r) => r == 'POST batch'), hasLength(1));
+    expect(peerRequests.where((r) => r == 'POST transaction'), hasLength(1));
+    for (final id in ['h1', 'h2', 'h3']) {
+      expect(await read(there.db, id), isNotNull);
+    }
+    for (final id in ['t1', 't2']) {
+      expect(await read(here.db, id), isNotNull);
+    }
+    // The five this run wrote are all the next run sees, each unchanged.
+    final again = await sync();
+    expect(count(again, 'unchanged'), 5);
+    expect(count(again, 'writtenToPeer') + count(again, 'writtenHere'), 0);
+  });
+
+  test(
+      'one record whose history the peer will not give holds back only '
+      'itself', () async {
+    await save(here.db, {'id': 'seed'});
+    await sync();
+    final cursor = await here.db.syncCursor(peerUrl);
+    for (final id in ['a', 'bad', 'c']) {
+      await save(here.db, {'id': id});
+      await save(there.db, {'id': id, 'gender': 'other'});
+    }
+    final report = SyncReport();
+    await Synchronizer(
+      db: here.db,
+      peer: peerUrl,
+      local: SyncClient(
+        LocalEndpoint(
+          here.server.routerHandler,
+          Uri.parse('http://localhost:8080'),
+          null,
+        ),
+      ),
+      remote: SyncClient(
+        _ReadsRefused(
+          RemoteEndpoint(Uri.parse(peerUrl), client: tls.client()),
+          'Patient/bad/_history',
+        ),
+      ),
+      report: report,
+    ).run();
+    expect(report.failures, hasLength(1), reason: '${report.failures}');
+    expect(report.failures.single, startsWith('Patient/bad:'));
+    for (final id in ['a', 'c']) {
+      expect((await read(here.db, id))!['gender'], 'other');
+    }
+    // Not past the refused one: the next run takes it up again.
+    expect(
+      (await here.db.syncCursor(peerUrl))!.localSince,
+      cursor!.localSince,
+    );
+  });
+
+  test(
       'this side read whole after its clock went back copies nothing the '
       'peer already has', () async {
     for (final id in ['a', 'b', 'c']) {
@@ -544,12 +622,15 @@ void main() {
       await save(here.db, {...start, 'gender': 'male'});
       await save(here.db, {...start, 'gender': 'other'});
       var raced = false;
+      // The peer's first POST is the batch read of its histories
+      // (SyncClient.histories); the second is the write the save races.
+      var posts = 0;
       final racingPeer = SyncClient(
         _Intercept(
           RemoteEndpoint(Uri.parse(peerUrl), client: tls.client()),
           (method, path) => null,
           before: (method, path) async {
-            if (method == 'POST' && !raced) {
+            if (method == 'POST' && ++posts == 2 && !raced) {
               raced = true;
               await save(there.db, {...start, 'birthDate': '1990-09-09'});
             }
@@ -1221,6 +1302,38 @@ class _Intercept implements SyncEndpoint {
     await before?.call(method, pathAndQuery);
     final canned = answer(method, pathAndQuery);
     if (canned != null) return canned;
+    return inner.send(method, pathAndQuery, headers: headers, body: body);
+  }
+}
+
+/// A peer that refuses a batch of history reads, and [refused]'s history
+/// read on its own, with 500.
+class _ReadsRefused implements SyncEndpoint {
+  _ReadsRefused(this.inner, this.refused);
+
+  final SyncEndpoint inner;
+  final String refused;
+
+  static const SyncReply _no =
+      (status: 500, headers: <String, String>{}, body: 'no');
+
+  @override
+  Uri get base => inner.base;
+
+  @override
+  Future<SyncReply> send(
+    String method,
+    String pathAndQuery, {
+    Map<String, String>? headers,
+    String? body,
+  }) async {
+    if (pathAndQuery.startsWith(refused)) return _no;
+    if (method == 'POST' &&
+        body != null &&
+        body.contains('"type":"batch"') &&
+        body.contains('"method":"GET"')) {
+      return _no;
+    }
     return inner.send(method, pathAndQuery, headers: headers, body: body);
   }
 }

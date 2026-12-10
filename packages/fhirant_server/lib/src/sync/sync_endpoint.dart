@@ -343,6 +343,87 @@ class SyncClient {
     return byVersion.values.toList().reversed.toList();
   }
 
+  /// Every version of each of [keys], as [history] gives it, read in one
+  /// batch Bundle of `GET [key]/_history` entries rather than a request
+  /// each (R4B http.html §3.1.0.11, local copy of hl7.org/fhir/R4B/http.html
+  /// read 2026-12-09, verbatim: "In the case of a batch each entry is
+  /// treated as if an individual interaction or operation"). After a first
+  /// sync, every record new on one side was read one request at a time:
+  /// 1,000 new patients, 2,001 requests and 50 s
+  /// (tool/idle_sync_cost_2026-12-09/result_before_batching.txt).
+  ///
+  /// A key whose entry the server does not answer with a whole history
+  /// (refused, or longer than one page), and every key when the Bundle is
+  /// refused or not answered, is left out: the caller reads it on its own
+  /// ([history]), where a failure holds back only that key. A peer that
+  /// does not take history entries is read as before.
+  Future<Map<String, List<SyncVersion>>> histories(List<String> keys) async {
+    final out = <String, List<SyncVersion>>{};
+    if (keys.isEmpty) return out;
+    List<Map<String, dynamic>>? answers;
+    final SyncReply reply;
+    try {
+      reply = await endpoint.send(
+        'POST',
+        '',
+        headers: {'content-type': 'application/fhir+json'},
+        body: jsonEncode({
+          'resourceType': 'Bundle',
+          'type': 'batch',
+          'entry': [
+            for (final key in keys)
+              {
+                'request': {
+                  'method': 'GET',
+                  'url': '$key/_history?_count=$pageSize',
+                },
+              },
+          ],
+        }),
+      );
+    } on Exception {
+      return out;
+    }
+    if (reply.status == 200) {
+      try {
+        final answer = jsonDecode(reply.body);
+        if (answer is Map<String, dynamic> &&
+            answer['type'] == 'batch-response') {
+          final entries = _entries(answer).toList();
+          if (entries.length == keys.length) answers = entries;
+        }
+      } on FormatException {
+        answers = null;
+      }
+    }
+    for (var i = 0; i < keys.length; i++) {
+      final key = keys[i];
+      final a = answers?[i];
+      final status = int.tryParse(
+        '${(a?['response'] as Map?)?['status'] ?? ''}'.split(' ').first,
+      );
+      if (status == 404 || status == 410) {
+        out[key] = const [];
+        continue;
+      }
+      final page = a?['resource'];
+      if (status == 200 &&
+          page is Map<String, dynamic> &&
+          page['type'] == 'history' &&
+          _nextLink(page) == null) {
+        final byVersion = <String, SyncVersion>{};
+        for (final entry in _entries(page)) {
+          final version = _versionOf(entry);
+          if (version != null) {
+            byVersion.putIfAbsent(version.versionId, () => version);
+          }
+        }
+        out[key] = byVersion.values.toList().reversed.toList();
+      }
+    }
+    return out;
+  }
+
   /// Writes [json] as [key] (update, or update as create), with
   /// `If-Match` on [ifMatch] when given. Returns the status, the new
   /// version id (from the reply's ETag) and the reply's body.

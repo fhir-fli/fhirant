@@ -18,7 +18,10 @@ Future<Map<String, dynamic>> auditForwardingStatus(FhirAntDb db) async {
   return {
     'client_id': identity.clientId,
     'jwks': identity.publicJwks,
-    'system_scopes': [auditForwardScope],
+    // The access log, and, once the receiving server's administrator ticks
+    // "Keeps this server's records", this server's records
+    // (sync/records_upload.dart).
+    'system_scopes': [auditForwardScope, deviceRecordsScope],
     // The server on the ground passes its phones' logs on
     // (audit_forwarder.dart); the cloud server's administrator registers
     // it as an app that may (`audit_forwarder`, audit_feed.dart).
@@ -33,6 +36,12 @@ Future<Map<String, dynamic>> auditForwardingStatus(FhirAntDb db) async {
       if (state.lastSuccess != null)
         'last_success': state.lastSuccess!.toIso8601String(),
       if (state.lastError != null) 'last_error': state.lastError,
+      if (state.recordsLastAttempt != null)
+        'records_last_attempt': state.recordsLastAttempt!.toIso8601String(),
+      if (state.recordsLastSuccess != null)
+        'records_last_success': state.recordsLastSuccess!.toIso8601String(),
+      if (state.recordsLastError != null)
+        'records_last_error': state.recordsLastError,
     },
   };
 }

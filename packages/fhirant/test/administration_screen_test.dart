@@ -303,6 +303,8 @@ void main() {
     await openTab(tester, 'tab-sync');
     await until(tester, find.byKey(const Key('sync-none')));
     await tester.pumpAndSettle();
+    // No cloud server set on the Access log tab: no automatic upload.
+    expect(find.byKey(const Key('upload-off')), findsOneWidget);
 
     // A wrong password there is that server's answer; this sign-in stays.
     await tester.tap(find.byKey(const Key('new-sync')));
@@ -380,6 +382,33 @@ void main() {
       ],
     );
     expect(upThere.reversed, ['male', 'female']);
+    await finish(tester);
+  });
+
+  testWidgets(
+      'the Sync tab says where the automatic upload goes and why its last '
+      'try did not get through (HIPAA R3)', (tester) async {
+    const cloud = 'https://cloud.example.org';
+    const why = 'Could not reach https://cloud.example.org (no network, or '
+        'the server is down)';
+    await fromStore(tester, () async {
+      await db.setAuditForwardingReceiver(cloud);
+      await db.recordRecordsUpload(cloud);
+      await db.recordRecordsUpload(cloud, error: why);
+    });
+    await pumpScreen(tester);
+    await signIn(tester, adminName, adminPassword);
+    await until(tester, find.byKey(const Key('tab-sync')));
+    await openTab(tester, 'tab-sync');
+    await until(tester, find.byKey(const Key('upload-failed')));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('records go to $cloud every 5 minutes'),
+      findsOneWidget,
+    );
+    expect(find.textContaining(why), findsOneWidget);
+    expect(find.byKey(const Key('upload-through')), findsOneWidget);
+    expect(find.byKey(const Key('upload-off')), findsNothing);
     await finish(tester);
   });
 

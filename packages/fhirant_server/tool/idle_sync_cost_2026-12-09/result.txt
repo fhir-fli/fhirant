@@ -1,0 +1,14 @@
+N=100 first sync (everything new): 5734 ms, 2 requests at the cloud
+  by kind: {GET _history: 1, POST : 1}
+N=100 idle sync run 1: 1566 ms, 1 requests: GET _history
+N=100 idle sync run 2: 364 ms, 1 requests: GET _history
+N=100 idle sync run 3: 255 ms, 1 requests: GET _history
+N=100 idle sync run 4: 228 ms, 1 requests: GET _history
+N=100 idle sync run 5: 119 ms, 1 requests: GET _history
+N=1000 first sync (everything new): 24711 ms, 5 requests at the cloud
+  by kind: {GET _history: 1, POST : 4}
+N=1000 idle sync run 1: 4397 ms, 7 requests: GET _history
+N=1000 idle sync run 2: 423 ms, 1 requests: GET _history
+N=1000 idle sync run 3: 168 ms, 1 requests: GET _history
+N=1000 idle sync run 4: 139 ms, 1 requests: GET _history
+N=1000 idle sync run 5: 84 ms, 1 requests: GET _history
