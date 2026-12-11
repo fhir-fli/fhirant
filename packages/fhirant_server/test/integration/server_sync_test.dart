@@ -525,6 +525,87 @@ void main() {
     );
   });
 
+  group('the specification each server loads', () {
+    // As the specification load saves them: tagged, and only the server
+    // writes the tag (spec_tag.dart).
+    Future<void> specLoad(FhirAntDb db, String id, String title) =>
+        db.saveResources(
+          [
+            fhir.CodeSystem.fromJson({
+              'resourceType': 'CodeSystem',
+              'id': id,
+              'status': 'active',
+              'content': 'complete',
+              'title': title,
+              'meta': {
+                'tag': [
+                  {'system': specTagSystem, 'code': specTagCode},
+                ],
+              },
+            }),
+          ],
+          asServer: true,
+        );
+
+    Future<String?> title(FhirAntDb db, String id) async =>
+        (await db.getResource(fhir.R4ResourceType.CodeSystem, id))
+            ?.toJson()['title'] as String?;
+
+    for (final upstream in [false, true]) {
+      test('is neither copied nor merged${upstream ? ', upstream' : ''}',
+          () async {
+        await specLoad(here.db, 'only-here', 'here');
+        await specLoad(there.db, 'only-there', 'there');
+        await specLoad(here.db, 'both', 'here');
+        await specLoad(there.db, 'both', 'there');
+        await save(here.db, start);
+
+        final r = await sync(upstream: upstream);
+
+        expect(r['failure'], isNull);
+        expect(await title(there.db, 'only-here'), isNull);
+        expect(await title(here.db, 'only-there'), isNull);
+        expect(await title(here.db, 'both'), 'here');
+        expect(await title(there.db, 'both'), 'there');
+        // The patient alone was considered and copied.
+        expect(count(r, 'considered'), 1);
+        expect(await read(there.db, 'p1'), isNotNull);
+      });
+    }
+
+    test("an administrator's edit makes it this server's own, and it syncs",
+        () async {
+      await specLoad(here.db, 'edited', 'loaded');
+      // A client save drops the tag (FhirDao.serverOwnedTags).
+      await here.db.saveResource(
+        fhir.CodeSystem.fromJson({
+          'resourceType': 'CodeSystem',
+          'id': 'edited',
+          'status': 'active',
+          'content': 'complete',
+          'title': 'ours',
+          'meta': {
+            'tag': [
+              {'system': specTagSystem, 'code': specTagCode},
+            ],
+          },
+        }),
+      );
+      expect(
+        isSpecVersion(
+          (await here.db.getResource(fhir.R4ResourceType.CodeSystem, 'edited'))
+              ?.toJson(),
+        ),
+        isFalse,
+      );
+
+      final r = await sync();
+
+      expect(r['failure'], isNull);
+      expect(await title(there.db, 'edited'), 'ours');
+    });
+  });
+
   group('runs that do not finish', () {
     /// The peer, failing every write after [allowed] writes went through,
     /// including the entries of a batch past that count.

@@ -1,0 +1,14 @@
+Running build hooks...Running build hooks...{"timestamp":"2026-12-10T19:41:35.797691","level":"INFO","message":"FHIRANT_JWT_SECRET not set; using a generated secret persisted at /home/grey/.cache/claude-wt/fhirant-r3/tool/device_checks/runs/2026-12-10-r3/check/cloud/db/.jwt_secret. Never give two servers the same secret.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-10T19:41:35.819904","level":"INFO","message":"Initializing database at /home/grey/.cache/claude-wt/fhirant-r3/tool/device_checks/runs/2026-12-10-r3/check/cloud/db","error":null,"stackTrace":null}
+{"timestamp":"2026-12-10T19:41:37.286604","level":"INFO","message":"Database initialized successfully","error":null,"stackTrace":null}
+{"timestamp":"2026-12-10T19:41:37.290050","level":"WARNING","message":"Spec directory not found at /app/fhir_spec, skipping","error":null,"stackTrace":null}
+{"timestamp":"2026-12-10T19:41:37.662949","level":"INFO","message":"Administrator \"cloudcheck\" created from the environment","error":null,"stackTrace":null}
+{"timestamp":"2026-12-10T19:41:37.695140","level":"INFO","message":"Server started at https://0.0.0.0:18443","error":null,"stackTrace":null}
+{"timestamp":"2026-12-10T19:41:37.695496","level":"INFO","message":"HTTPS server running on port 18443","error":null,"stackTrace":null}
+{"timestamp":"2026-12-10T19:41:37.695583","level":"INFO","message":"Server running. Press Ctrl+C to stop.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-10T19:41:37.750882","level":"INFO","message":"GET /health - 200 (14ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-10T19:41:38.308581","level":"INFO","message":"POST /auth/login - 200 (96ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-10T19:41:38.497611","level":"INFO","message":"PUT /admin/clients/ - 404 (76ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-10T19:41:42.361139","level":"INFO","message":"Received SIGTERM, shutting down server...","error":null,"stackTrace":null}
+{"timestamp":"2026-12-10T19:41:42.364704","level":"INFO","message":"Server stopped","error":null,"stackTrace":null}
+{"timestamp":"2026-12-10T19:41:42.385123","level":"INFO","message":"Server stopped successfully","error":null,"stackTrace":null}

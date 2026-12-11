@@ -12,7 +12,7 @@
 #
 #   r3_upload_check.sh setup <dir>    cloud up, phone registered there, the
 #                                     cloud set as the phone's receiver
-#   r3_upload_check.sh record <dir> <id> [idle]
+#   r3_upload_check.sh record <dir> <id> [idle]   (<id> new to the phone)
 #                                     saves Patient <id> on the phone, turns
 #                                     the screen off (and, with idle, forces
 #                                     Doze), then asks the cloud for it every
@@ -66,11 +66,12 @@ setup)
     FHIRANT_ENCRYPTION_KEY=r3-device-check-key FHIRANT_ADMIN_USERNAME=$ADMIN \
     FHIRANT_ADMIN_PASSWORD=$ADMIN_PASS exec dart run bin/server.dart \
     --port 18443 --db-path "$dir/cloud/db" --https --base-url "$CLOUD" \
+    --spec-path "$repo/packages/fhirant_server/assets/fhir_spec" \
     --cert-path "$dir/cloud/cert.pem" --key-path "$dir/cloud/key.pem") \
     > "$dir/cloud/server.log" 2>&1 &
   echo $! > "$dir/cloud/pid"
   up=no
-  for i in $(seq 180); do
+  for i in $(seq 600); do  # the specification load takes a while
     sleep 1
     [ "$(c -o /dev/null -w '%{http_code}' $CLOUD/health)" = 200 ] && { up=yes; break; }
   done

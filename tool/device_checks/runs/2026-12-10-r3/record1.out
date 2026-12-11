@@ -1,0 +1,4 @@
+record put_r3-screen-off expected=201 got=200 FAIL
+record screen_off_r3-screen-off expected=false got=false PASS
+record at_cloud_r3-screen-off expected=yes got=yes PASS
+r3-screen-off arrived after 78 s (polled every 15 s)

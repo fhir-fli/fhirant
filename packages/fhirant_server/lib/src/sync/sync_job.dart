@@ -20,6 +20,23 @@ import 'package:fhirant_server/src/sync/sync_endpoint.dart';
 ///   and both would notify the same endpoint.
 const syncSkippedTypes = {'AuditEvent', 'Subscription'};
 
+/// Whether [json], a version as a history gives it, carries the
+/// specification tag (fhirant_db spec_tag.dart): one of the 4,212
+/// conformance resources each server loads from its own copy of the
+/// specification. A sync leaves those alone, as `$export` and `$backup` do
+/// (backup_service.dart): each side already has them, the peer refuses a
+/// device's write of a SearchParameter (`authorizeRequest`), and the copy
+/// would overwrite the peer's own load. Measured on a phone 2026-12-10
+/// (tool/device_checks/runs/2026-12-10-r3/NOTES.md): the first upload sent
+/// the phone's specification and was refused 844 times.
+bool isSpecVersion(Map<String, dynamic>? json) {
+  final tags = (json?['meta'] as Map?)?['tag'];
+  if (tags is! List) return false;
+  return tags.any(
+    (t) => t is Map && t['system'] == specTagSystem && t['code'] == specTagCode,
+  );
+}
+
 /// Counts and findings of one sync.
 class SyncReport {
   /// Resources either side changed since the last sync, minus
@@ -296,28 +313,49 @@ class Synchronizer {
   int _toHereBytes = 0;
   int _toPeerBytes = 0;
 
-  static bool _skipped(String key) =>
-      syncSkippedTypes.contains(key.split('/').first);
+  /// Keys whose newest version on that side is the specification's
+  /// ([isSpecVersion]).
+  final Set<String> _specHere = {};
+  final Set<String> _specThere = {};
+
+  /// Whether the sync leaves [key] alone: a type in [syncSkippedTypes], or
+  /// a resource that, on every side that changed it, is still the
+  /// specification's. An administrator's edit saves it without the tag
+  /// (`FhirDao.serverOwnedTags`), and then it is this server's own and
+  /// syncs as any resource.
+  bool _skipped(String key) {
+    if (syncSkippedTypes.contains(key.split('/').first)) return true;
+    final here = _seenHere.containsKey(key);
+    final there = _seenThere.containsKey(key);
+    return (here || there) &&
+        (!here || _specHere.contains(key)) &&
+        (!there || _specThere.contains(key));
+  }
+
+  final Map<String, _Seen> _seenHere = {};
+  final Map<String, _Seen> _seenThere = {};
 
   /// Runs the sync.
   Future<void> run() async {
     final cursor = await db.syncCursor(peer);
 
-    final seenHere = <String, _Seen>{};
+    final seenHere = _seenHere;
+    // A history lists each resource's newest version first (R4B
+    // http.html §3.1.0.12), so the first entry of a key is the one kept.
     final here = await local.scan(cursor?.localSince, (key, version) {
-      seenHere.putIfAbsent(
-        key,
-        () =>
-            (versionId: version?.versionId, deleted: version?.deleted ?? false),
-      );
+      if (seenHere.containsKey(key)) return;
+      seenHere[key] =
+          (versionId: version?.versionId, deleted: version?.deleted ?? false);
+      if (isSpecVersion(version?.json)) _specHere.add(key);
     });
 
-    final seenThere = <String, _Seen>{};
+    final seenThere = _seenThere;
     final copied = <String>{};
     final there = await remote.scan(cursor?.remoteSince, (key, version) async {
       if (seenThere.containsKey(key)) return;
       seenThere[key] =
           (versionId: version?.versionId, deleted: version?.deleted ?? false);
+      if (isSpecVersion(version?.json)) _specThere.add(key);
       // Only the peer ever had it: its newest version, read just now.
       if (here.whole &&
           !_skipped(key) &&

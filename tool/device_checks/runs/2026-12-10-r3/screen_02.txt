@@ -1,0 +1,6 @@
+FHIR ANT	(1149, 190, 1482, 288)
+groundcheck	(84, 337, 2547, 460)
+Groundcheck-pass-2026-12-09	(84, 460, 2547, 656)
+Hide	(2379, 474, 2547, 642)
+Sign in	(84, 712, 2547, 880)
+No administrator can sign in	(84, 964, 2547, 1132)
