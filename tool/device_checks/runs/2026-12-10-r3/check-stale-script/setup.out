@@ -1,0 +1,14 @@
+setup cloud_up expected=yes got=yes PASS
+setup phone_health expected=200 got=200 PASS
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+    import json,sys;print(json.load(open(sys.argv[1]))["client_id"])
+                          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+KeyError: 'client_id'
+Traceback (most recent call last):
+  File "<string>", line 4, in <module>
+    print(json.dumps({"name":"Ground server (OnePlus)","jwks":r["jwks"],
+                                                              ~^^^^^^^^
+KeyError: 'jwks'
+setup register_at_cloud expected=201 got=404 FAIL
+setup set_receiver expected=200 got=401 FAIL

@@ -525,6 +525,229 @@ void main() {
     );
   });
 
+  group('the specification each server loads', () {
+    // As the specification load saves them: tagged, and only the server
+    // writes the tag (spec_tag.dart).
+    Future<void> specLoad(FhirAntDb db, String id, String title) =>
+        db.saveResources(
+          [
+            fhir.CodeSystem.fromJson({
+              'resourceType': 'CodeSystem',
+              'id': id,
+              'status': 'active',
+              'content': 'complete',
+              'title': title,
+              'meta': {
+                'tag': [
+                  {'system': specTagSystem, 'code': specTagCode},
+                ],
+              },
+            }),
+          ],
+          asServer: true,
+        );
+
+    Future<String?> title(FhirAntDb db, String id) async =>
+        (await db.getResource(fhir.R4ResourceType.CodeSystem, id))
+            ?.toJson()['title'] as String?;
+
+    for (final upstream in [false, true]) {
+      test('is neither copied nor merged${upstream ? ', upstream' : ''}',
+          () async {
+        await specLoad(here.db, 'only-here', 'here');
+        await specLoad(there.db, 'only-there', 'there');
+        await specLoad(here.db, 'both', 'here');
+        await specLoad(there.db, 'both', 'there');
+        await save(here.db, start);
+
+        final r = await sync(upstream: upstream);
+
+        expect(r['failure'], isNull);
+        expect(await title(there.db, 'only-here'), isNull);
+        expect(await title(here.db, 'only-there'), isNull);
+        expect(await title(here.db, 'both'), 'here');
+        expect(await title(there.db, 'both'), 'there');
+        // The patient alone was considered and copied.
+        expect(count(r, 'considered'), 1);
+        expect(await read(there.db, 'p1'), isNotNull);
+      });
+    }
+
+    // A client save drops the tag (FhirDao.serverOwnedTags): an
+    // administrator's edit.
+    Future<void> edit(FhirAntDb db, String id, String title) async {
+      await Future<void>.delayed(const Duration(milliseconds: 3));
+      await db.saveResource(
+        fhir.CodeSystem.fromJson({
+          'resourceType': 'CodeSystem',
+          'id': id,
+          'status': 'active',
+          'content': 'complete',
+          'title': title,
+        }),
+      );
+    }
+
+    for (final editedThere in [true, false]) {
+      test(
+          'an edit on ${editedThere ? 'the peer' : 'this side'} is kept over '
+          'the copy a server loaded after it', () async {
+        final (edited, later) =
+            editedThere ? (there.db, here.db) : (here.db, there.db);
+        // Two releases of the specification: the copies differ.
+        await specLoad(edited, 'cs', 'stock-edited-side');
+        await edit(edited, 'cs', 'ADMIN EDIT');
+        await Future<void>.delayed(const Duration(milliseconds: 3));
+        await specLoad(later, 'cs', 'stock-later-side');
+
+        final r = await sync(upstream: true);
+
+        expect(r['failure'], isNull);
+        expect(await title(here.db, 'cs'), 'ADMIN EDIT');
+        expect(await title(there.db, 'cs'), 'ADMIN EDIT');
+        // Keeping the edit was no clash.
+        expect(r['conflict'], isNull);
+        // This side's copy did not go up into the peer's history.
+        expect(
+          [
+            for (final v in await there.db.getResourceHistory(
+              fhir.R4ResourceType.CodeSystem,
+              'cs',
+            ))
+              v.toJson()['title'],
+          ],
+          isNot(
+            contains(editedThere ? 'stock-later-side' : 'stock-edited-side'),
+          ),
+        );
+      });
+    }
+
+    test('to an upstream without it, only the edit goes, not the copy',
+        () async {
+      await specLoad(here.db, 'cs', 'stock');
+      await edit(here.db, 'cs', 'ADMIN EDIT');
+
+      final r = await sync(upstream: true);
+
+      expect(r['failure'], isNull);
+      expect(
+        [
+          for (final v in await there.db.getResourceHistory(
+            fhir.R4ResourceType.CodeSystem,
+            'cs',
+          ))
+            v.toJson()['title'],
+        ],
+        ['ADMIN EDIT'],
+      );
+    });
+
+    test('after a first sync, only the edit goes up too', () async {
+      await save(here.db, start);
+      expect((await sync(upstream: true))['failure'], isNull);
+      await specLoad(here.db, 'cs', 'stock');
+      await edit(here.db, 'cs', 'ADMIN EDIT');
+
+      final r = await sync(upstream: true);
+
+      expect(r['failure'], isNull);
+      expect(
+        [
+          for (final v in await there.db.getResourceHistory(
+            fhir.R4ResourceType.CodeSystem,
+            'cs',
+          ))
+            v.toJson()['title'],
+        ],
+        ['ADMIN EDIT'],
+      );
+    });
+
+    test(
+        'after a first sync, a copy deleted and made again goes up in one '
+        'Bundle', () async {
+      await save(here.db, start);
+      expect((await sync(upstream: true))['failure'], isNull);
+      await specLoad(here.db, 'cs', 'stock');
+      await Future<void>.delayed(const Duration(milliseconds: 3));
+      await here.db.deleteResource(fhir.R4ResourceType.CodeSystem, 'cs');
+      await edit(here.db, 'cs', 'RECREATED');
+      peerRequests.clear();
+
+      final r = await sync(upstream: true);
+
+      expect(r['failure'], isNull);
+      expect(await title(there.db, 'cs'), 'RECREATED');
+      expect(
+        peerRequests.where((q) => q.startsWith('POST history')),
+        hasLength(1),
+        reason: '$peerRequests',
+      );
+    });
+
+    test(
+        'a copy deleted and made again goes to an upstream without it in '
+        'one Bundle, without the delete', () async {
+      await specLoad(here.db, 'cs', 'stock');
+      await Future<void>.delayed(const Duration(milliseconds: 3));
+      await here.db.deleteResource(fhir.R4ResourceType.CodeSystem, 'cs');
+      await edit(here.db, 'cs', 'RECREATED');
+
+      final r = await sync(upstream: true);
+
+      expect(r['failure'], isNull);
+      expect(
+        [
+          for (final v in await there.db.getResourceHistory(
+            fhir.R4ResourceType.CodeSystem,
+            'cs',
+          ))
+            v.toJson()['title'],
+        ],
+        ['RECREATED'],
+      );
+      // The first copy's Bundle was taken: nothing sent again one by one.
+      expect(
+        peerRequests.where((q) => q.startsWith('POST')),
+        hasLength(1),
+        reason: '$peerRequests',
+      );
+    });
+
+    test("an administrator's edit makes it this server's own, and it syncs",
+        () async {
+      await specLoad(here.db, 'edited', 'loaded');
+      // A client save drops the tag (FhirDao.serverOwnedTags).
+      await here.db.saveResource(
+        fhir.CodeSystem.fromJson({
+          'resourceType': 'CodeSystem',
+          'id': 'edited',
+          'status': 'active',
+          'content': 'complete',
+          'title': 'ours',
+          'meta': {
+            'tag': [
+              {'system': specTagSystem, 'code': specTagCode},
+            ],
+          },
+        }),
+      );
+      expect(
+        isSpecVersion(
+          (await here.db.getResource(fhir.R4ResourceType.CodeSystem, 'edited'))
+              ?.toJson(),
+        ),
+        isFalse,
+      );
+
+      final r = await sync();
+
+      expect(r['failure'], isNull);
+      expect(await title(there.db, 'edited'), 'ours');
+    });
+  });
+
   group('runs that do not finish', () {
     /// The peer, failing every write after [allowed] writes went through,
     /// including the entries of a batch past that count.

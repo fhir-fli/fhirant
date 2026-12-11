@@ -1,0 +1,5 @@
+Running build hooks...Running build hooks...00:00 +0: loading test/probe_tmp/version_reuse_test.dart
+00:00 +0: probe
+after create/delete/create: [1:female, 1:male]
+after update: [2:other, 1:female]
+00:00 +1: All tests passed!

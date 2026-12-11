@@ -20,10 +20,36 @@ import 'package:fhirant_server/src/sync/sync_endpoint.dart';
 ///   and both would notify the same endpoint.
 const syncSkippedTypes = {'AuditEvent', 'Subscription'};
 
+/// Resource types a device's sync also leaves alone ([MainServerSync]: a
+/// phone with its ground server, the ground server with the cloud server).
+///
+/// - `SearchParameter`: it changes what a server indexes, so a device may
+///   not write one on either side (`authorizeRequest`, 403). Sent anyway,
+///   each would fail every run and keep the cursor from moving, so nothing
+///   else would ever be settled. Each server's administrator adds their own.
+const deviceSkippedTypes = {'SearchParameter'};
+
+/// Whether [json], a version as a history gives it, carries the
+/// specification tag (fhirant_db spec_tag.dart): one of the 4,212
+/// conformance resources each server loads from its own copy of the
+/// specification. A sync leaves those alone, as `$export` and `$backup` do
+/// (backup_service.dart): each side already has them, the peer refuses a
+/// device's write of a SearchParameter (`authorizeRequest`), and the copy
+/// would overwrite the peer's own load. Measured on a phone 2026-12-10
+/// (tool/device_checks/runs/2026-12-10-r3/NOTES.md): the first upload sent
+/// the phone's specification and was refused 844 times.
+bool isSpecVersion(Map<String, dynamic>? json) {
+  final tags = (json?['meta'] as Map?)?['tag'];
+  if (tags is! List) return false;
+  return tags.any(
+    (t) => t is Map && t['system'] == specTagSystem && t['code'] == specTagCode,
+  );
+}
+
 /// Counts and findings of one sync.
 class SyncReport {
-  /// Resources either side changed since the last sync, minus
-  /// [syncSkippedTypes].
+  /// Resources either side changed since the last sync, minus those the
+  /// sync leaves alone (`Synchronizer._skipped`).
   int considered = 0;
 
   /// Of those, already the same on both sides as the last sync left them.
@@ -121,6 +147,7 @@ class SyncJobs {
     required SyncClient remote,
     StorageFloor? floor,
     bool peerIsUpstream = false,
+    Set<String> alsoSkipped = const {},
     void Function()? onDone,
   }) async {
     // Two starts at once in this process both reach the claim; the store
@@ -152,6 +179,7 @@ class SyncJobs {
         remote: remote,
         floor: floor,
         peerIsUpstream: peerIsUpstream,
+        alsoSkipped: alsoSkipped,
         report: job.report,
         stillHeld: () {
           if (lost) throw const SyncLeaseLost();
@@ -258,6 +286,7 @@ class Synchronizer {
     this.floor,
     this.stillHeld,
     this.peerIsUpstream = false,
+    this.alsoSkipped = const {},
   });
 
   /// This server's store, for the sync bookkeeping.
@@ -286,6 +315,10 @@ class Synchronizer {
   /// version this side saved, not only the merged record.
   final bool peerIsUpstream;
 
+  /// Resource types this run leaves alone besides [syncSkippedTypes]
+  /// ([deviceSkippedTypes] for a device's sync).
+  final Set<String> alsoSkipped;
+
   /// The most bytes of resources one batch carries: under the 16 MiB body
   /// a fhirant peer takes by default (`maxRequestBody`), with room for the
   /// Bundle around them. A larger resource goes in a batch of its own.
@@ -296,28 +329,53 @@ class Synchronizer {
   int _toHereBytes = 0;
   int _toPeerBytes = 0;
 
-  static bool _skipped(String key) =>
-      syncSkippedTypes.contains(key.split('/').first);
+  /// Keys whose newest version on that side is the specification's
+  /// ([isSpecVersion]).
+  final Set<String> _specHere = {};
+  final Set<String> _specThere = {};
+
+  /// Whether the sync leaves [key] alone: a type in [syncSkippedTypes] or
+  /// [alsoSkipped], or
+  /// a resource that, on every side that changed it, is still the
+  /// specification's. An administrator's edit saves it without the tag
+  /// (`FhirDao.serverOwnedTags`), and then it is this server's own and
+  /// syncs as any resource.
+  bool _skipped(String key) {
+    final type = key.split('/').first;
+    if (syncSkippedTypes.contains(type) || alsoSkipped.contains(type)) {
+      return true;
+    }
+    final here = _seenHere.containsKey(key);
+    final there = _seenThere.containsKey(key);
+    return (here || there) &&
+        (!here || _specHere.contains(key)) &&
+        (!there || _specThere.contains(key));
+  }
+
+  final Map<String, _Seen> _seenHere = {};
+  final Map<String, _Seen> _seenThere = {};
 
   /// Runs the sync.
   Future<void> run() async {
     final cursor = await db.syncCursor(peer);
 
-    final seenHere = <String, _Seen>{};
+    final seenHere = _seenHere;
+    // A history lists each resource's newest version first (R4B
+    // http.html §3.1.0.12), so the first entry of a key is the one kept.
     final here = await local.scan(cursor?.localSince, (key, version) {
-      seenHere.putIfAbsent(
-        key,
-        () =>
-            (versionId: version?.versionId, deleted: version?.deleted ?? false),
-      );
+      if (seenHere.containsKey(key)) return;
+      seenHere[key] =
+          (versionId: version?.versionId, deleted: version?.deleted ?? false);
+      if (isSpecVersion(version?.json)) _specHere.add(key);
     });
 
-    final seenThere = <String, _Seen>{};
+    final seenThere = _seenThere;
     final copied = <String>{};
     final there = await remote.scan(cursor?.remoteSince, (key, version) async {
       if (seenThere.containsKey(key)) return;
       seenThere[key] =
           (versionId: version?.versionId, deleted: version?.deleted ?? false);
+      if (isSpecVersion(version?.json)) _specThere.add(key);
       // Only the peer ever had it: its newest version, read just now.
       if (here.whole &&
           !_skipped(key) &&
@@ -350,7 +408,9 @@ class Synchronizer {
           key,
           version,
           toPeer: true,
-          versions: peerIsUpstream ? await local.history(key) : null,
+          versions: peerIsUpstream
+              ? _ownVersions(await local.history(key), firstCopy: true)
+              : null,
         );
       });
       await _flush(toPeer: true);
@@ -410,6 +470,24 @@ class Synchronizer {
         localSince: here.latest ?? cursor?.localSince,
       );
     }
+  }
+
+  /// [versions] less the specification's copies ([isSpecVersion]): each
+  /// server holds its own, so an upstream is sent only what was saved here.
+  /// For a first copy ([firstCopy]: the peer has never had the resource),
+  /// also less the deletes before the first save left: a peer refuses a
+  /// delete of what it does not hold (404), and the whole Bundle with it.
+  static List<SyncVersion> _ownVersions(
+    List<SyncVersion> versions, {
+    bool firstCopy = false,
+  }) {
+    final own = [
+      for (final v in versions)
+        if (!isSpecVersion(v.json)) v,
+    ];
+    if (!firstCopy) return own;
+    final from = own.indexWhere((v) => !v.deleted);
+    return from < 0 ? const [] : own.sublist(from);
   }
 
   Future<void> _queue(
@@ -629,7 +707,9 @@ class Synchronizer {
         key,
         versions.last,
         toPeer: toPeer,
-        versions: toPeer && peerIsUpstream ? versions : null,
+        versions: toPeer && peerIsUpstream
+            ? _ownVersions(versions, firstCopy: true)
+            : null,
       );
       return;
     }
@@ -644,14 +724,25 @@ class Synchronizer {
     final here = _split(mine, pair?.local);
     final there = _split(theirs, pair?.remote);
     final merged = mergeResource(local: here, remote: there);
-    for (final c in merged.conflicts) {
-      report.conflicts.add(
-        '$key ${c.field}: ${c.winner.name} kept '
-        '(here ${c.localAt.toIso8601String()}, '
-        'peer ${c.remoteAt.toIso8601String()})',
-      );
+    var json = merged.json;
+    // One side still holds the specification's copy and the other changed
+    // it: the change is kept, whatever the times, and that is no clash.
+    // The copy's time is when that server loaded the specification, so a
+    // server set up after an administrator's edit would otherwise write the
+    // copy over it.
+    final specMine = mine.isNotEmpty && isSpecVersion(mine.last.json);
+    final specTheirs = theirs.isNotEmpty && isSpecVersion(theirs.last.json);
+    if (mine.isNotEmpty && theirs.isNotEmpty && specMine != specTheirs) {
+      json = specMine ? theirs.last.json : mine.last.json;
+    } else {
+      for (final c in merged.conflicts) {
+        report.conflicts.add(
+          '$key ${c.field}: ${c.winner.name} kept '
+          '(here ${c.localAt.toIso8601String()}, '
+          'peer ${c.remoteAt.toIso8601String()})',
+        );
+      }
     }
-    final json = merged.json;
 
     // The floor is checked before anything is written, so a refusal here
     // leaves both sides as they were.
@@ -673,7 +764,7 @@ class Synchronizer {
       there,
       json,
       toPeer: true,
-      carry: peerIsUpstream ? here.since : const [],
+      carry: peerIsUpstream ? _ownVersions(here.since) : const [],
     );
     if (peerNow == null) return;
     final hereNow = await _apply(local, key, here, json, toPeer: false);

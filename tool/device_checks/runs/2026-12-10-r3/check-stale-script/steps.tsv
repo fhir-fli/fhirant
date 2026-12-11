@@ -1,0 +1,5 @@
+phase	step	expected	got	verdict	time
+setup	cloud_up	yes	yes	PASS	19:41:37
+setup	phone_health	200	200	PASS	19:41:37
+setup	register_at_cloud	201	404	FAIL	19:41:38
+setup	set_receiver	200	401	FAIL	19:41:38
