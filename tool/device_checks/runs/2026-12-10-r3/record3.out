@@ -1,0 +1,5 @@
+record put_r3-doze-2140 expected=201 got=201 PASS
+record screen_off_r3-doze-2140 expected=false got=false PASS
+record doze_r3-doze-2140 expected=IDLE got=IDLE PASS
+record at_cloud_r3-doze-2140 expected=yes got=yes PASS
+r3-doze-2140 arrived after 163 s (polled every 15 s)

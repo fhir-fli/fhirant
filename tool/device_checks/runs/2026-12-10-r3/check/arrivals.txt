@@ -1,1 +1,3 @@
-r3-screen-off arrived after 78 s (polled every 15 s)
+r3-off-2112 arrived after 323 s (polled every 15 s)
+r3-doze-2140 arrived after 163 s (polled every 15 s)
+r3-doze-2145 arrived after 266 s (polled every 15 s)

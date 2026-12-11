@@ -28,3 +28,23 @@ Grey entered the phone's code to open fhirant's store (Secure mode); the server 
   422 "No StructureDefinition found for resourceType: AuditEvent". Script now passes it.
 - Stopped 19:45 (the cloud log runs to 19:45:41): receiver cleared on the phone, cloud stopped. Next: install the fixed build,
   then screen-off and Doze runs with a new patient id each.
+
+## After the fix (phone: release APK of PR #168's last commit; script below)
+
+Grey entered the phone code again (a new install locks the store). check-run1-spec-sent holds
+the run above; check holds these.
+- setup 21:29 PASS; the cloud now loads its own specification.
+- Screen off (r3-off-2112): saved 21:29:55, screen off 21:29:56 (sleep button). The upload
+  started on its 5-minute timer at 21:33:23 (cloud log: token, then history reads), and the
+  record was at the cloud at the 21:35:19 poll: 323 s. The screen stayed off from the sleep
+  key until 328.6 s later (dumpsys power mLastSleepTime/mLastWakeTime, power_after_run2.txt).
+  The access log went through too (last_success 21:35:03). No refused write.
+- Doze, try 1 (r3-doze-2140): unplugging the battery after the sleep key woke the screen
+  0.5 s later and it stayed on (polls.tsv: Awake, IDLE); not counted. The script now unplugs
+  first.
+- Doze (r3-doze-2145): unplugged, screen off, `deviceidle force-idle`: Dozing and IDLE at
+  every poll; the record reached the cloud in 266 s.
+- Not tested: Doze the phone enters by itself after lying still (with its maintenance
+  windows), and days without a network.
+- Cleanup: the three test patients deleted on the phone (204), receiver cleared, cloud stopped,
+  battery reset, forwards removed.

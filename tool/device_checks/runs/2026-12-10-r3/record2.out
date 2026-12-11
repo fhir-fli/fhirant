@@ -1,0 +1,4 @@
+record put_r3-off-2112 expected=201 got=201 PASS
+record screen_off_r3-off-2112 expected=false got=false PASS
+record at_cloud_r3-off-2112 expected=yes got=yes PASS
+r3-off-2112 arrived after 323 s (polled every 15 s)

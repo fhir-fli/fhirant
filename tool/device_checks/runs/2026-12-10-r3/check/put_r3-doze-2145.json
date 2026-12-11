@@ -1,0 +1,1 @@
+{"resourceType":"Patient","id":"r3-doze-2145","meta":{"extension":[{"extension":[{"url":"name","valueString":"1796956747129.0.01fcae060f0cdf21.f900c81de1fb76fc"}],"url":"http://fhirant.fhir-fli.dev/StructureDefinition/field-stamps"}],"versionId":"1","lastUpdated":"2026-12-11T02:39:07.130202Z"},"name":[{"family":"Okello","given":["Akena"]}]}

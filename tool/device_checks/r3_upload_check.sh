@@ -104,10 +104,14 @@ record)
     -d "{\"resourceType\":\"Patient\",\"id\":\"$pid\",\"name\":[{\"family\":\"Okello\",\"given\":[\"Akena\"]}]}" \
     "$PHONE/Patient/$pid")
   check "put_$pid" 201 "$code"
+  # Unplugged before the screen goes off: Android wakes the screen when the
+  # power state changes (measured 2026-12-10: unplugging after the sleep key
+  # woke it 0.5 s later and it stayed on).
+  [ "$idle" = idle ] && { a shell dumpsys battery unplug >/dev/null; sleep 3; }
   a shell input keyevent KEYCODE_SLEEP
+  sleep 2
   check "screen_off_$pid" false "$(a shell dumpsys power | grep -o 'mWakefulness=[A-Za-z]*' | grep -q Awake && echo true || echo false)"
   if [ "$idle" = idle ]; then
-    a shell dumpsys battery unplug >/dev/null
     a shell dumpsys deviceidle force-idle > "$dir/idle_$pid.txt" 2>&1
     check "doze_$pid" IDLE "$(a shell dumpsys deviceidle get deep | tr -d '\r')"
   fi
@@ -116,7 +120,9 @@ record)
   for i in $(seq 48); do
     sleep 15
     code=$(c -o "$dir/cloud_$pid.json" -w '%{http_code}' -H "authorization: Bearer $T" "$CLOUD/Patient/$pid")
-    printf '%s\t%s\t%s\n' "$(date +%T)" "$pid" "$code" >> "$dir/polls.tsv"
+    awake=$(a shell dumpsys power | grep -o 'mWakefulness=[A-Za-z]*' | cut -d= -f2)
+    idlestate=$(a shell dumpsys deviceidle get deep | tr -d '\r')
+    printf '%s\t%s\t%s\t%s\t%s\n' "$(date +%T)" "$pid" "$code" "$awake" "$idlestate" >> "$dir/polls.tsv"
     [ "$code" = 200 ] && { got=yes; break; }
   done
   check "at_cloud_$pid" yes "$got"
@@ -131,7 +137,7 @@ record)
 cleanup)
   T=$(cloud_token); PT=$(phone_token)
   for pid in $(cut -f2 "$dir/polls.tsv" 2>/dev/null | sort -u); do
-    check "delete_phone_$pid" 200 "$(p -o /dev/null -w '%{http_code}' -X DELETE $PHONE/Patient/$pid)"
+    check "delete_phone_$pid" 204 "$(p -o /dev/null -w '%{http_code}' -X DELETE $PHONE/Patient/$pid)"
   done
   p -o /dev/null -X PUT -H 'content-type: application/json' -d '{"receiver":null}' $PHONE/admin/audit-forwarding
   kill "$(cat "$dir/cloud/pid")" 2>/dev/null
