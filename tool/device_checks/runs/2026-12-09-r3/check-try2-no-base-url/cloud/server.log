@@ -1,0 +1,106 @@
+Running build hooks...Running build hooks...{"timestamp":"2026-12-09T21:40:52.989853","level":"INFO","message":"FHIRANT_JWT_SECRET not set; using a generated secret persisted at /home/grey/.cache/claude-wt/fhirant-r3/tool/device_checks/runs/2026-12-09-r3/check/cloud/db/.jwt_secret. Never give two servers the same secret.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:40:53.007130","level":"INFO","message":"Initializing database at /home/grey/.cache/claude-wt/fhirant-r3/tool/device_checks/runs/2026-12-09-r3/check/cloud/db","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:40:55.220890","level":"INFO","message":"Database initialized successfully","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:40:55.227863","level":"WARNING","message":"Spec directory not found at /app/fhir_spec, skipping","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:40:55.934314","level":"INFO","message":"Administrator \"cloudcheck\" created from the environment","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:40:56.024244","level":"INFO","message":"Server started at https://0.0.0.0:18443","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:40:56.025163","level":"INFO","message":"HTTPS server running on port 18443","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:40:56.025462","level":"INFO","message":"Server running. Press Ctrl+C to stop.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:40:56.453491","level":"INFO","message":"GET /health - 200 (38ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:40:57.535627","level":"INFO","message":"POST /auth/login - 200 (250ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:40:58.101589","level":"INFO","message":"App registered by admin","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:40:58.137111","level":"INFO","message":"PUT /admin/clients/urn:uuid:3b3dcd2e-7575-49f1-9c55-10ddbcb25d29 - 201 (287ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:41:06.076936","level":"INFO","message":"POST /auth/login - 200 (148ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:41:21.224940","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:41:21.233869","level":"INFO","message":"GET /Patient/{id} - 404 (33ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:41:36.317760","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:41:36.319967","level":"INFO","message":"GET /Patient/{id} - 404 (18ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:41:51.400518","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:41:51.402298","level":"INFO","message":"GET /Patient/{id} - 404 (14ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:42:06.497664","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:42:06.499422","level":"INFO","message":"GET /Patient/{id} - 404 (26ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:42:21.588618","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:42:21.590391","level":"INFO","message":"GET /Patient/{id} - 404 (13ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:42:36.677378","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:42:36.678690","level":"INFO","message":"GET /Patient/{id} - 404 (16ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:42:51.777019","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:42:51.779752","level":"INFO","message":"GET /Patient/{id} - 404 (25ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:43:06.895928","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:43:06.897876","level":"INFO","message":"GET /Patient/{id} - 404 (24ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:43:21.986156","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:43:21.987528","level":"INFO","message":"GET /Patient/{id} - 404 (15ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:43:36.859578","level":"INFO","message":"GET /.well-known/smart-configuration - 200 (3ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:43:36.867633","level":"INFO","message":"GET /.well-known/smart-configuration - 200 (1ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:43:37.063990","level":"INFO","message":"POST /auth/token - 400 (142ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:43:37.153822","level":"INFO","message":"POST /auth/token - 400 (74ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:43:37.171950","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:43:37.176088","level":"INFO","message":"GET /Patient/{id} - 404 (87ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:43:52.294881","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:43:52.296369","level":"INFO","message":"GET /Patient/{id} - 404 (15ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:44:07.394715","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:44:07.396205","level":"INFO","message":"GET /Patient/{id} - 404 (10ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:44:22.483127","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:44:22.484931","level":"INFO","message":"GET /Patient/{id} - 404 (13ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:44:37.568519","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:44:37.569811","level":"INFO","message":"GET /Patient/{id} - 404 (7ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:44:52.668014","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:44:52.669967","level":"INFO","message":"GET /Patient/{id} - 404 (22ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:45:07.790339","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:45:07.792066","level":"INFO","message":"GET /Patient/{id} - 404 (13ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:45:22.928855","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:45:22.935948","level":"INFO","message":"GET /Patient/{id} - 404 (31ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:45:38.026666","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:45:38.029909","level":"INFO","message":"GET /Patient/{id} - 404 (17ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:45:53.125220","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:45:53.126252","level":"INFO","message":"GET /Patient/{id} - 404 (22ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:46:08.224913","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:46:08.230864","level":"INFO","message":"GET /Patient/{id} - 404 (15ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:46:23.343748","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:46:23.347374","level":"INFO","message":"GET /Patient/{id} - 404 (23ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:46:38.464710","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:46:38.467954","level":"INFO","message":"GET /Patient/{id} - 404 (41ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:46:53.561864","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:46:53.564645","level":"INFO","message":"GET /Patient/{id} - 404 (21ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:47:08.643157","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:47:08.645037","level":"INFO","message":"GET /Patient/{id} - 404 (13ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:47:23.737142","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:47:23.739182","level":"INFO","message":"GET /Patient/{id} - 404 (17ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:47:38.828676","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:47:38.834300","level":"INFO","message":"GET /Patient/{id} - 404 (22ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:47:53.938879","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:47:53.939827","level":"INFO","message":"GET /Patient/{id} - 404 (12ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:48:09.064441","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:48:09.065696","level":"INFO","message":"GET /Patient/{id} - 404 (20ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:48:24.151518","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:48:24.154791","level":"INFO","message":"GET /Patient/{id} - 404 (12ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:48:39.234517","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:48:39.235547","level":"INFO","message":"GET /Patient/{id} - 404 (7ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:48:54.343850","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:48:54.344860","level":"INFO","message":"GET /Patient/{id} - 404 (14ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:49:09.434403","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:49:09.435967","level":"INFO","message":"GET /Patient/{id} - 404 (13ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:49:24.521280","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:49:24.522406","level":"INFO","message":"GET /Patient/{id} - 404 (7ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:49:39.601154","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:49:39.603471","level":"INFO","message":"GET /Patient/{id} - 404 (13ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:49:54.663015","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:49:54.664148","level":"INFO","message":"GET /Patient/{id} - 404 (8ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:50:09.749667","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:50:09.750856","level":"INFO","message":"GET /Patient/{id} - 404 (14ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:50:24.839132","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:50:24.843083","level":"INFO","message":"GET /Patient/{id} - 404 (20ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:50:39.924830","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:50:39.926967","level":"INFO","message":"GET /Patient/{id} - 404 (17ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:50:55.007519","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:50:55.010341","level":"INFO","message":"GET /Patient/{id} - 404 (12ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:51:10.092145","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:51:10.094136","level":"INFO","message":"GET /Patient/{id} - 404 (11ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:51:25.170027","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:51:25.172256","level":"INFO","message":"GET /Patient/{id} - 404 (11ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:51:40.253943","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:51:40.258852","level":"INFO","message":"GET /Patient/{id} - 404 (20ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:51:55.349695","level":"WARNING","message":"Resource of type Patient with ID: {id} not found.","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:51:55.351646","level":"INFO","message":"GET /Patient/{id} - 404 (13ms) from 127.0.0.1","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:52:11.875713","level":"INFO","message":"Received SIGTERM, shutting down server...","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:52:11.886657","level":"INFO","message":"Server stopped","error":null,"stackTrace":null}
+{"timestamp":"2026-12-09T21:52:11.926778","level":"INFO","message":"Server stopped successfully","error":null,"stackTrace":null}

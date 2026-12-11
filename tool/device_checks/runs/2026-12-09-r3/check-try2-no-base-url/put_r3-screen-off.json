@@ -1,0 +1,1 @@
+{"resourceType":"Patient","id":"r3-screen-off","meta":{"extension":[{"extension":[{"url":"name","valueString":"1796870464418.0.01fcae060f0cdf21.f900c81de1fb76fc"}],"url":"http://fhirant.fhir-fli.dev/StructureDefinition/field-stamps"}],"versionId":"1","lastUpdated":"2026-12-10T02:41:04.418643Z"},"name":[{"family":"Okello","given":["Akena"]}]}
