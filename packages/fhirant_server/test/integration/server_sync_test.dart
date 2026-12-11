@@ -623,6 +623,76 @@ void main() {
       });
     }
 
+    test('to an upstream without it, only the edit goes, not the copy',
+        () async {
+      await specLoad(here.db, 'cs', 'stock');
+      await edit(here.db, 'cs', 'ADMIN EDIT');
+
+      final r = await sync(upstream: true);
+
+      expect(r['failure'], isNull);
+      expect(
+        [
+          for (final v in await there.db.getResourceHistory(
+            fhir.R4ResourceType.CodeSystem,
+            'cs',
+          ))
+            v.toJson()['title'],
+        ],
+        ['ADMIN EDIT'],
+      );
+    });
+
+    test('after a first sync, only the edit goes up too', () async {
+      await save(here.db, start);
+      expect((await sync(upstream: true))['failure'], isNull);
+      await specLoad(here.db, 'cs', 'stock');
+      await edit(here.db, 'cs', 'ADMIN EDIT');
+
+      final r = await sync(upstream: true);
+
+      expect(r['failure'], isNull);
+      expect(
+        [
+          for (final v in await there.db.getResourceHistory(
+            fhir.R4ResourceType.CodeSystem,
+            'cs',
+          ))
+            v.toJson()['title'],
+        ],
+        ['ADMIN EDIT'],
+      );
+    });
+
+    test(
+        'a copy deleted and made again goes to an upstream without it in '
+        'one Bundle, without the delete', () async {
+      await specLoad(here.db, 'cs', 'stock');
+      await Future<void>.delayed(const Duration(milliseconds: 3));
+      await here.db.deleteResource(fhir.R4ResourceType.CodeSystem, 'cs');
+      await edit(here.db, 'cs', 'RECREATED');
+
+      final r = await sync(upstream: true);
+
+      expect(r['failure'], isNull);
+      expect(
+        [
+          for (final v in await there.db.getResourceHistory(
+            fhir.R4ResourceType.CodeSystem,
+            'cs',
+          ))
+            v.toJson()['title'],
+        ],
+        ['RECREATED'],
+      );
+      // The first copy's Bundle was taken: nothing sent again one by one.
+      expect(
+        peerRequests.where((q) => q.startsWith('POST')),
+        hasLength(1),
+        reason: '$peerRequests',
+      );
+    });
+
     test("an administrator's edit makes it this server's own, and it syncs",
         () async {
       await specLoad(here.db, 'edited', 'loaded');

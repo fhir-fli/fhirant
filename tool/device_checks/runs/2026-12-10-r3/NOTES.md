@@ -17,7 +17,7 @@ Grey entered the phone's code to open fhirant's store (Secure mode); the server 
   device may not write a SearchParameter), of the 1,414 the specification ships, reached
   before the run was stopped. Of the
   265 POST 200s, 2 were transactions of 501 and 500 entries, 262 single-entry transactions
-  and 1 an access-log batch whose 19 entries all failed. This cloud had no specification
+  and 1 an access-log batch whose 19 entries all failed. One POST got 429 (rate limit). This cloud had no specification
   loaded, so its CodeSystems were created by the upload (version 1), not overwritten. The
   upload was still going at 19:44:50 with 1,535 access-log records waiting. Same defect as
   the one found 2026-11-29 and not fixed then. Fix (PR #168): sync leaves spec-tagged

@@ -408,8 +408,9 @@ class Synchronizer {
           key,
           version,
           toPeer: true,
-          versions:
-              peerIsUpstream ? _ownVersions(await local.history(key)) : null,
+          versions: peerIsUpstream
+              ? _ownVersions(await local.history(key), firstCopy: true)
+              : null,
         );
       });
       await _flush(toPeer: true);
@@ -473,10 +474,21 @@ class Synchronizer {
 
   /// [versions] less the specification's copies ([isSpecVersion]): each
   /// server holds its own, so an upstream is sent only what was saved here.
-  static List<SyncVersion> _ownVersions(List<SyncVersion> versions) => [
-        for (final v in versions)
-          if (!isSpecVersion(v.json)) v,
-      ];
+  /// For a first copy ([firstCopy]: the peer has never had the resource),
+  /// also less the deletes before the first save left: a peer refuses a
+  /// delete of what it does not hold (404), and the whole Bundle with it.
+  static List<SyncVersion> _ownVersions(
+    List<SyncVersion> versions, {
+    bool firstCopy = false,
+  }) {
+    final own = [
+      for (final v in versions)
+        if (!isSpecVersion(v.json)) v,
+    ];
+    if (!firstCopy) return own;
+    final from = own.indexWhere((v) => !v.deleted);
+    return from < 0 ? const [] : own.sublist(from);
+  }
 
   Future<void> _queue(
     String key,
@@ -695,7 +707,9 @@ class Synchronizer {
         key,
         versions.last,
         toPeer: toPeer,
-        versions: toPeer && peerIsUpstream ? _ownVersions(versions) : null,
+        versions: toPeer && peerIsUpstream
+            ? _ownVersions(versions, firstCopy: true)
+            : null,
       );
       return;
     }
