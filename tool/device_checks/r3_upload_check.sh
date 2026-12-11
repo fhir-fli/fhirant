@@ -100,13 +100,14 @@ print(json.dumps({"name":"Ground server (OnePlus)","jwks":r["jwks"],
 record)
   pid=$3; idle=${4:-}
   PT=$(phone_token)
+  saved=$(date +%s)  # arrival is timed from the save
   code=$(p -o "$dir/put_$pid.json" -w '%{http_code}' -X PUT -H 'content-type: application/fhir+json' \
     -d "{\"resourceType\":\"Patient\",\"id\":\"$pid\",\"name\":[{\"family\":\"Okello\",\"given\":[\"Akena\"]}]}" \
     "$PHONE/Patient/$pid")
   check "put_$pid" 201 "$code"
   # Unplugged before the screen goes off: Android wakes the screen when the
-  # power state changes (measured 2026-12-10: unplugging after the sleep key
-  # woke it 0.5 s later and it stayed on).
+  # power state changes (2026-12-10: unplugging after the sleep key woke it,
+  # and it stayed on; runs/2026-12-10-r3/NOTES.md).
   [ "$idle" = idle ] && { a shell dumpsys battery unplug >/dev/null; sleep 3; }
   a shell input keyevent KEYCODE_SLEEP
   sleep 2
@@ -115,7 +116,7 @@ record)
     a shell dumpsys deviceidle force-idle > "$dir/idle_$pid.txt" 2>&1
     check "doze_$pid" IDLE "$(a shell dumpsys deviceidle get deep | tr -d '\r')"
   fi
-  start=$(date +%s); got=no
+  got=no
   T=$(cloud_token)
   for i in $(seq 48); do
     sleep 15
@@ -126,7 +127,7 @@ record)
     [ "$code" = 200 ] && { got=yes; break; }
   done
   check "at_cloud_$pid" yes "$got"
-  echo "$pid arrived after $(( $(date +%s) - start )) s (polled every 15 s)" | tee -a "$dir/arrivals.txt"
+  echo "$pid arrived $(( $(date +%s) - saved )) s after it was saved (polled every 15 s)" | tee -a "$dir/arrivals.txt"
   if [ "$idle" = idle ]; then
     a shell dumpsys deviceidle unforce >/dev/null
     a shell dumpsys battery reset >/dev/null
@@ -136,6 +137,9 @@ record)
   ;;
 cleanup)
   T=$(cloud_token); PT=$(phone_token)
+  # Whatever an idle run that died partway left faked.
+  a shell dumpsys deviceidle unforce >/dev/null
+  a shell dumpsys battery reset >/dev/null
   for pid in $(cut -f2 "$dir/polls.tsv" 2>/dev/null | sort -u); do
     check "delete_phone_$pid" 204 "$(p -o /dev/null -w '%{http_code}' -X DELETE $PHONE/Patient/$pid)"
   done
