@@ -665,6 +665,28 @@ void main() {
     });
 
     test(
+        'after a first sync, a copy deleted and made again goes up in one '
+        'Bundle', () async {
+      await save(here.db, start);
+      expect((await sync(upstream: true))['failure'], isNull);
+      await specLoad(here.db, 'cs', 'stock');
+      await Future<void>.delayed(const Duration(milliseconds: 3));
+      await here.db.deleteResource(fhir.R4ResourceType.CodeSystem, 'cs');
+      await edit(here.db, 'cs', 'RECREATED');
+      peerRequests.clear();
+
+      final r = await sync(upstream: true);
+
+      expect(r['failure'], isNull);
+      expect(await title(there.db, 'cs'), 'RECREATED');
+      expect(
+        peerRequests.where((q) => q.startsWith('POST history')),
+        hasLength(1),
+        reason: '$peerRequests',
+      );
+    });
+
+    test(
         'a copy deleted and made again goes to an upstream without it in '
         'one Bundle, without the delete', () async {
       await specLoad(here.db, 'cs', 'stock');
