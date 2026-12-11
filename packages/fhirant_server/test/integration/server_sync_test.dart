@@ -594,16 +594,32 @@ void main() {
           'the copy a server loaded after it', () async {
         final (edited, later) =
             editedThere ? (there.db, here.db) : (here.db, there.db);
-        await specLoad(edited, 'cs', 'stock');
+        // Two releases of the specification: the copies differ.
+        await specLoad(edited, 'cs', 'stock-edited-side');
         await edit(edited, 'cs', 'ADMIN EDIT');
         await Future<void>.delayed(const Duration(milliseconds: 3));
-        await specLoad(later, 'cs', 'stock');
+        await specLoad(later, 'cs', 'stock-later-side');
 
         final r = await sync(upstream: true);
 
         expect(r['failure'], isNull);
         expect(await title(here.db, 'cs'), 'ADMIN EDIT');
         expect(await title(there.db, 'cs'), 'ADMIN EDIT');
+        // Keeping the edit was no clash.
+        expect(r['conflict'], isNull);
+        // This side's copy did not go up into the peer's history.
+        expect(
+          [
+            for (final v in await there.db.getResourceHistory(
+              fhir.R4ResourceType.CodeSystem,
+              'cs',
+            ))
+              v.toJson()['title'],
+          ],
+          isNot(
+            contains(editedThere ? 'stock-later-side' : 'stock-edited-side'),
+          ),
+        );
       });
     }
 

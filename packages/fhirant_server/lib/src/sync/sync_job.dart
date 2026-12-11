@@ -408,7 +408,8 @@ class Synchronizer {
           key,
           version,
           toPeer: true,
-          versions: peerIsUpstream ? await local.history(key) : null,
+          versions:
+              peerIsUpstream ? _ownVersions(await local.history(key)) : null,
         );
       });
       await _flush(toPeer: true);
@@ -469,6 +470,13 @@ class Synchronizer {
       );
     }
   }
+
+  /// [versions] less the specification's copies ([isSpecVersion]): each
+  /// server holds its own, so an upstream is sent only what was saved here.
+  static List<SyncVersion> _ownVersions(List<SyncVersion> versions) => [
+        for (final v in versions)
+          if (!isSpecVersion(v.json)) v,
+      ];
 
   Future<void> _queue(
     String key,
@@ -687,7 +695,7 @@ class Synchronizer {
         key,
         versions.last,
         toPeer: toPeer,
-        versions: toPeer && peerIsUpstream ? versions : null,
+        versions: toPeer && peerIsUpstream ? _ownVersions(versions) : null,
       );
       return;
     }
@@ -702,22 +710,24 @@ class Synchronizer {
     final here = _split(mine, pair?.local);
     final there = _split(theirs, pair?.remote);
     final merged = mergeResource(local: here, remote: there);
-    for (final c in merged.conflicts) {
-      report.conflicts.add(
-        '$key ${c.field}: ${c.winner.name} kept '
-        '(here ${c.localAt.toIso8601String()}, '
-        'peer ${c.remoteAt.toIso8601String()})',
-      );
-    }
     var json = merged.json;
     // One side still holds the specification's copy and the other changed
-    // it: the change is kept, whatever the times. The copy's time is when
-    // that server loaded the specification, so a server set up after an
-    // administrator's edit would otherwise write the copy over it.
+    // it: the change is kept, whatever the times, and that is no clash.
+    // The copy's time is when that server loaded the specification, so a
+    // server set up after an administrator's edit would otherwise write the
+    // copy over it.
     final specMine = mine.isNotEmpty && isSpecVersion(mine.last.json);
     final specTheirs = theirs.isNotEmpty && isSpecVersion(theirs.last.json);
     if (mine.isNotEmpty && theirs.isNotEmpty && specMine != specTheirs) {
       json = specMine ? theirs.last.json : mine.last.json;
+    } else {
+      for (final c in merged.conflicts) {
+        report.conflicts.add(
+          '$key ${c.field}: ${c.winner.name} kept '
+          '(here ${c.localAt.toIso8601String()}, '
+          'peer ${c.remoteAt.toIso8601String()})',
+        );
+      }
     }
 
     // The floor is checked before anything is written, so a refusal here
@@ -740,7 +750,7 @@ class Synchronizer {
       there,
       json,
       toPeer: true,
-      carry: peerIsUpstream ? here.since : const [],
+      carry: peerIsUpstream ? _ownVersions(here.since) : const [],
     );
     if (peerNow == null) return;
     final hereNow = await _apply(local, key, here, json, toPeer: false);

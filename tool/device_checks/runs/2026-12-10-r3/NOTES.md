@@ -12,8 +12,10 @@ Grey entered the phone's code to open fhirant's store (Secure mode); the server 
   5-minute timer firing with the screen off.
 - FOUND: that first upload sent the phone's copy of the FHIR specification (the 4,212
   resources every fhirant loads, tagged spec). The cloud server.log shows 844 refused
-  requests: one 500-entry transaction, then about 422 SearchParameters each refused twice
-  (a 1-entry transaction, then a PUT; 403, a device may not write a SearchParameter). Of the
+  requests: two 500-entry transactions (19:44:26 and 19:45:20, each failing at entry 499),
+  then 421 SearchParameters each refused twice (a 1-entry transaction, then a PUT; 403, a
+  device may not write a SearchParameter), of the 1,414 the specification ships, reached
+  before the run was stopped. Of the
   265 POST 200s, 2 were transactions of 501 and 500 entries, 262 single-entry transactions
   and 1 an access-log batch whose 19 entries all failed. This cloud had no specification
   loaded, so its CodeSystems were created by the upload (version 1), not overwritten. The
@@ -24,5 +26,5 @@ Grey entered the phone's code to open fhirant's store (Secure mode); the server 
 - FOUND (laptop setup, not the product): the cloud had no specification loaded (--spec-path
   missing, default /app/fhir_spec is the Docker path), so it refused the phone's access log:
   422 "No StructureDefinition found for resourceType: AuditEvent". Script now passes it.
-- Stopped 19:45: receiver cleared on the phone, cloud stopped. Next: install the fixed build,
+- Stopped 19:45 (the cloud log runs to 19:45:41): receiver cleared on the phone, cloud stopped. Next: install the fixed build,
   then screen-off and Doze runs with a new patient id each.
