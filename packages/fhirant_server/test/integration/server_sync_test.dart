@@ -573,6 +573,40 @@ void main() {
       });
     }
 
+    // A client save drops the tag (FhirDao.serverOwnedTags): an
+    // administrator's edit.
+    Future<void> edit(FhirAntDb db, String id, String title) async {
+      await Future<void>.delayed(const Duration(milliseconds: 3));
+      await db.saveResource(
+        fhir.CodeSystem.fromJson({
+          'resourceType': 'CodeSystem',
+          'id': id,
+          'status': 'active',
+          'content': 'complete',
+          'title': title,
+        }),
+      );
+    }
+
+    for (final editedThere in [true, false]) {
+      test(
+          'an edit on ${editedThere ? 'the peer' : 'this side'} is kept over '
+          'the copy a server loaded after it', () async {
+        final (edited, later) =
+            editedThere ? (there.db, here.db) : (here.db, there.db);
+        await specLoad(edited, 'cs', 'stock');
+        await edit(edited, 'cs', 'ADMIN EDIT');
+        await Future<void>.delayed(const Duration(milliseconds: 3));
+        await specLoad(later, 'cs', 'stock');
+
+        final r = await sync(upstream: true);
+
+        expect(r['failure'], isNull);
+        expect(await title(here.db, 'cs'), 'ADMIN EDIT');
+        expect(await title(there.db, 'cs'), 'ADMIN EDIT');
+      });
+    }
+
     test("an administrator's edit makes it this server's own, and it syncs",
         () async {
       await specLoad(here.db, 'edited', 'loaded');

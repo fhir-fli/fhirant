@@ -11,11 +11,16 @@ Grey entered the phone's code to open fhirant's store (Secure mode); the server 
   19:38:55 (records_last_attempt) while the screen was on, so this does not show the
   5-minute timer firing with the screen off.
 - FOUND: that first upload sent the phone's copy of the FHIR specification (the 4,212
-  resources every fhirant loads, tagged spec). The cloud refused 844 writes (423 POST, 421
-  PUT SearchParameter, 403: a device may not write a SearchParameter) and took 265, which
-  overwrote its CodeSystems. The upload was still going at 19:44:50 with 1,535 access-log
-  records waiting. Fix: sync leaves spec-tagged resources alone, as $export and $backup do
-  (branch sync-skips-spec).
+  resources every fhirant loads, tagged spec). The cloud server.log shows 844 refused
+  requests: one 500-entry transaction, then about 422 SearchParameters each refused twice
+  (a 1-entry transaction, then a PUT; 403, a device may not write a SearchParameter). Of the
+  265 POST 200s, 2 were transactions of 501 and 500 entries, 262 single-entry transactions
+  and 1 an access-log batch whose 19 entries all failed. This cloud had no specification
+  loaded, so its CodeSystems were created by the upload (version 1), not overwritten. The
+  upload was still going at 19:44:50 with 1,535 access-log records waiting. Same defect as
+  the one found 2026-11-29 and not fixed then. Fix (PR #168): sync leaves spec-tagged
+  resources alone, as $export and $backup do; an edit wins over the other side's untouched
+  copy; a device's sync leaves SearchParameters alone.
 - FOUND (laptop setup, not the product): the cloud had no specification loaded (--spec-path
   missing, default /app/fhir_spec is the Docker path), so it refused the phone's access log:
   422 "No StructureDefinition found for resourceType: AuditEvent". Script now passes it.

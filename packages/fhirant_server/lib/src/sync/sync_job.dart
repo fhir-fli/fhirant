@@ -20,6 +20,15 @@ import 'package:fhirant_server/src/sync/sync_endpoint.dart';
 ///   and both would notify the same endpoint.
 const syncSkippedTypes = {'AuditEvent', 'Subscription'};
 
+/// Resource types a device's sync also leaves alone ([MainServerSync]: a
+/// phone with its ground server, the ground server with the cloud server).
+///
+/// - `SearchParameter`: it changes what a server indexes, so a device may
+///   not write one on either side (`authorizeRequest`, 403). Sent anyway,
+///   each would fail every run and keep the cursor from moving, so nothing
+///   else would ever be settled. Each server's administrator adds their own.
+const deviceSkippedTypes = {'SearchParameter'};
+
 /// Whether [json], a version as a history gives it, carries the
 /// specification tag (fhirant_db spec_tag.dart): one of the 4,212
 /// conformance resources each server loads from its own copy of the
@@ -39,8 +48,8 @@ bool isSpecVersion(Map<String, dynamic>? json) {
 
 /// Counts and findings of one sync.
 class SyncReport {
-  /// Resources either side changed since the last sync, minus
-  /// [syncSkippedTypes].
+  /// Resources either side changed since the last sync, minus those the
+  /// sync leaves alone (`Synchronizer._skipped`).
   int considered = 0;
 
   /// Of those, already the same on both sides as the last sync left them.
@@ -138,6 +147,7 @@ class SyncJobs {
     required SyncClient remote,
     StorageFloor? floor,
     bool peerIsUpstream = false,
+    Set<String> alsoSkipped = const {},
     void Function()? onDone,
   }) async {
     // Two starts at once in this process both reach the claim; the store
@@ -169,6 +179,7 @@ class SyncJobs {
         remote: remote,
         floor: floor,
         peerIsUpstream: peerIsUpstream,
+        alsoSkipped: alsoSkipped,
         report: job.report,
         stillHeld: () {
           if (lost) throw const SyncLeaseLost();
@@ -275,6 +286,7 @@ class Synchronizer {
     this.floor,
     this.stillHeld,
     this.peerIsUpstream = false,
+    this.alsoSkipped = const {},
   });
 
   /// This server's store, for the sync bookkeeping.
@@ -303,6 +315,10 @@ class Synchronizer {
   /// version this side saved, not only the merged record.
   final bool peerIsUpstream;
 
+  /// Resource types this run leaves alone besides [syncSkippedTypes]
+  /// ([deviceSkippedTypes] for a device's sync).
+  final Set<String> alsoSkipped;
+
   /// The most bytes of resources one batch carries: under the 16 MiB body
   /// a fhirant peer takes by default (`maxRequestBody`), with room for the
   /// Bundle around them. A larger resource goes in a batch of its own.
@@ -318,13 +334,17 @@ class Synchronizer {
   final Set<String> _specHere = {};
   final Set<String> _specThere = {};
 
-  /// Whether the sync leaves [key] alone: a type in [syncSkippedTypes], or
+  /// Whether the sync leaves [key] alone: a type in [syncSkippedTypes] or
+  /// [alsoSkipped], or
   /// a resource that, on every side that changed it, is still the
   /// specification's. An administrator's edit saves it without the tag
   /// (`FhirDao.serverOwnedTags`), and then it is this server's own and
   /// syncs as any resource.
   bool _skipped(String key) {
-    if (syncSkippedTypes.contains(key.split('/').first)) return true;
+    final type = key.split('/').first;
+    if (syncSkippedTypes.contains(type) || alsoSkipped.contains(type)) {
+      return true;
+    }
     final here = _seenHere.containsKey(key);
     final there = _seenThere.containsKey(key);
     return (here || there) &&
@@ -689,7 +709,16 @@ class Synchronizer {
         'peer ${c.remoteAt.toIso8601String()})',
       );
     }
-    final json = merged.json;
+    var json = merged.json;
+    // One side still holds the specification's copy and the other changed
+    // it: the change is kept, whatever the times. The copy's time is when
+    // that server loaded the specification, so a server set up after an
+    // administrator's edit would otherwise write the copy over it.
+    final specMine = mine.isNotEmpty && isSpecVersion(mine.last.json);
+    final specTheirs = theirs.isNotEmpty && isSpecVersion(theirs.last.json);
+    if (mine.isNotEmpty && theirs.isNotEmpty && specMine != specTheirs) {
+      json = specMine ? theirs.last.json : mine.last.json;
+    }
 
     // The floor is checked before anything is written, so a refusal here
     // leaves both sides as they were.

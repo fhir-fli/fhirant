@@ -206,6 +206,7 @@ class MainServerSync {
       // The main server is the phone's upstream: it is sent every version the
       // phone saved, not only the merged record (Grey 2026-12-08).
       peerIsUpstream: true,
+      alsoSkipped: deviceSkippedTypes,
       floor: floor,
       onDone: remote.close,
     );

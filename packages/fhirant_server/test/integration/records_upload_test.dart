@@ -180,6 +180,63 @@ void main() {
   });
 
   test(
+      'the specification each server loads, and SearchParameters, stay on '
+      'the ground server, and the rest goes up', () async {
+    await register(const [auditForwardScope, deviceRecordsScope]);
+    // As the specification load saves it: tagged, by the server.
+    await groundDb.saveResources(
+      [
+        fhir.CodeSystem.fromJson({
+          'resourceType': 'CodeSystem',
+          'id': 'from-spec',
+          'status': 'active',
+          'content': 'complete',
+          'meta': {
+            'tag': [
+              {'system': specTagSystem, 'code': specTagCode},
+            ],
+          },
+        }),
+      ],
+      asServer: true,
+    );
+    // The ground server's administrator's own: a device may not write it
+    // at the cloud server (authorizeRequest).
+    await groundDb.saveResource(
+      fhir.SearchParameter.fromJson({
+        'resourceType': 'SearchParameter',
+        'id': 'ward',
+        'url': 'http://example.org/SearchParameter/ward',
+        'name': 'ward',
+        'status': 'active',
+        'description': 'The ward',
+        'code': 'ward',
+        'base': ['Encounter'],
+        'type': 'string',
+        'expression': 'Encounter.location.location.display',
+      }),
+    );
+    await save(groundDb, 'p1', 'male');
+    await startGround();
+
+    await until(() => atCloud('p1'), 'the record');
+    await until(
+      () async =>
+          (await groundDb.auditForwarding())?.recordsLastSuccess != null,
+      'the run recorded as through',
+    );
+    expect((await groundDb.auditForwarding())!.recordsLastError, isNull);
+    expect(
+      await cloudDb.getResource(fhir.R4ResourceType.CodeSystem, 'from-spec'),
+      isNull,
+    );
+    expect(
+      await cloudDb.getResource(fhir.R4ResourceType.SearchParameter, 'ward'),
+      isNull,
+    );
+  });
+
+  test(
       'with the cloud server down, the records go on the first run after it '
       'is back', () async {
     await register(const [auditForwardScope, deviceRecordsScope]);
