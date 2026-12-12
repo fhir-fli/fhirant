@@ -195,18 +195,25 @@ void main() {
   });
 
   test('no temporary files are left behind', () async {
-    final before = Directory.systemTemp
-        .listSync()
-        .where((e) => e.path.contains('fhirant-backup-'))
-        .length;
     final r = await backup({'passphrase': 'correct horse'});
+    // The file is named after the time to the microsecond; the directory
+    // holding it is this request's own. Counting every fhirant-backup-
+    // directory instead failed when another test file, running at the
+    // same time, had a backup open (2026-12-12: expected 2, got 3).
+    final name = RegExp('filename="([^"]+)"')
+        .firstMatch(r.headers['content-disposition']!)!
+        .group(1)!;
+    List<String> holding() => [
+          for (final d in Directory.systemTemp.listSync())
+            if (d is Directory &&
+                d.path.contains('fhirant-backup-') &&
+                File('${d.path}/$name').existsSync())
+              d.path,
+        ];
+    expect(holding(), hasLength(1));
     await for (final _ in r.read()) {}
     // The directory goes when the stream is done.
     await Future<void>.delayed(const Duration(milliseconds: 200));
-    final after = Directory.systemTemp
-        .listSync()
-        .where((e) => e.path.contains('fhirant-backup-'))
-        .length;
-    expect(after, before);
+    expect(holding(), isEmpty);
   });
 }
