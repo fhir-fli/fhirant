@@ -34,4 +34,9 @@ void main() {
     });
     expect(formToMap('a=1&a=2'), {'a': '2'});
   });
+
+  test('a leading byte-order mark is kept, as UTF-8 decode without BOM does',
+      () {
+    expect(parseFormUrlencoded('%EF%BB%BFtoken=x'), [('\uFEFFtoken', 'x')]);
+  });
 }

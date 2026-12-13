@@ -7,6 +7,7 @@ import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/utils/canonical.dart';
 import 'package:fhirant_server/src/utils/db_resource_cache.dart';
 import 'package:fhirant_server/src/utils/operation_outcomes.dart';
+import 'package:fhirant_server/src/utils/parameters_body.dart';
 import 'package:shelf/shelf.dart';
 
 /// `$validate`, per `OperationDefinition/Resource-validate`.
@@ -48,6 +49,9 @@ Future<Response> validateHandler(
     var resourceJson = bodyJson;
     String? profile;
     if (bodyJson['resourceType'] == 'Parameters') {
+      if (parametersProblem(bodyJson) case final problem?) {
+        return outcome(400, fhir.IssueType.invalid, problem);
+      }
       final parts = (bodyJson['parameter'] as List?) ?? const [];
       for (final part in parts.whereType<Map<String, dynamic>>()) {
         switch (part['name']) {

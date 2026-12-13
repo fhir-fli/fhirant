@@ -83,6 +83,45 @@ void main() {
             ],
           }),
         ),
+      // Wrong shapes inside a Parameters resource, which handlers walk as
+      // JSON (review of PR #173: $cql and the forecasts answered these 500).
+      for (final parameter in <Object>[
+        5,
+        [5],
+        [
+          {'name': 5},
+        ],
+        [
+          {'name': 'patientId', 'valueString': 5},
+        ],
+        [
+          {'name': 'patient', 'resource': 5},
+        ],
+        [
+          {
+            'name': 'p',
+            'part': [
+              {'name': 'q', 'valueBoolean': 'yes'},
+            ],
+          },
+        ],
+      ]) ...[
+        (
+          'application/fhir+json',
+          jsonEncode({'resourceType': 'Parameters', 'parameter': parameter}),
+        ),
+        // $cql's `parameters` field holds a Parameters resource of its own.
+        (
+          'application/json',
+          jsonEncode({
+            'cql': 'define X: 1',
+            'parameters': {
+              'resourceType': 'Parameters',
+              'parameter': parameter,
+            },
+          }),
+        ),
+      ],
       ('application/json', '[1,2]'),
       ('application/json', '"text"'),
       // Not JSON, so the OAuth handlers read it as a form; each escape is

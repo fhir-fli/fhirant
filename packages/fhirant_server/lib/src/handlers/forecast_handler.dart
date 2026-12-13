@@ -61,6 +61,10 @@ Future<Response> _handleForecast(
 
     // If the body is already a Parameters resource, use it directly
     if (bodyJson['resourceType'] == 'Parameters') {
+      // The helpers below walk the body's JSON.
+      if (parametersProblem(bodyJson) case final problem?) {
+        return outcome(400, fhir.IssueType.invalid, problem);
+      }
       // Check if they passed a patientId param instead of a Patient resource
       final patientIdParam = _extractPatientId(bodyJson);
       if (patientIdParam != null && !_hasPatientResource(bodyJson)) {

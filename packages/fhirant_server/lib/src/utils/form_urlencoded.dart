@@ -64,7 +64,14 @@ String _decode(String part) {
       output.add(byte);
     }
   }
-  return utf8.decode(output, allowMalformed: true);
+  // Dart's decoder drops a leading byte-order mark (measured 2026-12-12);
+  // the standard's "UTF-8 decode without BOM" keeps it, so it is put back.
+  final text = utf8.decode(output, allowMalformed: true);
+  final bom = output.length >= 3 &&
+      output[0] == 0xEF &&
+      output[1] == 0xBB &&
+      output[2] == 0xBF;
+  return bom && !text.startsWith('\uFEFF') ? '\uFEFF$text' : text;
 }
 
 bool _isHex(int b) =>

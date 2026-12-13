@@ -28,6 +28,73 @@ Map<String, dynamic> parametersToMap(Map<String, dynamic> parameters) {
   return result;
 }
 
+/// What is wrong with the shape of a Parameters resource [json], or null.
+///
+/// Handlers walk a Parameters body as JSON (`p['name'] as String?`), and a
+/// `parameter` that was not a list of objects, a `name` that was not a
+/// string, or a `valueString` that was a number threw a TypeError there
+/// and was answered 500 (found 2026-12-12, review of PR #173). The
+/// generated model does not refuse those either: `Parameters.fromJson`
+/// accepted `{"name": 5}` and `{"valueString": 5}` (measured 2026-12-12).
+///
+/// R4B json.html §2.6.2.3 (read 2026-12-12), verbatim: "The FHIR types
+/// integer and decimal are represented as a JSON number, the FHIR type
+/// boolean as a JSON boolean, and all other types are represented as a
+/// JSON string"; datatypes.html gives unsignedInt and positiveInt "JSON
+/// number" too. Complex types and resources are JSON objects.
+/// Parameters.parameter.name is a string.
+String? parametersProblem(Map<String, dynamic> json) {
+  final list = json['parameter'];
+  if (list == null) return null;
+  if (list is! List) return '"parameter" must be a JSON array';
+  for (final (i, p) in list.indexed) {
+    final where = 'parameter[$i]';
+    if (p is! Map<String, dynamic>) return '$where must be a JSON object';
+    if (p['name'] is! String) return '$where.name must be a string';
+    for (final MapEntry(:key, :value) in p.entries) {
+      if (key == 'resource' && value is! Map<String, dynamic>) {
+        return '$where.resource must be a JSON object';
+      }
+      if (key == 'part') {
+        final nested = parametersProblem({'parameter': value});
+        if (nested != null) return '$where.part: $nested';
+      }
+      if (!key.startsWith('value')) continue;
+      final ok = switch (key) {
+        'valueBoolean' => value is bool,
+        'valueInteger' ||
+        'valueUnsignedInt' ||
+        'valuePositiveInt' =>
+          value is int,
+        'valueDecimal' => value is num,
+        _ when _stringValued.contains(key) => value is String,
+        _ => value is Map<String, dynamic>,
+      };
+      if (!ok) return '$where.$key has the wrong JSON type';
+    }
+  }
+  return null;
+}
+
+/// The value[x] names whose FHIR type is a primitive written as a JSON
+/// string (R4B datatypes.html, the primitive types but the four above).
+const _stringValued = {
+  'valueBase64Binary',
+  'valueCanonical',
+  'valueCode',
+  'valueDate',
+  'valueDateTime',
+  'valueId',
+  'valueInstant',
+  'valueMarkdown',
+  'valueOid',
+  'valueString',
+  'valueTime',
+  'valueUri',
+  'valueUrl',
+  'valueUuid',
+};
+
 /// An operation's input parameters, however the client sent them: the
 /// query string on a GET; on a POST a Parameters resource, any other JSON
 /// object as it is, or (under a form content type) a form-encoded body.
@@ -75,12 +142,16 @@ Future<({Map<String, dynamic> params, Response? refusal})>
       ),
     );
   }
-  return (
-    params: decoded['resourceType'] == 'Parameters'
-        ? parametersToMap(decoded)
-        : decoded,
-    refusal: null,
-  );
+  if (decoded['resourceType'] == 'Parameters') {
+    if (parametersProblem(decoded) case final problem?) {
+      return (
+        params: <String, dynamic>{},
+        refusal: outcome(400, fhir.IssueType.invalid, problem),
+      );
+    }
+    return (params: parametersToMap(decoded), refusal: null);
+  }
+  return (params: decoded, refusal: null);
 }
 
 /// Reads named fields of a JSON object a client sent, and records each one
@@ -106,16 +177,14 @@ final class ClientFields {
   String? string(String name, {Map<String, dynamic>? from, String? within}) =>
       _typed<String>(name, 'a string', from, within);
 
-  /// [name] as a boolean.
-  bool? boolean(String name) => _typed<bool>(name, 'a boolean', null, null);
-
   /// [name] as an integer: a JSON number with no fraction, or (from a
-  /// query string or form, where every value is text) a string of digits.
+  /// query string or form, where every value is text) the FHIR integer
+  /// form, R4B datatypes.html: `[0]|[-+]?[1-9][0-9]*`.
   int? integer(String name) {
     final value = _map[name];
     if (value == null || value is int) return value as int?;
-    if (value is String && int.tryParse(value) != null) {
-      return int.parse(value);
+    if (value is String && RegExp(r'^(0|[-+]?[1-9][0-9]*)$').hasMatch(value)) {
+      return int.tryParse(value);
     }
     _wrong.add('"$name" must be an integer');
     return null;
@@ -124,10 +193,6 @@ final class ClientFields {
   /// [name] as a JSON object.
   Map<String, dynamic>? object(String name) =>
       _typed<Map<String, dynamic>>(name, 'a JSON object', null, null);
-
-  /// [name] as a JSON array.
-  List<dynamic>? array(String name) =>
-      _typed<List<dynamic>>(name, 'a JSON array', null, null);
 
   T? _typed<T>(
     String name,

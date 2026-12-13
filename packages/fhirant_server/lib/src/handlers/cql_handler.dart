@@ -373,8 +373,12 @@ class _EvalParams {
 /// Parse evaluation parameters from a FHIR Parameters resource body.
 /// A Parameters body, read as the plain JSON form: the same names, with
 /// `value[x]` and `resource` entries flattened by [parametersToMap].
-_EvalParams _parseParametersResource(Map<String, dynamic> bodyJson) =>
-    _parsePlainJson(parametersToMap(bodyJson));
+_EvalParams _parseParametersResource(Map<String, dynamic> bodyJson) {
+  if (parametersProblem(bodyJson) case final problem?) {
+    return _EvalParams(problem: problem);
+  }
+  return _parsePlainJson(parametersToMap(bodyJson));
+}
 
 /// Parse evaluation parameters from a plain JSON object (convenience).
 _EvalParams _parsePlainJson(Map<String, dynamic> json) {
@@ -386,15 +390,26 @@ _EvalParams _parsePlainJson(Map<String, dynamic> json) {
         patientId.startsWith('Patient/') ? patientId : 'Patient/$patientId';
   }
 
+  final inputParameters = f.object('parameters');
+  // Read by _buildContext as a Parameters resource, walking its JSON.
+  final inputProblem = inputParameters?['resourceType'] == 'Parameters'
+      ? parametersProblem(inputParameters!)
+      : null;
+
   return _EvalParams(
     subject: subject,
     dataBundle: f.object('data'),
-    inputParameters: f.object('parameters'),
+    inputParameters: inputParameters,
     cqlSource: f.string('cql'),
     elmJson: f.string('elm'),
     url: f.string('url'),
     libraryResource: f.object('library'),
-    problem: f.problem,
+    problem: switch ((f.problem, inputProblem)) {
+      (null, null) => null,
+      (final a?, null) => a,
+      (null, final b?) => 'parameters: $b',
+      (final a?, final b?) => '$a; parameters: $b',
+    },
   );
 }
 

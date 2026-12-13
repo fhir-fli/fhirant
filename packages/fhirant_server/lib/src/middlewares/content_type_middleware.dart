@@ -8,7 +8,8 @@ import 'package:shelf/shelf.dart';
 /// handlers read it:
 ///
 /// - a Content-Type header that is not a media type, and
-/// - a body that shelf would decode as UTF-8 and that is not UTF-8.
+/// - a body that does not decode in the charset shelf will decode it in
+///   (UTF-8 when the header names none or one shelf does not know).
 ///
 /// Every handler reads its body as text, with `Request.readAsString`, but
 /// `$restore`, which streams a backup file to disk (checked 2026-12-12:
@@ -24,8 +25,9 @@ import 'package:shelf/shelf.dart';
 /// Refusing here closes that for every route, whatever each handler
 /// catches.
 ///
-/// shelf decodes as UTF-8 when the header names no charset, names utf-8,
-/// names one it does not know, or is absent; only then is the body checked.
+/// The body is decoded here exactly as `readAsString` will decode it. A
+/// first version checked only UTF-8 bodies, and `charset=us-ascii` with a
+/// byte above 0x7F still reached a handler and a 500 (review of PR #173).
 /// A body larger than the server accepts was refused before this runs
 /// (bodyLimitMiddleware), so reading it whole costs no more than the
 /// handler's own read.
@@ -51,17 +53,19 @@ Middleware contentTypeMiddleware({
           '8.3).',
         );
       }
-      if ((encoding ?? utf8).name != utf8.name ||
-          unread.contains(request.url.path)) {
-        return inner(request);
-      }
+      if (unread.contains(request.url.path)) return inner(request);
       final bytes = [
         for (final chunk in await request.read().toList()) ...chunk,
       ];
+      final charset = encoding ?? utf8;
       try {
-        utf8.decode(bytes);
+        charset.decode(bytes);
       } on FormatException {
-        return _refuse(request, 'The request body is not UTF-8.');
+        return _refuse(
+          request,
+          'The request body is not ${charset.name}, as its Content-Type '
+          'says (or, naming no charset, as UTF-8).',
+        );
       }
       return inner(request.change(body: Stream<List<int>>.value(bytes)));
     };
