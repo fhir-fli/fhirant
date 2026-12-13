@@ -590,10 +590,14 @@ else
     done
     # A backup is a file from an untrusted source too: $restore scans every
     # resource in it, leaves out the infected one and restores the rest.
+    # The backup is encrypted (a plain Bundle is refused, HIPAA risk R10):
+    # the same two Binaries, sealed by
+    # packages/fhirant_server/tool/make_restore_scan_fixture.dart.
     RESPONSE=$(curl -s -w "\n%{http_code}" -X POST "$SCAN_BASE/\$restore" \
       -H "Authorization: Bearer $SCAN_TOKEN" \
-      -H "Content-Type: application/fhir+json" \
-      -d "{\"resourceType\": \"Bundle\", \"type\": \"collection\", \"entry\": [{\"resource\": {\"resourceType\": \"Binary\", \"id\": \"restored-bad\", \"contentType\": \"text/plain\", \"data\": \"$EICAR_B64\"}}, {\"resource\": {\"resourceType\": \"Binary\", \"id\": \"restored-ok\", \"contentType\": \"text/plain\", \"data\": \"$CLEAN_B64\"}}]}")
+      -H "Content-Type: application/json" \
+      -H "X-Backup-Passphrase: restore-scan-fixture" \
+      --data-binary "@$(dirname "$0")/packages/fhirant_server/test/fixtures/restore_scan_backup.json")
     BODY=$(echo "$RESPONSE" | head -n -1)
     STATUS=$(echo "$RESPONSE" | tail -1)
     assert_status "a restore with an infected entry still restores" 200 "$STATUS"
