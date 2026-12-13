@@ -30,14 +30,26 @@ allprojects {
 }
 EOF
 
+# Runs one step with its output in $OUT/<log>; on failure prints the log's
+# end, so a CI run shows why.
+step() {
+  local log=$1
+  shift
+  if ! "$@" > "$OUT/$log" 2>&1; then
+    echo "FAIL: $* (see $OUT/$log); its last lines:"
+    tail -40 "$OUT/$log"
+    exit 1
+  fi
+}
+
 cd "$APP"
-flutter pub get > "$OUT/pub_get.log" 2>&1
+step pub_get.log flutter pub get
 # Writes android/gradlew and android/local.properties (both gitignored).
-flutter build apk --config-only > "$OUT/config_only.log" 2>&1
+step config_only.log flutter build apk --config-only
 cd android
 rm -f app/gradle.lockfile
-./gradlew --init-script "$OUT/lock.init.gradle" :app:dependencies \
-  --configuration releaseRuntimeClasspath --write-locks > "$OUT/gradle.log" 2>&1
+step gradle.log ./gradlew --init-script "$OUT/lock.init.gradle" \
+  :app:dependencies --configuration releaseRuntimeClasspath --write-locks
 full=app/gradle.lockfile
 {
   grep -E '^#' "$full" || true
