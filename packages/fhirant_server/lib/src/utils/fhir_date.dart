@@ -33,3 +33,27 @@ String? fhirDateProblem(String value) {
   }
   return null;
 }
+
+/// The R4B `dateTime` regex (profiles-types.json 4.3.0, `dateTime.value`,
+/// read 2026-12-13, verbatim).
+final RegExp _fhirDateTime = RegExp(
+  '^([0-9]([0-9]([0-9][1-9]|[1-9]0)|[1-9]00)|[1-9]000)'
+  '(-(0[1-9]|1[0-2])(-(0[1-9]|[1-2][0-9]|3[0-1])'
+  r'(T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\.[0-9]+)?'
+  r'(Z|(\+|-)((0[0-9]|1[0-3]):[0-5][0-9]|14:00)))?)?)?$',
+);
+
+/// Why [value] is not a FHIR R4B `dateTime`, or null when it is one: the
+/// regex above, and its date part a day the calendar has (the type's
+/// description, profiles-types.json 4.3.0: "Dates SHALL be valid dates").
+///
+/// fhir_r4 0.15.0 reads "2025-13-45" as "2025", and checks the day only in
+/// an `assert`, off in the compiled server and the release app, so
+/// "2025-02-30" became 2025-03-02 there (review of PR #173).
+String? fhirDateTimeProblem(String value) {
+  if (!_fhirDateTime.hasMatch(value)) {
+    return '"$value" is not a FHIR dateTime.';
+  }
+  final datePart = value.split('T').first;
+  return fhirDateProblem(datePart);
+}

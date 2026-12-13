@@ -624,6 +624,15 @@ Map<String, dynamic> _readElm(String text) {
   if (library is! Map<String, dynamic>) {
     throw const FormatException('The ELM "library" is not an object.');
   }
+  // ELM schema, library.xsd complexType Library (cql.hl7.org/elm/schema/
+  // library.xsd, read 2026-12-13): identifier and schemaIdentifier have
+  // the default minOccurs, 1. Without them `{}` ran as an empty library
+  // and answered 200 with nothing.
+  for (final required in const ['identifier', 'schemaIdentifier']) {
+    if (library[required] is! Map) {
+      throw FormatException('The ELM library has no $required object.');
+    }
+  }
   CqlLibrary.fromJson(library); // Refused here if it is not ELM.
   return library;
 }

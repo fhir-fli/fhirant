@@ -121,13 +121,13 @@ void main() {
     for (final f in Directory('lib/src').listSync(recursive: true)) {
       if (f is! File || !f.path.endsWith('.dart')) continue;
       final text = f.readAsStringSync();
-      for (final m
-          in RegExp(r"\b(?:body|decoded|params|json)\['([a-z_A-Z]+)'\]")
-              .allMatches(text)) {
+      for (final m in RegExp(
+        r"\b\w*(?:body|Body|decoded|Decoded|params|Params|json|Json)\['([a-z_A-Z]+)'\]",
+      ).allMatches(text)) {
         fields.add(m.group(1)!);
       }
       // Fields read through ClientFields (`f.string('elm')`): the pattern
-      // above missed 22 of their 30 names (review of PR #173).
+      // above missed 21 of their 30 names (review of PR #173).
       for (final m in RegExp(
         r"\.(?:string|integer|object)\(\s*'([a-z_A-Z]+)'",
       ).allMatches(text)) {
@@ -146,6 +146,7 @@ void main() {
         'bootstrap_token',
         'assessmentDate',
         'codeA',
+        'map',
       ]),
     );
 
@@ -347,6 +348,42 @@ void main() {
           ],
         };
 
+    Map<String, dynamic> forecast({
+      Map<String, Object> assessmentDate = const {'valueDate': '2026-01-01'},
+      String birthDate = '2025-01-01',
+      String? occurrence,
+    }) =>
+        {
+          'resourceType': 'Parameters',
+          'parameter': [
+            {'name': 'assessmentDate', ...assessmentDate},
+            {
+              'name': 'patient',
+              'resource': {
+                'resourceType': 'Patient',
+                'id': 'p1',
+                'birthDate': birthDate,
+              },
+            },
+            if (occurrence != null)
+              {
+                'name': 'immunization',
+                'resource': {
+                  'resourceType': 'Immunization',
+                  'id': 'i1',
+                  'status': 'completed',
+                  'vaccineCode': {
+                    'coding': [
+                      {'system': 'http://hl7.org/fhir/sid/cvx', 'code': '08'},
+                    ],
+                  },
+                  'patient': {'reference': 'Patient/p1'},
+                  'occurrenceDateTime': occurrence,
+                },
+              },
+          ],
+        };
+
     final cases = <String, (String, Object)>{
       'elm not JSON': (
         r'/Library/$evaluate',
@@ -383,19 +420,54 @@ void main() {
         r'/$immds-forecast-who',
         {'patientId': 'nope', 'assessmentDate': '2025-02-30'},
       ),
+      // With a Patient, so the refusal is the date's and not the missing
+      // patient's (review of PR #173: without one this case passed with
+      // the fix taken out).
       'forecast Parameters date month 13': (
         r'/$immds-forecast',
-        parameters('assessmentDate', 'valueDate', '2025-13-45'),
+        forecast(assessmentDate: {'valueDate': '2025-13-45'}),
+      ),
+      'forecast Parameters date as a string': (
+        r'/$immds-forecast',
+        forecast(assessmentDate: {'valueString': '2025-06-01'}),
+      ),
+      'forecast Parameters date as a dateTime': (
+        r'/$immds-forecast',
+        forecast(assessmentDate: {'valueDateTime': '2020-01-01'}),
+      ),
+      'forecast inline birthDate month 13': (
+        r'/$immds-forecast',
+        forecast(birthDate: '2025-13-45'),
+      ),
+      'forecast inline birthDate not a day': (
+        r'/$immds-forecast',
+        forecast(birthDate: '2025-02-30'),
+      ),
+      'forecast dose date month 13': (
+        r'/$immds-forecast',
+        forecast(occurrence: '2025-13-45'),
+      ),
+      'elm an empty object': (
+        r'/$cql',
+        {'elm': '{}'},
+      ),
+      'elm library without identifier': (
+        r'/Library/$evaluate',
+        parameters('elm', 'valueString', '{"library": {}}'),
       ),
       'register role a number': (
         '/auth/register',
         {'username': 'abcdef', 'role': 5},
       ),
     };
+    // Every case is sent and the misses listed together, so a failure
+    // names each case that is not refused, not just the first.
+    final notRefused = <String>[];
     for (final MapEntry(key: name, value: (path, body)) in cases.entries) {
       final status = await post(path, body);
-      expect(status, inInclusiveRange(400, 499), reason: name);
+      if (status < 400 || status > 499) notRefused.add('$name: $status');
     }
+    expect(notRefused, isEmpty);
   });
 
   test('ELM as the translator writes it, and a valid forecast date, work',
@@ -426,7 +498,10 @@ void main() {
       final out = await r.readAsString();
       expect(r.statusCode, 200, reason: out);
       expect(out, contains('TwoPlusTwo'));
-      expect(out, contains('4'));
+      expect(
+        out,
+        contains('{"name":"TwoPlusTwo","valueInteger":4}'),
+      );
     }
     final forecast = await post(
       r'/$immds-forecast',
