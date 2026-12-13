@@ -8,7 +8,7 @@ import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/fhirant_server.dart'
     show BackupService, FhirAntServer;
 import 'package:fhirant_server/src/handlers/backup_handler.dart'
-    show backupHandler, deleteStaleBackupDirs, staleBackupAge;
+    show backupHandler, deleteStaleBackupDirs, restoreHandler, staleBackupAge;
 import 'package:shelf/shelf.dart';
 import 'package:test/test.dart';
 
@@ -364,5 +364,41 @@ void main() {
     final outcome = jsonDecode(await restored.readAsString());
     expect(restored.statusCode, 400, reason: '$outcome');
     expect(outcome['issue'][0]['code'], 'business-rule');
+  });
+
+  // The sweep spares a restore's folder while the upload is still coming
+  // in, and the folder goes when the restore ends, refused or not.
+  test('the sweep never deletes a restore in progress', () async {
+    final temp = Directory.systemTemp.createTempSync('own_temp_');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final upload = StreamController<List<int>>();
+    final restoring = restoreHandler(
+      Request(
+        'POST',
+        Uri.parse(r'http://localhost:8080/$restore'),
+        body: upload.stream,
+        headers: {'content-type': 'application/fhir+json'},
+      ),
+      db,
+      temp: temp,
+    );
+    upload.add(utf8.encode('{"resourceType": "Bundle", '));
+    // Until the upload is being written: the folder exists a moment before
+    // the handler registers it.
+    bool writing() => temp
+        .listSync(recursive: true)
+        .any((e) => e is File && e.path.endsWith('/upload'));
+    for (var i = 0; i < 100 && !writing(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(writing(), isTrue);
+    final later = DateTime.now().add(staleBackupAge * 2);
+    expect(deleteStaleBackupDirs(temp, now: later), 0);
+    upload.add(utf8.encode('"type": "collection", "entry": []}'));
+    await upload.close();
+    final r = await restoring;
+    // A plain Bundle: refused (R10), and its folder gone with it.
+    expect(r.statusCode, 400);
+    expect(temp.listSync(), isEmpty);
   });
 }

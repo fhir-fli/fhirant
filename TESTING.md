@@ -24,7 +24,7 @@ must use `flutter test`; the pure Dart ones must use `dart test`.
 
 ## Test Organization
 
-### fhirant_server — Handler Tests (24 files)
+### fhirant_server — Handler Tests (30 of the 39 files)
 
 | File | Description |
 |------|-------------|

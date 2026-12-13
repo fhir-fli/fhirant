@@ -112,8 +112,14 @@ Future<Response> backupHandler(
 /// download the client broke off, or a response nobody read, left a full
 /// encrypted copy of the store in the system temporary folder. The
 /// every-route tests left 888 of them, 17 GB, and filled this machine's
-/// disk (2026-12-13). Directories whose stream was never listened to at
-/// all are removed by [deleteStaleBackupDirs].
+/// disk (2026-12-13).
+///
+/// A body nobody ever listens to keeps its directory, in use, for the
+/// life of the process: the sweep ([deleteStaleBackupDirs]) skips it. A
+/// server never does this: shelf_io listens to every response body and
+/// cancels it when the client hangs up, before or during the download
+/// (probed by the review of PR #175). An in-process caller must read or
+/// cancel the body.
 Stream<List<int>> backupBody(File file, Directory dir) async* {
   try {
     yield* file.openRead();
@@ -192,10 +198,11 @@ Future<Response> restoreHandler(
   FhirAntDb dbInterface, {
   bool authenticationEnabled = true,
   FileScanner? fileScanner,
+  Directory? temp,
 }) async {
   Directory? dir;
   try {
-    dir = await Directory.systemTemp.createTemp('fhirant-restore-');
+    dir = await (temp ?? Directory.systemTemp).createTemp('fhirant-restore-');
     _inUse.add(dir.path);
     final upload = File('${dir.path}/upload');
     // Not `request.read().pipe(sink)`: behind dart:io the body is a
