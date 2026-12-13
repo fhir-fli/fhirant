@@ -127,7 +127,8 @@ void main() {
         fields.add(m.group(1)!);
       }
       // Fields read through ClientFields (`f.string('elm')`): the pattern
-      // above missed 21 of their 30 names (review of PR #173).
+      // above finds only 11 of their 30 names (counted by the review of
+      // PR #173, 2026-12-13), so they are collected here.
       for (final m in RegExp(
         r"\.(?:string|integer|object)\(\s*'([a-z_A-Z]+)'",
       ).allMatches(text)) {
