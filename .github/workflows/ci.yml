@@ -86,8 +86,8 @@ jobs:
   # The dependency versions that ship, against the OSV vulnerability
   # database: the committed lock files and the Android libraries in the
   # release APK. It fails on any advisory, and first proves the scanner
-  # flags a known one (jose 0.3.2). tool/osv_check.sh says what it does not
-  # cover.
+  # flags a known one in each kind of lock (jose 0.3.2, ring 0.17.11, okio
+  # 3.3.0). tool/osv_check.sh says what it does not cover.
   osv:
     runs-on: ubuntu-latest
     timeout-minutes: 30

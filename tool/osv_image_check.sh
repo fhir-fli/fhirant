@@ -53,8 +53,8 @@ sed -i 's/^Version: .*/Version: 2.41-12+deb13u5/' "$probe/var/lib/dpkg/status.d/
 printf 'FROM scratch\nCOPY . /\n' > "$OUT/probe.Dockerfile"
 docker build -q -t fhirant-osv-probe:latest -f "$OUT/probe.Dockerfile" "$probe" > "$OUT/probe_build.log" 2>&1 ||
   { echo "FAIL: could not build the probe image; see $OUT/probe_build.log"; exit 2; }
+trap 'docker rmi fhirant-osv-probe:latest > /dev/null 2>&1' EXIT
 scan fhirant-osv-probe:latest probe
-docker rmi fhirant-osv-probe:latest > /dev/null 2>&1
 
 scan "$IMAGE" scan
 
