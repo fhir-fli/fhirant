@@ -69,9 +69,9 @@ class BackupService {
   }
 
   /// Restores the file at [path]: an encrypted SQLite backup from
-  /// [createFile], an encrypted Bundle envelope from [create], or a plain
-  /// FHIR Bundle, told apart by the first byte (JSON starts with `{`; a
-  /// SQLCipher file starts with its random salt).
+  /// [createFile] or an encrypted Bundle envelope from [create], told apart
+  /// by the first byte (JSON starts with `{`; a SQLCipher file starts with
+  /// its random salt). A plain FHIR Bundle is refused ([decode]).
   ///
   /// [withServerState] is [FhirAntDb.restoreEncrypted]'s: false brings in
   /// the FHIR record only. A Bundle carries nothing else in any case.
@@ -212,21 +212,23 @@ class BackupService {
   /// Whether [payload] is one of our encrypted envelopes rather than a plain
   /// Bundle.
   ///
-  /// Callers use it to decide whether to ask for a passphrase at all: a FHIR
-  /// Bundle produced elsewhere restores without one.
+  /// A plain Bundle is refused on restore ([decode]).
   static bool isEncrypted(String payload) => BackupCrypto.isEnvelope(payload);
 
-  /// Decrypts [payload] when it is an envelope, and returns the Bundle JSON.
+  /// Decrypts [payload], an encrypted envelope, and returns the Bundle JSON.
   ///
-  /// A plain Bundle passes through untouched: importing FHIR produced
-  /// elsewhere is legitimate, and refusing it would not make anything safer
-  /// since the caller already holds the data.
+  /// A plain Bundle is refused ([BackupNotEncrypted]). It used to restore,
+  /// as "importing FHIR produced elsewhere"; HIPAA risk R10
+  /// (hipaa-program 02-risk-analysis.md, risk management plan row 9,
+  /// "refuse unencrypted restore") closes that, so a backup of patient
+  /// records is never one that moved unencrypted. Records from elsewhere go
+  /// in as a transaction or batch Bundle, through the FHIR API.
   ///
   /// Throws [BackupDecryptionException] on a wrong passphrase or tampered
   /// bytes, and [BackupPassphraseRequired] when an envelope arrives without
   /// one.
   static String decode(String payload, String? passphrase) {
-    if (!BackupCrypto.isEnvelope(payload)) return payload;
+    if (!BackupCrypto.isEnvelope(payload)) throw const BackupNotEncrypted();
     if (passphrase == null || passphrase.isEmpty) {
       throw const BackupPassphraseRequired(
         'This backup is encrypted and cannot be read without its passphrase',
@@ -341,6 +343,19 @@ class BackupScanUnavailable implements Exception {
 ///
 /// An Exception rather than an ArgumentError: a caller omitting the passphrase
 /// is an expected condition to report back, not a bug in the calling code.
+/// A restore was handed a file that is not encrypted (a plain FHIR
+/// Bundle); see [BackupService.decode].
+class BackupNotEncrypted implements Exception {
+  const BackupNotEncrypted();
+
+  String get message => 'This file is not an encrypted FHIRant backup. A '
+      'restore takes only an encrypted backup, made by Export or '
+      r'$backup.';
+
+  @override
+  String toString() => message;
+}
+
 class BackupPassphraseRequired implements Exception {
   const BackupPassphraseRequired(this.message);
 

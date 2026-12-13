@@ -7,6 +7,7 @@ import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/fhirant_server.dart';
 import 'package:fhirant_server/src/services/backup_service.dart';
 import 'package:fhirant_server/src/services/file_scanner.dart';
+import 'package:fhirant_server/src/utils/backup_crypto.dart';
 import 'package:shelf/shelf.dart';
 import 'package:test/test.dart';
 
@@ -166,8 +167,9 @@ void main() {
     }
   }
 
-  test('a Bundle backup: the infected entries are left out, the rest restores',
-      () async {
+  test(
+      'a Bundle envelope backup: the infected entries are left out, the '
+      'rest restores', () async {
     final bundle = jsonEncode({
       'resourceType': 'Bundle',
       'type': 'collection',
@@ -180,7 +182,11 @@ void main() {
           {'resource': r.toJson()},
       ],
     });
-    final r = await restore(scanned(), utf8.encode(bundle));
+    // An encrypted envelope: a plain Bundle is refused (HIPAA risk R10).
+    final r = await restore(
+      scanned(),
+      utf8.encode(BackupCrypto.encrypt(bundle, passphrase)),
+    );
     final outcome = await bodyOf(r);
     expect(r.statusCode, 200, reason: '$outcome');
     final text = diagnostics(outcome);
@@ -265,13 +271,16 @@ void main() {
     test('$kind backup with the scanner down: 503, nothing restored', () async {
       final body = kind == 'a Bundle'
           ? utf8.encode(
-              jsonEncode({
-                'resourceType': 'Bundle',
-                'type': 'collection',
-                'entry': [
-                  {'resource': binary('ok', clean).toJson()},
-                ],
-              }),
+              BackupCrypto.encrypt(
+                jsonEncode({
+                  'resourceType': 'Bundle',
+                  'type': 'collection',
+                  'entry': [
+                    {'resource': binary('ok', clean).toJson()},
+                  ],
+                }),
+                passphrase,
+              ),
             )
           : await encryptedBackup();
       clamd.mode = ClamdMode.hangUp;

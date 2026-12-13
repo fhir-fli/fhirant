@@ -7,6 +7,7 @@ import 'package:fhirant/src/screens/dashboard_screen.dart';
 import 'package:fhirant/src/screens/gated.dart';
 import 'package:fhirant/src/screens/onboarding_screen.dart';
 import 'package:fhirant/src/services/database_service.dart';
+import 'package:fhirant/src/services/export_leftovers.dart';
 import 'package:fhirant/src/services/server_service.dart';
 import 'package:fhirant/src/services/server_task.dart' show authDisabledKey;
 import 'package:fhirant/src/services/store_locks.dart';
@@ -55,6 +56,18 @@ class _FhirantStartupState extends State<FhirantStartup> {
       // path_provider may fail on some platforms — skip file logging
     }
     FhirantLogging().initialize(logFilePath: logFilePath);
+
+    // Exports left in the temporary folder (HIPAA risk R10).
+    try {
+      final removed =
+          await deleteLeftoverExports(await getTemporaryDirectory());
+      if (removed > 0) {
+        FhirantLogging().logInfo('Deleted $removed leftover export file(s)');
+      }
+    } catch (e, stackTrace) {
+      FhirantLogging()
+          .logError('Could not delete leftover exports', e, stackTrace);
+    }
 
     // Initialize foreground task for Android
     if (Platform.isAndroid) {

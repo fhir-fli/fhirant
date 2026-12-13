@@ -162,8 +162,12 @@ void main() {
       final request = Request(
         'POST',
         Uri.parse(r'http://localhost:8080/$restore'),
-        body: jsonEncode(bundle.toJson()),
-        headers: {'content-type': 'application/fhir+json'},
+        // Sealed: a plain Bundle is refused (HIPAA risk R10).
+        body: BackupCrypto.encrypt(jsonEncode(bundle.toJson()), _passphrase),
+        headers: {
+          'content-type': 'application/fhir+json',
+          'x-backup-passphrase': _passphrase,
+        },
       );
       final response = await restoreHandler(request, mockDb);
 
@@ -225,13 +229,34 @@ void main() {
       );
     });
 
-    test('malformed JSON that starts like JSON is reported as invalid JSON',
+    test('malformed JSON that starts like JSON is refused as unencrypted',
         () async {
       final request = Request(
         'POST',
         Uri.parse(r'http://localhost:8080/$restore'),
         body: '{not-json{{{',
         headers: {'content-type': 'application/fhir+json'},
+      );
+      final response = await restoreHandler(request, mockDb);
+      expect(response.statusCode, equals(400));
+      final body =
+          jsonDecode(await response.readAsString()) as Map<String, dynamic>;
+      expect(
+        (body['issue'] as List)[0]['diagnostics'],
+        contains('not an encrypted'),
+      );
+    });
+
+    test('an envelope holding malformed JSON is reported as invalid JSON',
+        () async {
+      final request = Request(
+        'POST',
+        Uri.parse(r'http://localhost:8080/$restore'),
+        body: BackupCrypto.encrypt('{not-json{{{', _passphrase),
+        headers: {
+          'content-type': 'application/fhir+json',
+          'x-backup-passphrase': _passphrase,
+        },
       );
       final response = await restoreHandler(request, mockDb);
       expect(response.statusCode, equals(400));
@@ -249,8 +274,11 @@ void main() {
       final request = Request(
         'POST',
         Uri.parse(r'http://localhost:8080/$restore'),
-        body: jsonEncode(patient.toJson()),
-        headers: {'content-type': 'application/fhir+json'},
+        body: BackupCrypto.encrypt(jsonEncode(patient.toJson()), _passphrase),
+        headers: {
+          'content-type': 'application/fhir+json',
+          'x-backup-passphrase': _passphrase,
+        },
       );
       final response = await restoreHandler(request, mockDb);
 
@@ -289,8 +317,12 @@ void main() {
       final request = Request(
         'POST',
         Uri.parse(r'http://localhost:8080/$restore'),
-        body: jsonEncode(bundle.toJson()),
-        headers: {'content-type': 'application/fhir+json'},
+        // Sealed: a plain Bundle is refused (HIPAA risk R10).
+        body: BackupCrypto.encrypt(jsonEncode(bundle.toJson()), _passphrase),
+        headers: {
+          'content-type': 'application/fhir+json',
+          'x-backup-passphrase': _passphrase,
+        },
       );
       final response = await restoreHandler(request, mockDb);
 
@@ -317,8 +349,12 @@ void main() {
       final request = Request(
         'POST',
         Uri.parse(r'http://localhost:8080/$restore'),
-        body: jsonEncode(bundle.toJson()),
-        headers: {'content-type': 'application/fhir+json'},
+        // Sealed: a plain Bundle is refused (HIPAA risk R10).
+        body: BackupCrypto.encrypt(jsonEncode(bundle.toJson()), _passphrase),
+        headers: {
+          'content-type': 'application/fhir+json',
+          'x-backup-passphrase': _passphrase,
+        },
       );
       final response = await restoreHandler(request, mockDb);
 
@@ -464,12 +500,9 @@ void main() {
       verifyNever(() => mockDb.saveResource(any()));
     });
 
-    test('a plain Bundle is still accepted, for importing FHIR from elsewhere',
-        () async {
-      when(() => mockDb.saveResource(any())).thenAnswer(
-        (i) async => i.positionalArguments.first as fhir.Resource,
-      );
-
+    test(
+        'a plain Bundle is refused: a restore takes only an encrypted '
+        'backup (HIPAA risk R10)', () async {
       final restore = await restoreHandler(
         Request(
           'POST',
@@ -487,7 +520,11 @@ void main() {
         mockDb,
       );
 
-      expect(restore.statusCode, equals(200));
+      expect(restore.statusCode, equals(400));
+      final body =
+          jsonDecode(await restore.readAsString()) as Map<String, dynamic>;
+      expect((body['issue'] as List)[0]['code'], 'security');
+      verifyNever(() => mockDb.saveResource(any()));
     });
   });
 }

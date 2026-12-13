@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:fhirant/src/services/export_leftovers.dart';
 import 'package:fhirant/src/state/server_state.dart';
 import 'package:fhirant_db/fhirant_db.dart' show BackupOtherSchema;
 import 'package:fhirant_server/fhirant_server.dart';
@@ -112,6 +115,7 @@ class _BackupCardState extends State<BackupCard> {
     if (passphrase == null || !mounted) return;
 
     setState(() => _busy = true);
+    File? file;
     try {
       final db = context.read<ServerState>().db;
       final stamp = DateTime.now()
@@ -123,10 +127,11 @@ class _BackupCardState extends State<BackupCard> {
       // passphrase, streamed by SQLite. The Bundle-in-JSON envelope this
       // replaced was built in memory and could not reach a real store's
       // size (REVIEW-2026-09-06 finding 33; 215 s for 7 GB measured).
-      final file = await BackupService.createFile(
+      file = await BackupService.createFile(
         db,
         passphrase,
-        '${(await getTemporaryDirectory()).path}/fhirant-backup-$stamp.sqlite',
+        '${(await getTemporaryDirectory()).path}/'
+        '$exportFilePrefix$stamp.sqlite',
       );
 
       // The share sheet is what makes the file reach anywhere useful: another
@@ -141,6 +146,18 @@ class _BackupCardState extends State<BackupCard> {
     } catch (e) {
       _say('Backup failed: $e', error: true);
     } finally {
+      // HIPAA risk R10: the export is not left on the phone. The share
+      // sheet has its own copy (share_plus copies the file before handing
+      // it over), so ours can go as soon as it returns; that copy is
+      // removed at the next start (deleteLeftoverExports).
+      try {
+        if (file != null && file.existsSync()) file.deleteSync();
+      } catch (e) {
+        _say(
+          'The backup file could not be deleted from this phone: $e',
+          error: true,
+        );
+      }
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -154,22 +171,20 @@ class _BackupCardState extends State<BackupCard> {
     final path = picked?.files.single.path;
     if (path == null || !mounted) return;
 
-    // Only ask for a passphrase when the file actually needs one: a plain
-    // FHIR Bundle produced elsewhere restores without it. An encrypted
-    // SQLite backup and an encrypted envelope both need one. Both checks
-    // read the file's head, not the file.
-    final isJson = await BackupService.isJsonFile(path);
-    final needsPassphrase =
-        !isJson || await BackupService.isEncryptedFile(path);
-    if (!mounted) return;
-    String? passphrase;
-    if (needsPassphrase) {
-      passphrase = await showDialog<String>(
-        context: context,
-        builder: (_) => const _PassphraseDialog(confirming: false),
-      );
-      if (passphrase == null || !mounted) return;
+    // A plain FHIR Bundle is refused before a passphrase is asked for
+    // (HIPAA risk R10: a restore takes only an encrypted backup). Both
+    // checks read the file's head, not the file.
+    if (await BackupService.isJsonFile(path) &&
+        !await BackupService.isEncryptedFile(path)) {
+      _say(const BackupNotEncrypted().message, error: true);
+      return;
     }
+    if (!mounted) return;
+    final passphrase = await showDialog<String>(
+      context: context,
+      builder: (_) => const _PassphraseDialog(confirming: false),
+    );
+    if (passphrase == null || !mounted) return;
 
     setState(() => _busy = true);
     try {
@@ -194,6 +209,8 @@ class _BackupCardState extends State<BackupCard> {
       );
     } on BackupOtherSchema catch (e) {
       _say(e.toString(), error: true);
+    } on BackupNotEncrypted catch (e) {
+      _say(e.message, error: true);
     } on BackupPassphraseRequired catch (e) {
       _say(e.message, error: true);
     } on FormatException catch (e) {

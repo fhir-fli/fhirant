@@ -418,8 +418,8 @@ void main() {
   });
 
   test(
-      'a Bundle envelope and a plain Bundle still restore through the '
-      'same door', () async {
+      'a Bundle envelope restores through the same door; a plain Bundle '
+      'is refused (HIPAA risk R10)', () async {
     await db.saveResource(patient('p1', 'Alpha'));
     final envelope = File('${dir.path}/backup.json')
       ..writeAsStringSync(await BackupService.create(db, 'correct horse'));
@@ -433,6 +433,14 @@ void main() {
     );
     expect(result.saved, 1);
     expect(await families(fresh), ['Alpha']);
+    final plain = File('${dir.path}/plain.json')
+      ..writeAsStringSync(
+        jsonEncode((await BackupService.bundle(db)).toJson()),
+      );
+    await expectLater(
+      BackupService.restoreFile(fresh, plain.path, passphrase: 'correct horse'),
+      throwsA(isA<BackupNotEncrypted>()),
+    );
     await fresh.close();
   });
 }

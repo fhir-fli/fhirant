@@ -173,6 +173,8 @@ Future<Response> restoreHandler(
       );
     } on BackupOtherSchema catch (e) {
       return outcome(400, fhir.IssueType.notSupported, e.toString());
+    } on BackupNotEncrypted catch (e) {
+      return outcome(400, fhir.IssueType.security, e.message);
     } on BackupPassphraseRequired {
       return outcome(
         400,
