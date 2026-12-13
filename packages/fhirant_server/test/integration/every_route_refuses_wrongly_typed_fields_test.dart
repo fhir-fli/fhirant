@@ -49,7 +49,8 @@ void main() {
     // instance operation ($meta-add, $validate-code on a CodeSystem) reads
     // the body instead of answering 404 first.
     for (final json in <Map<String, dynamic>>[
-      {'resourceType': 'Patient', 'id': 'nope'},
+      // A birthDate, so a forecast for it reads its body (review of PR #173).
+      {'resourceType': 'Patient', 'id': 'nope', 'birthDate': '2024-01-01'},
       {
         'resourceType': 'CodeSystem',
         'id': 'nope',
@@ -119,14 +120,34 @@ void main() {
     final fields = <String>{};
     for (final f in Directory('lib/src').listSync(recursive: true)) {
       if (f is! File || !f.path.endsWith('.dart')) continue;
+      final text = f.readAsStringSync();
       for (final m
           in RegExp(r"\b(?:body|decoded|params|json)\['([a-z_A-Z]+)'\]")
-              .allMatches(f.readAsStringSync())) {
+              .allMatches(text)) {
+        fields.add(m.group(1)!);
+      }
+      // Fields read through ClientFields (`f.string('elm')`): the pattern
+      // above missed 22 of their 30 names (review of PR #173).
+      for (final m in RegExp(
+        r"\.(?:string|integer|object)\(\s*'([a-z_A-Z]+)'",
+      ).allMatches(text)) {
         fields.add(m.group(1)!);
       }
     }
-    // Control: the field list holds names known to be read.
-    expect(fields, containsAll(['grant_type', 'refresh_token', 'username']));
+    // Control: the field list holds names known to be read, each way.
+    expect(
+      fields,
+      containsAll([
+        'grant_type',
+        'refresh_token',
+        'username',
+        'elm',
+        'library',
+        'bootstrap_token',
+        'assessmentDate',
+        'codeA',
+      ]),
+    );
 
     final bodies = <(String, String)>[
       for (final value in <Object>[5, true, <Object>[], <String, Object>{}])
@@ -342,6 +363,30 @@ void main() {
           'status': 5,
         }),
       ),
+      'elm library a number': (
+        r'/Library/$evaluate',
+        parameters('elm', 'valueString', '{"library": 5}'),
+      ),
+      'forecast date not a date': (
+        r'/$immds-forecast',
+        {'patientId': 'nope', 'assessmentDate': 'abcdefgh'},
+      ),
+      'forecast date empty': (
+        r'/$immds-forecast',
+        {'patientId': 'nope', 'assessmentDate': ''},
+      ),
+      'forecast date month 13': (
+        r'/$immds-forecast',
+        {'patientId': 'nope', 'assessmentDate': '2025-13-45'},
+      ),
+      'forecast date not a day': (
+        r'/$immds-forecast-who',
+        {'patientId': 'nope', 'assessmentDate': '2025-02-30'},
+      ),
+      'forecast Parameters date month 13': (
+        r'/$immds-forecast',
+        parameters('assessmentDate', 'valueDate', '2025-13-45'),
+      ),
       'register role a number': (
         '/auth/register',
         {'username': 'abcdef', 'role': 5},
@@ -351,5 +396,42 @@ void main() {
       final status = await post(path, body);
       expect(status, inInclusiveRange(400, 499), reason: name);
     }
+  });
+
+  test('ELM as the translator writes it, and a valid forecast date, work',
+      () async {
+    Future<Response> post(String path, Object body) async => handler(
+          Request(
+            'POST',
+            Uri.parse('http://localhost:8080$path'),
+            headers: {
+              'x-forwarded-for': '127.0.0.1',
+              'authorization': 'Bearer $adminToken',
+              'content-type': 'application/json',
+            },
+            body: Stream<List<int>>.value(utf8.encode(jsonEncode(body))),
+          ),
+        );
+    // cql's test/test/exercises/Simple.json, reference translator 3.18.0:
+    // `define TwoPlusTwo: 2 + 2`, wrapped as {"library": {...}}.
+    final elm = File('test/fixtures/simple_elm.json').readAsStringSync();
+    final bare = jsonEncode((jsonDecode(elm) as Map)['library']);
+    for (final text in [elm, bare]) {
+      final r = await post(r'/Library/$evaluate', {
+        'resourceType': 'Parameters',
+        'parameter': [
+          {'name': 'elm', 'valueString': text},
+        ],
+      });
+      final out = await r.readAsString();
+      expect(r.statusCode, 200, reason: out);
+      expect(out, contains('TwoPlusTwo'));
+      expect(out, contains('4'));
+    }
+    final forecast = await post(
+      r'/$immds-forecast',
+      {'patientId': 'nope', 'assessmentDate': '2025-06-01'},
+    );
+    expect(forecast.statusCode, 200, reason: await forecast.readAsString());
   });
 }

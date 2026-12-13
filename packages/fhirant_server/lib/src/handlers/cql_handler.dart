@@ -178,12 +178,11 @@ Future<Response> libraryEvaluateByUrlHandler(
         );
       }
     } else if (evalParams.elmJson != null) {
-      // Convenience: inline ELM JSON. ELM that is not JSON or not a library
-      // is the client's 400, as in $cql (it was a 500, review of PR #173).
+      // Convenience: inline ELM JSON. ELM that is not JSON, or whose
+      // library is not an object, is the client's 400, as in $cql (it was a
+      // 500, review of PR #173).
       try {
-        final elmMap = jsonDecode(evalParams.elmJson!) as Map<String, dynamic>;
-        CqlLibrary.fromJson(elmMap); // Refused here if it is not ELM.
-        cqlLibrary = elmMap;
+        cqlLibrary = _readElm(evalParams.elmJson!);
       } catch (e) {
         return outcome(400, fhir.IssueType.invalid, 'Failed to parse ELM: $e');
       }
@@ -272,9 +271,7 @@ Future<Response> cqlHandler(
     Map<String, dynamic> cqlLibrary;
     try {
       if (evalParams.elmJson != null) {
-        final elmMap = jsonDecode(evalParams.elmJson!) as Map<String, dynamic>;
-        CqlLibrary.fromJson(elmMap); // Refused here if it is not ELM.
-        cqlLibrary = elmMap;
+        cqlLibrary = _readElm(evalParams.elmJson!);
       } else {
         cqlLibrary = await _parseCql(evalParams.cqlSource!, deadline);
       }
@@ -468,9 +465,7 @@ Future<Map<String, dynamic>?> _extractCqlFromLibrary(
 
     if (contentType == 'application/elm+json') {
       try {
-        final elmMap = jsonDecode(decoded) as Map<String, dynamic>;
-        CqlLibrary.fromJson(elmMap); // Refused here if it is not ELM.
-        return elmMap;
+        return _readElm(decoded);
       } catch (e, stackTrace) {
         // The next attachment may serve; the reason this one did not is
         // logged rather than dropped.
@@ -607,6 +602,30 @@ Future<Map<String, dynamic>> _buildContext(
   }
 
   return context;
+}
+
+/// ELM JSON [text] as the library object the engine reads.
+///
+/// The reference translator wraps the library: its output is
+/// `{"library": {...}}` (cql's test/test/exercises/*.json, translatorVersion
+/// 3.18.0, read 2026-12-13; test/fixtures/simple_elm.json is Simple.json).
+/// `CqlLibrary.fromJson` reads the library object itself and treats every
+/// key as optional, so the wrapped form it read as an empty library, and
+/// `$cql` and `$evaluate` answered 200 with no results (review of PR #173,
+/// `{"library": 5}`). The wrapper is unwrapped here; a bare library object,
+/// the form `_parseCql` produces, is taken as it is. Anything else is a
+/// [FormatException] for the caller's 400.
+Map<String, dynamic> _readElm(String text) {
+  final decoded = jsonDecode(text);
+  if (decoded is! Map<String, dynamic>) {
+    throw const FormatException('ELM JSON is an object.');
+  }
+  final library = decoded.containsKey('library') ? decoded['library'] : decoded;
+  if (library is! Map<String, dynamic>) {
+    throw const FormatException('The ELM "library" is not an object.');
+  }
+  CqlLibrary.fromJson(library); // Refused here if it is not ELM.
+  return library;
 }
 
 /// Parse CQL source text into a CqlLibrary (CQL -> ELM translation).

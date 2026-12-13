@@ -4,6 +4,7 @@ import 'package:cicada/cicada.dart';
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
+import 'package:fhirant_server/src/utils/fhir_date.dart';
 import 'package:fhirant_server/src/utils/operation_outcomes.dart';
 import 'package:fhirant_server/src/utils/parameters_body.dart';
 import 'package:shelf/shelf.dart';
@@ -65,6 +66,13 @@ Future<Response> _handleForecast(
       if (parametersProblem(bodyJson) case final problem?) {
         return outcome(400, fhir.IssueType.invalid, problem);
       }
+      for (final p in bodyJson['parameter'] as List? ?? const []) {
+        if (p case {'name': 'assessmentDate', 'valueDate': final String d}) {
+          if (fhirDateProblem(d) case final problem?) {
+            return outcome(400, fhir.IssueType.invalid, problem);
+          }
+        }
+      }
       // Check if they passed a patientId param instead of a Patient resource
       final patientIdParam = _extractPatientId(bodyJson);
       if (patientIdParam != null && !_hasPatientResource(bodyJson)) {
@@ -118,6 +126,11 @@ Future<Response> _handleForecast(
     final patientId = fields.string('patientId');
     final assessmentDate = fields.string('assessmentDate');
     if (fields.refusal case final r?) return r;
+    if (assessmentDate != null) {
+      if (fhirDateProblem(assessmentDate) case final problem?) {
+        return outcome(400, fhir.IssueType.invalid, problem);
+      }
+    }
     if (patientId != null) {
       final parameters = await _buildParametersFromDb(
         patientId,
