@@ -94,9 +94,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The Flutter the release APK is built with (3.47.0, the build of
+      # 2026-12-10), not the newest: Flutter 3.50.3 refuses this app's
+      # Gradle 8.14 ("lower than Flutter's minimum supported version of
+      # 9.3.1", CI run 49054921619), and its Gradle plugin brings its own
+      # Android libraries, so the list must come from the Flutter in use.
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: '3.47.0'
 
       # The Android Gradle plugin needs Java 17 or later.
       - uses: actions/setup-java@v4
