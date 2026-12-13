@@ -97,6 +97,38 @@ void main() {
     expect(rows, isNotEmpty);
   });
 
+  // HIPAA risk R10: a restore takes only an encrypted backup. An unkeyed
+  // SQLite store reached restoreEncrypted and was answered as a wrong
+  // passphrase (review of PR #175).
+  test('an unencrypted SQLite store is refused as not encrypted', () async {
+    await db.saveResource(patient('p1', 'Alpha'));
+    final plain = FhirAntDb(NativeDatabase(File('${dir.path}/plain.sqlite')));
+    await plain.initialize();
+    await plain.saveResource(patient('p9', 'Plain'));
+    await plain.close();
+    expect(
+      await BackupService.isPlainSqliteFile('${dir.path}/plain.sqlite'),
+      isTrue,
+    );
+    await expectLater(
+      BackupService.restoreFile(
+        db,
+        '${dir.path}/plain.sqlite',
+        passphrase: 'anything',
+      ),
+      throwsA(isA<BackupNotEncrypted>()),
+    );
+    expect(await families(db), ['Alpha']);
+
+    // A backup is not mistaken for one: it starts with its salt.
+    final backup = await BackupService.createFile(
+      db,
+      'correct horse',
+      '${dir.path}/backup.sqlite',
+    );
+    expect(await BackupService.isPlainSqliteFile(backup.path), isFalse);
+  });
+
   test('the file opens with the passphrase and carries everything', () async {
     await db.saveResource(patient('p1', 'Alpha'));
     await db.saveResource(patient('p1', 'Alpha two'));

@@ -1,23 +1,34 @@
+import 'dart:async';
 import 'dart:io';
 
 /// The name the phone's export is written under, in the temporary folder.
 const exportFilePrefix = 'fhirant-backup-';
 
-/// Deletes the export files left in [temp], the app's temporary folder
+/// How long share_plus's copy of an export is left for the app it was
+/// shared to. That app may read the copy after the share sheet returns
+/// (an email app reads an attachment when the message is sent). An hour
+/// is a choice, not a measurement.
+const shareCopyGrace = Duration(hours: 1);
+
+/// Deletes the backup copies left in [temp], the app's temporary folder
 /// (`getTemporaryDirectory()`, the cache folder on Android), and returns how
-/// many it removed.
+/// many files it removed. Run at every start.
 ///
 /// HIPAA risk R10 (hipaa-program 02-risk-analysis.md): the export was left
-/// there after sharing. The export screen deletes its own file once the
-/// share sheet returns; two copies can still remain, and this removes them
-/// when the app next starts:
-/// - an export interrupted before that (the app killed mid-share), and
+/// there after sharing. Three copies can outlive their use:
+/// - our export, interrupted before [exportAndShare] deleted it (the app
+///   killed mid-share);
 /// - share_plus's copy. On Android share_plus 10.1.4 copies every shared
 ///   file into `<cache>/share_plus/` and hands the receiving app that copy
-///   (Share.kt, copyToShareCacheFolder, read 2026-12-12). The receiver may
-///   still be reading it after the share sheet returns, so it is not
-///   deleted then; share_plus itself clears the folder only at the next
-///   share.
+///   (Share.kt, copyToShareCacheFolder, read 2026-12-12), and clears the
+///   folder only at the next share. [deleteShareCopiesLater] removes it
+///   [shareCopyGrace] after the share while the app runs;
+/// - file_picker's copy of a file picked for a restore. On Android
+///   file_picker 8.3.7 copies every pick into
+///   `<cache>/file_picker/<milliseconds>/<name>` (FileUtils.java,
+///   openFileStream, read 2026-12-13) and never deletes it itself; a plain
+///   Bundle refused for not being encrypted stayed there, unencrypted
+///   (review of PR #175). [deletePickedCopy] removes it after the restore.
 Future<int> deleteLeftoverExports(Directory temp) async {
   var removed = 0;
   if (!temp.existsSync()) return 0;
@@ -28,14 +39,79 @@ Future<int> deleteLeftoverExports(Directory temp) async {
       removed++;
     }
   }
+  removed += deleteShareCopies(temp);
+  final picked = Directory('${temp.path}/file_picker');
+  if (picked.existsSync()) {
+    removed += picked.listSync(recursive: true).whereType<File>().length;
+    picked.deleteSync(recursive: true);
+  }
+  return removed;
+}
+
+/// Deletes the files in share_plus's copy folder under [temp]; returns
+/// how many.
+int deleteShareCopies(Directory temp) {
+  var removed = 0;
   final shareCopies = Directory('${temp.path}/share_plus');
-  if (shareCopies.existsSync()) {
-    for (final entry in shareCopies.listSync()) {
-      if (entry is File) {
-        entry.deleteSync();
-        removed++;
-      }
+  if (!shareCopies.existsSync()) return 0;
+  for (final entry in shareCopies.listSync()) {
+    if (entry is File) {
+      entry.deleteSync();
+      removed++;
     }
   }
   return removed;
+}
+
+/// Deletes share_plus's copies [grace] from now. The app runs as a
+/// foreground service and may not restart for days, so waiting for the
+/// next start ([deleteLeftoverExports]) left a copy of the whole store in
+/// the cache all that time (review of PR #175).
+Timer deleteShareCopiesLater(
+  Directory temp, {
+  Duration grace = shareCopyGrace,
+}) =>
+    Timer(grace, () {
+      try {
+        deleteShareCopies(temp);
+      } on FileSystemException {
+        // Tried again at the next start.
+      }
+    });
+
+/// Deletes file_picker's copy of a picked file: the `<milliseconds>`
+/// folder it made under `[temp]/file_picker/`. A [path] outside that
+/// folder (a platform that hands back the original file) is left alone.
+void deletePickedCopy(Directory temp, String path) {
+  final root = '${temp.path}/file_picker/';
+  if (!path.startsWith(root)) return;
+  final first = path.substring(root.length).split('/').first;
+  if (first.isEmpty) return;
+  final dir = Directory('$root$first');
+  if (dir.existsSync()) dir.deleteSync(recursive: true);
+}
+
+/// Writes an export to a new file in [temp] with [create], hands it to
+/// [share], and deletes it whatever happens: after the share, after a
+/// failed share, and after [create] failed partway with part of a file
+/// written. The path is fixed before [create] runs so that last case can
+/// be cleaned; when [create] threw, there was no file to delete by
+/// reference (review of PR #175).
+Future<void> exportAndShare({
+  required Directory temp,
+  required String stamp,
+  required Future<void> Function(String path) create,
+  required Future<void> Function(String path) share,
+}) async {
+  final path = '${temp.path}/$exportFilePrefix$stamp.sqlite';
+  try {
+    await create(path);
+    await share(path);
+  } finally {
+    // With SQLite's side files, which a write cut short can leave.
+    for (final suffix in const ['', '-journal', '-wal', '-shm']) {
+      final file = File('$path$suffix');
+      if (file.existsSync()) file.deleteSync();
+    }
+  }
 }

@@ -1,17 +1,21 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/fhirant_server.dart' show BackupService;
+import 'package:fhirant_server/src/handlers/backup_handler.dart'
+    show deleteStaleBackupDirs, staleBackupAge;
 import 'package:shelf/shelf.dart';
 import 'package:test/test.dart';
 
 import 'test_helpers.dart';
 
 /// `$backup` hands back the whole database as one passphrase-encrypted
-/// SQLite file, streamed; `$restore` takes that file, an encrypted Bundle
-/// envelope, or a plain Bundle (REVIEW-2026-09-06 finding 33).
+/// SQLite file, streamed; `$restore` takes that file or an encrypted
+/// Bundle envelope (REVIEW-2026-09-06 finding 33), and nothing unencrypted
+/// (HIPAA risk R10).
 void main() {
   late FhirAntDb db;
   late Handler handler;
@@ -215,5 +219,54 @@ void main() {
     // The directory goes when the stream is done.
     await Future<void>.delayed(const Duration(milliseconds: 200));
     expect(holding(), isEmpty);
+  });
+
+  // A download the client broke off left the whole encrypted copy behind:
+  // the directory went only when the stream was read to its end
+  // (2026-12-13, 888 copies, 17 GB, from the every-route tests).
+  test('a backup the client stops reading is deleted too', () async {
+    final r = await backup({'passphrase': 'correct horse'});
+    final name = RegExp('filename="([^"]+)"')
+        .firstMatch(r.headers['content-disposition']!)!
+        .group(1)!;
+    List<String> holding() => [
+          for (final d in Directory.systemTemp.listSync())
+            if (d is Directory &&
+                d.path.contains('fhirant-backup-') &&
+                File('${d.path}/$name').existsSync())
+              d.path,
+        ];
+    expect(holding(), hasLength(1));
+    final first = Completer<void>();
+    final sub = r.read().listen((_) {
+      if (!first.isCompleted) first.complete();
+    });
+    await first.future;
+    await sub.cancel();
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(holding(), isEmpty);
+  });
+
+  test('the hourly sweep deletes backup copies nobody read, once stale', () {
+    final temp = Directory.systemTemp.createTempSync('sweep_');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    Directory('${temp.path}/fhirant-backup-AAA').createSync();
+    Directory('${temp.path}/fhirant-restore-BBB').createSync();
+    Directory('${temp.path}/someone-else').createSync();
+    // Fresh: kept (it may be a download in progress).
+    expect(deleteStaleBackupDirs(temp), 0);
+    expect(
+      deleteStaleBackupDirs(
+        temp,
+        now: DateTime.now().add(staleBackupAge + const Duration(minutes: 1)),
+      ),
+      2,
+    );
+    expect(
+      temp
+          .listSync()
+          .map((e) => e.uri.pathSegments.where((p) => p.isNotEmpty).last),
+      ['someone-else'],
+    );
   });
 }

@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:fhirant/src/services/export_leftovers.dart';
 import 'package:fhirant/src/state/server_state.dart';
 import 'package:fhirant_db/fhirant_db.dart' show BackupOtherSchema;
@@ -115,49 +113,38 @@ class _BackupCardState extends State<BackupCard> {
     if (passphrase == null || !mounted) return;
 
     setState(() => _busy = true);
-    File? file;
     try {
       final db = context.read<ServerState>().db;
+      final temp = await getTemporaryDirectory();
       final stamp = DateTime.now()
           .toIso8601String()
           .replaceAll(':', '-')
           .split('.')
           .first;
-      // The whole database as one SQLite file encrypted under the
-      // passphrase, streamed by SQLite. The Bundle-in-JSON envelope this
-      // replaced was built in memory and could not reach a real store's
-      // size (REVIEW-2026-09-06 finding 33; 215 s for 7 GB measured).
-      file = await BackupService.createFile(
-        db,
-        passphrase,
-        '${(await getTemporaryDirectory()).path}/'
-        '$exportFilePrefix$stamp.sqlite',
-      );
-
-      // The share sheet is what makes the file reach anywhere useful: another
-      // phone, an SD card, a laptop. Writing to app storage alone would leave
-      // it on the device that is failing.
-      await Share.shareXFiles(
-        [XFile(file.path)],
-        subject: 'FHIRant backup',
+      // HIPAA risk R10: the export is deleted whatever happens
+      // (exportAndShare). share_plus's own copy, which the receiving app
+      // may still be reading, goes after shareCopyGrace.
+      await exportAndShare(
+        temp: temp,
+        stamp: stamp,
+        // The whole database as one SQLite file encrypted under the
+        // passphrase, streamed by SQLite. The Bundle-in-JSON envelope this
+        // replaced was built in memory and could not reach a real store's
+        // size (REVIEW-2026-09-06 finding 33; 215 s for 7 GB measured).
+        create: (path) => BackupService.createFile(db, passphrase, path),
+        // The share sheet is what makes the file reach anywhere useful:
+        // another phone, an SD card, a laptop. Writing to app storage alone
+        // would leave it on the device that is failing.
+        share: (path) async {
+          await Share.shareXFiles([XFile(path)], subject: 'FHIRant backup');
+          deleteShareCopiesLater(temp);
+        },
       );
       _say('Backup created. Keep the passphrase safe: without it the file '
           'cannot be opened.');
     } catch (e) {
       _say('Backup failed: $e', error: true);
     } finally {
-      // HIPAA risk R10: the export is not left on the phone. The share
-      // sheet has its own copy (share_plus copies the file before handing
-      // it over), so ours can go as soon as it returns; that copy is
-      // removed at the next start (deleteLeftoverExports).
-      try {
-        if (file != null && file.existsSync()) file.deleteSync();
-      } catch (e) {
-        _say(
-          'The backup file could not be deleted from this phone: $e',
-          error: true,
-        );
-      }
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -169,13 +156,33 @@ class _BackupCardState extends State<BackupCard> {
     // (REVIEW-2026-09-08 row 42).
     final picked = await FilePicker.platform.pickFiles();
     final path = picked?.files.single.path;
-    if (path == null || !mounted) return;
+    if (path == null) return;
+    // file_picker's copy of the picked file is deleted whatever the
+    // restore does (HIPAA risk R10, review of PR #175).
+    final temp = await getTemporaryDirectory();
+    try {
+      await _restoreFrom(path);
+    } finally {
+      try {
+        deletePickedCopy(temp, path);
+      } catch (e) {
+        _say(
+          'The picked file could not be deleted from this phone: $e',
+          error: true,
+        );
+      }
+    }
+  }
 
-    // A plain FHIR Bundle is refused before a passphrase is asked for
-    // (HIPAA risk R10: a restore takes only an encrypted backup). Both
-    // checks read the file's head, not the file.
-    if (await BackupService.isJsonFile(path) &&
-        !await BackupService.isEncryptedFile(path)) {
+  Future<void> _restoreFrom(String path) async {
+    if (!mounted) return;
+
+    // A plain FHIR Bundle or an unkeyed SQLite file is refused before a
+    // passphrase is asked for (HIPAA risk R10: a restore takes only an
+    // encrypted backup). The checks read the file's head, not the file.
+    if ((await BackupService.isJsonFile(path) &&
+            !await BackupService.isEncryptedFile(path)) ||
+        await BackupService.isPlainSqliteFile(path)) {
       _say(const BackupNotEncrypted().message, error: true);
       return;
     }

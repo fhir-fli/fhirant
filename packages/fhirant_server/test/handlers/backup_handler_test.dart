@@ -523,7 +523,7 @@ void main() {
       expect(restore.statusCode, equals(400));
       final body =
           jsonDecode(await restore.readAsString()) as Map<String, dynamic>;
-      expect((body['issue'] as List)[0]['code'], 'security');
+      expect((body['issue'] as List)[0]['code'], 'business-rule');
       verifyNever(() => mockDb.saveResource(any()));
     });
   });

@@ -101,6 +101,10 @@ class BackupService {
         scanner: scanner,
       );
     }
+    // An unkeyed SQLite database is not a backup either (R10): without
+    // this it reached restoreEncrypted and was answered as a wrong
+    // passphrase (review of PR #175).
+    if (await isPlainSqliteFile(path)) throw const BackupNotEncrypted();
     if (passphrase == null || passphrase.isEmpty) {
       throw const BackupPassphraseRequired(
         'This backup is encrypted and cannot be read without its passphrase',
@@ -148,6 +152,24 @@ class BackupService {
     await file.openRead(0, 4096).forEach(bytes.addAll);
     final head = utf8.decode(bytes, allowMalformed: true);
     return RegExp(r'^\s*\{\s*"fhirantBackup"\s*:').hasMatch(head);
+  }
+
+  /// Whether the file at [path] is an SQLite database with no encryption:
+  /// it begins with SQLite's header string. sqlite.org fileformat.html
+  /// §1.3.1 (read 2026-12-13): "Every valid SQLite database file begins
+  /// with the following 16 bytes (in hex): 53 51 4c 69 74 65 20 66 6f 72 6d
+  /// 61 74 20 33 00", "SQLite format 3" and a nul. An encrypted backup
+  /// begins with its random salt instead (backup_service_test checks one).
+  static Future<bool> isPlainSqliteFile(String path) async {
+    final file = File(path);
+    if (!file.existsSync() || file.lengthSync() < 16) return false;
+    final bytes = await file.openRead(0, 16).first;
+    if (bytes.length < 16) return false;
+    const header = 'SQLite format 3\u0000';
+    for (var i = 0; i < 16; i++) {
+      if (bytes[i] != header.codeUnitAt(i)) return false;
+    }
+    return true;
   }
 
   /// Whether the file is JSON, a Bundle or an envelope, rather than an
@@ -339,10 +361,6 @@ class BackupScanUnavailable implements Exception {
   String toString() => message;
 }
 
-/// A passphrase was needed and not supplied.
-///
-/// An Exception rather than an ArgumentError: a caller omitting the passphrase
-/// is an expected condition to report back, not a bug in the calling code.
 /// A restore was handed a file that is not encrypted (a plain FHIR
 /// Bundle); see [BackupService.decode].
 class BackupNotEncrypted implements Exception {
@@ -356,6 +374,10 @@ class BackupNotEncrypted implements Exception {
   String toString() => message;
 }
 
+/// A passphrase was needed and not supplied.
+///
+/// An Exception rather than an ArgumentError: a caller omitting the passphrase
+/// is an expected condition to report back, not a bug in the calling code.
 class BackupPassphraseRequired implements Exception {
   const BackupPassphraseRequired(this.message);
 

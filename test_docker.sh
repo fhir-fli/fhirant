@@ -621,6 +621,20 @@ else
         assert_status "the clean Binary was" 200 "$STATUS"
       fi
     done
+    # A plain Bundle is not a backup (HIPAA risk R10): refused, and nothing
+    # in it stored.
+    RESPONSE=$(curl -s -w "\n%{http_code}" -X POST "$SCAN_BASE/\$restore" \
+      -H "Authorization: Bearer $SCAN_TOKEN" \
+      -H "Content-Type: application/fhir+json" \
+      -d '{"resourceType": "Bundle", "type": "collection", "entry": [{"resource": {"resourceType": "Binary", "id": "plain-restore", "contentType": "text/plain", "data": "YSBjbGVhbiBmaWxl"}}]}')
+    BODY=$(echo "$RESPONSE" | head -n -1)
+    STATUS=$(echo "$RESPONSE" | tail -1)
+    assert_status "a plain Bundle is refused as a backup" 400 "$STATUS"
+    assert_contains "as not encrypted" '"business-rule"' "$BODY"
+    STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$SCAN_BASE/Binary/plain-restore" \
+      -H "Authorization: Bearer $SCAN_TOKEN" \
+      -H "Accept: application/fhir+json")
+    assert_status "nothing of it was stored" 404 "$STATUS"
   fi
 fi
 docker rm -f "$SCAN_CONTAINER" "$CLAM_CONTAINER" >/dev/null 2>&1 || true
