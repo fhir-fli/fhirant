@@ -7,6 +7,7 @@ import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/utils/canonical.dart';
 import 'package:fhirant_server/src/utils/db_resource_cache.dart';
 import 'package:fhirant_server/src/utils/operation_outcomes.dart';
+import 'package:fhirant_server/src/utils/parameters_body.dart';
 import 'package:shelf/shelf.dart';
 
 /// `$validate`, per `OperationDefinition/Resource-validate`.
@@ -48,6 +49,9 @@ Future<Response> validateHandler(
     var resourceJson = bodyJson;
     String? profile;
     if (bodyJson['resourceType'] == 'Parameters') {
+      if (parametersProblem(bodyJson) case final problem?) {
+        return outcome(400, fhir.IssueType.invalid, problem);
+      }
       final parts = (bodyJson['parameter'] as List?) ?? const [];
       for (final part in parts.whereType<Map<String, dynamic>>()) {
         switch (part['name']) {
@@ -75,6 +79,20 @@ Future<Response> validateHandler(
     }
 
     profile ??= request.url.queryParameters['profile'];
+
+    // R4B json.html §2.6.2.5 (read 2026-12-12), verbatim: "A resource is a
+    // JSON object with a property resourceType which informs the parser
+    // which resource type this is", shown as `"resourceType" : "Patient"`.
+    // A body without a string one is not a resource, and the engine threw
+    // a TypeError on it (found by
+    // every_route_refuses_wrongly_typed_fields_test.dart, 2026-12-12).
+    if (resourceJson['resourceType'] is! String) {
+      return outcome(
+        400,
+        fhir.IssueType.invalid,
+        'The body is not a FHIR resource: "resourceType" must be a string',
+      );
+    }
 
     if (resourceType != null) {
       final bodyResourceType = resourceJson['resourceType'];

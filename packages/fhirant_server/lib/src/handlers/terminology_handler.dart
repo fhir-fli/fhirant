@@ -20,16 +20,21 @@ Future<Response> validateCodeHandler(
   try {
     final (:params, :refusal) = await readOperationParameters(request);
     if (refusal != null) return refusal;
+    final f = ClientFields(params);
 
-    final code = params['code'] as String?;
-    final system = params['system'] as String?;
-    final display = params['display'] as String?;
-    final url = params['url'] as String?;
-    final coding = params['coding'] as Map<String, dynamic>?;
+    final code = f.string('code');
+    final system = f.string('system');
+    final display = f.string('display');
+    final url = f.string('url');
+    final coding = f.object('coding');
 
     // Extract code/system from coding if provided
-    final effectiveCode = code ?? (coding?['code'] as String?);
-    final effectiveSystem = system ?? (coding?['system'] as String?);
+    final effectiveCode =
+        code ?? f.string('code', from: coding, within: 'coding');
+    final effectiveSystem =
+        system ?? f.string('system', from: coding, within: 'coding');
+
+    if (f.refusal case final r?) return r;
 
     if (effectiveCode == null) {
       return outcome(
@@ -156,13 +161,18 @@ Future<Response> lookupHandler(
   try {
     final (:params, :refusal) = await readOperationParameters(request);
     if (refusal != null) return refusal;
+    final f = ClientFields(params);
 
-    final code = params['code'] as String?;
-    final system = params['system'] as String?;
-    final coding = params['coding'] as Map<String, dynamic>?;
+    final code = f.string('code');
+    final system = f.string('system');
+    final coding = f.object('coding');
 
-    final effectiveCode = code ?? (coding?['code'] as String?);
-    final effectiveSystem = system ?? (coding?['system'] as String?);
+    final effectiveCode =
+        code ?? f.string('code', from: coding, within: 'coding');
+    final effectiveSystem =
+        system ?? f.string('system', from: coding, within: 'coding');
+
+    if (f.refusal case final r?) return r;
 
     if (effectiveCode == null) {
       return outcome(
@@ -348,17 +358,18 @@ Future<Response> expandHandler(
   try {
     final (:params, :refusal) = await readOperationParameters(request);
     if (refusal != null) return refusal;
+    final f = ClientFields(params);
 
-    final url = params['url'] as String?;
-    final filter = params['filter'] as String?;
-    final valueSetVersion =
-        params['valueSetVersion'] as String? ?? params['version'] as String?;
+    final url = f.string('url');
+    final filter = f.string('filter');
+    final valueSetVersion = f.string('valueSetVersion') ?? f.string('version');
     // Typed `integer` by OperationDefinition ValueSet-expand, so a
     // Parameters body carries them as `valueInteger` (an int here) and the
     // query string as text; the cast to String took the int as a 500
     // (REVIEW-2026-10-06 finding 10, probe P8).
-    final offset = _integerParameter(params['offset']);
-    final count = _integerParameter(params['count']);
+    final offset = f.integer('offset');
+    final count = f.integer('count');
+    if (f.refusal case final r?) return r;
 
     // Find the ValueSet
     fhir.ValueSet? valueSet;
@@ -480,11 +491,6 @@ Future<Response> expandHandler(
     return outcome(500, fhir.IssueType.invalid, 'Internal error');
   }
 }
-
-/// An operation's integer parameter: an int from a Parameters body, or the
-/// text of a query string; null when absent or not a whole number.
-int? _integerParameter(Object? value) =>
-    value is int ? value : (value is String ? int.tryParse(value) : null);
 
 /// Filter ValueSetContains entries by a text filter (case-insensitive match
 /// on display or code).
@@ -699,9 +705,12 @@ Future<Response> preferredIdHandler(
   try {
     final (:params, :refusal) = await readOperationParameters(request);
     if (refusal != null) return refusal;
+    final f = ClientFields(params);
 
-    final id = params['id'] as String?;
-    final type = params['type'] as String?;
+    final id = f.string('id');
+    final type = f.string('type');
+
+    if (f.refusal case final r?) return r;
 
     if (id == null) {
       return outcome(400, fhir.IssueType.invalid, 'Parameter "id" is required');
@@ -800,16 +809,21 @@ Future<Response> translateHandler(
   try {
     final (:params, :refusal) = await readOperationParameters(request);
     if (refusal != null) return refusal;
+    final f = ClientFields(params);
 
-    final code = params['code'] as String?;
-    final system = params['system'] as String?;
-    final source = params['source'] as String?;
-    final target = params['target'] as String?;
-    final url = params['url'] as String?;
-    final coding = params['coding'] as Map<String, dynamic>?;
+    final code = f.string('code');
+    final system = f.string('system');
+    final source = f.string('source');
+    final target = f.string('target');
+    final url = f.string('url');
+    final coding = f.object('coding');
 
-    final effectiveCode = code ?? (coding?['code'] as String?);
-    final effectiveSystem = system ?? (coding?['system'] as String?);
+    final effectiveCode =
+        code ?? f.string('code', from: coding, within: 'coding');
+    final effectiveSystem =
+        system ?? f.string('system', from: coding, within: 'coding');
+
+    if (f.refusal case final r?) return r;
 
     if (effectiveCode == null) {
       return outcome(
@@ -958,18 +972,23 @@ Future<Response> subsumesHandler(
   try {
     final (:params, :refusal) = await readOperationParameters(request);
     if (refusal != null) return refusal;
+    final f = ClientFields(params);
 
-    final codeA = params['codeA'] as String?;
-    final codeB = params['codeB'] as String?;
-    final system = params['system'] as String?;
-    final codingA = params['codingA'] as Map<String, dynamic>?;
-    final codingB = params['codingB'] as Map<String, dynamic>?;
+    final codeA = f.string('codeA');
+    final codeB = f.string('codeB');
+    final system = f.string('system');
+    final codingA = f.object('codingA');
+    final codingB = f.object('codingB');
 
-    final effectiveCodeA = codeA ?? (codingA?['code'] as String?);
-    final effectiveCodeB = codeB ?? (codingB?['code'] as String?);
+    final effectiveCodeA =
+        codeA ?? f.string('code', from: codingA, within: 'codingA');
+    final effectiveCodeB =
+        codeB ?? f.string('code', from: codingB, within: 'codingB');
     final effectiveSystem = system ??
-        (codingA?['system'] as String?) ??
-        (codingB?['system'] as String?);
+        f.string('system', from: codingA, within: 'codingA') ??
+        f.string('system', from: codingB, within: 'codingB');
+
+    if (f.refusal case final r?) return r;
 
     if (effectiveCodeA == null || effectiveCodeB == null) {
       return outcome(

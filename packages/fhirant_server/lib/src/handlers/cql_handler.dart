@@ -133,8 +133,20 @@ Future<Response> libraryEvaluateByUrlHandler(
     Map<String, dynamic>? cqlLibrary;
 
     if (evalParams.libraryResource != null) {
-      // Inline Library resource
-      final library = fhir.Library.fromJson(evalParams.libraryResource!);
+      // Inline Library resource: the client's, so one the model cannot read
+      // is its 400 (it was a 500, review of PR #173). R4B http.html (read
+      // 2026-12-12): "400 Bad Request - resource could not be parsed or
+      // failed basic FHIR validation rules".
+      final fhir.Library library;
+      try {
+        library = fhir.Library.fromJson(evalParams.libraryResource!);
+      } catch (e) {
+        return outcome(
+          400,
+          fhir.IssueType.invalid,
+          'The library resource could not be read: $e',
+        );
+      }
       cqlLibrary = await _extractCqlFromLibrary(library, deadline);
     } else if (evalParams.url != null) {
       // Look up by canonical URL
@@ -166,10 +178,14 @@ Future<Response> libraryEvaluateByUrlHandler(
         );
       }
     } else if (evalParams.elmJson != null) {
-      // Convenience: inline ELM JSON
-      final elmMap = jsonDecode(evalParams.elmJson!) as Map<String, dynamic>;
-      CqlLibrary.fromJson(elmMap); // Refused here if it is not ELM.
-      cqlLibrary = elmMap;
+      // Convenience: inline ELM JSON. ELM that is not JSON, or whose
+      // library is not an object, is the client's 400, as in $cql (it was a
+      // 500, review of PR #173).
+      try {
+        cqlLibrary = _readElm(evalParams.elmJson!);
+      } catch (e) {
+        return outcome(400, fhir.IssueType.invalid, 'Failed to parse ELM: $e');
+      }
     }
 
     if (cqlLibrary == null) {
@@ -255,9 +271,7 @@ Future<Response> cqlHandler(
     Map<String, dynamic> cqlLibrary;
     try {
       if (evalParams.elmJson != null) {
-        final elmMap = jsonDecode(evalParams.elmJson!) as Map<String, dynamic>;
-        CqlLibrary.fromJson(elmMap); // Refused here if it is not ELM.
-        cqlLibrary = elmMap;
+        cqlLibrary = _readElm(evalParams.elmJson!);
       } else {
         cqlLibrary = await _parseCql(evalParams.cqlSource!, deadline);
       }
@@ -311,6 +325,13 @@ Future<Response> cqlHandler(
 /// system-context read on every type, as `$cql` and `$fhirpath` already
 /// require at the root.
 Response? _evaluationRefusal(Request request, _EvalParams params) {
+  if (params.problem case final problem?) {
+    return outcome(
+      400,
+      fhir.IssueType.invalid,
+      'Wrong parameter type: $problem',
+    );
+  }
   final principal = Principal.of(request);
   if (principal == null) return null;
   final compartment = principal.compartmentFor('Patient', 'r');
@@ -349,7 +370,11 @@ class _EvalParams {
     this.elmJson,
     this.url,
     this.libraryResource,
+    this.problem,
   });
+
+  /// The fields of the wrong JSON type (ClientFields.problem), or null.
+  final String? problem;
   final String? subject;
   final Map<String, dynamic>? dataBundle;
   final Map<String, dynamic>? inputParameters;
@@ -362,26 +387,43 @@ class _EvalParams {
 /// Parse evaluation parameters from a FHIR Parameters resource body.
 /// A Parameters body, read as the plain JSON form: the same names, with
 /// `value[x]` and `resource` entries flattened by [parametersToMap].
-_EvalParams _parseParametersResource(Map<String, dynamic> bodyJson) =>
-    _parsePlainJson(parametersToMap(bodyJson));
+_EvalParams _parseParametersResource(Map<String, dynamic> bodyJson) {
+  if (parametersProblem(bodyJson) case final problem?) {
+    return _EvalParams(problem: problem);
+  }
+  return _parsePlainJson(parametersToMap(bodyJson));
+}
 
 /// Parse evaluation parameters from a plain JSON object (convenience).
 _EvalParams _parsePlainJson(Map<String, dynamic> json) {
-  var subject = json['subject'] as String?;
-  final patientId = json['patientId'] as String?;
+  final f = ClientFields(json);
+  var subject = f.string('subject');
+  final patientId = f.string('patientId');
   if (subject == null && patientId != null) {
     subject =
         patientId.startsWith('Patient/') ? patientId : 'Patient/$patientId';
   }
 
+  final inputParameters = f.object('parameters');
+  // Read by _buildContext as a Parameters resource, walking its JSON.
+  final inputProblem = inputParameters?['resourceType'] == 'Parameters'
+      ? parametersProblem(inputParameters!)
+      : null;
+
   return _EvalParams(
     subject: subject,
-    dataBundle: json['data'] as Map<String, dynamic>?,
-    inputParameters: json['parameters'] as Map<String, dynamic>?,
-    cqlSource: json['cql'] as String?,
-    elmJson: json['elm'] as String?,
-    url: json['url'] as String?,
-    libraryResource: json['library'] as Map<String, dynamic>?,
+    dataBundle: f.object('data'),
+    inputParameters: inputParameters,
+    cqlSource: f.string('cql'),
+    elmJson: f.string('elm'),
+    url: f.string('url'),
+    libraryResource: f.object('library'),
+    problem: switch ((f.problem, inputProblem)) {
+      (null, null) => null,
+      (final a?, null) => a,
+      (null, final b?) => 'parameters: $b',
+      (final a?, final b?) => '$a; parameters: $b',
+    },
   );
 }
 
@@ -423,9 +465,7 @@ Future<Map<String, dynamic>?> _extractCqlFromLibrary(
 
     if (contentType == 'application/elm+json') {
       try {
-        final elmMap = jsonDecode(decoded) as Map<String, dynamic>;
-        CqlLibrary.fromJson(elmMap); // Refused here if it is not ELM.
-        return elmMap;
+        return _readElm(decoded);
       } catch (e, stackTrace) {
         // The next attachment may serve; the reason this one did not is
         // logged rather than dropped.
@@ -562,6 +602,39 @@ Future<Map<String, dynamic>> _buildContext(
   }
 
   return context;
+}
+
+/// ELM JSON [text] as the library object the engine reads.
+///
+/// The reference translator wraps the library: its output is
+/// `{"library": {...}}` (cql's test/test/exercises/*.json, translatorVersion
+/// 3.18.0, read 2026-12-13; test/fixtures/simple_elm.json is Simple.json).
+/// `CqlLibrary.fromJson` reads the library object itself and treats every
+/// key as optional, so the wrapped form it read as an empty library, and
+/// `$cql` and `$evaluate` answered 200 with no results (review of PR #173,
+/// `{"library": 5}`). The wrapper is unwrapped here; a bare library object,
+/// the form `_parseCql` produces, is taken as it is. Anything else is a
+/// [FormatException] for the caller's 400.
+Map<String, dynamic> _readElm(String text) {
+  final decoded = jsonDecode(text);
+  if (decoded is! Map<String, dynamic>) {
+    throw const FormatException('ELM JSON is an object.');
+  }
+  final library = decoded.containsKey('library') ? decoded['library'] : decoded;
+  if (library is! Map<String, dynamic>) {
+    throw const FormatException('The ELM "library" is not an object.');
+  }
+  // ELM schema, library.xsd complexType Library (cql.hl7.org/elm/schema/
+  // library.xsd, read 2026-12-13): identifier and schemaIdentifier have
+  // the default minOccurs, 1. Without them `{}` ran as an empty library
+  // and answered 200 with nothing.
+  for (final required in const ['identifier', 'schemaIdentifier']) {
+    if (library[required] is! Map) {
+      throw FormatException('The ELM library has no $required object.');
+    }
+  }
+  CqlLibrary.fromJson(library); // Refused here if it is not ELM.
+  return library;
 }
 
 /// Parse CQL source text into a CqlLibrary (CQL -> ELM translation).

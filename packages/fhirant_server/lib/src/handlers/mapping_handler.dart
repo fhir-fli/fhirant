@@ -9,6 +9,7 @@ import 'package:fhirant_server/src/utils/canonical.dart';
 import 'package:fhirant_server/src/utils/db_resource_cache.dart';
 import 'package:fhirant_server/src/utils/host_resource_cache.dart';
 import 'package:fhirant_server/src/utils/operation_outcomes.dart';
+import 'package:fhirant_server/src/utils/parameters_body.dart';
 import 'package:fhirant_server/src/utils/program_sandbox.dart';
 import 'package:shelf/shelf.dart';
 
@@ -40,6 +41,10 @@ Future<Response> mappingHandler(
     // `{map: <StructureMap>, source: <resource>}` body stays as an extension
     // (REVIEW-2026-09-08 row 30).
     if (requestJson['resourceType'] == 'Parameters') {
+      // The loop below walks the body's JSON; a wrong shape was a 500.
+      if (parametersProblem(requestJson) case final problem?) {
+        return outcome(400, fhir.IssueType.invalid, problem);
+      }
       String? sourceUri;
       Object? content;
       for (final p
