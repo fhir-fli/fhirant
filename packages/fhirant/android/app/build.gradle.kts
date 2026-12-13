@@ -47,14 +47,36 @@ android {
 
     buildTypes {
         release {
-            signingConfig = if (keystorePropertiesFile.exists()) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            // Never the debug key: a release signed with it installs over
+            // nothing real and can be replaced by anyone holding the public
+            // debug key (HIPAA risk R6, hipaa-program 02-risk-analysis.md).
+            // Without key.properties the release is left unsigned here and
+            // the signing tasks below stop the build. The check runs only
+            // when a release is packaged, so configuring the project (the
+            // osv job's dependency lock, tool/android_release_lock.sh) still
+            // works without the key.
+            if (keystorePropertiesFile.exists()) {
+                signingConfig = signingConfigs.getByName("release")
             }
         }
     }
 }
+
+val requireReleaseKey = tasks.register("requireReleaseKey") {
+    val keyFile = keystorePropertiesFile
+    doLast {
+        if (!keyFile.exists()) {
+            throw GradleException(
+                "No release signing key: ${keyFile.path} is missing. A release " +
+                    "build is never signed with the debug key (HIPAA risk R6).",
+            )
+        }
+    }
+}
+// packageRelease writes the APK and signReleaseBundle signs the app bundle;
+// either would ship a release.
+tasks.matching { it.name == "packageRelease" || it.name == "signReleaseBundle" }
+    .configureEach { dependsOn(requireReleaseKey) }
 
 flutter {
     source = "../.."
