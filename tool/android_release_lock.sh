@@ -18,6 +18,8 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${1:-$ROOT/.dart_tool/osv/android}
 mkdir -p "$OUT"
+# Absolute: the steps below run from the app and its android/ folder.
+OUT=$(cd "$OUT" && pwd)
 APP=$ROOT/packages/fhirant
 
 cat > "$OUT/lock.init.gradle" <<'EOF'

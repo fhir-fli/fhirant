@@ -27,14 +27,38 @@ mkdir -p "$OUT"
 . "$ROOT/tool/osv_scanner.sh"
 BIN=$(osv_scanner_bin "$OUT") || exit 2
 
-"$BIN" scan image --all-packages --format json "$IMAGE" > "$OUT/scan.json" 2> "$OUT/scan.log"
-status=$?
-if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then
-  echo "FAIL: OSV-Scanner exited $status; see $OUT/scan.log"
-  exit 2
-fi
+scan() {  # scan IMAGE NAME: writes $OUT/NAME.json
+  "$BIN" scan image --all-packages --format json "$1" > "$OUT/$2.json" 2> "$OUT/$2.log"
+  local code=$?
+  if [ "$code" -ne 0 ] && [ "$code" -ne 1 ]; then
+    echo "FAIL: OSV-Scanner exited $code on $1; see $OUT/$2.log"
+    exit 2
+  fi
+}
 
-python3 - "$OUT/scan.json" <<'EOF'
+# Known positive: an image holding only IMAGE's os-release and libc6 record,
+# with the version set back to 2.41-12+deb13u5, which Debian Security
+# Advisory DSA-6693-1 replaced. The live scan of it must fail the rule; if
+# the scanner stopped matching Debian packages, this is where it shows.
+probe=$OUT/probe
+rm -rf "$probe"
+mkdir -p "$probe/etc" "$probe/var/lib/dpkg/status.d"
+cid=$(docker create "$IMAGE") || { echo "FAIL: cannot read $IMAGE"; exit 2; }
+docker cp -L "$cid:/etc/os-release" "$probe/etc/os-release" > /dev/null &&
+  docker cp "$cid:/var/lib/dpkg/status.d/libc6" "$probe/var/lib/dpkg/status.d/libc6" > /dev/null
+copied=$?
+docker rm "$cid" > /dev/null
+[ "$copied" -eq 0 ] || { echo "FAIL: $IMAGE has no os-release or libc6 record"; exit 2; }
+sed -i 's/^Version: .*/Version: 2.41-12+deb13u5/' "$probe/var/lib/dpkg/status.d/libc6"
+printf 'FROM scratch\nCOPY . /\n' > "$OUT/probe.Dockerfile"
+docker build -q -t fhirant-osv-probe:latest -f "$OUT/probe.Dockerfile" "$probe" > "$OUT/probe_build.log" 2>&1 ||
+  { echo "FAIL: could not build the probe image; see $OUT/probe_build.log"; exit 2; }
+scan fhirant-osv-probe:latest probe
+docker rmi fhirant-osv-probe:latest > /dev/null 2>&1
+
+scan "$IMAGE" scan
+
+python3 - "$OUT/scan.json" "$OUT/probe.json" <<'EOF'
 import json
 import re
 import sys
@@ -89,6 +113,13 @@ _, f, l = check(probe)
 assert len(f) == 2 and len(l) == 2, (f, l)
 print('self-test: the rule fails a DSA and a +deb13u fix, lists the rest',
       flush=True)
+
+_, f, _ = check(json.load(open(sys.argv[2])))
+if not any(' DSA-6693-1 ' in x + ' ' for x in f):
+    print('FAIL: self-test: the scan of libc6 2.41-12+deb13u5 did not '
+          'report DSA-6693-1; found: ' + '; '.join(f), flush=True)
+    sys.exit(2)
+print('self-test: libc6 2.41-12+deb13u5 reported DSA-6693-1', flush=True)
 
 seen, failures, listed = check(json.load(open(sys.argv[1])))
 missing = EXPECTED - seen
