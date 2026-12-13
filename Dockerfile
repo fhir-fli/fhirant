@@ -12,8 +12,14 @@ FROM dart:stable AS build
 # The sqlite3 build hook compiles SQLite from the sqlite3mc source
 # (SQLite3 Multiple Ciphers — SQLCipher-compatible encryption), which
 # needs a C toolchain. git is needed to fetch the cicada dependency.
+#
+# libc6, ca-certificates and libgcc-s1 are what the runtime stage ships
+# (see below), so they are brought up to Debian's latest security update
+# here: on 2026-12-12 dart:stable still had libc6 2.41-12+deb13u5, a version
+# Debian Security Advisory DSA-6693-1 replaces with deb13u6.
 RUN apt-get update && \
     apt-get install -y --no-install-recommends clang curl git && \
+    apt-get install -y --only-upgrade libc6 ca-certificates libgcc-s1 && \
     rm -rf /var/lib/apt/lists/*
 
 # fhirant_crypto (Argon2id, AES-256-GCM) is a Rust crate its build hook
@@ -63,8 +69,33 @@ RUN cd /app/packages/fhirant_server && \
 # is made 755. `COPY --chmod=1777 /empty/tmp /tmp` gave 777 on this
 # machine's Docker (no sticky bit) and 755 in CI, where the server's user
 # could not write /tmp and every $restore was 500 (PR #140).
+#
+# The Debian packages those files come from (libc6 and ca-certificates in
+# /runtime, checked with dpkg -S on 2026-12-12, plus libgcc-s1) are recorded
+# in /var/lib/dpkg/status.d, one file each, with /etc/os-release, as
+# distroless images do, so a vulnerability scanner of the image can see
+# which Debian release and versions they are. Without them OSV-Scanner found
+# no package in the image at all (2026-12-12).
+#
+# /runtime was copied when the Dart image was built, so after the upgrade
+# above its libraries are copied again from the system, the CA bundle is
+# rebuilt and copied, and the certificates directory is replaced whole (an
+# update may add or drop certificates). nsswitch.conf is no package's.
 RUN a="$(uname -m)-linux-gnu" && \
+    update-ca-certificates > /dev/null && \
+    cd /runtime && \
+    find lib lib64 \( -type f -o -type l \) | \
+      while read -r f; do cp -L "/$f" "/runtime/$f" || exit 1; done && \
+    cd / && \
+    cp -L /etc/ssl/certs/ca-certificates.crt /runtime/etc/ssl/certs/ && \
+    rm -rf /runtime/usr/share/ca-certificates && \
+    cp -r /usr/share/ca-certificates /runtime/usr/share/ && \
     cp "/lib/$a/libgcc_s.so.1" "/runtime/lib/$a/" && \
+    mkdir -p /runtime/var/lib/dpkg/status.d && \
+    for p in libc6 ca-certificates libgcc-s1; do \
+      dpkg-query -s "$p" > "/runtime/var/lib/dpkg/status.d/$p" || exit 1; \
+    done && \
+    cp /etc/os-release /runtime/etc/os-release && \
     mkdir -p /empty/data/data /empty/tmp/tmp && \
     chmod 1777 /empty/tmp/tmp
 

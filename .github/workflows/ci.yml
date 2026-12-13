@@ -4,8 +4,9 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
-  # Coverage only. Sunday 04:00 UTC; the `coverage` job below says why it is
-  # not on every push.
+  # Sunday 04:00 UTC. Every job runs then; `coverage` runs ONLY then (its
+  # comment says why), and `osv` needs the weekly run to see an advisory
+  # published since the last push.
   schedule:
     - cron: '0 4 * * 0'
 
@@ -82,19 +83,32 @@ jobs:
           fi
           echo "All packages passed"
 
-  # Every committed pubspec.lock against the OSV vulnerability database. It
-  # fails on any advisory, and first proves the scanner flags a known one
-  # (jose 0.3.2). Also weekly: an advisory published after the last push
-  # would otherwise go unseen until the next one. The script says what it
-  # does not cover.
+  # The dependency versions that ship, against the OSV vulnerability
+  # database: the committed lock files and the Android libraries in the
+  # release APK. It fails on any advisory, and first proves the scanner
+  # flags a known one (jose 0.3.2). tool/osv_check.sh says what it does not
+  # cover.
   osv:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check locked dependencies for published advisories
-        run: tool/osv_check.sh
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      # The Android Gradle plugin needs Java 17 or later.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: List the Android libraries in the release APK
+        run: tool/android_release_lock.sh .dart_tool/osv/android
+
+      - name: Check shipped dependencies for published advisories
+        run: tool/osv_check.sh .dart_tool/osv/android/gradle.lockfile
 
   # The image is built and smoke-tested on every push. It was built by
   # nobody: a working checkout could not build (no .dockerignore, so the
@@ -110,6 +124,12 @@ jobs:
 
       - name: Build the image and smoke-test the container
         run: ./test_docker.sh
+
+      # The Debian packages the image ships, against OSV; it fails on an
+      # advisory Debian has a fix for (tool/osv_image_check.sh says what
+      # it does not cover).
+      - name: Check the image's Debian packages for fixed advisories
+        run: tool/osv_image_check.sh fhirant-test:latest
 
   # Coverage is its own job, it does NOT gate anything, and it runs WEEKLY or
   # on demand rather than on every push. That is a measured choice, made on
