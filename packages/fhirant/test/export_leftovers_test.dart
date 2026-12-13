@@ -105,6 +105,20 @@ void main() {
     expect(copy.existsSync(), isFalse);
   });
 
+  test('a second share restarts the grace period', () async {
+    Directory('${temp.path}/share_plus').createSync();
+    deleteShareCopiesLater(temp, grace: const Duration(milliseconds: 300));
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    // The second share: share_plus has replaced the folder's contents.
+    final second = File('${temp.path}/share_plus/${exportFilePrefix}b.sqlite')
+      ..writeAsStringSync('x');
+    deleteShareCopiesLater(temp, grace: const Duration(milliseconds: 300));
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(second.existsSync(), isTrue);
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(second.existsSync(), isFalse);
+  });
+
   test("the picked file's copy is deleted, nothing outside it", () {
     final pickDir = Directory('${temp.path}/file_picker/1765600000001')
       ..createSync(recursive: true);
@@ -115,5 +129,11 @@ void main() {
     expect(pickDir.existsSync(), isFalse);
     deletePickedCopy(temp, elsewhere.path);
     expect(elsewhere.existsSync(), isTrue);
+    // Never outside the folder file_picker made.
+    Directory('${temp.path}/file_picker').createSync();
+    deletePickedCopy(temp, '${temp.path}/file_picker/../mine.sqlite');
+    deletePickedCopy(temp, '${temp.path}/file_picker/./x');
+    expect(elsewhere.existsSync(), isTrue);
+    expect(Directory('${temp.path}/file_picker').existsSync(), isTrue);
   });
 }

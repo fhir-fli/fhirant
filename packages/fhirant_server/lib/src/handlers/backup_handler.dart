@@ -31,10 +31,14 @@ import 'package:shelf/shelf.dart';
 /// (REVIEW-2026-09-06 finding 33). A `format` parameter of `bundle` asks
 /// for the older Bundle-in-JSON envelope instead, which is built in memory
 /// and is for small stores and interop.
+///
+/// [temp] is where the copy is written, the system temporary folder unless
+/// a test gives its own.
 Future<Response> backupHandler(
   Request request,
-  FhirAntDb dbInterface,
-) async {
+  FhirAntDb dbInterface, {
+  Directory? temp,
+}) async {
   try {
     final (:params, :refusal) = await _readParameters(request);
     if (refusal != null) return refusal;
@@ -54,13 +58,25 @@ Future<Response> backupHandler(
         headers: {'content-type': 'application/json'},
       );
     }
-    final dir = await Directory.systemTemp.createTemp('fhirant-backup-');
-    final stamp = DateTime.now().toUtc().toIso8601String().replaceAll(':', '-');
-    final file = await BackupService.createFile(
-      dbInterface,
-      passphrase,
-      '${dir.path}/fhirant-backup-$stamp.sqlite',
+    final dir = await (temp ?? Directory.systemTemp).createTemp(
+      'fhirant-backup-',
     );
+    _inUse.add(dir.path);
+    final stamp = DateTime.now().toUtc().toIso8601String().replaceAll(':', '-');
+    final File file;
+    try {
+      file = await BackupService.createFile(
+        dbInterface,
+        passphrase,
+        '${dir.path}/fhirant-backup-$stamp.sqlite',
+      );
+    } catch (_) {
+      // A copy cut short (disk full, a SQLite error) is deleted here, not
+      // left for the hourly sweep (review of PR #175).
+      _inUse.remove(dir.path);
+      await dir.delete(recursive: true).catchError((_) => dir);
+      rethrow;
+    }
     return Response.ok(
       backupBody(file, dir),
       headers: {
@@ -102,6 +118,7 @@ Stream<List<int>> backupBody(File file, Directory dir) async* {
   try {
     yield* file.openRead();
   } finally {
+    _inUse.remove(dir.path);
     try {
       await dir.delete(recursive: true);
     } on FileSystemException catch (e) {
@@ -109,6 +126,12 @@ Stream<List<int>> backupBody(File file, Directory dir) async* {
     }
   }
 }
+
+/// The `$backup` and `$restore` directories this process is still using.
+/// The sweep never deletes one of them, whatever its age: a download can
+/// outlast [staleBackupAge], and a clock set forward (a phone that booted
+/// with the wrong date) ages a fresh folder at once (review of PR #175).
+final Set<String> _inUse = {};
 
 /// How old a `$backup` or `$restore` temporary directory must be before
 /// the hourly sweep deletes it. Longer than any download or restore is
@@ -133,6 +156,7 @@ int deleteStaleBackupDirs(
         !name.startsWith('fhirant-restore-')) {
       continue;
     }
+    if (_inUse.contains(entry.path)) continue;
     if (entry.statSync().modified.isAfter(cutoff)) continue;
     try {
       entry.deleteSync(recursive: true);
@@ -172,6 +196,7 @@ Future<Response> restoreHandler(
   Directory? dir;
   try {
     dir = await Directory.systemTemp.createTemp('fhirant-restore-');
+    _inUse.add(dir.path);
     final upload = File('${dir.path}/upload');
     // Not `request.read().pipe(sink)`: behind dart:io the body is a
     // `Stream<Uint8List>` at run time, `pipe` checks its consumer against
@@ -281,6 +306,7 @@ Future<Response> restoreHandler(
       headers: {'content-type': 'application/fhir+json'},
     );
   } finally {
+    if (dir != null) _inUse.remove(dir.path);
     await dir?.delete(recursive: true);
   }
 }

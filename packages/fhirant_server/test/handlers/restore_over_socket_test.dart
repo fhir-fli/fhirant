@@ -115,4 +115,52 @@ void main() {
     final response = await http.post(at(targetServer, r'$restore'));
     expect(response.statusCode, 400, reason: response.body);
   });
+
+  // A download the client drops over a real socket: shelf_io cancels the
+  // body, and the copy goes (review of PR #175 asked for a socket test;
+  // the e2e test cancels the stream in the process).
+  test('a backup download the client drops leaves no copy', () async {
+    final temp = await Directory(dir.path).createTemp('own_temp_');
+    for (var i = 0; i < 200; i++) {
+      await source.saveResource(
+        fhir.Patient.fromJson({
+          'resourceType': 'Patient',
+          'id': 'p$i',
+          'text': {
+            'status': 'generated',
+            'div': '<div xmlns="http://www.w3.org/1999/xhtml">${'x' * 4000}'
+                '</div>',
+          },
+        }),
+      );
+    }
+    final server = await shelf_io.serve(
+      (request) => backupHandler(request, source, temp: temp),
+      InternetAddress.loopbackIPv4,
+      0,
+    );
+    addTearDown(() => server.close(force: true));
+    final client = HttpClient();
+    addTearDown(client.close);
+    final req = await client.postUrl(at(server, r'$backup'));
+    req.headers.contentType = ContentType('application', 'fhir+json');
+    req.write('{"resourceType":"Parameters","parameter":'
+        '[{"name":"passphrase","valueString":"correct horse"}]}');
+    final response = await req.close();
+    expect(response.statusCode, 200);
+    final length = response.contentLength;
+    var got = 0;
+    final socket = await response.detachSocket();
+    // Read a little, then hang up before the end.
+    await for (final chunk in socket) {
+      got += chunk.length;
+      if (got > 0) break;
+    }
+    socket.destroy();
+    expect(got, lessThan(length));
+    for (var i = 0; i < 50 && temp.listSync().isNotEmpty; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    expect(temp.listSync(), isEmpty);
+  });
 }

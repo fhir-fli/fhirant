@@ -2,11 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/native.dart';
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
-import 'package:fhirant_server/fhirant_server.dart' show BackupService;
+import 'package:fhirant_server/fhirant_server.dart'
+    show BackupService, FhirAntServer;
 import 'package:fhirant_server/src/handlers/backup_handler.dart'
-    show deleteStaleBackupDirs, staleBackupAge;
+    show backupHandler, deleteStaleBackupDirs, staleBackupAge;
 import 'package:shelf/shelf.dart';
 import 'package:test/test.dart';
 
@@ -268,5 +270,99 @@ void main() {
           .map((e) => e.uri.pathSegments.where((p) => p.isNotEmpty).last),
       ['someone-else'],
     );
+  });
+
+  test('a backup that fails partway leaves no copy', () async {
+    final temp = Directory.systemTemp.createTempSync('own_temp_');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final closed = FhirAntDb(NativeDatabase.memory());
+    await closed.initialize();
+    await closed.close();
+    final r = await backupHandler(
+      Request(
+        'POST',
+        Uri.parse(r'http://localhost:8080/$backup'),
+        body: jsonEncode({
+          'resourceType': 'Parameters',
+          'parameter': [
+            {'name': 'passphrase', 'valueString': 'correct horse'},
+          ],
+        }),
+      ),
+      closed,
+      temp: temp,
+    );
+    expect(r.statusCode, 500);
+    expect(temp.listSync(), isEmpty);
+  });
+
+  test('the sweep never deletes a copy still being downloaded', () async {
+    final temp = Directory.systemTemp.createTempSync('own_temp_');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final r = await backupHandler(
+      Request(
+        'POST',
+        Uri.parse(r'http://localhost:8080/$backup'),
+        body: jsonEncode({
+          'resourceType': 'Parameters',
+          'parameter': [
+            {'name': 'passphrase', 'valueString': 'correct horse'},
+          ],
+        }),
+      ),
+      db,
+      temp: temp,
+    );
+    expect(r.statusCode, 200);
+    // As if a day had passed (or the clock had jumped): still in use.
+    final later = DateTime.now().add(staleBackupAge * 2);
+    expect(deleteStaleBackupDirs(temp, now: later), 0);
+    expect(temp.listSync(), hasLength(1));
+    await for (final _ in r.read()) {}
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(temp.listSync(), isEmpty);
+  });
+
+  test('the hourly sweep runs the stale-copy step', () async {
+    final stale = Directory.systemTemp.createTempSync('fhirant-backup-sweep');
+    addTearDown(() {
+      if (stale.existsSync()) stale.deleteSync(recursive: true);
+    });
+    // Back-dated past staleBackupAge; dart:io cannot set a folder's time.
+    final touched =
+        await Process.run('touch', ['-d', '3 days ago', stale.path]);
+    expect(touched.exitCode, 0, reason: '${touched.stderr}');
+    final hourly = FhirAntServer(
+      db,
+      breachedPasswords: null,
+      jwtSecret: 'test-secret',
+    );
+    await hourly.hourlyCleanup();
+    expect(stale.existsSync(), isFalse);
+  });
+
+  // HIPAA risk R10 over HTTP: an unkeyed SQLite store is not a backup.
+  test('a restore of an unencrypted SQLite store is refused', () async {
+    final temp = Directory.systemTemp.createTempSync('own_temp_');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final plain = FhirAntDb(NativeDatabase(File('${temp.path}/plain.db')));
+    await plain.initialize();
+    await plain.close();
+    final other = await createTestServer(devMode: true);
+    addTearDown(other.db.close);
+    final restored = await other.handler(
+      Request(
+        'POST',
+        Uri.parse(r'http://localhost:8080/$restore'),
+        body: File('${temp.path}/plain.db').readAsBytesSync(),
+        headers: {
+          'x-forwarded-for': '127.0.0.1',
+          'x-backup-passphrase': 'anything',
+        },
+      ),
+    );
+    final outcome = jsonDecode(await restored.readAsString());
+    expect(restored.statusCode, 400, reason: '$outcome');
+    expect(outcome['issue'][0]['code'], 'business-rule');
   });
 }

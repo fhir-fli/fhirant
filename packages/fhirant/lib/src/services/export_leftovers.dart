@@ -63,21 +63,32 @@ int deleteShareCopies(Directory temp) {
   return removed;
 }
 
+Timer? _pendingShareCleanup;
+
 /// Deletes share_plus's copies [grace] from now. The app runs as a
 /// foreground service and may not restart for days, so waiting for the
 /// next start ([deleteLeftoverExports]) left a copy of the whole store in
 /// the cache all that time (review of PR #175).
+///
+/// One timer at a time: a new share replaces the pending one. share_plus
+/// 10.1.4 clears its folder at every share (Share.kt,
+/// clearShareCacheFolder), so the earlier copy is gone already, and the
+/// earlier timer would have deleted the new copy before its own grace
+/// was up (review of PR #175).
 Timer deleteShareCopiesLater(
   Directory temp, {
   Duration grace = shareCopyGrace,
-}) =>
-    Timer(grace, () {
-      try {
-        deleteShareCopies(temp);
-      } on FileSystemException {
-        // Tried again at the next start.
-      }
-    });
+}) {
+  _pendingShareCleanup?.cancel();
+  return _pendingShareCleanup = Timer(grace, () {
+    _pendingShareCleanup = null;
+    try {
+      deleteShareCopies(temp);
+    } on FileSystemException {
+      // Tried again at the next start.
+    }
+  });
+}
 
 /// Deletes file_picker's copy of a picked file: the `<milliseconds>`
 /// folder it made under `[temp]/file_picker/`. A [path] outside that
@@ -86,7 +97,10 @@ void deletePickedCopy(Directory temp, String path) {
   final root = '${temp.path}/file_picker/';
   if (!path.startsWith(root)) return;
   final first = path.substring(root.length).split('/').first;
-  if (first.isEmpty) return;
+  // file_picker 8.3.7 names the folder by System.currentTimeMillis()
+  // (FileUtils.java): digits only. Anything else, `..` included, would
+  // reach outside the folder it made (review of PR #175).
+  if (!RegExp(r'^[0-9]+$').hasMatch(first)) return;
   final dir = Directory('$root$first');
   if (dir.existsSync()) dir.deleteSync(recursive: true);
 }
