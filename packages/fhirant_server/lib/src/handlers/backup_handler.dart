@@ -31,10 +31,14 @@ import 'package:shelf/shelf.dart';
 /// (REVIEW-2026-09-06 finding 33). A `format` parameter of `bundle` asks
 /// for the older Bundle-in-JSON envelope instead, which is built in memory
 /// and is for small stores and interop.
+///
+/// [temp] is where the copy is written, the system temporary folder unless
+/// a test gives its own.
 Future<Response> backupHandler(
   Request request,
-  FhirAntDb dbInterface,
-) async {
+  FhirAntDb dbInterface, {
+  Directory? temp,
+}) async {
   try {
     final (:params, :refusal) = await _readParameters(request);
     if (refusal != null) return refusal;
@@ -54,24 +58,27 @@ Future<Response> backupHandler(
         headers: {'content-type': 'application/json'},
       );
     }
-    final dir = await Directory.systemTemp.createTemp('fhirant-backup-');
+    final dir = await (temp ?? Directory.systemTemp).createTemp(
+      'fhirant-backup-',
+    );
+    _inUse.add(dir.path);
     final stamp = DateTime.now().toUtc().toIso8601String().replaceAll(':', '-');
-    final file = await BackupService.createFile(
-      dbInterface,
-      passphrase,
-      '${dir.path}/fhirant-backup-$stamp.sqlite',
-    );
-    // Streamed from disk; the temporary directory goes when the stream does.
-    final body = file.openRead().transform(
-      StreamTransformer<List<int>, List<int>>.fromHandlers(
-        handleDone: (sink) {
-          sink.close();
-          dir.delete(recursive: true).ignore();
-        },
-      ),
-    );
+    final File file;
+    try {
+      file = await BackupService.createFile(
+        dbInterface,
+        passphrase,
+        '${dir.path}/fhirant-backup-$stamp.sqlite',
+      );
+    } catch (_) {
+      // A copy cut short (disk full, a SQLite error) is deleted here, not
+      // left for the hourly sweep (review of PR #175).
+      _inUse.remove(dir.path);
+      await dir.delete(recursive: true).catchError((_) => dir);
+      rethrow;
+    }
     return Response.ok(
-      body,
+      backupBody(file, dir),
       headers: {
         'content-type': 'application/vnd.sqlite3',
         'content-length': '${file.lengthSync()}',
@@ -97,12 +104,83 @@ Future<Response> backupHandler(
   }
 }
 
+/// The backup file [file] streamed from disk; [dir], its temporary
+/// directory, is deleted when the stream ends, and also when the client
+/// stops reading (a cancelled subscription runs the `finally`).
+///
+/// It used to be deleted only when the stream was read to its end, so a
+/// download the client broke off, or a response nobody read, left a full
+/// encrypted copy of the store in the system temporary folder. The
+/// every-route tests left 888 of them, 17 GB, and filled this machine's
+/// disk (2026-12-13).
+///
+/// A body nobody ever listens to keeps its directory, in use, for the
+/// life of the process: the sweep ([deleteStaleBackupDirs]) skips it. A
+/// server never does this: shelf_io listens to every response body and
+/// cancels it when the client hangs up, before or during the download
+/// (probed by the review of PR #175). An in-process caller must read or
+/// cancel the body.
+Stream<List<int>> backupBody(File file, Directory dir) async* {
+  try {
+    yield* file.openRead();
+  } finally {
+    _inUse.remove(dir.path);
+    try {
+      await dir.delete(recursive: true);
+    } on FileSystemException catch (e) {
+      FhirantLogging().logWarning('Backup file not deleted: $e');
+    }
+  }
+}
+
+/// The `$backup` and `$restore` directories this process is still using.
+/// The sweep never deletes one of them, whatever its age: a download can
+/// outlast [staleBackupAge], and a clock set forward (a phone that booted
+/// with the wrong date) ages a fresh folder at once (review of PR #175).
+final Set<String> _inUse = {};
+
+/// How old a `$backup` or `$restore` temporary directory must be before
+/// the hourly sweep deletes it. Longer than any download or restore is
+/// expected to take; a choice, not a measurement.
+const staleBackupAge = Duration(hours: 24);
+
+/// Deletes the `fhirant-backup-` and `fhirant-restore-` directories in
+/// [temp] (the system temporary folder) older than [olderThan]; returns
+/// how many. Each holds an encrypted copy of a store (HIPAA risk R10).
+int deleteStaleBackupDirs(
+  Directory temp, {
+  Duration olderThan = staleBackupAge,
+  DateTime? now,
+}) {
+  final cutoff = (now ?? DateTime.now()).subtract(olderThan);
+  var removed = 0;
+  if (!temp.existsSync()) return 0;
+  for (final entry in temp.listSync()) {
+    if (entry is! Directory) continue;
+    final name = entry.uri.pathSegments.where((p) => p.isNotEmpty).last;
+    if (!name.startsWith('fhirant-backup-') &&
+        !name.startsWith('fhirant-restore-')) {
+      continue;
+    }
+    if (_inUse.contains(entry.path)) continue;
+    if (entry.statSync().modified.isAfter(cutoff)) continue;
+    try {
+      entry.deleteSync(recursive: true);
+      removed++;
+    } on FileSystemException {
+      // Tried again at the next sweep.
+    }
+  }
+  return removed;
+}
+
 /// Handler for POST /$restore — restores a backup.
 ///
-/// The body is the file: an encrypted SQLite backup from `$backup`, an
-/// encrypted Bundle envelope, or a plain FHIR Bundle (collection or
-/// transaction), told apart by its first byte. It is streamed to a
-/// temporary file first, so a multi-gigabyte backup never sits in memory.
+/// The body is the file: an encrypted SQLite backup from `$backup` or an
+/// encrypted Bundle envelope, told apart by their first bytes. A file that
+/// is not encrypted (a plain FHIR Bundle, or an unkeyed SQLite database) is
+/// refused, 400 (HIPAA risk R10). It is streamed to a temporary file
+/// first, so a multi-gigabyte backup never sits in memory.
 ///
 /// With [authenticationEnabled] false the restore brings in the FHIR record
 /// and none of the server's own tables: the caller proved nothing, and the
@@ -120,10 +198,12 @@ Future<Response> restoreHandler(
   FhirAntDb dbInterface, {
   bool authenticationEnabled = true,
   FileScanner? fileScanner,
+  Directory? temp,
 }) async {
   Directory? dir;
   try {
-    dir = await Directory.systemTemp.createTemp('fhirant-restore-');
+    dir = await (temp ?? Directory.systemTemp).createTemp('fhirant-restore-');
+    _inUse.add(dir.path);
     final upload = File('${dir.path}/upload');
     // Not `request.read().pipe(sink)`: behind dart:io the body is a
     // `Stream<Uint8List>` at run time, `pipe` checks its consumer against
@@ -173,6 +253,12 @@ Future<Response> restoreHandler(
       );
     } on BackupOtherSchema catch (e) {
       return outcome(400, fhir.IssueType.notSupported, e.toString());
+    } on BackupNotEncrypted catch (e) {
+      // R4B CodeSystem issue-type: `business-rule`, "The content/operation
+      // failed to pass some business rule and so could not proceed." Not
+      // `security` ("An authentication/authorization/permissions issue"),
+      // which a client reads as a sign-in fault (review of PR #175).
+      return outcome(400, fhir.IssueType.businessRule, e.message);
     } on BackupPassphraseRequired {
       return outcome(
         400,
@@ -227,6 +313,7 @@ Future<Response> restoreHandler(
       headers: {'content-type': 'application/fhir+json'},
     );
   } finally {
+    if (dir != null) _inUse.remove(dir.path);
     await dir?.delete(recursive: true);
   }
 }

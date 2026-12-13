@@ -1,17 +1,23 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/native.dart';
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
-import 'package:fhirant_server/fhirant_server.dart' show BackupService;
+import 'package:fhirant_server/fhirant_server.dart'
+    show BackupService, FhirAntServer;
+import 'package:fhirant_server/src/handlers/backup_handler.dart'
+    show backupHandler, deleteStaleBackupDirs, restoreHandler, staleBackupAge;
 import 'package:shelf/shelf.dart';
 import 'package:test/test.dart';
 
 import 'test_helpers.dart';
 
 /// `$backup` hands back the whole database as one passphrase-encrypted
-/// SQLite file, streamed; `$restore` takes that file, an encrypted Bundle
-/// envelope, or a plain Bundle (REVIEW-2026-09-06 finding 33).
+/// SQLite file, streamed; `$restore` takes that file or an encrypted
+/// Bundle envelope (REVIEW-2026-09-06 finding 33), and nothing unencrypted
+/// (HIPAA risk R10).
 void main() {
   late FhirAntDb db;
   late Handler handler;
@@ -215,5 +221,184 @@ void main() {
     // The directory goes when the stream is done.
     await Future<void>.delayed(const Duration(milliseconds: 200));
     expect(holding(), isEmpty);
+  });
+
+  // A download the client broke off left the whole encrypted copy behind:
+  // the directory went only when the stream was read to its end
+  // (2026-12-13, 888 copies, 17 GB, from the every-route tests).
+  test('a backup the client stops reading is deleted too', () async {
+    final r = await backup({'passphrase': 'correct horse'});
+    final name = RegExp('filename="([^"]+)"')
+        .firstMatch(r.headers['content-disposition']!)!
+        .group(1)!;
+    List<String> holding() => [
+          for (final d in Directory.systemTemp.listSync())
+            if (d is Directory &&
+                d.path.contains('fhirant-backup-') &&
+                File('${d.path}/$name').existsSync())
+              d.path,
+        ];
+    expect(holding(), hasLength(1));
+    final first = Completer<void>();
+    final sub = r.read().listen((_) {
+      if (!first.isCompleted) first.complete();
+    });
+    await first.future;
+    await sub.cancel();
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(holding(), isEmpty);
+  });
+
+  test('the hourly sweep deletes backup copies nobody read, once stale', () {
+    final temp = Directory.systemTemp.createTempSync('sweep_');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    Directory('${temp.path}/fhirant-backup-AAA').createSync();
+    Directory('${temp.path}/fhirant-restore-BBB').createSync();
+    Directory('${temp.path}/someone-else').createSync();
+    // Fresh: kept (it may be a download in progress).
+    expect(deleteStaleBackupDirs(temp), 0);
+    expect(
+      deleteStaleBackupDirs(
+        temp,
+        now: DateTime.now().add(staleBackupAge + const Duration(minutes: 1)),
+      ),
+      2,
+    );
+    expect(
+      temp
+          .listSync()
+          .map((e) => e.uri.pathSegments.where((p) => p.isNotEmpty).last),
+      ['someone-else'],
+    );
+  });
+
+  test('a backup that fails partway leaves no copy', () async {
+    final temp = Directory.systemTemp.createTempSync('own_temp_');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final closed = FhirAntDb(NativeDatabase.memory());
+    await closed.initialize();
+    await closed.close();
+    final r = await backupHandler(
+      Request(
+        'POST',
+        Uri.parse(r'http://localhost:8080/$backup'),
+        body: jsonEncode({
+          'resourceType': 'Parameters',
+          'parameter': [
+            {'name': 'passphrase', 'valueString': 'correct horse'},
+          ],
+        }),
+      ),
+      closed,
+      temp: temp,
+    );
+    expect(r.statusCode, 500);
+    expect(temp.listSync(), isEmpty);
+  });
+
+  test('the sweep never deletes a copy still being downloaded', () async {
+    final temp = Directory.systemTemp.createTempSync('own_temp_');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final r = await backupHandler(
+      Request(
+        'POST',
+        Uri.parse(r'http://localhost:8080/$backup'),
+        body: jsonEncode({
+          'resourceType': 'Parameters',
+          'parameter': [
+            {'name': 'passphrase', 'valueString': 'correct horse'},
+          ],
+        }),
+      ),
+      db,
+      temp: temp,
+    );
+    expect(r.statusCode, 200);
+    // As if a day had passed (or the clock had jumped): still in use.
+    final later = DateTime.now().add(staleBackupAge * 2);
+    expect(deleteStaleBackupDirs(temp, now: later), 0);
+    expect(temp.listSync(), hasLength(1));
+    await for (final _ in r.read()) {}
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(temp.listSync(), isEmpty);
+  });
+
+  test('the hourly sweep runs the stale-copy step', () async {
+    final stale = Directory.systemTemp.createTempSync('fhirant-backup-sweep');
+    addTearDown(() {
+      if (stale.existsSync()) stale.deleteSync(recursive: true);
+    });
+    // Back-dated past staleBackupAge; dart:io cannot set a folder's time.
+    final touched =
+        await Process.run('touch', ['-d', '3 days ago', stale.path]);
+    expect(touched.exitCode, 0, reason: '${touched.stderr}');
+    final hourly = FhirAntServer(
+      db,
+      breachedPasswords: null,
+      jwtSecret: 'test-secret',
+    );
+    await hourly.hourlyCleanup();
+    expect(stale.existsSync(), isFalse);
+  });
+
+  // HIPAA risk R10 over HTTP: an unkeyed SQLite store is not a backup.
+  test('a restore of an unencrypted SQLite store is refused', () async {
+    final temp = Directory.systemTemp.createTempSync('own_temp_');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final plain = FhirAntDb(NativeDatabase(File('${temp.path}/plain.db')));
+    await plain.initialize();
+    await plain.close();
+    final other = await createTestServer(devMode: true);
+    addTearDown(other.db.close);
+    final restored = await other.handler(
+      Request(
+        'POST',
+        Uri.parse(r'http://localhost:8080/$restore'),
+        body: File('${temp.path}/plain.db').readAsBytesSync(),
+        headers: {
+          'x-forwarded-for': '127.0.0.1',
+          'x-backup-passphrase': 'anything',
+        },
+      ),
+    );
+    final outcome = jsonDecode(await restored.readAsString());
+    expect(restored.statusCode, 400, reason: '$outcome');
+    expect(outcome['issue'][0]['code'], 'business-rule');
+  });
+
+  // The sweep spares a restore's folder while the upload is still coming
+  // in, and the folder goes when the restore ends, refused or not.
+  test('the sweep never deletes a restore in progress', () async {
+    final temp = Directory.systemTemp.createTempSync('own_temp_');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final upload = StreamController<List<int>>();
+    final restoring = restoreHandler(
+      Request(
+        'POST',
+        Uri.parse(r'http://localhost:8080/$restore'),
+        body: upload.stream,
+        headers: {'content-type': 'application/fhir+json'},
+      ),
+      db,
+      temp: temp,
+    );
+    upload.add(utf8.encode('{"resourceType": "Bundle", '));
+    // Until the upload is being written: the folder exists a moment before
+    // the handler registers it.
+    bool writing() => temp
+        .listSync(recursive: true)
+        .any((e) => e is File && e.path.endsWith('/upload'));
+    for (var i = 0; i < 100 && !writing(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(writing(), isTrue);
+    final later = DateTime.now().add(staleBackupAge * 2);
+    expect(deleteStaleBackupDirs(temp, now: later), 0);
+    upload.add(utf8.encode('"type": "collection", "entry": []}'));
+    await upload.close();
+    final r = await restoring;
+    // A plain Bundle: refused (R10), and its folder gone with it.
+    expect(r.statusCode, 400);
+    expect(temp.listSync(), isEmpty);
   });
 }

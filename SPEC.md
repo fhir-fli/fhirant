@@ -145,8 +145,9 @@ FHIRant is an on-device FHIR R4 server written in Dart. It runs as a standalone 
 - [x] $backup, $restore — `$backup` is the whole database as one
       passphrase-encrypted SQLite file, streamed (a 7 GB store in 41 s
       measured, as a 4 GB file without its indexes);
-      `$restore` takes that file, an encrypted Bundle envelope, or a plain
-      Bundle. On a SQLite build without the cipher both refuse rather than
+      `$restore` takes that file or an encrypted Bundle envelope, and
+      refuses (400 business-rule) a file that is not encrypted, a plain
+      Bundle or an unkeyed SQLite file (HIPAA risk R10). On a SQLite build without the cipher both refuse rather than
       write or read plaintext. Both formats leave out the specification
       load (the resources tagged `spec`): a restore into a fresh install
       reloads it from the bundle.

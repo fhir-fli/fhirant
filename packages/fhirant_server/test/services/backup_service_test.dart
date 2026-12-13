@@ -4,6 +4,7 @@ import 'package:drift/native.dart';
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/fhirant_server.dart';
+import 'package:fhirant_server/src/utils/backup_crypto.dart';
 import 'package:test/test.dart';
 
 /// The export and restore the app runs, without HTTP.
@@ -109,9 +110,10 @@ void main() {
     );
   });
 
-  test('a plain FHIR Bundle restores without a passphrase', () async {
-    // Importing FHIR produced elsewhere is legitimate, and refusing it would
-    // not make anything safer since the caller already holds the data.
+  test('a plain FHIR Bundle is refused, with or without a passphrase',
+      () async {
+    // HIPAA risk R10 (hipaa-program 02-risk-analysis.md, plan row 9):
+    // "refuse unencrypted restore". This used to restore.
     final bundle = jsonEncode(
       fhir.Bundle(
         type: fhir.BundleType.collection,
@@ -122,23 +124,30 @@ void main() {
         ],
       ).toJson(),
     );
-    final result = await BackupService.restore(db, bundle);
-    expect(result.saved, equals(1));
+    for (final passphrase in [null, 'correct horse battery']) {
+      await expectLater(
+        BackupService.restore(db, bundle, passphrase: passphrase),
+        throwsA(isA<BackupNotEncrypted>()),
+      );
+    }
     expect(
       await db.getResource(fhir.R4ResourceType.Patient, 'imported'),
-      isNotNull,
+      isNull,
     );
   });
 
-  test('a file that is not FHIR is reported, not swallowed', () async {
-    await expectLater(
-      BackupService.restore(db, '{"resourceType":"Patient"}'),
-      throwsA(isA<FormatException>()),
-    );
-    await expectLater(
-      BackupService.restore(db, 'not json at all'),
-      throwsA(isA<FormatException>()),
-    );
+  test('a backup whose content is not FHIR is reported, not swallowed',
+      () async {
+    for (final content in ['{"resourceType":"Patient"}', 'not json at all']) {
+      await expectLater(
+        BackupService.restore(
+          db,
+          BackupCrypto.encrypt(content, 'correct horse battery'),
+          passphrase: 'correct horse battery',
+        ),
+        throwsA(isA<FormatException>()),
+      );
+    }
   });
 
   test('an empty database exports and restores to nothing', () async {
@@ -170,7 +179,11 @@ void main() {
         },
       ],
     });
-    final result = await BackupService.restore(db, bundle);
+    final result = await BackupService.restore(
+      db,
+      BackupCrypto.encrypt(bundle, 'correct horse battery'),
+      passphrase: 'correct horse battery',
+    );
     expect(result.saved, equals(2));
     expect(result.failed, equals(1));
     expect(result.failures.single, contains('no resource'));

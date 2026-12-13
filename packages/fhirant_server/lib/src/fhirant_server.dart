@@ -1318,6 +1318,12 @@ class FhirAntServer {
       // Planner statistics for tables that have grown 10-fold since they
       // were last analysed (PRAGMA optimize); a no-op otherwise.
       ('planner statistics', dbInterface.optimizeStatistics),
+      // $backup and $restore temporary copies nothing will read again
+      // (backup_handler.dart, deleteStaleBackupDirs).
+      (
+        'stale backup copies',
+        () async => deleteStaleBackupDirs(Directory.systemTemp),
+      ),
       // The current resources' size the storage floor keeps room for,
       // summed again so updates and deletes since are counted.
       ('storage floor', () async => storageFloor?.refresh()),

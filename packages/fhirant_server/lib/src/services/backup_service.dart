@@ -69,9 +69,9 @@ class BackupService {
   }
 
   /// Restores the file at [path]: an encrypted SQLite backup from
-  /// [createFile], an encrypted Bundle envelope from [create], or a plain
-  /// FHIR Bundle, told apart by the first byte (JSON starts with `{`; a
-  /// SQLCipher file starts with its random salt).
+  /// [createFile] or an encrypted Bundle envelope from [create], told apart
+  /// by the first byte (JSON starts with `{`; a SQLCipher file starts with
+  /// its random salt). A plain FHIR Bundle is refused ([decode]).
   ///
   /// [withServerState] is [FhirAntDb.restoreEncrypted]'s: false brings in
   /// the FHIR record only. A Bundle carries nothing else in any case.
@@ -101,6 +101,10 @@ class BackupService {
         scanner: scanner,
       );
     }
+    // An unkeyed SQLite database is not a backup either (R10): without
+    // this it reached restoreEncrypted and was answered as a wrong
+    // passphrase (review of PR #175).
+    if (await isPlainSqliteFile(path)) throw const BackupNotEncrypted();
     if (passphrase == null || passphrase.isEmpty) {
       throw const BackupPassphraseRequired(
         'This backup is encrypted and cannot be read without its passphrase',
@@ -148,6 +152,24 @@ class BackupService {
     await file.openRead(0, 4096).forEach(bytes.addAll);
     final head = utf8.decode(bytes, allowMalformed: true);
     return RegExp(r'^\s*\{\s*"fhirantBackup"\s*:').hasMatch(head);
+  }
+
+  /// Whether the file at [path] is an SQLite database with no encryption:
+  /// it begins with SQLite's header string. sqlite.org fileformat.html
+  /// §1.3.1 (read 2026-12-13): "Every valid SQLite database file begins
+  /// with the following 16 bytes (in hex): 53 51 4c 69 74 65 20 66 6f 72 6d
+  /// 61 74 20 33 00", "SQLite format 3" and a nul. An encrypted backup
+  /// begins with its random salt instead (backup_service_test checks one).
+  static Future<bool> isPlainSqliteFile(String path) async {
+    final file = File(path);
+    if (!file.existsSync() || file.lengthSync() < 16) return false;
+    final bytes = await file.openRead(0, 16).first;
+    if (bytes.length < 16) return false;
+    const header = 'SQLite format 3\u0000';
+    for (var i = 0; i < 16; i++) {
+      if (bytes[i] != header.codeUnitAt(i)) return false;
+    }
+    return true;
   }
 
   /// Whether the file is JSON, a Bundle or an envelope, rather than an
@@ -212,21 +234,23 @@ class BackupService {
   /// Whether [payload] is one of our encrypted envelopes rather than a plain
   /// Bundle.
   ///
-  /// Callers use it to decide whether to ask for a passphrase at all: a FHIR
-  /// Bundle produced elsewhere restores without one.
+  /// A plain Bundle is refused on restore ([decode]).
   static bool isEncrypted(String payload) => BackupCrypto.isEnvelope(payload);
 
-  /// Decrypts [payload] when it is an envelope, and returns the Bundle JSON.
+  /// Decrypts [payload], an encrypted envelope, and returns the Bundle JSON.
   ///
-  /// A plain Bundle passes through untouched: importing FHIR produced
-  /// elsewhere is legitimate, and refusing it would not make anything safer
-  /// since the caller already holds the data.
+  /// A plain Bundle is refused ([BackupNotEncrypted]). It used to restore,
+  /// as "importing FHIR produced elsewhere"; HIPAA risk R10
+  /// (hipaa-program 02-risk-analysis.md, risk management plan row 9,
+  /// "refuse unencrypted restore") closes that, so a backup of patient
+  /// records is never one that moved unencrypted. Records from elsewhere go
+  /// in as a transaction or batch Bundle, through the FHIR API.
   ///
   /// Throws [BackupDecryptionException] on a wrong passphrase or tampered
   /// bytes, and [BackupPassphraseRequired] when an envelope arrives without
   /// one.
   static String decode(String payload, String? passphrase) {
-    if (!BackupCrypto.isEnvelope(payload)) return payload;
+    if (!BackupCrypto.isEnvelope(payload)) throw const BackupNotEncrypted();
     if (passphrase == null || passphrase.isEmpty) {
       throw const BackupPassphraseRequired(
         'This backup is encrypted and cannot be read without its passphrase',
@@ -332,6 +356,19 @@ class BackupScanUnavailable implements Exception {
   const BackupScanUnavailable(this.message);
 
   final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// A restore was handed a file that is not encrypted (a plain FHIR
+/// Bundle); see [BackupService.decode].
+class BackupNotEncrypted implements Exception {
+  const BackupNotEncrypted();
+
+  String get message => 'This file is not an encrypted FHIRant backup. A '
+      'restore takes only an encrypted backup, made by Export or '
+      r'$backup.';
 
   @override
   String toString() => message;
