@@ -5,6 +5,7 @@ import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/services/subscription_service.dart';
 import 'package:fhirant_server/src/utils/operation_outcomes.dart';
+import 'package:fhirant_server/src/utils/parameters_body.dart';
 import 'package:fhirant_server/src/utils/stored_resource.dart';
 import 'package:shelf/shelf.dart';
 
@@ -81,7 +82,8 @@ Future<Response> metaAddHandler(
 
     // Parse the input Parameters resource
     final body = await request.readAsString();
-    final inputMeta = _extractMetaFromParameters(body);
+    final (meta: inputMeta, :problem) = _extractMetaFromParameters(body);
+    if (problem != null) return validationOutcome(problem);
     if (inputMeta == null) {
       return validationOutcome(
         'Request body must be a Parameters resource with a meta parameter',
@@ -146,7 +148,8 @@ Future<Response> metaDeleteHandler(
 
     // Parse the input Parameters resource
     final body = await request.readAsString();
-    final inputMeta = _extractMetaFromParameters(body);
+    final (meta: inputMeta, :problem) = _extractMetaFromParameters(body);
+    if (problem != null) return validationOutcome(problem);
     if (inputMeta == null) {
       return validationOutcome(
         'Request body must be a Parameters resource with a meta parameter',
@@ -191,29 +194,47 @@ Future<Response> metaDeleteHandler(
   }
 }
 
-/// Extract a FhirMeta from a Parameters resource body.
-fhir.FhirMeta? _extractMetaFromParameters(String body) {
+/// The `meta` parameter of a Parameters resource body: the meta, or the
+/// client's mistake as [problem] (a 400), or neither when there is none.
+///
+/// A body whose `parameter` was not a list of objects, or whose valueMeta
+/// was not an object, threw a TypeError here and was answered 500 (review
+/// of PR #173, 2026-12-12); a valueMeta the model cannot read did too.
+/// R4B http.html (read 2026-12-12), verbatim: "400 Bad Request - resource
+/// could not be parsed or failed basic FHIR validation rules".
+({fhir.FhirMeta? meta, String? problem}) _extractMetaFromParameters(
+  String body,
+) {
+  final Object? json;
   try {
-    final json = jsonDecode(body) as Map<String, dynamic>;
-    if (json['resourceType'] != 'Parameters') return null;
-    final params = json['parameter'] as List?;
-    if (params == null || params.isEmpty) return null;
-
-    for (final param in params) {
-      final paramMap = param as Map<String, dynamic>;
-      if (paramMap['name'] == 'meta' && paramMap.containsKey('valueMeta')) {
-        return fhir.FhirMeta.fromJson(
-          paramMap['valueMeta'] as Map<String, dynamic>,
-        );
-      }
-    }
-    return null;
+    json = jsonDecode(body);
   } on FormatException {
     // Not JSON: no meta parameter, and the caller's 400 says a Parameters
-    // resource is required. Anything else propagates; this used to swallow
-    // every failure as "no meta".
-    return null;
+    // resource is required.
+    return (meta: null, problem: null);
   }
+  if (json is! Map<String, dynamic> || json['resourceType'] != 'Parameters') {
+    return (meta: null, problem: null);
+  }
+  if (parametersProblem(json) case final problem?) {
+    return (meta: null, problem: problem);
+  }
+  for (final param in (json['parameter'] as List?) ?? const []) {
+    final paramMap = param as Map<String, dynamic>;
+    if (paramMap['name'] == 'meta' && paramMap['valueMeta'] != null) {
+      try {
+        return (
+          meta: fhir.FhirMeta.fromJson(
+            paramMap['valueMeta'] as Map<String, dynamic>,
+          ),
+          problem: null,
+        );
+      } catch (e) {
+        return (meta: null, problem: 'valueMeta could not be read: $e');
+      }
+    }
+  }
+  return (meta: null, problem: null);
 }
 
 /// Merge new meta elements into existing meta (add operation).

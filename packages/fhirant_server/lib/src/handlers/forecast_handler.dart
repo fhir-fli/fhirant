@@ -4,7 +4,9 @@ import 'package:cicada/cicada.dart';
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
+import 'package:fhirant_server/src/utils/fhir_date.dart';
 import 'package:fhirant_server/src/utils/operation_outcomes.dart';
+import 'package:fhirant_server/src/utils/parameters_body.dart';
 import 'package:shelf/shelf.dart';
 
 /// Immunization forecast handler — CDC CDSi logic.
@@ -60,6 +62,28 @@ Future<Response> _handleForecast(
 
     // If the body is already a Parameters resource, use it directly
     if (bodyJson['resourceType'] == 'Parameters') {
+      // The helpers below walk the body's JSON.
+      if (parametersProblem(bodyJson) case final problem?) {
+        return outcome(400, fhir.IssueType.invalid, problem);
+      }
+      // ImmDSForecastOperation 1.0.0 (hl7.fhir.us.immds 1.0.0): the input
+      // assessmentDate is `date`, 1..1. The engine reads only valueDate
+      // and took any other value[x] as no date, forecasting for today
+      // (review of PR #173).
+      for (final p in bodyJson['parameter'] as List? ?? const []) {
+        if (p is! Map || p['name'] != 'assessmentDate') continue;
+        final d = p['valueDate'];
+        if (d is! String) {
+          return outcome(
+            400,
+            fhir.IssueType.invalid,
+            'assessmentDate is a date: send it as valueDate.',
+          );
+        }
+        if (fhirDateProblem(d) case final problem?) {
+          return outcome(400, fhir.IssueType.invalid, problem);
+        }
+      }
       // Check if they passed a patientId param instead of a Patient resource
       final patientIdParam = _extractPatientId(bodyJson);
       if (patientIdParam != null && !_hasPatientResource(bodyJson)) {
@@ -109,14 +133,21 @@ Future<Response> _handleForecast(
     }
 
     // Plain JSON with patientId — build Parameters from DB
-    final patientId = bodyJson['patientId'] as String?;
+    final fields = ClientFields(bodyJson);
+    final patientId = fields.string('patientId');
+    final assessmentDate = fields.string('assessmentDate');
+    if (fields.refusal case final r?) return r;
+    if (assessmentDate != null) {
+      if (fhirDateProblem(assessmentDate) case final problem?) {
+        return outcome(400, fhir.IssueType.invalid, problem);
+      }
+    }
     if (patientId != null) {
       final parameters = await _buildParametersFromDb(
         patientId,
         null,
         dbInterface,
       );
-      final assessmentDate = bodyJson['assessmentDate'] as String?;
       if (assessmentDate != null) {
         (parameters['parameter'] as List).insert(0, {
           'name': 'assessmentDate',
@@ -197,6 +228,15 @@ Response? _unforecastable(Map<String, dynamic> params) {
             'computed from the date of birth (CDSi assumes none)',
           );
         }
+        // Read wrongly by the model, silently (fhir_date.dart): a
+        // forecast from it would be computed from another date.
+        if (fhirDateProblem(birthDate) case final problem?) {
+          return outcome(
+            400,
+            fhir.IssueType.invalid,
+            'Patient.birthDate: $problem',
+          );
+        }
       case 'Immunization':
         final id = resource['id'];
         if (id is! String || id.isEmpty) {
@@ -210,6 +250,13 @@ Response? _unforecastable(Map<String, dynamic> params) {
           return refuse(
             'Immunization/$id has no occurrenceDateTime; a dose is evaluated '
             'from its date administered (CDSi assumes none)',
+          );
+        }
+        if (fhirDateTimeProblem(occurrence) case final problem?) {
+          return outcome(
+            400,
+            fhir.IssueType.invalid,
+            'Immunization/$id occurrenceDateTime: $problem',
           );
         }
     }

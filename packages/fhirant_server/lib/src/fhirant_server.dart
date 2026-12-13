@@ -15,6 +15,7 @@ import 'package:fhirant_server/src/middlewares/auth_middleware.dart';
 import 'package:fhirant_server/src/middlewares/body_limit_middleware.dart';
 import 'package:fhirant_server/src/middlewares/client_address.dart';
 import 'package:fhirant_server/src/middlewares/content_negotiation.dart';
+import 'package:fhirant_server/src/middlewares/content_type_middleware.dart';
 import 'package:fhirant_server/src/middlewares/cors_middleware.dart';
 import 'package:fhirant_server/src/middlewares/hsts_middleware.dart';
 import 'package:fhirant_server/src/middlewares/no_store_middleware.dart';
@@ -1064,6 +1065,7 @@ class FhirAntServer {
         // Before authentication and the audit: an oversized body is refused
         // before it costs anything, as a flood is.
         .addMiddleware(bodyLimitMiddleware(maxRequestBody))
+        .addMiddleware(contentTypeMiddleware())
         .addMiddleware(contentNegotiationMiddleware())
         .addMiddleware(_onPaths(_credentialPaths, authLimiter.rateLimiter()));
 

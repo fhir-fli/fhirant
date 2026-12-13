@@ -8,6 +8,7 @@ import 'package:fhirant_server/src/auth/owner_claim.dart';
 import 'package:fhirant_server/src/utils/breached_passwords.dart';
 import 'package:fhirant_server/src/utils/jwt_service.dart';
 import 'package:fhirant_server/src/utils/no_store.dart';
+import 'package:fhirant_server/src/utils/parameters_body.dart';
 import 'package:fhirant_server/src/utils/password_hasher.dart';
 import 'package:fhirant_server/src/utils/password_policy.dart';
 import 'package:fhirant_server/src/utils/smart_scopes.dart';
@@ -90,7 +91,16 @@ Future<Response> registerHandler(
     }
 
     // Validate role
-    final requestedRole = body['role'] as String? ?? 'clinician';
+    final fields = ClientFields(body);
+    final requestedRole = fields.string('role') ?? 'clinician';
+    final bodyBootstrapToken = fields.string('bootstrap_token');
+    if (fields.problem case final problem?) {
+      return Response(
+        400,
+        body: jsonEncode({'error': problem}),
+        headers: {'Content-Type': 'application/json'},
+      );
+    }
     if (!_validRoles.contains(requestedRole)) {
       return Response(
         400,
@@ -111,8 +121,8 @@ Future<Response> registerHandler(
       // First-user bootstrap — force admin; no account can authenticate
       // yet, so the proof is the bootstrap token when the server has one.
       if (bootstrapToken != null) {
-        final presented = request.headers[bootstrapTokenHeader] ??
-            body['bootstrap_token'] as String?;
+        final presented =
+            request.headers[bootstrapTokenHeader] ?? bodyBootstrapToken;
         if (presented == null ||
             !bootstrapTokenMatches(presented, bootstrapToken)) {
           return Response(

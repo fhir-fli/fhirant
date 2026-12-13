@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'package:dart_jsonwebtoken/dart_jsonwebtoken.dart';
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
+import 'package:fhirant_server/src/utils/form_urlencoded.dart';
 import 'package:fhirant_server/src/utils/jwt_service.dart';
+import 'package:fhirant_server/src/utils/parameters_body.dart';
 import 'package:fhirant_server/src/utils/token_hasher.dart';
 import 'package:shelf/shelf.dart';
 
@@ -24,9 +26,10 @@ Future<Response> revokeHandler(
   JwtService jwtService,
 ) async {
   try {
-    final body = await _parseBody(request);
+    final body = ClientFields(await _parseBody(request));
 
-    final token = body['token'] as String?;
+    final token = body.string('token');
+    if (body.problem case final problem?) return _invalidRequest(problem);
     if (token == null || token.isEmpty) {
       return Response(
         400,
@@ -83,8 +86,9 @@ Future<Response> logoutHandler(
     // Optionally revoke a refresh token from the body
     final bodyStr = await request.readAsString();
     if (bodyStr.isNotEmpty) {
-      final body = _tryParseBody(bodyStr);
-      final refreshToken = body['refresh_token'] as String?;
+      final body = ClientFields(_tryParseBody(bodyStr));
+      final refreshToken = body.string('refresh_token');
+      if (body.problem case final problem?) return _invalidRequest(problem);
       if (refreshToken != null &&
           refreshToken.isNotEmpty &&
           jwtService.verifyToken(refreshToken) != null) {
@@ -129,6 +133,13 @@ DateTime _extractExpiresAt(
   return DateTime.now().add(fallback);
 }
 
+/// RFC 6749 §5.2's error shape, the one these OAuth endpoints answer in.
+Response _invalidRequest(String why) => Response(
+      400,
+      body: jsonEncode({'error': 'invalid_request', 'error_description': why}),
+      headers: {'Content-Type': 'application/json'},
+    );
+
 /// Parse JSON or form-encoded body.
 Future<Map<String, dynamic>> _parseBody(Request request) async {
   final bodyStr = await request.readAsString();
@@ -140,6 +151,6 @@ Map<String, dynamic> _tryParseBody(String bodyStr) {
   try {
     return jsonDecode(bodyStr) as Map<String, dynamic>;
   } catch (_) {
-    return Map<String, dynamic>.from(Uri.splitQueryString(bodyStr));
+    return Map<String, dynamic>.from(formToMap(bodyStr));
   }
 }
