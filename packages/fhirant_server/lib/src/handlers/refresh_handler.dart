@@ -43,6 +43,26 @@ Future<Response> refreshHandler(
       body = Map<String, dynamic>.from(formToMap(bodyStr));
     }
 
+    // A form body carries only text, and the grants read every parameter
+    // as a string. The JSON body this endpoint also takes is held to the
+    // same: a number or object here used to reach `as String?` and a 500
+    // (every_route_refuses_wrongly_typed_fields_test.dart, 2026-12-12).
+    final notText = [
+      for (final MapEntry(:key, :value) in body.entries)
+        if (value is! String) key,
+    ];
+    if (notText.isNotEmpty) {
+      return Response(
+        400,
+        body: jsonEncode({
+          'error': 'invalid_request',
+          'error_description':
+              'Every parameter must be a string; not: ${notText.join(', ')}',
+        }),
+        headers: {'Content-Type': 'application/json'},
+      );
+    }
+
     final grantType = body['grant_type'] as String?;
 
     if (grantType == 'authorization_code') {

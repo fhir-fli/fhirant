@@ -20,6 +20,12 @@ import 'dart:convert';
 /// in the ranges 0x30 (0) to 0x39 (9), 0x41 (A) to 0x46 (F), and 0x61 (a)
 /// to 0x66 (f), all inclusive, append byte to output." Encoding Standard §6:
 /// UTF-8 decode without BOM runs the decoder with "replacement".
+///
+/// One difference remains: the standard parses bytes, and this takes the
+/// body as text from shelf's readAsString, which drops a raw byte-order
+/// mark at the very start of the body (measured 2026-12-12, review of PR
+/// #173). Such a body's first name loses a leading U+FEFF it would keep
+/// under the standard. An escaped one (`%EF%BB%BF`) is kept.
 List<(String, String)> parseFormUrlencoded(String body) {
   final output = <(String, String)>[];
   for (final bytes in body.split('&')) {

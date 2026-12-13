@@ -165,6 +165,11 @@ Future<({Map<String, dynamic> params, Response? refusal})>
 /// `coding` as Coding, so a Parameters body carries `valueCode` (a JSON
 /// string) and `valueCoding` (a JSON object). Read every field, then return
 /// [refusal] when it is not null.
+const _minInt32 = -2147483648;
+const _maxInt32 = 2147483647;
+// Stands for a number too large for any int; outside the range above.
+const int _outOfRange = _maxInt32 + 1;
+
 final class ClientFields {
   ClientFields(this._map);
 
@@ -182,9 +187,17 @@ final class ClientFields {
   /// form, R4B datatypes.html: `[0]|[-+]?[1-9][0-9]*`.
   int? integer(String name) {
     final value = _map[name];
-    if (value == null || value is int) return value as int?;
-    if (value is String && RegExp(r'^(0|[-+]?[1-9][0-9]*)$').hasMatch(value)) {
-      return int.tryParse(value);
+    final number = switch (value) {
+      null => null,
+      final int n => n,
+      final String text when RegExp(r'^(0|[-+]?[1-9][0-9]*)$').hasMatch(text) =>
+        int.tryParse(text) ?? _outOfRange,
+      _ => _outOfRange,
+    };
+    // The same row of datatypes.html: "A signed integer in the range
+    // −2,147,483,648..2,147,483,647 (32-bit...)".
+    if (number == null || (number >= _minInt32 && number <= _maxInt32)) {
+      return number;
     }
     _wrong.add('"$name" must be an integer');
     return null;

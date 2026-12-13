@@ -4,6 +4,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:shelf/shelf.dart';
 import 'package:test/test.dart';
@@ -29,7 +30,13 @@ void main() {
   late String adminToken;
 
   setUp(() async {
-    final server = await createTestServer();
+    // Every row must reach its handler: at the default 600 requests a
+    // minute, 793 of 1,265 rows were answered 429 and $cql, the forecasts,
+    // $transform and $expand were never tested (review of PR #173).
+    final server = await createTestServer(
+      maxRequests: 1 << 30,
+      authMaxRequests: 1 << 30,
+    );
     db = server.db;
     handler = server.handler;
     adminToken = await issueTestToken(
@@ -38,6 +45,54 @@ void main() {
       role: 'admin',
       scopes: ['system/*.*'],
     );
+    // Instance routes are sent to id `nope`; these make them exist, so an
+    // instance operation ($meta-add, $validate-code on a CodeSystem) reads
+    // the body instead of answering 404 first.
+    for (final json in <Map<String, dynamic>>[
+      {'resourceType': 'Patient', 'id': 'nope'},
+      {
+        'resourceType': 'CodeSystem',
+        'id': 'nope',
+        'url': 'http://example.org/cs',
+        'status': 'active',
+        'content': 'complete',
+        'concept': [
+          {'code': 'a'},
+        ],
+      },
+      {
+        'resourceType': 'ValueSet',
+        'id': 'nope',
+        'url': 'http://example.org/vs',
+        'status': 'active',
+        'compose': {
+          'include': [
+            {'system': 'http://example.org/cs'},
+          ],
+        },
+      },
+      {
+        'resourceType': 'Library',
+        'id': 'nope',
+        'status': 'active',
+        'type': {
+          'coding': [
+            {
+              'system': 'http://terminology.hl7.org/CodeSystem/library-type',
+              'code': 'logic-library',
+            },
+          ],
+        },
+      },
+      {
+        'resourceType': 'ConceptMap',
+        'id': 'nope',
+        'url': 'http://example.org/cm',
+        'status': 'active',
+      },
+    ]) {
+      await db.saveResource(fhir.Resource.fromJson(json));
+    }
   });
 
   tearDown(() => db.close());
@@ -131,6 +186,8 @@ void main() {
     ];
     final serverFault = <String>[];
     final unauthorized = <String>[];
+    final limited = <String>[];
+    final notFound = <String>[];
     var tried = 0;
     for (final route in routes) {
       final verb = route.verb == 'ALL' ? 'POST' : route.verb;
@@ -174,10 +231,20 @@ void main() {
           serverFault.add('$row -> ${response.statusCode}');
         }
         if (response.statusCode == 401) unauthorized.add(row);
+        if (response.statusCode == 429) limited.add(row);
+        if (response.statusCode == 404) notFound.add(row);
       }
     }
     expect(serverFault, isEmpty, reason: serverFault.join('\n'));
     expect(unauthorized, isEmpty, reason: unauthorized.join('\n'));
+    // Control: a 429 row measured the rate limit, not the route.
+    expect(limited, isEmpty, reason: limited.join('\n'));
+    // Control: the instance operations found their resource, so their rows
+    // reached the body.
+    expect(
+      notFound.where((r) => r.contains(r'$meta') || r.contains(r'/<id>/$')),
+      isEmpty,
+    );
     expect(tried, greaterThan(300));
   });
 }
