@@ -82,6 +82,20 @@ jobs:
           fi
           echo "All packages passed"
 
+  # Every committed pubspec.lock against the OSV vulnerability database. It
+  # fails on any advisory, and first proves the scanner flags a known one
+  # (jose 0.3.2). Also weekly: an advisory published after the last push
+  # would otherwise go unseen until the next one. The script says what it
+  # does not cover.
+  osv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check locked dependencies for published advisories
+        run: tool/osv_check.sh
+
   # The image is built and smoke-tested on every push. It was built by
   # nobody: a working checkout could not build (no .dockerignore, so the
   # gitignored pubspec_overrides.yaml with one machine's absolute paths went
