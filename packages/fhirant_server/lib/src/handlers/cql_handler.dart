@@ -133,8 +133,20 @@ Future<Response> libraryEvaluateByUrlHandler(
     Map<String, dynamic>? cqlLibrary;
 
     if (evalParams.libraryResource != null) {
-      // Inline Library resource
-      final library = fhir.Library.fromJson(evalParams.libraryResource!);
+      // Inline Library resource: the client's, so one the model cannot read
+      // is its 400 (it was a 500, review of PR #173). R4B http.html (read
+      // 2026-12-12): "400 Bad Request - resource could not be parsed or
+      // failed basic FHIR validation rules".
+      final fhir.Library library;
+      try {
+        library = fhir.Library.fromJson(evalParams.libraryResource!);
+      } catch (e) {
+        return outcome(
+          400,
+          fhir.IssueType.invalid,
+          'The library resource could not be read: $e',
+        );
+      }
       cqlLibrary = await _extractCqlFromLibrary(library, deadline);
     } else if (evalParams.url != null) {
       // Look up by canonical URL
@@ -166,10 +178,15 @@ Future<Response> libraryEvaluateByUrlHandler(
         );
       }
     } else if (evalParams.elmJson != null) {
-      // Convenience: inline ELM JSON
-      final elmMap = jsonDecode(evalParams.elmJson!) as Map<String, dynamic>;
-      CqlLibrary.fromJson(elmMap); // Refused here if it is not ELM.
-      cqlLibrary = elmMap;
+      // Convenience: inline ELM JSON. ELM that is not JSON or not a library
+      // is the client's 400, as in $cql (it was a 500, review of PR #173).
+      try {
+        final elmMap = jsonDecode(evalParams.elmJson!) as Map<String, dynamic>;
+        CqlLibrary.fromJson(elmMap); // Refused here if it is not ELM.
+        cqlLibrary = elmMap;
+      } catch (e) {
+        return outcome(400, fhir.IssueType.invalid, 'Failed to parse ELM: $e');
+      }
     }
 
     if (cqlLibrary == null) {

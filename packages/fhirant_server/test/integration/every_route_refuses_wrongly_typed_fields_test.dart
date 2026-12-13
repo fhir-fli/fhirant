@@ -1,4 +1,4 @@
-@Timeout(Duration(minutes: 5))
+@Timeout(Duration(minutes: 15))
 library;
 
 import 'dart:convert';
@@ -83,6 +83,16 @@ void main() {
             },
           ],
         },
+        // CQL to evaluate, so Library/nope/$evaluate reads its body (with
+        // no content it answered 422 first, review of PR #173).
+        'content': [
+          {
+            'contentType': 'text/cql',
+            'data': base64Encode(
+              utf8.encode("library Nope version '1'\ndefine A: 1"),
+            ),
+          },
+        ],
       },
       {
         'resourceType': 'ConceptMap',
@@ -177,6 +187,32 @@ void main() {
           }),
         ),
       ],
+      // One field wrong at a time, every other one a plain string: a
+      // handler that refuses its first wrong field never reads the rest,
+      // so a body with every field wrong tests only the first one read
+      // (review of PR #173: `role` on /auth/register sat behind
+      // `username`). The wrong field comes first, so the row names it.
+      for (final f in fields) ...[
+        (
+          'application/json',
+          jsonEncode({
+            f: 5,
+            for (final g in fields)
+              if (g != f) g: 'abcdefgh',
+          }),
+        ),
+        (
+          'application/fhir+json',
+          jsonEncode({
+            'resourceType': 'Parameters',
+            'parameter': [
+              {'name': f, 'valueInteger': 5},
+              for (final g in fields)
+                if (g != f) {'name': g, 'valueString': 'abcdefgh'},
+            ],
+          }),
+        ),
+      ],
       ('application/json', '[1,2]'),
       ('application/json', '"text"'),
       // Not JSON, so the OAuth handlers read it as a form; each escape is
@@ -184,10 +220,13 @@ void main() {
       ('application/x-www-form-urlencoded', 'token=%E9&grant_type=%'),
       ('application/x-www-form-urlencoded', 'refresh_token=%ZZ'),
     ];
+    // A real account to aim the admin user routes at (they answered 404
+    // for user 99, review of PR #173), not the admin the rows sign in as.
+    final targetUser = await createTargetUser(db);
     final serverFault = <String>[];
     final unauthorized = <String>[];
     final limited = <String>[];
-    final notFound = <String>[];
+    final statuses = <String, Set<int>>{};
     var tried = 0;
     for (final route in routes) {
       final verb = route.verb == 'ALL' ? 'POST' : route.verb;
@@ -199,7 +238,7 @@ void main() {
           .replaceAll('<groupId>', 'nope')
           .replaceAll('<jobId>', 'nope')
           .replaceAll('<fileName>', 'nope.ndjson')
-          .replaceAll('<userId>', '99')
+          .replaceAll('<userId>', '$targetUser')
           .replaceAll('<vid>', '999')
           .replaceAll('<clientId>', 'nope')
           .replaceAll('<id>', 'nope');
@@ -230,21 +269,87 @@ void main() {
         if (response.statusCode >= 500) {
           serverFault.add('$row -> ${response.statusCode}');
         }
-        if (response.statusCode == 401) unauthorized.add(row);
+        // /auth/login answers 401 to a wrong password by design, and the
+        // one-wrong-field rows send username and password "abcdefgh".
+        if (response.statusCode == 401 && route.path != '/auth/login') {
+          unauthorized.add(row);
+        }
         if (response.statusCode == 429) limited.add(row);
-        if (response.statusCode == 404) notFound.add(row);
+        (statuses['$verb ${route.path}'] ??= <int>{}).add(response.statusCode);
       }
     }
     expect(serverFault, isEmpty, reason: serverFault.join('\n'));
     expect(unauthorized, isEmpty, reason: unauthorized.join('\n'));
     // Control: a 429 row measured the rate limit, not the route.
     expect(limited, isEmpty, reason: limited.join('\n'));
-    // Control: the instance operations found their resource, so their rows
-    // reached the body.
-    expect(
-      notFound.where((r) => r.contains(r'$meta') || r.contains(r'/<id>/$')),
-      isEmpty,
-    );
-    expect(tried, greaterThan(300));
+    // Control: every instance route found its resource (seeded above) on
+    // some row, so its rows reached the body. A 404 on some rows is an
+    // operation's own answer ($lookup of a code the CodeSystem lacks); a
+    // route answering only 404 never read a body.
+    final onlyNotFound = [
+      for (final MapEntry(:key, :value) in statuses.entries)
+        if ((key.contains(r'$meta') ||
+                key.contains(r'/<id>/$') ||
+                key.contains('/<userId>/')) &&
+            value.length == 1 &&
+            value.single == 404)
+          key,
+    ];
+    expect(onlyNotFound, isEmpty);
+    expect(tried, greaterThan(5000));
+  });
+
+  // Review of PR #173 found these behind other refusals, where the
+  // every-route rows cannot reach them: each was a 500.
+  test('well-typed fields with content the server cannot read are 4xx',
+      () async {
+    Future<int> post(String path, Object body) async {
+      final r = await handler(
+        Request(
+          'POST',
+          Uri.parse('http://localhost:8080$path'),
+          headers: {
+            'x-forwarded-for': '127.0.0.1',
+            'authorization': 'Bearer $adminToken',
+            'content-type': 'application/json',
+          },
+          body: Stream<List<int>>.value(utf8.encode(jsonEncode(body))),
+        ),
+      );
+      return r.statusCode;
+    }
+
+    Map<String, dynamic> parameters(String name, String key, Object value) => {
+          'resourceType': 'Parameters',
+          'parameter': [
+            {'name': name, key: value},
+          ],
+        };
+
+    final cases = <String, (String, Object)>{
+      'elm not JSON': (
+        r'/Library/$evaluate',
+        parameters('elm', 'valueString', 'not json'),
+      ),
+      'elm a JSON array': (
+        r'/Library/$evaluate',
+        parameters('elm', 'valueString', '[1]'),
+      ),
+      'inline library status a number': (
+        r'/Library/$evaluate',
+        parameters('library', 'resource', {
+          'resourceType': 'Library',
+          'status': 5,
+        }),
+      ),
+      'register role a number': (
+        '/auth/register',
+        {'username': 'abcdef', 'role': 5},
+      ),
+    };
+    for (final MapEntry(key: name, value: (path, body)) in cases.entries) {
+      final status = await post(path, body);
+      expect(status, inInclusiveRange(400, 499), reason: name);
+    }
   });
 }
