@@ -106,4 +106,81 @@ void main() {
     // Control: the loop sent something.
     expect(tried, greaterThan(40));
   });
+
+  // Found by the server fuzz target (test/fuzz/server_request_fuzz.dart,
+  // 2026-12-12): `POST /auth/token` with a body that is not UTF-8 was
+  // answered 500. shelf's readAsString throws FormatException on such a
+  // body, and a handler whose one catch covered everything answered it as
+  // its own failure.
+  test(
+      'every route that reads a body answers a body that is not UTF-8 '
+      'with 4xx', () async {
+    final source = File('lib/src/fhirant_server.dart').readAsStringSync();
+    final routes = RegExp(
+      r"\.\.(get|post|put|delete|patch|all|head|mount|add)\(\s*r?'([^']+)'",
+      dotAll: true,
+    ).allMatches(source).map(
+          (m) => (verb: m.group(1)!.toUpperCase(), path: m.group(2)!),
+        );
+    // "{"a":"<0xFF 0xFE>"}": JSON-shaped, but 0xFF never occurs in UTF-8.
+    final notUtf8 = [...'{"a":"'.codeUnits, 0xff, 0xfe, ...'"}'.codeUnits];
+    final serverFault = <String>[];
+    final unauthorized = <String>[];
+    var tried = 0;
+    for (final route in routes) {
+      final verb = route.verb == 'ALL' ? 'POST' : route.verb;
+      if (verb == 'GET' || verb == 'DELETE' || verb == 'HEAD') continue;
+      if (route.path == '/ws') continue;
+      final url = route.path
+          .replaceAll('<resourceType>', 'Patient')
+          .replaceAll('<compartmentType>', 'Patient')
+          .replaceAll('<compartmentId>', 'nope')
+          .replaceAll('<groupId>', 'nope')
+          .replaceAll('<jobId>', 'nope')
+          .replaceAll('<fileName>', 'nope.ndjson')
+          .replaceAll('<userId>', '99')
+          .replaceAll('<vid>', '999')
+          .replaceAll('<clientId>', 'nope')
+          .replaceAll('<id>', 'nope');
+      for (final contentType in [
+        'application/fhir+json',
+        'application/x-www-form-urlencoded',
+        'application/octet-stream',
+      ]) {
+        tried++;
+        // Logout would revoke the token every later row needs, so it is
+        // sent with a token of its own.
+        final token = route.path == '/auth/logout'
+            ? await issueTestToken(
+                db,
+                username: 'logout-$tried',
+                scopes: ['user/*.rs'],
+              )
+            : adminToken;
+        final response = await handler(
+          Request(
+            verb,
+            Uri.parse('http://localhost:8080$url'),
+            headers: {
+              'x-forwarded-for': '127.0.0.1',
+              'authorization': 'Bearer $token',
+              'content-type': contentType,
+            },
+            body: Stream<List<int>>.value(notUtf8),
+          ),
+        );
+        if (response.statusCode >= 500) {
+          serverFault.add(
+            '$verb ${route.path} ($contentType) -> ${response.statusCode}',
+          );
+        }
+        if (response.statusCode == 401) {
+          unauthorized.add('$verb ${route.path} ($contentType)');
+        }
+      }
+    }
+    expect(serverFault, isEmpty, reason: serverFault.join('\n'));
+    expect(unauthorized, isEmpty);
+    expect(tried, greaterThan(40));
+  });
 }

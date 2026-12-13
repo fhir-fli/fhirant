@@ -13,6 +13,7 @@ import 'package:fhirant_server/src/utils/fhir_id.dart';
 import 'package:fhirant_server/src/utils/file_refusal.dart';
 import 'package:fhirant_server/src/utils/filter_evaluator.dart';
 import 'package:fhirant_server/src/utils/filter_expression.dart';
+import 'package:fhirant_server/src/utils/form_urlencoded.dart';
 import 'package:fhirant_server/src/utils/http_headers.dart';
 import 'package:fhirant_server/src/utils/operation_outcomes.dart';
 import 'package:fhirant_server/src/utils/patient_scope.dart';
@@ -50,7 +51,7 @@ Future<Response> postSearchHandler(
     // A form-encoded body repeats a key the same way a query string does, and
     // splitQueryString collapses those to the last one. Parsed by hand so a
     // repeated parameter in a POST body keeps its AND meaning too.
-    final bodyParams = _splitQueryStringAll(body);
+    final bodyParams = formToMapAll(body);
     // URL parameters take precedence over the body.
     final mergedParams = {...bodyParams, ...request.url.queryParametersAll};
     return await _searchResources(
@@ -77,7 +78,7 @@ Future<Response> postSystemSearchHandler(
   final body = await request.readAsString();
   // Every repetition is kept: a repeated parameter is an AND join, so
   // collapsing to one value silently drops half the query.
-  final bodyParams = _splitQueryStringAll(body);
+  final bodyParams = formToMapAll(body);
   // Merge with URL query parameters (URL params take precedence)
   return systemSearchHandler(
     request,
@@ -2159,25 +2160,6 @@ Response _searchRefusal(
     ).toJsonString(),
     headers: {'Content-Type': 'application/json'},
   );
-}
-
-/// Splits a form-encoded body keeping EVERY value for a repeated key.
-///
-/// `Uri.splitQueryString` returns `Map<String, String>` and keeps only the
-/// last, which loses the AND join R4 3.1.1.4.17 gives a repeated parameter.
-Map<String, List<String>> _splitQueryStringAll(String body) {
-  final result = <String, List<String>>{};
-  for (final pair in body.split('&')) {
-    if (pair.isEmpty) {
-      continue;
-    }
-    final equals = pair.indexOf('=');
-    final key = equals < 0 ? pair : pair.substring(0, equals);
-    final value = equals < 0 ? '' : pair.substring(equals + 1);
-    (result[Uri.decodeQueryComponent(key)] ??= <String>[])
-        .add(Uri.decodeQueryComponent(value));
-  }
-  return result;
 }
 
 /// 412 with an OperationOutcome, for an `If-Match` the store did not accept.

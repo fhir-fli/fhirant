@@ -76,6 +76,20 @@ Future<Response> validateHandler(
 
     profile ??= request.url.queryParameters['profile'];
 
+    // R4B json.html §2.6.2.5 (read 2026-12-12), verbatim: "A resource is a
+    // JSON object with a property resourceType which informs the parser
+    // which resource type this is", shown as `"resourceType" : "Patient"`.
+    // A body without a string one is not a resource, and the engine threw
+    // a TypeError on it (found by
+    // every_route_refuses_wrongly_typed_fields_test.dart, 2026-12-12).
+    if (resourceJson['resourceType'] is! String) {
+      return outcome(
+        400,
+        fhir.IssueType.invalid,
+        'The body is not a FHIR resource: "resourceType" must be a string',
+      );
+    }
+
     if (resourceType != null) {
       final bodyResourceType = resourceJson['resourceType'];
       if (bodyResourceType != resourceType) {

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/auth/credential_check.dart';
+import 'package:fhirant_server/src/utils/form_urlencoded.dart';
 import 'package:fhirant_server/src/utils/html_page.dart';
 import 'package:fhirant_server/src/utils/no_store.dart';
 import 'package:fhirant_server/src/utils/smart_scopes.dart';
@@ -134,7 +135,7 @@ Future<Response> authorizePostHandler(
   try {
     // Parse form body
     final body = await request.readAsString();
-    final params = Uri.splitQueryString(body);
+    final params = formToMap(body);
 
     final responseType = params['response_type'];
     final clientId = params['client_id'];

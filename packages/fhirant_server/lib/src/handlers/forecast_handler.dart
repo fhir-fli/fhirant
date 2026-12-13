@@ -5,6 +5,7 @@ import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/utils/operation_outcomes.dart';
+import 'package:fhirant_server/src/utils/parameters_body.dart';
 import 'package:shelf/shelf.dart';
 
 /// Immunization forecast handler — CDC CDSi logic.
@@ -109,14 +110,16 @@ Future<Response> _handleForecast(
     }
 
     // Plain JSON with patientId — build Parameters from DB
-    final patientId = bodyJson['patientId'] as String?;
+    final fields = ClientFields(bodyJson);
+    final patientId = fields.string('patientId');
+    final assessmentDate = fields.string('assessmentDate');
+    if (fields.refusal case final r?) return r;
     if (patientId != null) {
       final parameters = await _buildParametersFromDb(
         patientId,
         null,
         dbInterface,
       );
-      final assessmentDate = bodyJson['assessmentDate'] as String?;
       if (assessmentDate != null) {
         (parameters['parameter'] as List).insert(0, {
           'name': 'assessmentDate',

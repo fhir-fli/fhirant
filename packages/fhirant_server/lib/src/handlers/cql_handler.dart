@@ -311,6 +311,13 @@ Future<Response> cqlHandler(
 /// system-context read on every type, as `$cql` and `$fhirpath` already
 /// require at the root.
 Response? _evaluationRefusal(Request request, _EvalParams params) {
+  if (params.problem case final problem?) {
+    return outcome(
+      400,
+      fhir.IssueType.invalid,
+      'Wrong parameter type: $problem',
+    );
+  }
   final principal = Principal.of(request);
   if (principal == null) return null;
   final compartment = principal.compartmentFor('Patient', 'r');
@@ -349,7 +356,11 @@ class _EvalParams {
     this.elmJson,
     this.url,
     this.libraryResource,
+    this.problem,
   });
+
+  /// The fields of the wrong JSON type (ClientFields.problem), or null.
+  final String? problem;
   final String? subject;
   final Map<String, dynamic>? dataBundle;
   final Map<String, dynamic>? inputParameters;
@@ -367,8 +378,9 @@ _EvalParams _parseParametersResource(Map<String, dynamic> bodyJson) =>
 
 /// Parse evaluation parameters from a plain JSON object (convenience).
 _EvalParams _parsePlainJson(Map<String, dynamic> json) {
-  var subject = json['subject'] as String?;
-  final patientId = json['patientId'] as String?;
+  final f = ClientFields(json);
+  var subject = f.string('subject');
+  final patientId = f.string('patientId');
   if (subject == null && patientId != null) {
     subject =
         patientId.startsWith('Patient/') ? patientId : 'Patient/$patientId';
@@ -376,12 +388,13 @@ _EvalParams _parsePlainJson(Map<String, dynamic> json) {
 
   return _EvalParams(
     subject: subject,
-    dataBundle: json['data'] as Map<String, dynamic>?,
-    inputParameters: json['parameters'] as Map<String, dynamic>?,
-    cqlSource: json['cql'] as String?,
-    elmJson: json['elm'] as String?,
-    url: json['url'] as String?,
-    libraryResource: json['library'] as Map<String, dynamic>?,
+    dataBundle: f.object('data'),
+    inputParameters: f.object('parameters'),
+    cqlSource: f.string('cql'),
+    elmJson: f.string('elm'),
+    url: f.string('url'),
+    libraryResource: f.object('library'),
+    problem: f.problem,
   );
 }
 

@@ -5,6 +5,7 @@ import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/auth/client_credentials.dart';
 import 'package:fhirant_server/src/auth/token_bound.dart';
+import 'package:fhirant_server/src/utils/form_urlencoded.dart';
 import 'package:fhirant_server/src/utils/jwt_service.dart';
 import 'package:fhirant_server/src/utils/no_store.dart';
 import 'package:fhirant_server/src/utils/pkce.dart';
@@ -39,7 +40,7 @@ Future<Response> refreshHandler(
       body = jsonDecode(bodyStr) as Map<String, dynamic>;
     } catch (_) {
       // Fall back to form-encoded (standard OAuth 2.0 uses form-encoded)
-      body = Map<String, dynamic>.from(Uri.splitQueryString(bodyStr));
+      body = Map<String, dynamic>.from(formToMap(bodyStr));
     }
 
     final grantType = body['grant_type'] as String?;
