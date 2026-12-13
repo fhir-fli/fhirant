@@ -287,6 +287,10 @@ void main() {
             body: Stream<List<int>>.value(utf8.encode(body)),
           ),
         );
+        // Read to the end: an unread $backup body kept its encrypted copy
+        // of the store in the temporary folder, 180 copies, 4.4 GB, a run
+        // (review of PR #173, 2026-12-13).
+        await response.read().drain<void>();
         final row = '$verb ${route.path} $contentType '
             '${body.length > 40 ? '${body.substring(0, 40)}…' : body}';
         if (response.statusCode >= 500) {
