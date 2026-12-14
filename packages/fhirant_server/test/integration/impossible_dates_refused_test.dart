@@ -1,11 +1,15 @@
 // A resource whose date is not a real date is refused, not stored cut short.
 //
-// fhir_r4 0.15.3 read birthDate "2025-13-45" as "2025" and kept
-// "2025-02-30" in a compiled server (asserts off), so PUT /Patient stored
-// them (201), and a forecast read a dose whose Immunization.expirationDate
-// was "2025-13-45" and changed its verdict (review 7 of PR #173). fhir_r4
-// 0.15.4 refuses a date that is not whole. R4B profiles-types.json 4.3.0,
-// date and dateTime: "Dates SHALL be valid dates."
+// fhir_r4 0.15.0 read birthDate "2025-13-45" as "2025", "2025-1-01" as
+// "2025" and "2025-03-07junk" as "2025-03-07", so POST and PUT /Patient
+// stored them (201), and a forecast read a dose whose
+// Immunization.expirationDate was "2025-13-45" (review 7 of PR #173).
+// "2025-02-30" and "2025-06-31" were caught only by an assert: `dart test`
+// runs with asserts on, so those rows pass on 0.15.0 too, and guard the
+// compiled server (asserts off), where 0.15.0 stored them. fhir_r4 0.15.4
+// refuses a date that is not whole in every build. R4B
+// profiles-types.json 4.3.0, date and dateTime: "Dates SHALL be valid
+// dates."
 import 'dart:convert';
 
 import 'package:fhirant_db/fhirant_db.dart';
