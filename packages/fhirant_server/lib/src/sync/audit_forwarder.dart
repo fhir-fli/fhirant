@@ -110,13 +110,21 @@ class AuditForwarder {
 
   final http.Client Function(String? certificate) _client;
 
-  /// An HTTP client that trusts what the platform trusts and, when
-  /// [certificate] is given, also the one certificate with that SHA-256
-  /// fingerprint (colon-separated hex, as the receiving server shows
-  /// it).
+  /// An HTTP client for a server named by [certificate], its SHA-256
+  /// fingerprint (colon-separated hex, as the receiving server shows it):
+  /// that one certificate is trusted and no other, even one the platform
+  /// trusts. A certificate a public authority signed for the same address
+  /// says nothing about which server it is, and the fingerprint is the
+  /// phone's only proof (auth/device_join.dart). The platform's roots are
+  /// left out, so every certificate reaches the check below (before, a
+  /// certificate the platform trusted was let through with any fingerprint).
+  /// With no [certificate], the platform's trust alone.
   static http.Client pinnedClient(String? certificate) {
     final pin = certificate == null ? null : normalFingerprint(certificate);
-    final io = HttpClient()
+    final io = HttpClient(
+      // SecurityContext() holds no roots.
+      context: pin == null ? null : SecurityContext(),
+    )
       ..connectionTimeout = const Duration(seconds: 20)
       ..badCertificateCallback = (cert, host, port) =>
           pin != null &&
