@@ -109,7 +109,16 @@ class MainServerSync {
         try {
           final j = jsonDecode(reply.body);
           if (j is Map<String, dynamic>) {
-            why = (j['error_description'] ?? j['error']) as String?;
+            // A main server's answer is not trusted to have the shape
+            // RFC 7591 section 3.2.2 gives it: anything but a string is no
+            // reason, and the status still says it was refused.
+            final description = j['error_description'];
+            final error = j['error'];
+            why = description is String
+                ? description
+                : error is String
+                    ? error
+                    : null;
           }
         } on FormatException {
           why = null;
