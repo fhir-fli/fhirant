@@ -6,7 +6,7 @@
 // Immunization.expirationDate was "2025-13-45" (review 7 of PR #173).
 // "2025-02-30" and "2025-06-31" were caught only by an assert: `dart test`
 // runs with asserts on, so those rows pass on 0.15.0 too, and guard the
-// compiled server (asserts off), where 0.15.0 stored them. fhir_r4 0.15.4
+// compiled server (asserts off), where 0.15.0 stored them. fhir_r4 0.16.0
 // refuses a date that is not whole in every build. R4B
 // profiles-types.json 4.3.0, date and dateTime: "Dates SHALL be valid
 // dates."
