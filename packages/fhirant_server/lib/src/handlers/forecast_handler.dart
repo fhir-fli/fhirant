@@ -228,8 +228,8 @@ Response? _unforecastable(Map<String, dynamic> params) {
             'computed from the date of birth (CDSi assumes none)',
           );
         }
-        // Read wrongly by the model, silently (fhir_date.dart): a
-        // forecast from it would be computed from another date.
+        // Refused naming the element (fhir_date.dart); fhir_r4 0.15.0
+        // read it as another date, silently.
         if (fhirDateProblem(birthDate) case final problem?) {
           return outcome(
             400,

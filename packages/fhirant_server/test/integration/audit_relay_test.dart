@@ -275,6 +275,19 @@ void main() {
     expect(got, want);
     // And the ground server's own log goes too.
     expect(await cloud.naming(groundId), isNotEmpty);
+
+    // For HL7's validator (tool/audit_events_hl7_2026-12-16/run.sh): every
+    // AuditEvent the cloud server now holds, one file each.
+    final dump = Platform.environment['FHIRANT_AUDIT_DUMP'];
+    if (dump != null) {
+      final all = await cloud.db.getResourcesByType(
+        fhir.R4ResourceType.AuditEvent,
+      );
+      for (final e in all) {
+        File('$dump/AuditEvent-${e.id}.json')
+            .writeAsStringSync(jsonEncode(e.toJson()));
+      }
+    }
   });
 
   test(

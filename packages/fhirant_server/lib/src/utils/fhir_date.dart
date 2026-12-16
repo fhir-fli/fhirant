@@ -14,10 +14,11 @@ final RegExp _fhirDate = RegExp(
 /// date must be a day the calendar has (2025-02-30 matches the regex and
 /// is not one).
 ///
-/// Checked here because fhir_r4 0.15.0's `FhirDate.fromString` does not:
-/// it reads "2025-13-45" as "2025" and keeps "2025-02-30" (measured
-/// 2026-12-13), so a forecast for "2025-13-45" answered 200, dated
-/// 2025-01-01 (review of PR #173).
+/// fhir_r4 0.16.0 refuses these too, but only by throwing while the whole
+/// request is read; checked here first so the answer names the element.
+/// fhir_r4 0.15.0 did not refuse them: it read "2025-13-45" as "2025" and
+/// kept "2025-02-30" (measured 2026-12-13), so a forecast for
+/// "2025-13-45" answered 200, dated 2025-01-01 (review of PR #173).
 String? fhirDateProblem(String value) {
   final m = _fhirDate.firstMatch(value);
   if (m == null) {
@@ -47,7 +48,8 @@ final RegExp _fhirDateTime = RegExp(
 /// regex above, and its date part a day the calendar has (the type's
 /// description, profiles-types.json 4.3.0: "Dates SHALL be valid dates").
 ///
-/// fhir_r4 0.15.0 reads "2025-13-45" as "2025", and checks the day only in
+/// Checked here, as [fhirDateProblem] is, so the answer names the element.
+/// fhir_r4 0.15.0 read "2025-13-45" as "2025", and checked the day only in
 /// an `assert`, off in the compiled server and the release app, so
 /// "2025-02-30" became 2025-03-02 there (review of PR #173).
 String? fhirDateTimeProblem(String value) {

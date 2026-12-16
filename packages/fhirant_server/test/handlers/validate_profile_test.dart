@@ -233,6 +233,9 @@ Future<void> main() async {
     for (final valueSet in _packagedValueSets()) {
       await db.saveResource(valueSet);
     }
+    for (final codeSystem in _packagedCodeSystems()) {
+      await db.saveResource(codeSystem);
+    }
 
     final response = await validateHandler(post(patient), db, 'Patient');
     expect(response.statusCode, 200);
@@ -267,6 +270,9 @@ Future<void> main() async {
     for (final valueSet in _packagedValueSets()) {
       await db.saveResource(valueSet);
     }
+    for (final codeSystem in _packagedCodeSystems()) {
+      await db.saveResource(codeSystem);
+    }
 
     final response = await validateHandler(
       post(
@@ -297,6 +303,9 @@ Future<void> main() async {
     for (final valueSet in _packagedValueSets()) {
       await db.saveResource(valueSet);
     }
+    for (final codeSystem in _packagedCodeSystems()) {
+      await db.saveResource(codeSystem);
+    }
     final response = await validateHandler(
       post('{"resourceType":"Patient","id":"p1","gender":"not-a-gender"}'),
       db,
@@ -306,11 +315,14 @@ Future<void> main() async {
     final outcome =
         jsonDecode(await response.readAsString()) as Map<String, dynamic>;
     expect(outcome['resourceType'], 'OperationOutcome');
+    final errors = (outcome['issue'] as List)
+        .whereType<Map<String, dynamic>>()
+        .where((i) => i['severity'] == 'error')
+        .toList();
+    // The error is the wrong code, not some other finding.
     expect(
-      (outcome['issue'] as List)
-          .whereType<Map<String, dynamic>>()
-          .map((i) => i['severity']),
-      contains('error'),
+      errors.expand((i) => i['location'] as List? ?? const <Object?>[]),
+      contains('Patient.gender'),
     );
   });
 
@@ -380,6 +392,32 @@ List<fhir.ValueSet> _packagedValueSets() {
     final json = jsonDecode(line) as Map<String, dynamic>;
     if (json['resourceType'] == 'ValueSet' && wanted.contains(json['url'])) {
       found.add(fhir.ValueSet.fromJson(json));
+    }
+  }
+  return found;
+}
+
+/// The packaged code systems that [_packagedValueSets] include by system.
+///
+/// Without them a code cannot be checked: fhir_validation, as HL7's
+/// validator does, then only warns that the code system was not found, so a
+/// wrong code is not an error. Derived from the value sets' `compose.include`
+/// rather than listed by hand; the ones the specification publishes outside
+/// this file (v2, v3, BCP 47) are not here.
+List<fhir.CodeSystem> _packagedCodeSystems() {
+  final systems = {
+    for (final valueSet in _packagedValueSets())
+      for (final include
+          in valueSet.compose?.include ?? const <fhir.ValueSetInclude>[])
+        if (include.system?.valueString != null) include.system!.valueString!,
+  };
+  final found = <fhir.CodeSystem>[];
+  for (final line
+      in File('assets/fhir_spec/valuesets.ndjson').readAsLinesSync()) {
+    if (line.trim().isEmpty) continue;
+    final json = jsonDecode(line) as Map<String, dynamic>;
+    if (json['resourceType'] == 'CodeSystem' && systems.contains(json['url'])) {
+      found.add(fhir.CodeSystem.fromJson(json));
     }
   }
   return found;

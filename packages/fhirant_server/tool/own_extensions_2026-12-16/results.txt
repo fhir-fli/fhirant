@@ -1,0 +1,18 @@
+# fhir_r4 0.16.0 branch (fhir_validation 0.13.19), 2026-12-16
+none 200
+  warning: Invariant violation: A resource should have narrative for robust management (dom-6) (from http://hl7.org/fhir/StructureDefinition/Subscription|4.3.0)
+failures 200
+  error: The extension http://fhirant.fhir-fli.dev/StructureDefinition/subscription-consecutive-failures could not be found so is not allowed here
+  warning: Invariant violation: A resource should have narrative for robust management (dom-6) (from http://hl7.org/fhir/StructureDefinition/Subscription|4.3.0)
+compartment 200
+  error: The extension http://fhirant.fhir-fli.dev/StructureDefinition/subscription-compartment could not be found so is not allowed here
+  warning: Invariant violation: A resource should have narrative for robust management (dom-6) (from http://hl7.org/fhir/StructureDefinition/Subscription|4.3.0)
+# origin/main 01d9d41 (fhir_validation 0.13.3), 2026-12-16
+none 200
+  warning: Invariant violation: A resource should have narrative for robust management (dom-6) (from http://hl7.org/fhir/StructureDefinition/Subscription|4.3.0)
+failures 200
+  error: Extension must be an ObjectNode: Array(ValidationLocation(Segment(1, 182, 181), Segment(1, 292, 291)))
+  warning: Invariant violation: A resource should have narrative for robust management (dom-6) (from http://hl7.org/fhir/StructureDefinition/Subscription|4.3.0)
+compartment 200
+  error: Extension must be an ObjectNode: Array(ValidationLocation(Segment(1, 182, 181), Segment(1, 310, 309)))
+  warning: Invariant violation: A resource should have narrative for robust management (dom-6) (from http://hl7.org/fhir/StructureDefinition/Subscription|4.3.0)

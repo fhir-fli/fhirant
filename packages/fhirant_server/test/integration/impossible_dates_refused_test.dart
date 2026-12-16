@@ -74,54 +74,85 @@ void main() {
     expect(notRefused, isEmpty, reason: notRefused.join('\n'));
   });
 
+  Map<String, Object> observation(String effective) => {
+        'resourceType': 'Observation',
+        'status': 'final',
+        'code': {'text': 'weight'},
+        'effectiveDateTime': effective,
+      };
+
   test('a dateTime whose offset is cut short is refused', () async {
-    final status = await send('POST', '/Observation', {
-      'resourceType': 'Observation',
-      'status': 'final',
-      'code': {'text': 'weight'},
-      'effectiveDateTime': '2025-03-07T10:30:00+05',
-    });
-    expect(status, 400);
+    expect(
+      await send(
+        'POST',
+        '/Observation',
+        observation('2025-03-07T10:30:00+05'),
+      ),
+      400,
+    );
+    // The same request with a whole offset is stored, so the 400 is the date.
+    expect(
+      await send(
+        'POST',
+        '/Observation',
+        observation('2025-03-07T10:30:00+05:00'),
+      ),
+      201,
+    );
   });
 
-  test('a forecast refuses an impossible date on a dose', () async {
-    final status = await send('POST', r'/$immds-forecast', {
-      'resourceType': 'Parameters',
-      'parameter': [
-        {'name': 'assessmentDate', 'valueDate': '2026-01-01'},
-        {
-          'name': 'patient',
-          'resource': {
-            'resourceType': 'Patient',
-            'id': 'p1',
-            'birthDate': '2024-01-01',
-          },
-        },
-        {
-          'name': 'immunization',
-          'resource': {
-            'resourceType': 'Immunization',
-            'id': 'i1',
-            'status': 'completed',
-            'vaccineCode': {
-              'coding': [
-                {'system': 'http://hl7.org/fhir/sid/cvx', 'code': '03'},
-              ],
+  Map<String, Object> forecast(String expirationDate) => {
+        'resourceType': 'Parameters',
+        'parameter': [
+          {'name': 'assessmentDate', 'valueDate': '2026-01-01'},
+          {
+            'name': 'patient',
+            'resource': {
+              'resourceType': 'Patient',
+              'id': 'p1',
+              'birthDate': '2024-01-01',
             },
-            'patient': {'reference': 'Patient/p1'},
-            'occurrenceDateTime': '2025-02-01',
-            'expirationDate': '2025-13-45',
           },
-        },
-      ],
-    });
-    expect(status, 400);
+          {
+            'name': 'immunization',
+            'resource': {
+              'resourceType': 'Immunization',
+              'id': 'i1',
+              'status': 'completed',
+              'vaccineCode': {
+                'coding': [
+                  {'system': 'http://hl7.org/fhir/sid/cvx', 'code': '03'},
+                ],
+              },
+              'patient': {'reference': 'Patient/p1'},
+              'occurrenceDateTime': '2025-02-01',
+              'expirationDate': expirationDate,
+            },
+          },
+        ],
+      };
+
+  test('a forecast refuses an impossible date on a dose', () async {
+    expect(
+      await send('POST', r'/$immds-forecast', forecast('2025-13-45')),
+      400,
+    );
+    // The same request with a real date is answered, so the 400 is the date.
+    expect(
+      await send('POST', r'/$immds-forecast', forecast('2025-12-31')),
+      200,
+    );
   });
 
   test('control: real dates are stored', () async {
     for (final birthDate in ['2024-02-29', '2025-03']) {
-      final status = await send('PUT', '/Patient/dates-1', patient(birthDate));
-      expect(status, anyOf(200, 201), reason: birthDate);
+      for (final (method, path) in [
+        ('POST', '/Patient'),
+        ('PUT', '/Patient/dates-1'),
+      ]) {
+        final status = await send(method, path, patient(birthDate));
+        expect(status, anyOf(200, 201), reason: '$method $birthDate');
+      }
     }
   });
 }

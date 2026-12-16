@@ -1,0 +1,22 @@
+relay test exit 0
+events 19
+validator exit 0
+Success: 0 errors, 1 warnings, 0 notes
+Success: 0 errors, 1 warnings, 0 notes
+Success: 0 errors, 1 warnings, 0 notes
+Success: 0 errors, 1 warnings, 0 notes
+Success: 0 errors, 1 warnings, 0 notes
+Success: 0 errors, 3 warnings, 0 notes
+Success: 0 errors, 1 warnings, 0 notes
+Success: 0 errors, 1 warnings, 0 notes
+Success: 0 errors, 1 warnings, 0 notes
+Success: 0 errors, 1 warnings, 0 notes
+Success: 0 errors, 1 warnings, 0 notes
+Success: 0 errors, 1 warnings, 0 notes
+Success: 0 errors, 1 warnings, 0 notes
+Success: 0 errors, 1 warnings, 0 notes
+Success: 0 errors, 1 warnings, 0 notes
+Success: 0 errors, 1 warnings, 0 notes
+Success: 0 errors, 1 warnings, 0 notes
+Success: 0 errors, 1 warnings, 0 notes
+Success: 0 errors, 3 warnings, 0 notes

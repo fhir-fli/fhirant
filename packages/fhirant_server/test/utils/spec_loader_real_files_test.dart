@@ -32,7 +32,10 @@ void main() {
 
   tearDown(() => db.close());
 
-  test('search-parameters.ndjson loads whole, as the server', () async {
+  // The whole file takes 9 s alone (main and the fhir_r4 0.16.0 branch
+  // alike, 2026-12-16) and passed 30 s once in a full parallel run.
+  test('search-parameters.ndjson loads whole, as the server',
+      timeout: const Timeout(Duration(minutes: 3)), () async {
     final file = File('assets/fhir_spec/search-parameters.ndjson');
     final lines = file.readAsLinesSync().where((l) => l.trim().isNotEmpty);
     // An earlier save has loaded the uploaded-parameter registry, as any
