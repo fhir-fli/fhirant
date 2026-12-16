@@ -1,6 +1,7 @@
 @Timeout(Duration(minutes: 4))
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart' show sha256;
@@ -48,9 +49,12 @@ class _Hooked extends http.BaseClient {
 }
 
 class _Phone {
-  _Phone(this.name, this.db);
+  _Phone(this.name, this.db, this.person);
   final String name;
   final FhirAntDb db;
+
+  /// The one person on it; its saves are theirs.
+  final PhonePerson person;
   late final MainServerSync sync;
   Future<void> Function()? beforeDown;
 }
@@ -97,8 +101,9 @@ void main() {
     String certificate,
     String admin,
     FhirAntDb lower,
-    String name,
-  ) async {
+    String name, {
+    List<String> scopes = const [auditForwardScope, deviceRecordsScope],
+  }) async {
     final identity = await DeviceIdentity.load(lower);
     final client = AuditForwarder.pinnedClient(certificate);
     try {
@@ -113,7 +118,7 @@ void main() {
         body: jsonEncode({
           'name': name,
           'jwks': identity.publicJwks,
-          'system_scopes': const [auditForwardScope, deviceRecordsScope],
+          'system_scopes': scopes,
           'device': true,
           'audit_forwarder': true,
         }),
@@ -187,6 +192,12 @@ void main() {
     await cloudDb.close();
   });
 
+  Future<SyncJob?> startPhone(_Phone phone) => phone.sync.startAsPeople(
+        mainServer: groundBase,
+        certificate: groundCertificate,
+        people: [phone.person],
+      );
+
   Future<_Phone> newPhone(String name) async {
     final db = FhirAntDb(NativeDatabase.memory());
     await db.initialize();
@@ -196,7 +207,15 @@ void main() {
       breachedPasswords: null,
       keepStorageFree: false,
     );
-    final phone = _Phone(name, db);
+    final n = (phones.length + 1).toString().padLeft(12, '0');
+    final phone = _Phone(
+      name,
+      db,
+      PhonePerson(
+        id: 'urn:uuid:00000000-0000-4000-8000-$n',
+        name: 'Person on $name',
+      ),
+    );
     phone.sync = MainServerSync(
       db,
       router: server.createRouter().call,
@@ -205,16 +224,44 @@ void main() {
           _Hooked(AuditForwarder.pinnedClient(certificate), phone),
     );
     phones.add(phone);
-    await registerAt(groundBase, groundCertificate, groundAdmin, db, name);
+    // As the QR code registers a phone: for its access log alone. Its
+    // records go up as the person on it, once the ground server's
+    // administrator approves them.
+    await registerAt(
+      groundBase,
+      groundCertificate,
+      groundAdmin,
+      db,
+      name,
+      scopes: const [auditForwardScope],
+    );
+    await expectLater(
+      startPhone(phone),
+      throwsA(isA<PersonSignInFailure>()),
+    );
+    final client = AuditForwarder.pinnedClient(groundCertificate);
+    try {
+      final r = await client.post(
+        Uri.parse('$groundBase/admin/phone-people/approve'),
+        headers: {
+          'Authorization': 'Bearer $groundAdmin',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({
+          'person_id': phone.person.id,
+          'client_id': (await DeviceIdentity.load(db)).clientId,
+        }),
+      );
+      expect(r.statusCode, 200, reason: r.body);
+    } finally {
+      client.close();
+    }
     return phone;
   }
 
   /// One sync of [phone] with the ground server, to its end.
   Future<SyncJob> syncPhone(_Phone phone) async {
-    final job = await phone.sync.start(
-      mainServer: groundBase,
-      certificate: groundCertificate,
-    );
+    final job = await startPhone(phone);
     expect(job, isNotNull);
     await job!.done;
     expect(job.error, isNull, reason: '${phone.name}: ${job.error}');
@@ -229,10 +276,21 @@ void main() {
     return r.error;
   }
 
+  /// Saves on [db]: on a phone, as the person on it (the phone's screens
+  /// save so); on a server, as the server itself.
   Future<void> save(FhirAntDb db, Map<String, dynamic> json) async {
     // Saves a few milliseconds apart, so "later" is unambiguous.
     await Future<void>.delayed(const Duration(milliseconds: 5));
-    await db.saveResource(fhir.Resource.fromJson(json));
+    Future<void> write() => db.saveResource(fhir.Resource.fromJson(json));
+    final on = phones.where((p) => identical(p.db, db));
+    if (on.isEmpty) {
+      await write();
+    } else {
+      await runZoned(
+        write,
+        zoneValues: {savedByZoneKey: on.single.person.id},
+      );
+    }
   }
 
   Future<void> savePatient(FhirAntDb db, Map<String, dynamic> fields) =>
@@ -443,7 +501,10 @@ void main() {
     expect(await syncGround(), isNull);
     await savePatient(cloudDb, {'gender': 'male'});
     await Future<void>.delayed(const Duration(milliseconds: 5));
-    await a.db.deleteResource(fhir.R4ResourceType.Patient, 'p1');
+    await runZoned(
+      () => a.db.deleteResource(fhir.R4ResourceType.Patient, 'p1'),
+      zoneValues: {savedByZoneKey: a.person.id},
+    );
     await syncPhone(a);
     expect(await syncGround(), isNull);
     await syncPhone(a);
@@ -460,7 +521,10 @@ void main() {
     await syncPhone(a);
     expect(await syncGround(), isNull);
     await Future<void>.delayed(const Duration(milliseconds: 5));
-    await a.db.deleteResource(fhir.R4ResourceType.Patient, 'p1');
+    await runZoned(
+      () => a.db.deleteResource(fhir.R4ResourceType.Patient, 'p1'),
+      zoneValues: {savedByZoneKey: a.person.id},
+    );
     await savePatient(cloudDb, {'gender': 'male'});
     await syncPhone(a);
     expect(await patient(groundDb), isNull);

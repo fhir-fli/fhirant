@@ -12,6 +12,7 @@ import 'package:fhirant_server/src/auth/device_join.dart';
 import 'package:fhirant_server/src/fhirant_server.dart';
 import 'package:fhirant_server/src/sync/audit_forwarder.dart';
 import 'package:fhirant_server/src/sync/main_server_sync.dart';
+import 'package:fhirant_server/src/sync/sync_job.dart' show SyncJob;
 import 'package:http/http.dart' as http;
 import 'package:shelf/shelf.dart';
 import 'package:test/test.dart';
@@ -114,23 +115,52 @@ void main() {
     return rows.isEmpty ? null : rows.single.data;
   }
 
-  test('one scan: the phone registers itself, then syncs', () async {
+  test(
+      'one scan: the phone registers itself for its access log alone; once '
+      'the person on it is approved, it syncs as them', () async {
     final phone = await newPhone();
     final qr = await invite();
     await phone.join(DeviceInvitation.tryParse(qr)!);
+    // Not the main server's records: those go up and come down as the
+    // people on the phone (Grey 2026-12-15).
     expect(await registered(phone.db), {
       'name': 'Ward 3 phone',
-      'system_scopes': deviceJoinScopes.join(' '),
+      'system_scopes': 'system/AuditEvent.c',
       'device': 1,
     });
     await mainServerDb.saveResource(
       fhir.Patient.fromJson({'resourceType': 'Patient', 'id': 'p1'}),
     );
     final invitation = DeviceInvitation.tryParse(qr)!;
-    final job = await phone.start(
-      mainServer: invitation.mainServer,
-      certificate: invitation.certificate,
+    const amina = PhonePerson(
+      id: 'urn:uuid:6f1c2c1e-0f0a-4c3b-9d0e-111111111111',
+      name: 'Amina Okello',
     );
+    Future<SyncJob?> sync() => phone.startAsPeople(
+          mainServer: invitation.mainServer,
+          certificate: invitation.certificate,
+          people: const [amina],
+        );
+    await expectLater(
+      sync(),
+      throwsA(
+        isA<PersonSignInFailure>()
+            .having((e) => e.message, 'message', contains('waiting')),
+      ),
+    );
+    final approved = await toMainServer.post(
+      Uri.parse('$mainServerBase/admin/phone-people/approve'),
+      headers: {
+        'Authorization': 'Bearer $mainServerAdmin',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({
+        'person_id': amina.id,
+        'client_id': (await DeviceIdentity.load(phone.db)).clientId,
+      }),
+    );
+    expect(approved.statusCode, 200, reason: approved.body);
+    final job = await sync();
     await job!.done;
     expect(job.error, isNull);
     expect(

@@ -394,30 +394,10 @@ class _Stop implements Exception {
   final String message;
 }
 
-/// Signs this device in at the server at [base] as itself (SMART Backend
-/// Services, client_credentials with a signed assertion) for [scopes], and
-/// returns the access token. The token endpoint must be on that server itself:
-/// the signed assertion goes nowhere else. Throws [DeviceSignInFailure].
-Future<String> deviceSignIn(
-  http.Client client,
-  Uri base,
-  DeviceIdentity identity, {
-  required List<String> scopes,
-}) async =>
-    (await deviceGrant(client, base, identity, scopes: scopes)).token;
-
-/// [deviceSignIn], with the scopes the server granted: what was asked,
-/// narrowed to what the device is registered for there
-/// (auth/client_credentials.dart). RFC 6749 §5.1 (rfc-editor.org/rfc/rfc6749,
-/// read 2026-12-09): `scope` is "OPTIONAL, if identical to the scope
-/// requested by the client; otherwise, REQUIRED", so a reply without it
-/// granted all of [scopes].
-Future<({String token, List<String> scopes})> deviceGrant(
-  http.Client client,
-  Uri base,
-  DeviceIdentity identity, {
-  required List<String> scopes,
-}) async {
+/// The token endpoint the server at [base] names in its SMART
+/// configuration, checked to be on that server itself: a signed assertion
+/// goes there and nowhere else. Throws [DeviceSignInFailure].
+Future<String> tokenEndpointOf(http.Client client, Uri base) async {
   // SMART App Launch 2.2.0 conformance.html: `token_endpoint` is
   // REQUIRED in `.well-known/smart-configuration`.
   final config = await client.get(
@@ -444,6 +424,34 @@ Future<({String token, List<String> scopes})> deviceGrant(
       "set the server's own address",
     );
   }
+  return endpoint;
+}
+
+/// Signs this device in at the server at [base] as itself (SMART Backend
+/// Services, client_credentials with a signed assertion) for [scopes], and
+/// returns the access token. The token endpoint must be on that server itself:
+/// the signed assertion goes nowhere else. Throws [DeviceSignInFailure].
+Future<String> deviceSignIn(
+  http.Client client,
+  Uri base,
+  DeviceIdentity identity, {
+  required List<String> scopes,
+}) async =>
+    (await deviceGrant(client, base, identity, scopes: scopes)).token;
+
+/// [deviceSignIn], with the scopes the server granted: what was asked,
+/// narrowed to what the device is registered for there
+/// (auth/client_credentials.dart). RFC 6749 §5.1 (rfc-editor.org/rfc/rfc6749,
+/// read 2026-12-09): `scope` is "OPTIONAL, if identical to the scope
+/// requested by the client; otherwise, REQUIRED", so a reply without it
+/// granted all of [scopes].
+Future<({String token, List<String> scopes})> deviceGrant(
+  http.Client client,
+  Uri base,
+  DeviceIdentity identity, {
+  required List<String> scopes,
+}) async {
+  final endpoint = await tokenEndpointOf(client, base);
   final reply = await client.post(
     Uri.parse(endpoint),
     headers: {'Content-Type': 'application/x-www-form-urlencoded'},

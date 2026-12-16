@@ -527,6 +527,19 @@ class FhirAntServer {
         (Request req) =>
             sendAuditForwardingHandler(req, dbInterface, auditForwarder),
       )
+      // The people phones ask to sync as (auth/person_grant.dart).
+      ..get(
+        '/admin/phone-people',
+        (Request req) => listPhonePeopleHandler(req, dbInterface),
+      )
+      ..post(
+        '/admin/phone-people/approve',
+        (Request req) => approvePhonePersonHandler(req, dbInterface),
+      )
+      ..post(
+        '/admin/phone-people/refuse',
+        (Request req) => refusePhonePersonHandler(req, dbInterface),
+      )
       ..delete('/admin/clients/<clientId>', (Request req, String clientId) {
         final id = _decodedSegment(clientId);
         if (id == null) {
@@ -1034,7 +1047,20 @@ class FhirAntServer {
           }
           final refused =
               authorizeRequest(principal, request.method, request.url.path);
-          final response = refused ?? await inner(request);
+          // The person whose writes these are, when the caller is one
+          // (`FhirAntDb.versionSavers`), and nobody's otherwise: a sync
+          // started by a request runs in that request's zone, and what it
+          // takes down from above was not saved by whoever started it.
+          final person = claims['person_id'];
+          final Response response;
+          if (refused != null) {
+            response = refused;
+          } else {
+            response = await runZoned(
+              () async => inner(request),
+              zoneValues: {savedByZoneKey: person is String ? person : null},
+            );
+          }
           return response.change(context: {auditAgentKey: claims});
         };
     return const Pipeline()

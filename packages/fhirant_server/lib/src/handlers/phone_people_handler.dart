@@ -1,0 +1,123 @@
+/// The people phones ask to sync as (auth/person_grant.dart), for an
+/// administrator to approve or refuse (the Accounts tab).
+///
+/// `GET /admin/phone-people`: every ask, those waiting first.
+/// `POST /admin/phone-people/approve`: `person_id`, `client_id`, and the
+/// `role` the person's account gets when this approval makes it (one of
+/// [validRoles]; `clinician` when none is given).
+/// `POST /admin/phone-people/refuse`: `person_id`, `client_id`.
+library;
+
+import 'dart:convert';
+
+import 'package:fhirant_db/fhirant_db.dart';
+import 'package:fhirant_server/src/auth/account_rules.dart';
+import 'package:fhirant_server/src/auth/owner_claim.dart';
+import 'package:fhirant_server/src/handlers/account_handler.dart'
+    show requireAdmin;
+import 'package:shelf/shelf.dart';
+
+Response _json(int status, Object body) => Response(
+      status,
+      body: jsonEncode(body),
+      headers: {'Content-Type': 'application/json'},
+    );
+
+/// `GET /admin/phone-people`.
+Future<Response> listPhonePeopleHandler(Request request, FhirAntDb db) async {
+  final refused = requireAdmin(request);
+  if (refused != null) return refused;
+  final phones = {
+    for (final c in await db.getOAuthClients()) c.clientId: c.name,
+  };
+  return _json(200, {
+    'people': [
+      for (final p in await db.personPhones())
+        {
+          'person_id': p.personId,
+          'name': p.name,
+          'client_id': p.clientId,
+          if (phones[p.clientId] case final phone?) 'phone': phone,
+          'status': p.status.name,
+          'asked': p.asked.toUtc().toIso8601String(),
+          if (p.decided case final d?) 'decided': d.toUtc().toIso8601String(),
+          if (p.username case final u?) 'username': u,
+        },
+    ],
+  });
+}
+
+/// The body's `person_id` and `client_id`, or the refusal.
+Future<Object> _ask(Request request) async {
+  final Object? body;
+  try {
+    body = jsonDecode(await request.readAsString());
+  } on FormatException {
+    return _json(400, {'error': 'The body must be JSON'});
+  }
+  if (body is! Map<String, dynamic>) {
+    return _json(400, {'error': 'The body must be a JSON object'});
+  }
+  final person = body['person_id'];
+  final client = body['client_id'];
+  if (person is! String || client is! String) {
+    return _json(400, {'error': 'person_id and client_id are required'});
+  }
+  return body;
+}
+
+/// `POST /admin/phone-people/approve`.
+Future<Response> approvePhonePersonHandler(
+  Request request,
+  FhirAntDb db,
+) async {
+  final refused = requireAdmin(request);
+  if (refused != null) return refused;
+  final ask = await _ask(request);
+  if (ask is Response) return ask;
+  final body = ask as Map<String, dynamic>;
+  final person = body['person_id'] as String;
+  final client = body['client_id'] as String;
+  final role = body['role'] ?? 'clinician';
+  if (role is! String || !validRoles.contains(role)) {
+    return _json(400, {
+      'error': 'Invalid role. Must be one of: ${validRoles.join(', ')}',
+    });
+  }
+  if (await db.personPhone(person, client) == null) {
+    return _json(404, {'error': 'No phone asked for this person'});
+  }
+  final password = await unusablePassword();
+  final account = await db.approvePersonPhone(
+    person,
+    client,
+    passwordHash: password.hash,
+    salt: password.salt,
+    role: role,
+  );
+  return _json(200, {
+    'person_id': person,
+    'client_id': client,
+    'username': account.username,
+    'role': account.role,
+  });
+}
+
+/// `POST /admin/phone-people/refuse`.
+Future<Response> refusePhonePersonHandler(
+  Request request,
+  FhirAntDb db,
+) async {
+  final refused = requireAdmin(request);
+  if (refused != null) return refused;
+  final ask = await _ask(request);
+  if (ask is Response) return ask;
+  final body = ask as Map<String, dynamic>;
+  final person = body['person_id'] as String;
+  final client = body['client_id'] as String;
+  if (await db.personPhone(person, client) == null) {
+    return _json(404, {'error': 'No phone asked for this person'});
+  }
+  await db.refusePersonPhone(person, client);
+  return _json(200, {'person_id': person, 'client_id': client});
+}

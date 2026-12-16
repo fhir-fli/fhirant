@@ -215,6 +215,7 @@ Future<Response> syncStatusHandler(
         integer('deletedHere', r.deletedHere),
         for (final c in r.conflicts) text('conflict', c),
         for (final c in r.retryLater) text('retryLater', c),
+        for (final w in r.waiting) text('waiting', w),
         for (final f in r.failures) text('failure', f),
       ],
     }),

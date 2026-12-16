@@ -26,6 +26,7 @@ class User {
     this.tokenGeneration = 0,
     this.awaitingOwnerUntil,
     this.claimSent = false,
+    this.personId,
   });
 
   factory User.fromRow(QueryRow row) {
@@ -46,6 +47,7 @@ class User {
       tokenGeneration: row.readNullable<int>('token_generation') ?? 0,
       awaitingOwnerUntil: row.readNullable<DateTime>('awaiting_owner_until'),
       claimSent: row.readNullable<String>('claim_code') != null,
+      personId: row.readNullable<String>('person_id'),
     );
   }
   final int id;
@@ -90,6 +92,11 @@ class User {
   /// Whether the owner has sent a password that waits for an
   /// administrator's approval (`FhirAntDb.approveClaim`).
   final bool claimSent;
+
+  /// The person this account is, when a phone asked for it: their one id
+  /// on every phone (a `urn:uuid`; `FhirAntDb.approvePersonPhone`). Null
+  /// for an account made here.
+  final String? personId;
 
   @override
   String toString() =>
@@ -370,4 +377,56 @@ class StoredResource {
 
   /// The resource's JSON as stored.
   final String json;
+}
+
+/// The zone value that names the person whose writes these are: a save
+/// made inside a zone carrying it records them as the saver of the new
+/// version (`FhirAntDb.versionSavers`).
+const Symbol savedByZoneKey = #fhirant.savedBy;
+
+/// Where a phone's ask to sync as a person stands at the main server
+/// (`FhirAntDb.askPersonOnPhone`).
+enum PersonPhoneStatus {
+  /// Asked; no administrator has decided.
+  waiting,
+
+  /// An administrator approved it: the phone may sync as the person.
+  approved,
+
+  /// An administrator refused it.
+  refused,
+}
+
+/// One phone's ask to sync as one person (`person_phones`).
+class PersonPhone {
+  const PersonPhone({
+    required this.personId,
+    required this.clientId,
+    required this.name,
+    required this.status,
+    required this.asked,
+    this.decided,
+    this.username,
+  });
+
+  /// The person's one id on every phone (a `urn:uuid`).
+  final String personId;
+
+  /// The phone's client_id at this server.
+  final String clientId;
+
+  /// The person's name, as the phone last gave it.
+  final String name;
+
+  /// Where the ask stands.
+  final PersonPhoneStatus status;
+
+  /// When the phone first asked.
+  final DateTime asked;
+
+  /// When an administrator decided, or null.
+  final DateTime? decided;
+
+  /// The username of the person's account here, once there is one.
+  final String? username;
 }

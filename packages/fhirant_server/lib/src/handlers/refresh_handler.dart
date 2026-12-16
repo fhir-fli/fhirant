@@ -4,6 +4,7 @@ import 'package:dart_jsonwebtoken/dart_jsonwebtoken.dart';
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/auth/client_credentials.dart';
+import 'package:fhirant_server/src/auth/person_grant.dart';
 import 'package:fhirant_server/src/auth/token_bound.dart';
 import 'package:fhirant_server/src/utils/form_urlencoded.dart';
 import 'package:fhirant_server/src/utils/jwt_service.dart';
@@ -73,6 +74,16 @@ Future<Response> refreshHandler(
       return await _handleRefreshTokenGrant(body, jwtService, dbInterface);
     }
 
+    if (grantType == personGrantType) {
+      return await personGrant(
+        body,
+        dbInterface,
+        jwtService,
+        audiences: tokenEndpointUrls(baseUrl),
+        fetch: fetch,
+      );
+    }
+
     if (grantType == 'client_credentials') {
       return await clientCredentialsGrant(
         body,
@@ -88,7 +99,7 @@ Future<Response> refreshHandler(
       body: jsonEncode({
         'error': 'unsupported_grant_type',
         'error_description': 'Supported grant types: authorization_code, '
-            'refresh_token, client_credentials',
+            'refresh_token, client_credentials, $personGrantType',
       }),
     );
   } catch (e, stackTrace) {

@@ -141,6 +141,64 @@ void main() {
     await finish(tester);
   });
 
+  testWidgets(
+      "a phone's person waits on the Accounts tab; approving makes their "
+      'account, refusing does not, and a refusal can be undone',
+      (tester) async {
+    const amina = 'urn:uuid:6f1c2c1e-0f0a-4c3b-9d0e-111111111111';
+    const okot = 'urn:uuid:6f1c2c1e-0f0a-4c3b-9d0e-222222222222';
+    const ward3 = 'urn:uuid:aaaaaaaa-0000-4000-8000-000000000001';
+    const ward5 = 'urn:uuid:aaaaaaaa-0000-4000-8000-000000000005';
+    await tester.runAsync(() async {
+      for (final (id, name) in [(ward3, 'Ward 3 phone'), (ward5, 'Ward 5')]) {
+        await db.putOAuthClient(
+          id,
+          name: name,
+          redirectUris: const [],
+          jwks: '{"keys":[]}',
+          systemScopes: const [auditForwardScope],
+          device: true,
+        );
+      }
+      for (final (id, name) in [(amina, 'Amina Okello'), (okot, 'Okot Ojok')]) {
+        await db.askPersonOnPhone(id, ward3, name);
+      }
+      // One person asking from two phones: two rows.
+      await db.askPersonOnPhone(amina, ward5, 'Amina Okello');
+    });
+    await pumpScreen(tester);
+    await signIn(tester, adminName, adminPassword);
+    await until(tester, find.byKey(const Key('phone-person-$amina-$ward3')));
+    expect(find.text('On Ward 3 phone'), findsNWidgets(2));
+    expect(find.byKey(const Key('phone-person-$amina-$ward5')), findsOne);
+
+    await tester.tap(find.byKey(const Key('phone-person-$amina-$ward3')));
+    await tester.pumpAndSettle();
+    expect(find.text('Let Amina Okello sync from Ward 3 phone?'), findsOne);
+    await tester.tap(find.byKey(const Key('phone-person-approve')));
+    await until(tester, find.byKey(const Key('account-Amina Okello')));
+    expect(find.byKey(const Key('phone-person-$amina-$ward3')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('phone-person-$okot-$ward3')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('phone-person-refuse')));
+    await until(tester, find.text('Okot Ojok was refused on Ward 3 phone.'));
+    await until(tester, find.text('On Ward 3 phone. Refused.'));
+    final made = await fromStore(tester, () => db.getUserByPersonId(amina));
+    expect(made!.username, 'Amina Okello');
+    expect(made.role, 'clinician');
+    expect(await fromStore(tester, () => db.getUserByPersonId(okot)), isNull);
+
+    // A refusal is changed by approving.
+    await tester.tap(find.byKey(const Key('phone-person-$okot-$ward3')));
+    await tester.pumpAndSettle();
+    expect(find.text('Keep refused'), findsOne);
+    await tester.tap(find.byKey(const Key('phone-person-approve')));
+    await until(tester, find.byKey(const Key('account-Okot Ojok')));
+    expect(find.byKey(const Key('phone-person-$okot-$ward3')), findsNothing);
+    await finish(tester);
+  });
+
   testWidgets('a wrong password is refused with the sign-in answer',
       (tester) async {
     await pumpScreen(tester);
