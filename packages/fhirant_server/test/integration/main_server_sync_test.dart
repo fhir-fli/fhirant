@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart' show sha256;
@@ -12,21 +13,60 @@ import 'package:fhirant_server/src/sync/audit_forwarder.dart';
 import 'package:fhirant_server/src/sync/main_server_sync.dart';
 import 'package:fhirant_server/src/sync/sync_job.dart';
 import 'package:http/http.dart' as http;
+import 'package:shelf/shelf.dart';
 import 'package:test/test.dart';
 
 import 'test_helpers.dart';
 
 /// Phones that keep the main server's records sync with it (Scarab
 /// SYNC-PLAN.md): a main server over HTTPS with its own certificate, pinned,
-/// and two phones, each a fhirant store with no port open, signed in at the
-/// main server as themselves and registered there as devices.
+/// and phones, each a fhirant store with no port open, registered at the
+/// main server for their access log alone, as the QR code registers them.
+/// A phone syncs as the people on it (Grey 2026-12-16): each version goes up
+/// as the person who saved it, once an administrator of the main server has
+/// approved that person on that phone (auth/person_grant.dart).
 
-/// One phone: its store, its in-process request handling and its sync.
+const _amina = PhonePerson(
+  id: 'urn:uuid:6f1c2c1e-0f0a-4c3b-9d0e-111111111111',
+  name: 'Amina Okello',
+);
+const _okot = PhonePerson(
+  id: 'urn:uuid:6f1c2c1e-0f0a-4c3b-9d0e-222222222222',
+  name: 'Okot Ojok',
+);
+const _akello = PhonePerson(
+  id: 'urn:uuid:6f1c2c1e-0f0a-4c3b-9d0e-333333333333',
+  name: 'Akello Grace',
+);
+
+/// Answers 503 to the next `$sync-up` once [failNext] is set: the main
+/// server out of reach for one call.
+class _Flaky extends http.BaseClient {
+  _Flaky(this.inner);
+  final http.Client inner;
+  bool failNext = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (failNext && request.url.path.endsWith(r'$sync-up')) {
+      failNext = false;
+      return http.StreamedResponse(Stream.value(utf8.encode('down')), 503);
+    }
+    return inner.send(request);
+  }
+
+  @override
+  void close() => inner.close();
+}
+
+/// One phone: its store, its in-process request handling, its sync and
+/// the people on it.
 class _Phone {
-  _Phone(this.db, this.server, this.sync);
+  _Phone(this.db, this.server, this.sync, this.people);
   final FhirAntDb db;
   final FhirAntServer server;
   final MainServerSync sync;
+  final List<PhonePerson> people;
 }
 
 void main() {
@@ -73,7 +113,11 @@ void main() {
     phones.clear();
   });
 
-  Future<_Phone> newPhone() async {
+  Future<_Phone> newPhone([
+    List<PhonePerson> people = const [_amina],
+    http.Client Function(http.Client)? wrapClient,
+    Handler Function(Handler)? wrapRouter,
+  ]) async {
     final db = FhirAntDb(NativeDatabase.memory());
     await db.initialize();
     final server = FhirAntServer(
@@ -87,19 +131,20 @@ void main() {
       server,
       MainServerSync(
         db,
-        router: server.createRouter().call,
+        router: (wrapRouter ?? (h) => h)(server.createRouter().call),
         localBase: Uri.parse('http://127.0.0.1'),
+        client: (certificate) => (wrapClient ?? (c) => c)(
+          AuditForwarder.pinnedClient(certificate),
+        ),
       ),
+      people,
     );
     phones.add(phone);
     return phone;
   }
 
-  /// Registers [phone] at the main server as a device with [scopes].
-  Future<void> register(
-    _Phone phone, {
-    List<String> scopes = MainServerSync.scopes,
-  }) async {
+  /// Registers [phone] at the main server as a device for its access log.
+  Future<void> register(_Phone phone) async {
     final identity = await DeviceIdentity.load(phone.db);
     final r = await toMainServer.put(
       Uri.parse(
@@ -113,42 +158,94 @@ void main() {
       body: jsonEncode({
         'name': 'Phone',
         'jwks': identity.publicJwks,
-        'system_scopes': scopes,
+        'system_scopes': const [auditForwardScope],
         'device': true,
       }),
     );
     expect(r.statusCode, 201, reason: r.body);
   }
 
+  Future<SyncJob?> startSync(_Phone phone) => phone.sync.startAsPeople(
+        mainServer: mainServerBase,
+        certificate: mainServerCertificate,
+        people: phone.people,
+      );
+
+  /// The main server's administrator approves [person] on [phone], with
+  /// [role]; the phone must have asked.
+  Future<void> approve(
+    _Phone phone,
+    PhonePerson person, {
+    String role = 'clinician',
+  }) async {
+    final identity = await DeviceIdentity.load(phone.db);
+    final r = await toMainServer.post(
+      Uri.parse('$mainServerBase/admin/phone-people/approve'),
+      headers: {
+        'Authorization': 'Bearer $mainServerAdmin',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({
+        'person_id': person.id,
+        'client_id': identity.clientId,
+        'role': role,
+      }),
+    );
+    expect(r.statusCode, 200, reason: r.body);
+  }
+
+  /// Registers [phone], lets it ask for its people (a sync that stops at
+  /// the sign-in), and approves [approved] of them (all when null).
+  Future<void> enrol(_Phone phone, {List<PhonePerson>? approved}) async {
+    await register(phone);
+    await expectLater(startSync(phone), throwsA(isA<PersonSignInFailure>()));
+    for (final p in approved ?? phone.people) {
+      await approve(phone, p);
+    }
+  }
+
   /// Runs one sync of [phone] with the main server to its end.
   Future<SyncJob> syncNow(_Phone phone) async {
-    final job = await phone.sync.start(
-      mainServer: mainServerBase,
-      certificate: mainServerCertificate,
-    );
+    final job = await startSync(phone);
     expect(job, isNotNull);
     await job!.done;
     return job;
   }
 
-  Future<void> save(FhirAntDb db, Map<String, dynamic> fields) async {
+  /// Saves on [db] as [person] (the phone's own screens save inside such a
+  /// zone), or as nobody when [person] is null (the main server's own).
+  Future<void> save(
+    FhirAntDb db,
+    Map<String, dynamic> fields, {
+    PhonePerson? by = _amina,
+  }) async {
     // Saves a few milliseconds apart, so "later" is unambiguous.
     await Future<void>.delayed(const Duration(milliseconds: 3));
-    await db.saveResource(
-      fhir.Patient.fromJson({'resourceType': 'Patient', ...fields}),
-    );
+    Future<void> write() => db.saveResource(
+          fhir.Patient.fromJson({'resourceType': 'Patient', ...fields}),
+        );
+    if (by == null || identical(db, mainServerDb)) {
+      await write();
+    } else {
+      await runZoned(write, zoneValues: {savedByZoneKey: by.id});
+    }
   }
 
   Future<Map<String, dynamic>?> read(FhirAntDb db, String id) async =>
       (await db.getResource(fhir.R4ResourceType.Patient, id))?.toJson();
 
+  /// Who the main server recorded as saving each version of Patient/[id].
+  Future<Map<String, String>> saversAbove(String id) async =>
+      (await mainServerDb.versionSavers(['Patient/$id']))['Patient/$id'] ??
+      const {};
+
   test(
       'a record saved on one phone reaches the main server and the other phone',
       () async {
     final a = await newPhone();
-    final b = await newPhone();
-    await register(a);
-    await register(b);
+    final b = await newPhone([_okot]);
+    await enrol(a);
+    await enrol(b);
     await save(a.db, {
       'id': 'p1',
       'name': [
@@ -168,12 +265,332 @@ void main() {
     ]);
   });
 
+  test('each version goes up as the person who saved it on the phone',
+      () async {
+    final a = await newPhone([_amina, _okot]);
+    await enrol(a);
+    await save(a.db, {'id': 'p1', 'birthDate': '1990-01-01'});
+    await save(a.db, {'id': 'p1', 'birthDate': '1991-01-01'}, by: _okot);
+    await save(a.db, {'id': 'p1', 'birthDate': '1992-01-01'});
+    await save(a.db, {'id': 'p2', 'gender': 'male'}, by: _okot);
+    final job = await syncNow(a);
+    expect(job.error, isNull);
+    expect(job.report.failures, isEmpty);
+    expect(job.report.waiting, isEmpty);
+    expect(await saversAbove('p1'), {
+      '1': _amina.id,
+      '2': _okot.id,
+      '3': _amina.id,
+    });
+    expect(await saversAbove('p2'), {'1': _okot.id});
+    expect((await read(mainServerDb, 'p1'))!['birthDate'], '1992-01-01');
+  });
+
+  test(
+      'a person not approved yet: their saves wait on the phone, and the '
+      "others' go up", () async {
+    final a = await newPhone([_amina, _akello]);
+    await enrol(a, approved: [_amina]);
+    await save(a.db, {'id': 'p1', 'gender': 'female'});
+    await save(a.db, {'id': 'p2', 'gender': 'male'}, by: _akello);
+    final job = await syncNow(a);
+    expect(job.error, isNull);
+    expect(job.report.failures, isEmpty);
+    expect(await read(mainServerDb, 'p1'), isNotNull);
+    expect(await read(mainServerDb, 'p2'), isNull);
+    expect(job.report.waiting, [
+      allOf(contains('Patient/p2'), contains('Akello Grace')),
+    ]);
+    // Held back, not "changed during the sync": not taken down either.
+    expect(job.report.retryLater, isEmpty);
+    // The phone's copy stays as it was.
+    expect((await read(a.db, 'p2'))!['gender'], 'male');
+
+    // A later save moves the cursors past it; it is kept by name.
+    await Future<void>.delayed(const Duration(milliseconds: 3));
+    await save(a.db, {'id': 'p3'});
+    final between = await syncNow(a);
+    expect(between.report.waiting, [contains('Patient/p2')]);
+    expect(await read(mainServerDb, 'p3'), isNotNull);
+
+    // Approved later: it goes up at the next sync, though nothing was
+    // saved since.
+    await approve(a, _akello);
+    final next = await syncNow(a);
+    expect(next.report.waiting, isEmpty);
+    expect((await read(mainServerDb, 'p2'))!['gender'], 'male');
+    expect(await saversAbove('p2'), {'1': _akello.id});
+  });
+
+  test(
+      'a record edited by an approved person after one who waits stays '
+      'whole on the phone until both can go up', () async {
+    final a = await newPhone([_amina, _akello]);
+    await enrol(a, approved: [_amina]);
+    await save(a.db, {'id': 'p1', 'gender': 'female'}, by: _akello);
+    await save(a.db, {'id': 'p1', 'gender': 'other'});
+    final job = await syncNow(a);
+    expect(await read(mainServerDb, 'p1'), isNull);
+    expect(job.report.waiting, hasLength(1));
+    expect((await read(a.db, 'p1'))!['gender'], 'other');
+    await approve(a, _akello);
+    await syncNow(a);
+    expect(await saversAbove('p1'), {'1': _akello.id, '2': _amina.id});
+    expect((await read(mainServerDb, 'p1'))!['gender'], 'other');
+  });
+
+  test(
+      'a record whose first saver may not write: what a later saver did '
+      'waits behind it', () async {
+    final a = await newPhone([_amina, _okot]);
+    await enrol(a, approved: [_amina]);
+    await approve(a, _okot, role: 'readonly');
+    await save(a.db, {'id': 'p1', 'gender': 'female'}, by: _okot);
+    await save(a.db, {'id': 'p1', 'gender': 'other'});
+    final job = await syncNow(a);
+    expect(job.report.failures, isEmpty);
+    expect(job.report.waiting, [contains('Patient/p1')]);
+    expect(await read(mainServerDb, 'p1'), isNull);
+    expect((await read(a.db, 'p1'))!['gender'], 'other');
+  });
+
+  test('records saved by one person go up together, each as theirs', () async {
+    final a = await newPhone();
+    await enrol(a);
+    for (final id in ['p1', 'p2', 'p3']) {
+      await save(a.db, {'id': id});
+    }
+    final job = await syncNow(a);
+    expect(job.report.failures, isEmpty);
+    for (final id in ['p1', 'p2', 'p3']) {
+      expect(await saversAbove(id), {'1': _amina.id}, reason: id);
+    }
+  });
+
+  test(
+      'a record already on the main server, edited by a person who waits: '
+      'not taken down over, and not counted as changed during the sync',
+      () async {
+    final a = await newPhone([_amina, _akello]);
+    await enrol(a, approved: [_amina]);
+    await save(a.db, {'id': 'p1', 'gender': 'female'});
+    await syncNow(a);
+    await save(a.db, {'id': 'p1', 'gender': 'other'}, by: _akello);
+    final job = await syncNow(a);
+    expect(job.report.waiting, [contains('Patient/p1')]);
+    expect(job.report.retryLater, isEmpty);
+    expect((await read(a.db, 'p1'))!['gender'], 'other');
+    expect((await read(mainServerDb, 'p1'))!['gender'], 'female');
+  });
+
+  test(
+      'a record held back, then out of reach once approved: it stays on '
+      'the list and goes up when the main server answers', () async {
+    final flaky = <_Flaky>[];
+    final a = await newPhone(
+      [_amina, _akello],
+      (c) => (flaky..add(_Flaky(c))).last,
+    );
+    await enrol(a, approved: [_amina]);
+    await save(a.db, {'id': 'p2', 'gender': 'male'}, by: _akello);
+    await syncNow(a);
+    // A later save moves the cursors past it.
+    await save(a.db, {'id': 'p3'});
+    expect((await syncNow(a)).report.waiting, [contains('Patient/p2')]);
+    await approve(a, _akello);
+
+    final out = await startSync(a);
+    flaky.last.failNext = true;
+    await out!.done;
+    expect(out.report.failures, isNotEmpty);
+    expect(await a.db.syncWaiting(mainServerBase), contains('Patient/p2'));
+
+    final back = await syncNow(a);
+    expect(back.report.failures, isEmpty);
+    expect(back.report.waiting, isEmpty);
+    expect((await read(mainServerDb, 'p2'))!['gender'], 'male');
+    expect(await saversAbove('p2'), {'1': _akello.id});
+  });
+
+  test(
+      'a sync stopped right after writing a record taken down: the next '
+      'sends what was saved here since and takes down what changed above',
+      () async {
+    var stopAfterWrite = false;
+    final a = await newPhone([_amina], null, (inner) {
+      return (request) async {
+        final body = await request.readAsString();
+        final reply = await inner(request.change(body: body));
+        if (stopAfterWrite &&
+            request.method == 'POST' &&
+            body.contains('"type":"transaction"')) {
+          // The write committed; the sync never hears so (a 400 is not
+          // tried again, as a stop would not be).
+          stopAfterWrite = false;
+          return Response.badRequest(body: 'stopped');
+        }
+        return reply;
+      };
+    });
+    await enrol(a);
+    await save(mainServerDb, {'id': 'p1', 'gender': 'male'});
+    await syncNow(a);
+    await save(mainServerDb, {'id': 'p1', 'gender': 'female'});
+    stopAfterWrite = true;
+    final stopped = await syncNow(a);
+    expect(stopAfterWrite, isFalse, reason: 'the write was never seen');
+    expect(stopped.report.failures, isNotEmpty);
+    expect((await read(a.db, 'p1'))!['gender'], 'female');
+
+    await save(
+      a.db,
+      {'id': 'p1', 'gender': 'female', 'birthDate': '1990-01-01'},
+    );
+    await save(
+      mainServerDb,
+      {'id': 'p1', 'gender': 'female', 'active': true},
+    );
+    for (var i = 0; i < 2; i++) {
+      final job = await syncNow(a);
+      expect(job.report.waiting, isEmpty, reason: 'run ${i + 1}');
+    }
+    final above = (await read(mainServerDb, 'p1'))!;
+    final here = (await read(a.db, 'p1'))!;
+    for (final r in [above, here]) {
+      expect(r['birthDate'], '1990-01-01');
+      expect(r['active'], isTrue);
+    }
+  });
+
+  test(
+      'a record pointing at one that waits goes up on its own: the main '
+      'server holds the reference before the record it names', () async {
+    final a = await newPhone([_amina, _akello]);
+    await enrol(a, approved: [_amina]);
+    await save(a.db, {'id': 'p9'}, by: _akello);
+    await runZoned(
+      () => a.db.saveResource(
+        fhir.Observation.fromJson({
+          'resourceType': 'Observation',
+          'id': 'o9',
+          'status': 'final',
+          'code': {'text': 'weight'},
+          'subject': {'reference': 'Patient/p9'},
+        }),
+      ),
+      zoneValues: {savedByZoneKey: _amina.id},
+    );
+    final job = await syncNow(a);
+    expect(job.report.failures, isEmpty);
+    expect(job.report.waiting, [contains('Patient/p9')]);
+    expect(
+      await mainServerDb.getResource(fhir.R4ResourceType.Observation, 'o9'),
+      isNotNull,
+    );
+    expect(await read(mainServerDb, 'p9'), isNull);
+  });
+
+  test('a save whose saver is not recorded waits, and says why', () async {
+    final a = await newPhone();
+    await enrol(a);
+    await save(a.db, {'id': 'p1'}, by: null);
+    final job = await syncNow(a);
+    expect(await read(mainServerDb, 'p1'), isNull);
+    expect(job.report.waiting, [contains('who saved')]);
+  });
+
+  test('a person whose role may not write: their saves wait, and say so',
+      () async {
+    final a = await newPhone();
+    await register(a);
+    await expectLater(startSync(a), throwsA(isA<PersonSignInFailure>()));
+    await approve(a, _amina, role: 'readonly');
+    await save(a.db, {'id': 'p1'});
+    final job = await syncNow(a);
+    expect(job.report.failures, isEmpty);
+    expect(job.report.waiting, [contains('Patient/p1')]);
+    expect(await read(mainServerDb, 'p1'), isNull);
+  });
+
+  test(
+      'with nobody on the phone approved, the sync stops at the sign-in '
+      'and says who waits', () async {
+    final a = await newPhone([_amina, _okot]);
+    await register(a);
+    await expectLater(
+      startSync(a),
+      throwsA(
+        isA<PersonSignInFailure>().having(
+          (e) => e.message,
+          'message',
+          allOf(contains('Amina Okello'), contains('Okot Ojok')),
+        ),
+      ),
+    );
+    expect(a.sync.jobs.current, isNull);
+  });
+
+  test(
+      'records come down as the first person who may read them all; what '
+      'one who may not saved waits, and says why', () async {
+    final a = await newPhone([_okot, _amina]);
+    await enrol(a);
+    // Okot may read and write observations alone.
+    final okot = (await mainServerDb.getUserByPersonId(_okot.id))!;
+    await mainServerDb.updateUserScopes(
+      okot.id,
+      jsonEncode(['user/Observation.cruds']),
+    );
+    await save(mainServerDb, {'id': 'p2', 'gender': 'male'});
+    await Future<void>.delayed(const Duration(milliseconds: 3));
+    await runZoned(
+      () => a.db.saveResource(
+        fhir.Observation.fromJson({
+          'resourceType': 'Observation',
+          'id': 'o1',
+          'status': 'final',
+          'code': {'text': 'weight'},
+        }),
+      ),
+      zoneValues: {savedByZoneKey: _okot.id},
+    );
+    final job = await syncNow(a);
+    expect(job.error, isNull);
+    expect(job.report.failures, isEmpty);
+    expect((await read(a.db, 'p2'))!['gender'], 'male');
+    // `$sync-up` asks for a scope on every type.
+    expect(job.report.waiting, [
+      allOf(contains('Observation/o1'), contains('Okot Ojok may not send')),
+    ]);
+    expect(
+      await mainServerDb.getResource(fhir.R4ResourceType.Observation, 'o1'),
+      isNull,
+    );
+  });
+
+  test('with nobody who may read every record, the sync says so', () async {
+    final a = await newPhone([_okot]);
+    await enrol(a);
+    final okot = (await mainServerDb.getUserByPersonId(_okot.id))!;
+    await mainServerDb.updateUserScopes(
+      okot.id,
+      jsonEncode(['user/Observation.cruds']),
+    );
+    await expectLater(
+      startSync(a),
+      throwsA(
+        isA<PersonSignInFailure>()
+            .having((e) => e.message, 'message', contains('read all')),
+      ),
+    );
+  });
+
   test('two phones changing different fields of one record keep both',
       () async {
     final a = await newPhone();
-    final b = await newPhone();
-    await register(a);
-    await register(b);
+    final b = await newPhone([_okot]);
+    await enrol(a);
+    await enrol(b);
     await save(a.db, {'id': 'p1', 'gender': 'female'});
     await syncNow(a);
     await syncNow(b);
@@ -186,13 +603,17 @@ void main() {
         {'system': 'phone', 'value': '0772 000 111'},
       ],
     });
-    await save(b.db, {
-      'id': 'p1',
-      'gender': 'female',
-      'address': [
-        {'city': 'Gulu'},
-      ],
-    });
+    await save(
+      b.db,
+      {
+        'id': 'p1',
+        'gender': 'female',
+        'address': [
+          {'city': 'Gulu'},
+        ],
+      },
+      by: _okot,
+    );
     await syncNow(a);
     await syncNow(b);
     await syncNow(a);
@@ -207,26 +628,36 @@ void main() {
     }
   });
 
-  test('the same field changed on two phones: the later save is kept',
-      () async {
-    final a = await newPhone();
-    final b = await newPhone();
-    await register(a);
-    await register(b);
-    await save(a.db, {'id': 'p1', 'birthDate': '1990-01-01'});
-    await syncNow(a);
-    await syncNow(b);
-    await save(a.db, {'id': 'p1', 'birthDate': '1991-01-01'});
-    await save(b.db, {'id': 'p1', 'birthDate': '1992-02-02'});
-    // A syncs first, B's later save still wins.
-    await syncNow(a);
-    final job = await syncNow(b);
-    expect(job.report.conflicts, isNotEmpty);
-    await syncNow(a);
-    for (final db in [mainServerDb, a.db, b.db]) {
-      expect((await read(db, 'p1'))!['birthDate'], '1992-02-02');
-    }
-  });
+  // Both orders: the phone whose save is later syncing last, and first.
+  for (final laterLast in [true, false]) {
+    test(
+        'the same field changed on two phones, the later save syncing '
+        '${laterLast ? 'last' : 'first'}: the later save is kept', () async {
+      final a = await newPhone();
+      final b = await newPhone([_okot]);
+      await enrol(a);
+      await enrol(b);
+      await save(a.db, {'id': 'p1', 'birthDate': '1990-01-01'});
+      await syncNow(a);
+      await syncNow(b);
+      await save(a.db, {'id': 'p1', 'birthDate': '1991-01-01'});
+      await save(b.db, {'id': 'p1', 'birthDate': '1992-02-02'}, by: _okot);
+      if (laterLast) {
+        await syncNow(a);
+        final job = await syncNow(b);
+        expect(job.report.conflicts, isNotEmpty);
+      } else {
+        await syncNow(b);
+        final job = await syncNow(a);
+        expect(job.report.conflicts, isNotEmpty);
+      }
+      await syncNow(a);
+      await syncNow(b);
+      for (final db in [mainServerDb, a.db, b.db]) {
+        expect((await read(db, 'p1'))!['birthDate'], '1992-02-02');
+      }
+    });
+  }
 
   // HIPAA integrity (fhir-fli/hipaa-program risk R18): a value that loses a
   // clash is replaced, never erased. 45 CFR 164.312(c)(1) asks that ePHI not be
@@ -239,14 +670,14 @@ void main() {
         '${losingFirst ? 'losing' : 'winning'} phone syncing first: the '
         "losing value is in the main server's history of the record", () async {
       final a = await newPhone();
-      final b = await newPhone();
-      await register(a);
-      await register(b);
+      final b = await newPhone([_okot]);
+      await enrol(a);
+      await enrol(b);
       await save(a.db, {'id': 'p1', 'birthDate': '1990-01-01'});
       await syncNow(a);
       await syncNow(b);
       await save(a.db, {'id': 'p1', 'birthDate': '1991-01-01'});
-      await save(b.db, {'id': 'p1', 'birthDate': '1992-02-02'});
+      await save(b.db, {'id': 'p1', 'birthDate': '1992-02-02'}, by: _okot);
       if (losingFirst) {
         await syncNow(a);
         await syncNow(b);
@@ -290,7 +721,7 @@ void main() {
       'two edits on a phone between syncs: the main server holds both, in '
       'order (versions go up)', () async {
     final a = await newPhone();
-    await register(a);
+    await enrol(a);
     await save(a.db, {'id': 'p1', 'birthDate': '1990-01-01'});
     await syncNow(a);
     await save(a.db, {'id': 'p1', 'birthDate': '1991-01-01'});
@@ -309,7 +740,7 @@ void main() {
       'a record only on the phone, saved twice before its first sync: the '
       'main server holds both versions', () async {
     final a = await newPhone();
-    await register(a);
+    await enrol(a);
     await save(a.db, {'id': 'p1', 'birthDate': '1990-01-01'});
     await save(a.db, {'id': 'p1', 'birthDate': '1991-01-01'});
     final job = await syncNow(a);
@@ -322,7 +753,7 @@ void main() {
       "the main server's own edits between syncs: the phone gets the current "
       'record only (current records come down)', () async {
     final a = await newPhone();
-    await register(a);
+    await enrol(a);
     await save(a.db, {'id': 'p1', 'birthDate': '1990-01-01'});
     await syncNow(a);
     await save(mainServerDb, {'id': 'p1', 'birthDate': '1994-04-04'});
@@ -336,20 +767,27 @@ void main() {
       'an order changed on two phones, drug on one and dose on the other: '
       'every store keeps the later whole order', () async {
     final a = await newPhone();
-    final b = await newPhone();
-    await register(a);
-    await register(b);
-    Future<void> saveOrder(FhirAntDb db, Map<String, dynamic> fields) async {
+    final b = await newPhone([_okot]);
+    await enrol(a);
+    await enrol(b);
+    Future<void> saveOrder(
+      FhirAntDb db,
+      PhonePerson by,
+      Map<String, dynamic> fields,
+    ) async {
       await Future<void>.delayed(const Duration(milliseconds: 3));
-      await db.saveResource(
-        fhir.MedicationRequest.fromJson({
-          'resourceType': 'MedicationRequest',
-          'id': 'm1',
-          'status': 'active',
-          'intent': 'order',
-          'subject': {'reference': 'Patient/p1'},
-          ...fields,
-        }),
+      await runZoned(
+        () => db.saveResource(
+          fhir.MedicationRequest.fromJson({
+            'resourceType': 'MedicationRequest',
+            'id': 'm1',
+            'status': 'active',
+            'intent': 'order',
+            'subject': {'reference': 'Patient/p1'},
+            ...fields,
+          }),
+        ),
+        zoneValues: {savedByZoneKey: by.id},
       );
     }
 
@@ -357,17 +795,17 @@ void main() {
     const once = [
       {'text': '1 capsule three times a day'},
     ];
-    await saveOrder(a.db, {
+    await saveOrder(a.db, _amina, {
       'medicationCodeableConcept': amoxicillin,
       'dosageInstruction': once,
     });
     await syncNow(a);
     await syncNow(b);
-    await saveOrder(a.db, {
+    await saveOrder(a.db, _amina, {
       'medicationCodeableConcept': {'text': 'azithromycin 250 mg tablet'},
       'dosageInstruction': once,
     });
-    await saveOrder(b.db, {
+    await saveOrder(b.db, _okot, {
       'medicationCodeableConcept': amoxicillin,
       'dosageInstruction': [
         {'text': '2 capsules three times a day'},
@@ -389,43 +827,80 @@ void main() {
 
   test('a phone the main server has not registered cannot sync', () async {
     final a = await newPhone();
-    await expectLater(
-      a.sync.start(
-        mainServer: mainServerBase,
-        certificate: mainServerCertificate,
-      ),
-      throwsA(isA<DeviceSignInFailure>()),
-    );
+    await expectLater(startSync(a), throwsA(isA<PersonSignInFailure>()));
+    expect(await mainServerDb.personPhones(), isEmpty);
   });
 
-  test('a phone registered only to send its access log reads no records',
-      () async {
+  test(
+      "the phone's own sign-in, for its access log, may not send records up "
+      'or take them down', () async {
     final a = await newPhone();
-    await register(a, scopes: const [auditForwardScope]);
-    await save(mainServerDb, {'id': 'p1'});
-    // Stopped at the sign-in, before any sync starts, saying what the
-    // main server's administrator changes.
-    await expectLater(
-      a.sync.start(
-        mainServer: mainServerBase,
-        certificate: mainServerCertificate,
-      ),
-      throwsA(
-        isA<DeviceSignInFailure>().having(
-          (e) => e.message,
-          'message',
-          contains("Keeps this server's records"),
-        ),
-      ),
+    await enrol(a);
+    await save(mainServerDb, {'id': 'p1', 'gender': 'female'});
+    final token = await deviceSignIn(
+      toMainServer,
+      Uri.parse('$mainServerBase/'),
+      await DeviceIdentity.load(a.db),
+      scopes: const [auditForwardScope],
     );
-    expect(await read(a.db, 'p1'), isNull);
-    expect(a.sync.jobs.current, isNull);
+    for (final op in [r'$sync-up', r'$sync-down']) {
+      final r = await toMainServer.post(
+        Uri.parse('$mainServerBase/$op'),
+        headers: {
+          'Authorization': 'Bearer $token',
+          'Content-Type': 'application/fhir+json',
+        },
+        body: jsonEncode({
+          'resourceType': 'Parameters',
+          'parameter': [
+            {'name': 'key', 'valueString': 'Patient/p1'},
+          ],
+        }),
+      );
+      // Refused outright: `$sync-up` and `$sync-down` ask for a scope on
+      // every type, and the phone holds AuditEvent alone.
+      expect(r.statusCode, 403, reason: '$op: ${r.body}');
+      expect(r.body, isNot(contains('female')), reason: op);
+    }
+    expect((await read(mainServerDb, 'p1'))!['gender'], 'female');
+  });
+
+  test('a phone removed at the main server syncs as nobody', () async {
+    final a = await newPhone();
+    await enrol(a);
+    final identity = await DeviceIdentity.load(a.db);
+    final r = await toMainServer.delete(
+      Uri.parse(
+        '$mainServerBase/admin/clients/'
+        '${Uri.encodeComponent(identity.clientId)}',
+      ),
+      headers: {'Authorization': 'Bearer $mainServerAdmin'},
+    );
+    expect(r.statusCode, anyOf(200, 204));
+    await save(a.db, {'id': 'p1'});
+    await expectLater(startSync(a), throwsA(isA<PersonSignInFailure>()));
+    expect(await read(mainServerDb, 'p1'), isNull);
   });
 
   test('only an https main server', () async {
     final a = await newPhone();
     await expectLater(
-      a.sync.start(mainServer: 'http://127.0.0.1:${mainServer.port}'),
+      a.sync.startAsPeople(
+        mainServer: 'http://127.0.0.1:${mainServer.port}',
+        people: a.people,
+      ),
+      throwsArgumentError,
+    );
+  });
+
+  test('a sync names at least one person', () async {
+    final a = await newPhone();
+    await expectLater(
+      a.sync.startAsPeople(
+        mainServer: mainServerBase,
+        certificate: mainServerCertificate,
+        people: const [],
+      ),
       throwsArgumentError,
     );
   });

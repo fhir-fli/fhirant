@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' show min;
@@ -30,7 +31,7 @@ class FhirAntDb extends FhirDb {
   }
 
   @override
-  int get schemaVersion => 41;
+  int get schemaVersion => 42;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -47,6 +48,7 @@ class FhirAntDb extends FhirDb {
           await _createBackendServiceTables();
           await _createAuditForwardingTables();
           await _createSyncTimesTable();
+          await _createPeopleTables();
           await _createDeviceInvitationsTable();
           await _createDefinitionGenerationTable();
           await _createDeviceLogRelayTable();
@@ -147,6 +149,258 @@ class FhirAntDb extends FhirDb {
       [resourceKey, versionId, contentHash, times],
     );
   }
+
+  /// The people phones ask this server to let them sync as, who saved
+  /// each version here, and the records a sync holds back (schema 42).
+  ///
+  /// `person_phones`: one row per phone and person it asked for (Grey
+  /// 2026-12-16: a person is made on the phone; when it joins a main
+  /// server it asks for their account there, which syncs once an
+  /// administrator approves). Simple.org works so: a person registers on
+  /// the phone and the server approves them before they sync
+  /// (simple-android doc/user-states.md, read 2026-12-16).
+  ///
+  /// `version_savers`: the person who saved each version here, recorded
+  /// with the save ([savedByZoneKey]); a phone sends each version up as
+  /// the person who saved it.
+  ///
+  /// `sync_waiting`: records a sync could not send yet (their saver is not
+  /// approved above), looked at again on every run past the cursor.
+  Future<void> _createPeopleTables() async {
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS person_phones (
+        person_id TEXT NOT NULL,
+        client_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        status TEXT NOT NULL
+          CHECK (status IN ('waiting', 'approved', 'refused')),
+        asked INTEGER NOT NULL,
+        decided INTEGER,
+        PRIMARY KEY (person_id, client_id)
+      )
+    ''');
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS version_savers (
+        resource_key TEXT NOT NULL,
+        version_id TEXT NOT NULL,
+        person_id TEXT NOT NULL,
+        PRIMARY KEY (resource_key, version_id)
+      )
+    ''');
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS sync_waiting (
+        peer TEXT NOT NULL,
+        resource_key TEXT NOT NULL,
+        PRIMARY KEY (peer, resource_key)
+      )
+    ''');
+  }
+
+  /// The person the current zone's writes are saved by, or null
+  /// ([savedByZoneKey]).
+  static String? get _saver {
+    final v = Zone.current[savedByZoneKey];
+    return v is String && v.isNotEmpty ? v : null;
+  }
+
+  Future<void> _recordSaver(fhir.Resource saved, String person) async {
+    final id = saved.id?.valueString;
+    final version = saved.meta?.versionId?.valueString;
+    if (id == null || version == null) return;
+    await setVersionSaver('${saved.resourceType.name}/$id', version, person);
+  }
+
+  /// Records [personId] as the saver of version [versionId] of
+  /// [resourceKey]; replaces a row already there.
+  Future<void> setVersionSaver(
+    String resourceKey,
+    String versionId,
+    String personId,
+  ) =>
+      customStatement(
+        'INSERT INTO version_savers (resource_key, version_id, person_id) '
+        'VALUES (?, ?, ?) ON CONFLICT(resource_key, version_id) DO UPDATE '
+        'SET person_id = excluded.person_id',
+        [resourceKey, versionId, personId],
+      );
+
+  /// Who saved each version of [resourceKeys]: by key, then version id. A
+  /// key with no recorded saver is absent. Read 400 keys at a time.
+  Future<Map<String, Map<String, String>>> versionSavers(
+    List<String> resourceKeys,
+  ) async {
+    final out = <String, Map<String, String>>{};
+    for (var i = 0; i < resourceKeys.length; i += 400) {
+      final chunk = resourceKeys.sublist(i, min(i + 400, resourceKeys.length));
+      final rows = await customSelect(
+        'SELECT resource_key, version_id, person_id FROM version_savers '
+        'WHERE resource_key IN (${List.filled(chunk.length, '?').join(', ')})',
+        variables: [for (final k in chunk) Variable.withString(k)],
+      ).get();
+      for (final r in rows) {
+        (out[r.read<String>('resource_key')] ??=
+            {})[r.read<String>('version_id')] = r.read<String>('person_id');
+      }
+    }
+    return out;
+  }
+
+  /// The records a sync with [peer] held back.
+  Future<Set<String>> syncWaiting(String peer) async {
+    final rows = await customSelect(
+      'SELECT resource_key FROM sync_waiting WHERE peer = ?',
+      variables: [Variable.withString(peer)],
+    ).get();
+    return {for (final r in rows) r.read<String>('resource_key')};
+  }
+
+  /// Replaces the records a sync with [peer] holds back with [keys].
+  Future<void> setSyncWaiting(String peer, Set<String> keys) =>
+      transaction(() async {
+        await customStatement(
+          'DELETE FROM sync_waiting WHERE peer = ?',
+          [peer],
+        );
+        for (final k in keys) {
+          await customStatement(
+            'INSERT INTO sync_waiting (peer, resource_key) VALUES (?, ?)',
+            [peer, k],
+          );
+        }
+      });
+
+  /// Records that the phone [clientId] asks to sync as the person
+  /// [personId], named [name]; returns where the ask stands. A first ask
+  /// waits for an administrator. Asking again changes only the name, and
+  /// only while it waits.
+  Future<PersonPhoneStatus> askPersonOnPhone(
+    String personId,
+    String clientId,
+    String name,
+  ) =>
+      transaction(() async {
+        await customStatement(
+          'INSERT INTO person_phones '
+          '(person_id, client_id, name, status, asked) '
+          "VALUES (?, ?, ?, 'waiting', strftime('%s', 'now')) "
+          'ON CONFLICT(person_id, client_id) DO UPDATE SET name = '
+          "CASE WHEN status = 'waiting' THEN excluded.name ELSE name END",
+          [personId, clientId, name],
+        );
+        return (await personPhone(personId, clientId))!.status;
+      });
+
+  /// The phone [clientId]'s ask for the person [personId], or null.
+  Future<PersonPhone?> personPhone(String personId, String clientId) async {
+    final rows = await _personPhoneRows(
+      'WHERE p.person_id = ? AND p.client_id = ?',
+      [Variable.withString(personId), Variable.withString(clientId)],
+    );
+    return rows.isEmpty ? null : rows.single;
+  }
+
+  /// Every phone's ask, those waiting first, then newest first.
+  Future<List<PersonPhone>> personPhones() => _personPhoneRows('', const []);
+
+  Future<List<PersonPhone>> _personPhoneRows(
+    String where,
+    List<Variable<Object>> variables,
+  ) async {
+    final rows = await customSelect(
+      'SELECT p.*, u.username FROM person_phones p '
+      'LEFT JOIN users u ON u.person_id = p.person_id $where '
+      "ORDER BY p.status != 'waiting', p.asked DESC",
+      variables: variables,
+    ).get();
+    DateTime at(int seconds) =>
+        DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+    return [
+      for (final r in rows)
+        PersonPhone(
+          personId: r.read<String>('person_id'),
+          clientId: r.read<String>('client_id'),
+          name: r.read<String>('name'),
+          status: PersonPhoneStatus.values.byName(r.read<String>('status')),
+          asked: at(r.read<int>('asked')),
+          decided: switch (r.readNullable<int>('decided')) {
+            final s? => at(s),
+            null => null,
+          },
+          username: r.readNullable<String>('username'),
+        ),
+    ];
+  }
+
+  /// The account of the person [personId], or null.
+  Future<User?> getUserByPersonId(String personId) async {
+    final rows = await customSelect(
+      'SELECT * FROM users WHERE person_id = ?',
+      variables: [Variable.withString(personId)],
+    ).get();
+    return rows.isEmpty ? null : User.fromRow(rows.first);
+  }
+
+  /// Approves the phone [clientId]'s ask to sync as [personId] and
+  /// returns the person's account. The first approval makes the account:
+  /// its username is the name the phone gave (with " 2", " 3" and so on
+  /// when another account has it, or when the name is shorter than a
+  /// username may be), its role [role], its password [passwordHash] and
+  /// [salt] (one nobody knows: syncing needs none, and the person sets
+  /// their own with a claim code to use this server's screens). A later
+  /// approval, for another phone, leaves the account as it is. Throws
+  /// [StateError] when the phone never asked.
+  Future<User> approvePersonPhone(
+    String personId,
+    String clientId, {
+    required String passwordHash,
+    required String salt,
+    String role = 'clinician',
+  }) =>
+      transaction(() async {
+        final ask = await personPhone(personId, clientId);
+        if (ask == null) {
+          throw StateError('$clientId never asked for $personId');
+        }
+        var user = await getUserByPersonId(personId);
+        if (user == null) {
+          final name = ask.name.trim();
+          final base = name.length > 90 ? name.substring(0, 90) : name;
+          for (var n = base.length >= 3 ? 1 : 2; user == null; n++) {
+            final username = n == 1 ? base : '$base $n';
+            try {
+              final id = await createUser(
+                username: username,
+                passwordHash: passwordHash,
+                salt: salt,
+                role: role,
+              );
+              await customStatement(
+                'UPDATE users SET person_id = ? WHERE id = ?',
+                [personId, id],
+              );
+              user = await getUserById(id);
+            } on UsernameTaken {
+              continue;
+            }
+          }
+        }
+        await customStatement(
+          "UPDATE person_phones SET status = 'approved', "
+          "decided = strftime('%s', 'now') "
+          'WHERE person_id = ? AND client_id = ?',
+          [personId, clientId],
+        );
+        return user;
+      });
+
+  /// Refuses the phone [clientId]'s ask to sync as [personId].
+  Future<void> refusePersonPhone(String personId, String clientId) =>
+      customStatement(
+        "UPDATE person_phones SET status = 'refused', "
+        "decided = strftime('%s', 'now') "
+        'WHERE person_id = ? AND client_id = ?',
+        [personId, clientId],
+      );
 
   /// One-time codes an administrator makes so one phone can register
   /// itself as a device of this server (`POST /auth/register-device`).
@@ -249,10 +503,16 @@ class FhirAntDb extends FhirDb {
         claim_password_hash TEXT,
         claim_salt TEXT,
         claim_code TEXT,
-        account_key TEXT NOT NULL DEFAULT ($_newAccountKeySql)
+        account_key TEXT NOT NULL DEFAULT ($_newAccountKeySql),
+        person_id TEXT
       )
     ''');
     await _createAccountKeyIndex();
+    // One account per person (Grey 2026-12-16: one person, one id).
+    await customStatement(
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_users_person_id '
+      'ON users (person_id) WHERE person_id IS NOT NULL',
+    );
   }
 
   /// 128 bits from SQLite's `randomblob`, as 32 hex digits. SQLite seeds its
@@ -744,6 +1004,13 @@ class FhirAntDb extends FhirDb {
     'revoked_tokens',
     'sync_peers',
     'sync_pairs',
+    // Who may sync from which phone, who saved each version, and what waits
+    // for its person: a row planted by a restore nobody proved would
+    // approve a person on a phone, or send records up as someone (review
+    // 2026-12-16).
+    'person_phones',
+    'version_savers',
+    'sync_waiting',
   };
 
   /// Writes every table of this database to [path] as a SQLite file
@@ -1142,7 +1409,7 @@ class FhirAntDb extends FhirDb {
     const columns = 'username, password_hash, salt, role, active, '
         'created_at, last_login, scopes, failed_login_count, locked_until, '
         'patient_id, awaiting_owner_until, claim_password_hash, claim_salt, '
-        'claim_code, account_key';
+        'claim_code, account_key, person_id';
     // New usernames whose id is free keep it.
     await customStatement(
       'INSERT INTO main.users (id, $columns) '
@@ -1152,7 +1419,10 @@ class FhirAntDb extends FhirDb {
       '(SELECT 1 FROM main.users m WHERE m.username = b.username) '
       'AND NOT EXISTS (SELECT 1 FROM main.users m WHERE m.id = b.id) '
       'AND NOT EXISTS '
-      '(SELECT 1 FROM main.users m WHERE m.account_key = b.account_key)',
+      '(SELECT 1 FROM main.users m WHERE m.account_key = b.account_key) '
+      // One account per person: the one here is kept, as for a username.
+      'AND NOT EXISTS '
+      '(SELECT 1 FROM main.users m WHERE m.person_id = b.person_id)',
     );
     // New usernames whose id is taken get the next one.
     await customStatement(
@@ -1162,7 +1432,10 @@ class FhirAntDb extends FhirDb {
       'WHERE NOT EXISTS '
       '(SELECT 1 FROM main.users m WHERE m.username = b.username) '
       'AND NOT EXISTS '
-      '(SELECT 1 FROM main.users m WHERE m.account_key = b.account_key)',
+      '(SELECT 1 FROM main.users m WHERE m.account_key = b.account_key) '
+      // One account per person: the one here is kept, as for a username.
+      'AND NOT EXISTS '
+      '(SELECT 1 FROM main.users m WHERE m.person_id = b.person_id)',
     );
   }
 
@@ -1226,18 +1499,29 @@ class FhirAntDb extends FhirDb {
   /// ST7; measured 2026-09-22: a save on a closed store logged one record
   /// whose error was null). [VersionConflict] (HTTP `If-Match`) and
   /// [InvalidSearchParameter] are the caller's 412 and 400.
+  ///
+  /// Inside a zone that carries [savedByZoneKey], the person it names is
+  /// recorded as the saver of the new version, in the same transaction
+  /// ([versionSavers]).
   Future<fhir.Resource> saveResource(
     fhir.Resource resource, {
     String? ifMatchVersion,
     bool mergeTags = true,
     bool asServer = false,
-  }) async {
-    return fhirDao.saveResource(
-      resource,
-      ifMatchVersion: ifMatchVersion,
-      mergeTags: mergeTags,
-      asServer: asServer,
-    );
+  }) {
+    Future<fhir.Resource> save() => fhirDao.saveResource(
+          resource,
+          ifMatchVersion: ifMatchVersion,
+          mergeTags: mergeTags,
+          asServer: asServer,
+        );
+    final person = _saver;
+    if (person == null) return save();
+    return transaction(() async {
+      final saved = await save();
+      await _recordSaver(saved, person);
+      return saved;
+    });
   }
 
   /// See [FhirDao.saveResources]: a first version is stored once, and a
@@ -1256,10 +1540,21 @@ class FhirAntDb extends FhirDb {
   /// nothing is stored. See [FhirDao.saveResourceList]: a handful of
   /// statements for the whole list, where [saveResource] makes about five
   /// per resource.
+  /// Inside a zone that carries [savedByZoneKey], records its person as
+  /// the saver of each, in the same transaction.
   Future<List<fhir.Resource>> saveResourceList(
     List<fhir.Resource> resourcesList,
-  ) =>
-      fhirDao.saveResourceList(resourcesList);
+  ) {
+    final person = _saver;
+    if (person == null) return fhirDao.saveResourceList(resourcesList);
+    return transaction(() async {
+      final saved = await fhirDao.saveResourceList(resourcesList);
+      for (final r in saved) {
+        await _recordSaver(r, person);
+      }
+      return saved;
+    });
+  }
 
   /// Which of [resourcesList] the store already holds a current version of,
   /// as `Type/id` keys. One query; a resource with no id is held by nothing.
@@ -1295,12 +1590,31 @@ class FhirAntDb extends FhirDb {
   Future<String?> subjectOfCare(String resourceType, String id) =>
       fhirDao.subjectOfCare(resourceType, id);
 
+  /// Inside a zone that carries [savedByZoneKey], records its person as
+  /// the saver of the delete's version, in the same transaction.
   Future<bool> deleteResource(
     fhir.R4ResourceType resourceType,
     String id, {
     String? ifMatchVersion,
-  }) =>
-      fhirDao.deleteResource(resourceType, id, ifMatchVersion: ifMatchVersion);
+  }) {
+    Future<bool> delete() => fhirDao.deleteResource(
+          resourceType,
+          id,
+          ifMatchVersion: ifMatchVersion,
+        );
+    final person = _saver;
+    if (person == null) return delete();
+    return transaction(() async {
+      final deleted = await delete();
+      if (deleted) {
+        final version = await latestVersionId(resourceType.name, id);
+        if (version != null) {
+          await setVersionSaver('${resourceType.name}/$id', version, person);
+        }
+      }
+      return deleted;
+    });
+  }
 
   Future<List<fhir.Resource>> getResourcesWithPagination({
     required fhir.R4ResourceType resourceType,
@@ -2713,6 +3027,11 @@ class FhirAntDb extends FhirDb {
       );
       await customStatement(
         'DELETE FROM oauth_clients WHERE client_id = ?',
+        [clientId],
+      );
+      // A removed phone syncs as nobody; the people's accounts stay.
+      await customStatement(
+        'DELETE FROM person_phones WHERE client_id = ?',
         [clientId],
       );
     });

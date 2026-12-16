@@ -167,6 +167,55 @@ class DeviceConsole {
     return ConsoleResult.ok(users);
   }
 
+  /// The people phones ask to sync as, those waiting first
+  /// (`GET /admin/phone-people`; auth/person_grant.dart).
+  Future<ConsoleResult<List<PhonePersonAsk>>> phonePeople(
+    DeviceSession session,
+  ) async {
+    final r = await send('GET', '/admin/phone-people', token: session.token);
+    if (r.status != 200) return ConsoleResult.failed(r);
+    return ConsoleResult.ok(
+      (r.json['people'] as List? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(PhonePersonAsk.fromJson)
+          .toList(),
+    );
+  }
+
+  /// Lets the phone [clientId] sync as [personId]; the first approval
+  /// makes the person's account, with [role]
+  /// (`POST /admin/phone-people/approve`).
+  Future<ConsoleResult<void>> approvePhonePerson(
+    DeviceSession session,
+    String personId,
+    String clientId, {
+    required String role,
+  }) =>
+      _done(
+        send(
+          'POST',
+          '/admin/phone-people/approve',
+          token: session.token,
+          body: {'person_id': personId, 'client_id': clientId, 'role': role},
+        ),
+      );
+
+  /// Refuses the phone [clientId]'s ask to sync as [personId]
+  /// (`POST /admin/phone-people/refuse`).
+  Future<ConsoleResult<void>> refusePhonePerson(
+    DeviceSession session,
+    String personId,
+    String clientId,
+  ) =>
+      _done(
+        send(
+          'POST',
+          '/admin/phone-people/refuse',
+          token: session.token,
+          body: {'person_id': personId, 'client_id': clientId},
+        ),
+      );
+
   /// Creates an account that waits for its owner (`POST /auth/register`).
   /// [patient] is a Patient id or `Patient/<id>`, for a patient's own
   /// account; [scopes] null takes the role's defaults.
@@ -750,6 +799,45 @@ class Account {
 
 /// One row of `GET /admin/clients`: an app allowed to sign people in, or
 /// a device that signs in as itself.
+/// One phone's ask to sync as one person on it (`GET /admin/phone-people`).
+class PhonePersonAsk {
+  const PhonePersonAsk({
+    required this.personId,
+    required this.name,
+    required this.clientId,
+    required this.phone,
+    required this.status,
+    this.username,
+  });
+
+  factory PhonePersonAsk.fromJson(Map<String, dynamic> json) => PhonePersonAsk(
+        personId: json['person_id'] as String? ?? '',
+        name: json['name'] as String? ?? '',
+        clientId: json['client_id'] as String? ?? '',
+        phone: json['phone'] as String? ?? json['client_id'] as String? ?? '',
+        status: json['status'] as String? ?? '',
+        username: json['username'] as String?,
+      );
+
+  /// The person's one id on every phone.
+  final String personId;
+
+  /// Their name, as the phone gave it.
+  final String name;
+
+  /// The phone's client_id.
+  final String clientId;
+
+  /// The phone's name, as registered here.
+  final String phone;
+
+  /// `waiting`, `approved` or `refused`.
+  final String status;
+
+  /// Their account's username here, once there is one.
+  final String? username;
+}
+
 class RegisteredApp {
   const RegisteredApp({
     required this.clientId,
@@ -1033,6 +1121,7 @@ class SyncStatus {
         counts = const {},
         conflicts = const [],
         retryLater = const [],
+        waiting = const [],
         failures = const [];
 
   /// One is running; [progress] is the route's own line.
@@ -1045,6 +1134,7 @@ class SyncStatus {
         counts = const {},
         conflicts = const [],
         retryLater = const [],
+        waiting = const [],
         failures = const [];
 
   /// The last one stopped early.
@@ -1057,6 +1147,7 @@ class SyncStatus {
         counts = const {},
         conflicts = const [],
         retryLater = const [],
+        waiting = const [],
         failures = const [];
 
   /// The last one finished: the route's Parameters.
@@ -1089,6 +1180,7 @@ class SyncStatus {
       counts: counts,
       conflicts: lists['conflict'] ?? const [],
       retryLater: lists['retryLater'] ?? const [],
+      waiting: lists['waiting'] ?? const [],
       failures: lists['failure'] ?? const [],
     );
   }
@@ -1100,6 +1192,7 @@ class SyncStatus {
     required this.counts,
     required this.conflicts,
     required this.retryLater,
+    required this.waiting,
     required this.failures,
   })  : state = SyncState.done,
         progress = null,
@@ -1117,6 +1210,10 @@ class SyncStatus {
   final Map<String, int> counts;
   final List<String> conflicts;
   final List<String> retryLater;
+
+  /// Held back below: who saved them cannot send them up yet
+  /// (`SyncReport.waiting`).
+  final List<String> waiting;
   final List<String> failures;
 }
 

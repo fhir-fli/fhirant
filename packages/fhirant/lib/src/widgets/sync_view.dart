@@ -402,6 +402,16 @@ class _StatusCard extends StatelessWidget {
             ),
           );
         }
+        if (status.waiting.isNotEmpty) {
+          lines.add(
+            _Listed(
+              key: const Key('sync-waiting'),
+              title: '${status.waiting.length} waiting for the person who '
+                  'saved them to be allowed to send them',
+              items: status.waiting,
+            ),
+          );
+        }
         if (status.failures.isNotEmpty) {
           lines.add(
             _Listed(

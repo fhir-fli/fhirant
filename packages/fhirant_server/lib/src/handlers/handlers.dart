@@ -19,6 +19,7 @@ export 'mapping_handler.dart';
 export 'meta_handler.dart';
 export 'metadata_handler.dart';
 export 'patch_handler.dart';
+export 'phone_people_handler.dart';
 export 'refresh_handler.dart';
 export 'register_handler.dart';
 export 'reindex_handler.dart';

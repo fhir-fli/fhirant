@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:fhirant/src/screens/administration_screen.dart';
 import 'package:fhirant/src/state/admin_session.dart';
 import 'package:fhirant_server/fhirant_server.dart'
-    show Account, ConsoleResult, DeviceConsole;
+    show Account, ConsoleResult, DeviceConsole, PhonePersonAsk;
 import 'package:material_ui/material_ui.dart';
 
 /// Every account, and what an administrator does with one: create it,
@@ -12,6 +12,10 @@ import 'package:material_ui/material_ui.dart';
 /// server's own routes (`DeviceConsole`), so its rules apply: the last
 /// administrator cannot be switched off or demoted, and every change is in
 /// the audit trail.
+///
+/// Above them, the people phones ask to sync as, waiting for an
+/// administrator to approve or refuse them (Grey 2026-12-16: a person is
+/// made on the phone; the first approval makes their account here).
 class AccountsView extends StatefulWidget {
   const AccountsView({required this.session, super.key});
   final AdminSession session;
@@ -22,6 +26,7 @@ class AccountsView extends StatefulWidget {
 
 class _AccountsViewState extends State<AccountsView> {
   List<Account>? _accounts;
+  List<PhonePersonAsk> _waiting = const [];
   String? _error;
 
   @override
@@ -35,12 +40,18 @@ class _AccountsViewState extends State<AccountsView> {
     if (session == null) return;
     final console = await widget.session.console();
     final result = await console.accounts(session);
+    final asks = await console.phonePeople(session);
     if (!mounted) return;
     if (result.ok) {
       final list = result.value!
         ..sort((a, b) => a.username.compareTo(b.username));
       setState(() {
         _accounts = list;
+        _waiting = [
+          // A refusal can be changed: approving later is the way back.
+          for (final a in asks.value ?? const <PhonePersonAsk>[])
+            if (a.status != 'approved') a,
+        ];
         _error = null;
       });
     } else if (result.refusal!.status == 401) {
@@ -86,6 +97,28 @@ class _AccountsViewState extends State<AccountsView> {
                   child: ListView(
                     padding: const EdgeInsets.only(bottom: 88),
                     children: [
+                      if (_waiting.isNotEmpty) ...[
+                        ListTile(
+                          title: Text(
+                            'People on phones: waiting for approval, or '
+                            'refused',
+                            style: Theme.of(context).textTheme.titleSmall,
+                          ),
+                        ),
+                        for (final w in _waiting)
+                          ListTile(
+                            key: Key('phone-person-${w.personId}'),
+                            leading: const Icon(Icons.phone_android),
+                            title: Text(w.name),
+                            subtitle: Text(
+                              w.status == 'refused'
+                                  ? 'On ${w.phone}. Refused.'
+                                  : 'On ${w.phone}',
+                            ),
+                            onTap: () => _decide(w),
+                          ),
+                        const Divider(),
+                      ],
                       for (final a in accounts)
                         ListTile(
                           key: Key('account-${a.username}'),
@@ -99,6 +132,77 @@ class _AccountsViewState extends State<AccountsView> {
                     ],
                   ),
                 ),
+    );
+  }
+
+  /// Approves or refuses [ask]: the first approval of a person makes
+  /// their account, with the role chosen here.
+  Future<void> _decide(PhonePersonAsk ask) async {
+    widget.session.touch();
+    var role = 'clinician';
+    final approve = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setState) => AlertDialog(
+          title: Text('Let ${ask.name} sync from ${ask.phone}?'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                ask.username == null
+                    ? 'Approving makes their account here, named '
+                        '"${ask.name}". They sync with their phone PIN; '
+                        "to use this server's own screens they set a "
+                        'password with a new-account code.'
+                    : 'Their account here is "${ask.username}"; approving '
+                        'lets this phone sync as them too.',
+              ),
+              if (ask.username == null)
+                DropdownButtonFormField<String>(
+                  key: const Key('phone-person-role'),
+                  initialValue: role,
+                  decoration: const InputDecoration(labelText: 'Role'),
+                  items: [
+                    for (final r in DeviceConsole.roles)
+                      DropdownMenuItem(value: r, child: Text(_roleName(r))),
+                  ],
+                  onChanged: (r) => setState(() => role = r ?? role),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              key: const Key('phone-person-refuse'),
+              onPressed: () => Navigator.of(context).pop(false),
+              child: Text(
+                ask.status == 'refused' ? 'Keep refused' : 'Refuse',
+              ),
+            ),
+            FilledButton(
+              key: const Key('phone-person-approve'),
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Approve'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (approve == null) return;
+    final session = widget.session.session;
+    if (session == null) return;
+    await _act(
+      (c) => approve
+          ? c.approvePhonePerson(
+              session,
+              ask.personId,
+              ask.clientId,
+              role: role,
+            )
+          : c.refusePhonePerson(session, ask.personId, ask.clientId),
+      approve
+          ? '${ask.name} may sync from ${ask.phone}.'
+          : '${ask.name} was refused on ${ask.phone}.',
     );
   }
 

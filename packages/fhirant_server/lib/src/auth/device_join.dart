@@ -40,13 +40,14 @@ import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/handlers/account_handler.dart'
     show appKeysProblem, clientIdError, requireAdmin;
 import 'package:fhirant_server/src/sync/audit_forwarder.dart'
-    show auditForwardScope, deviceRecordsScope;
+    show auditForwardScope;
 import 'package:shelf/shelf.dart';
 
 /// The scopes a phone that joins the main server is registered for: to
-/// send its access log, and to read and write the main server's records
-/// (MainServerSync).
-const List<String> deviceJoinScopes = [auditForwardScope, deviceRecordsScope];
+/// send its access log, nothing more. Its records go up and come down as
+/// the people on it (MainServerSync.startAsPeople; Grey 2026-12-15: "it
+/// should be the person, not the device").
+const List<String> deviceJoinScopes = [auditForwardScope];
 
 /// How long a one-time code stays usable. NIST SP 800-63A-4 §3.8
 /// (pages.nist.gov/800-63-4/sp800-63a.html, read 2026-12-07) gives a

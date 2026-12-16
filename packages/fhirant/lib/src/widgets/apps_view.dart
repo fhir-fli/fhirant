@@ -109,8 +109,9 @@ class _AppsViewState extends State<AppsView> {
                         title: const Text('Add a phone'),
                         subtitle: const Text(
                           'The phone scans a code shown here and joins this '
-                          "server: it keeps this server's records and sends "
-                          'its access log here.',
+                          'server: it sends its access log here, and each '
+                          'person on it syncs once approved on the Accounts '
+                          'tab.',
                         ),
                         isThreeLine: true,
                         onTap: _addPhone,
@@ -308,9 +309,11 @@ class _AppsViewState extends State<AppsView> {
               'system_scopes': existing.systemScopes,
             }),
     );
-    // A phone that keeps this server's records reads and writes every record.
-    // Only the administrator grants that, here; a pasted registration
-    // asking for it is the device's word, not a grant.
+    // A server below this one (the ground server, registered at the cloud
+    // server) that keeps this server's records reads and writes every
+    // record. Only the administrator grants that, here; a pasted
+    // registration asking for it is the device's word, not a grant. A
+    // phone syncs as its people instead (Grey 2026-12-16).
     var keepsRecords =
         existing?.systemScopes.contains(deviceRecordsScope) ?? false;
     // On the cloud server: the server on the ground, which passes on its
@@ -375,9 +378,11 @@ class _AppsViewState extends State<AppsView> {
                   contentPadding: EdgeInsets.zero,
                   title: const Text("Keeps this server's records"),
                   subtitle: const Text(
-                    'For a phone that holds a copy of every record and syncs '
-                    'with this server: it may read and write every record. '
-                    'It can never back up, restore or export this server.',
+                    'For a server below this one that holds a copy of every '
+                    'record and syncs with this server: it may read and '
+                    'write every record. It can never back up, restore or '
+                    'export this server. A phone does not need this: each '
+                    'person on it syncs as themselves.',
                   ),
                 ),
                 CheckboxListTile(

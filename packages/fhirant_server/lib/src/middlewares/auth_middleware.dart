@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/device_identity.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart';
@@ -89,6 +90,9 @@ Map<String, dynamic> _authUser(
       'scope': scopes.join(' '),
       'scopes': scopes,
       if (account.patientId != null) 'patientId': account.patientId,
+      // A person a phone signed in as (auth/person_grant.dart): their one
+      // id on every phone, for the record of who saved what.
+      if (account.personId != null) 'person_id': account.personId,
     };
 
 /// [requested] narrowed to what [account] holds now; with no scope claim,
@@ -368,7 +372,17 @@ Middleware authMiddleware(JwtService jwtService, FhirAntDb dbInterface) {
 
       final authUser = _authUser(payload, account, scopes);
       final updatedRequest = request.change(context: {'auth_user': authUser});
-      return _withAgent(await innerHandler(updatedRequest), authUser);
+      // A person's writes are recorded as theirs (`FhirAntDb.versionSavers`).
+      final person = account.personId;
+      return _withAgent(
+        await (person == null
+            ? innerHandler(updatedRequest)
+            : runZoned(
+                () => innerHandler(updatedRequest),
+                zoneValues: {savedByZoneKey: person},
+              )),
+        authUser,
+      );
     };
   };
 }

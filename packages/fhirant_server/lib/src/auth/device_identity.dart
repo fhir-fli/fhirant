@@ -140,7 +140,31 @@ class DeviceIdentity {
   /// (client-confidential-asymmetric.html, read 2026-12-06): header `alg`
   /// ES384, `kid`, `typ` JWT; claims `iss` and `sub` the client_id, `aud`
   /// the token URL, `exp` no more than five minutes ahead, a new `jti`.
-  String signAssertion(String tokenUrl, {DateTime? now}) {
+  String signAssertion(String tokenUrl, {DateTime? now}) =>
+      _sign(tokenUrl, clientId, const {}, now);
+
+  /// An assertion for the token endpoint [tokenUrl] that this phone vouches
+  /// for [person] on it, named [name] (auth/person_grant.dart on the main
+  /// server): RFC 7523 §2.1, a JWT as an authorization grant, whose `sub`
+  /// is "the principal that is the subject of the JWT" (§3 item 2A), here
+  /// the person's one id on every phone, and `iss` this phone. `name`, the
+  /// person's full name (the claim of that name in OpenID Connect Core 1.0
+  /// §5.1), is what the main server makes the person's account under.
+  /// Otherwise as [signAssertion].
+  String signPersonAssertion(
+    String tokenUrl, {
+    required String person,
+    required String? name,
+    DateTime? now,
+  }) =>
+      _sign(tokenUrl, person, {if (name != null) 'name': name}, now);
+
+  String _sign(
+    String tokenUrl,
+    String subject,
+    Map<String, dynamic> extra,
+    DateTime? now,
+  ) {
     final at = (now ?? DateTime.now()).toUtc();
     final random = Random.secure();
     final jti = base64Url
@@ -154,8 +178,9 @@ class DeviceIdentity {
     );
     return JWT(
       {
+        ...extra,
         'iss': clientId,
-        'sub': clientId,
+        'sub': subject,
         'aud': tokenUrl,
         'jti': jti,
         'exp':

@@ -1,0 +1,66 @@
+waiting-is-approved exit 1 failed 5
+    test/integration/person_sign_in_test.dart: the first sign-in asks for the person and waits for approval [E]
+    test/integration/device_join_test.dart: one scan: the phone registers itself for its access log alone; once the person on it is approved, it syncs as 
+    test/integration/person_sign_in_test.dart: a refused person is told so, and gets no token [E]
+    test/integration/main_server_sync_test.dart: a person not approved yet: their saves wait on the phone, and the others' go up [E]
+    test/integration/main_server_sync_test.dart: with nobody on the phone approved, the sync stops at the sign-in and says who waits [E]
+phone-is-a-person exit 1 failed 1
+    test/integration/person_sign_in_test.dart: an assertion whose sub is the phone itself is refused [E]
+any-app-vouches exit 1 failed 1
+    test/integration/person_sign_in_test.dart: an app that is not a phone cannot vouch for a person [E]
+one-run-per-record exit 1 failed 3
+    test/integration/main_server_sync_test.dart: each version goes up as the person who saved it on the phone [E]
+    test/integration/main_server_sync_test.dart: a record edited by an approved person after one who waits stays whole on the phone until both can go up [
+    test/integration/main_server_sync_test.dart: a record already on the main server, edited by a person who waits: not taken down over, and not counted a
+waiting-forgotten exit 1 failed 2
+    test/integration/main_server_sync_test.dart: a person not approved yet: their saves wait on the phone, and the others' go up [E]
+    test/integration/main_server_sync_test.dart: a record held back, then out of reach once approved: it stays on the list and goes up when the main serve
+waiting-not-kept exit 1 failed 2
+    test/integration/main_server_sync_test.dart: a person not approved yet: their saves wait on the phone, and the others' go up [E]
+    test/integration/main_server_sync_test.dart: a record held back, then out of reach once approved: it stays on the list and goes up when the main serve
+held-record-taken-down exit 1 failed 1
+    test/integration/main_server_sync_test.dart: a record already on the main server, edited by a person who waits: not taken down over, and not counted a
+refused-write-is-failure exit 1 failed 2
+    test/integration/main_server_sync_test.dart: a record whose first saver may not write: what a later saver did waits behind it [E]
+    test/integration/main_server_sync_test.dart: a person whose role may not write: their saves wait, and say so [E]
+refused-send-is-failure exit 1 failed 1
+    test/integration/main_server_sync_test.dart: records come down as the first person who may read them all; what one who may not saved waits, and says w
+later-run-after-failed exit 1 failed 1
+    test/integration/main_server_sync_test.dart: a record whose first saver may not write: what a later saver did waits behind it [E]
+down-as-anyone exit 1 failed 2
+    test/integration/main_server_sync_test.dart: records come down as the first person who may read them all; what one who may not saved waits, and says w
+    test/integration/main_server_sync_test.dart: with nobody who may read every record, the sync says so [E]
+no-saver-from-token exit 1 failed 1
+    test/integration/person_sign_in_test.dart: the token reads and writes as the person, and the person's saves are recorded as theirs [E]
+no-saver-above exit 1 failed 1
+    test/integration/person_sign_in_test.dart: a sync's own writes are saved by the person its caller names, and by nobody else: not the person whose requ
+no-saver-on-list exit 0 failed 1
+    who saved each version a save inside a savedBy zone records the person; outside, nobody [E]
+no-saver-on-delete exit 1 failed 3
+    test/integration/sync_chain_test.dart: a delete on a phone later than an edit on the cloud: deleted everywhere [E]
+    test/integration/sync_chain_test.dart: an edit on the cloud later than a delete on a phone: kept everywhere [E]
+    who saved each version a delete records the person against the delete version [E]
+held-dropped-on-failure exit 1 failed 1
+    test/integration/main_server_sync_test.dart: a record held back, then out of reach once approved: it stays on the list and goes up when the main serve
+pair-not-in-commit exit 1 failed 11
+    test/integration/sync_chain_test.dart: different fields changed on two phones and the cloud: all kept everywhere [E]
+    test/integration/main_server_sync_test.dart: a sync stopped right after writing a record taken down: the next sends what was saved here since and take
+    test/integration/sync_chain_test.dart: the same field on two phones: the later save wins at the ground and at the cloud, whichever phone syncs first [
+    test/integration/sync_chain_test.dart: a field the cloud settled: its time reaches the ground, so an older save from a phone loses there too [E]
+    test/integration/main_server_sync_test.dart: two phones changing different fields of one record keep both [E]
+    test/integration/main_server_sync_test.dart: the same field changed on two phones, the later save syncing last: the later save is kept [E]
+    test/integration/main_server_sync_test.dart: the same field changed on two phones, the later save syncing first: the later save is kept [E]
+    test/integration/main_server_sync_test.dart: the same field changed on two phones, the losing phone syncing first: the losing value is in the main ser
+    test/integration/sync_chain_test.dart: the cloud out of reach: the ground keeps settling for its phones, and the cloud settles once it is back [E]
+    test/integration/main_server_sync_test.dart: the same field changed on two phones, the winning phone syncing first: the losing value is in the main se
+    test/integration/main_server_sync_test.dart: an order changed on two phones, drug on one and dose on the other: every store keeps the later whole orde
+restore-brings-approvals exit 1 failed 1
+    test/integration/restore_people_test.dart: a restore without the server state brings no approval, saver or waiting list with the records [E]
+person-grant-invalid-client exit 1 failed 5
+    test/integration/person_sign_in_test.dart: an assertion naming another server is refused [E]
+    test/integration/person_sign_in_test.dart: an expired assertion is refused [E]
+    test/integration/person_sign_in_test.dart: an assertion signed with a key not registered is refused [E]
+    test/integration/person_sign_in_test.dart: an app that is not a phone cannot vouch for a person [E]
+    test/integration/person_sign_in_test.dart: an assertion is taken once [E]
+join-keeps-records exit 1 failed 1
+    test/integration/device_join_test.dart: one scan: the phone registers itself for its access log alone; once the person on it is approved, it syncs as 

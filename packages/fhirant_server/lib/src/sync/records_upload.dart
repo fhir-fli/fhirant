@@ -5,9 +5,9 @@
 /// 02-risk-analysis.md, risk R3). So while the server runs, every
 /// [FhirAntServer.uploadEvery] and once when it starts, it syncs with the
 /// receiving server its access log goes to ([FhirAntDb.auditForwarding]),
-/// as that server's device ([MainServerSync]): every version saved here
-/// goes up, and what changed there comes down. A run with nothing new is
-/// one history read there (tool/idle_sync_cost_2026-12-09/result.txt).
+/// as itself, a server ([MainServerSync.startAsServer]): every version
+/// saved here goes up, and what changed there comes down. A run with
+/// nothing new is one history read there (tool/idle_sync_cost_2026-12-09/result.txt).
 ///
 /// The receiving server lets it do so only when its administrator ticks
 /// "Keeps this server's records" on this server's registration; until
@@ -69,7 +69,7 @@ class RecordsUpload {
     final state = await db.auditForwarding();
     if (state == null) return result..notConfigured = true;
     try {
-      final job = await sync().start(
+      final job = await sync().startAsServer(
         mainServer: state.receiver,
         certificate: state.receiverCertificate,
       );

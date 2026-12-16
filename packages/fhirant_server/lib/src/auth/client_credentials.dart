@@ -71,6 +71,206 @@ Future<String> fetchJwks(Uri uri) async {
   return reply.body;
 }
 
+/// The checks every signed assertion this server takes passes, each one
+/// a rule of RFC 7523 §3 or client-confidential-asymmetric.html: the
+/// client's own (`client_credentials`), or a phone's for a person on it
+/// ([forPerson], auth/person_grant.dart). Returns the refusal, or the
+/// registered client and the assertion's claims. [namedClientId] is the
+/// request's `client_id`, when it sent one.
+Future<Object> checkAssertion(
+  String assertion,
+  FhirAntDb db, {
+  required Set<String> audiences,
+  required JwksFetch fetch,
+  required DateTime Function() now,
+  bool forPerson = false,
+  Object? namedClientId,
+}) async {
+  // RFC 7523 §3.1, for a JWT used as a grant: "The value of the "error"
+  // parameter MUST be the "invalid_grant" error code." As client
+  // authentication (§3.2 by way of RFC 7521 §5.2), invalid_client.
+  final bad = forPerson ? 'invalid_grant' : 'invalid_client';
+  final Map<String, dynamic> header;
+  final Map<String, dynamic> claims;
+  try {
+    final parts = assertion.split('.');
+    if (parts.length != 3) throw const FormatException('not three parts');
+    header = jsonDecode(
+      utf8.decode(base64Url.decode(base64Url.normalize(parts[0]))),
+    ) as Map<String, dynamic>;
+    claims = JWT.decode(assertion).payload as Map<String, dynamic>;
+  } catch (_) {
+    return _error(bad, 'client_assertion is not a JWT');
+  }
+
+  // Header: alg, kid and typ are all required
+  // (client-confidential-asymmetric.html, "Authentication JWT Header
+  // Values"); typ is the fixed value `JWT`.
+  final alg = header['alg'];
+  final kid = header['kid'];
+  if (!assertionAlgorithms.contains(alg)) {
+    return _error(
+      bad,
+      'the assertion must be signed with RS384 or ES384',
+    );
+  }
+  if (kid is! String || kid.isEmpty) {
+    return _error(bad, 'the assertion header must carry a kid');
+  }
+  if (header['typ'] != 'JWT') {
+    return _error(bad, 'the assertion header typ must be JWT');
+  }
+
+  // iss is the client_id (RFC 7523 §3 item 1). In a client's own
+  // assertion so is sub (item 2B); in a phone's assertion for a person,
+  // sub is the person (item 2A), which the caller checks.
+  final iss = claims['iss'];
+  if (iss is! String || iss.isEmpty || (!forPerson && claims['sub'] != iss)) {
+    return _error(
+      bad,
+      forPerson
+          ? 'the assertion iss must be the client_id'
+          : 'the assertion iss and sub must both be the client_id',
+    );
+  }
+  if (namedClientId != null && namedClientId != iss) {
+    return _error(bad, 'client_id does not match the assertion');
+  }
+  // "ensure that the `client_id` provided is known and matches the JWT's
+  // `iss` claim" (client-confidential-asymmetric.html).
+  final client = await db.getOAuthClient(iss);
+  if (client == null ||
+      !client.signsInAsItself ||
+      (forPerson && !client.device)) {
+    return _error(
+      bad,
+      forPerson
+          ? 'no phone is registered as this client_id'
+          : 'no app that signs in as itself is registered as this client_id',
+    );
+  }
+
+  // The keys to try. With `jku`, it must be the address registered
+  // ("verify that the `jku` is whitelisted"); without it, the registered
+  // set, which for an app registered by address is the one published there.
+  final jku = header['jku'];
+  if (jku != null && jku != client.jwksUri) {
+    return _error(
+      bad,
+      'the assertion jku is not the key set address registered',
+    );
+  }
+  final List<Map<String, dynamic>> keys;
+  try {
+    final text = client.jwks ?? await fetch(Uri.parse(client.jwksUri!));
+    final set = jsonDecode(text);
+    final listed = set is Map<String, dynamic> ? set['keys'] : null;
+    if (listed is! List) throw const FormatException('no keys');
+    keys = listed.whereType<Map<String, dynamic>>().toList();
+  } catch (e) {
+    return _error(bad, 'the app key set could not be read: $e');
+  }
+  // "the `kid` must match and `kty` must fit the algorithm. If no keys
+  // match, or more than one key matches, the verification fails."
+  final fitting = keys.where((k) {
+    if (k['kid'] != kid) return false;
+    if (alg == 'RS384') return k['kty'] == 'RSA';
+    return k['kty'] == 'EC' && k['crv'] == 'P-384';
+  }).toList();
+  if (fitting.length != 1) {
+    return _error(
+      bad,
+      'the app key set has ${fitting.length} keys for kid "$kid" and $alg; '
+      'exactly one is needed',
+    );
+  }
+  try {
+    final key = JWTKey.fromJWK(fitting.single);
+    // Signature only; the claims are checked below, each by its rule.
+    JWT.verify(
+      assertion,
+      key,
+      checkExpiresIn: false,
+      checkNotBefore: false,
+    );
+  } catch (_) {
+    return _error(bad, 'the assertion signature is not valid');
+  }
+
+  // aud: this server's token endpoint (RFC 7523 §3 item 3).
+  if (audiences.isEmpty) {
+    return _error(
+      bad,
+      'this server has no address set, so no assertion can name it',
+    );
+  }
+  final aud = claims['aud'];
+  final auds = aud is String ? [aud] : (aud is List ? aud : const <Object?>[]);
+  if (!auds.any(audiences.contains)) {
+    return _error(
+      bad,
+      'the assertion aud must be this token endpoint: ${audiences.first}',
+    );
+  }
+  // exp: required, not past, and no more than five minutes ahead (RFC
+  // 7523 §3 item 4; client-confidential-asymmetric.html).
+  final exp = claims['exp'];
+  final at = now();
+  if (exp is! num) {
+    return _error(bad, 'the assertion must carry exp');
+  }
+  final expires =
+      DateTime.fromMillisecondsSinceEpoch(exp.toInt() * 1000, isUtc: true);
+  if (expires.isBefore(at.subtract(assertionClockSkew))) {
+    return _error(bad, 'the assertion has expired');
+  }
+  if (expires.isAfter(at.add(assertionLifetime + assertionClockSkew))) {
+    return _error(
+      bad,
+      'the assertion exp is more than five minutes ahead',
+    );
+  }
+  // nbf, when present: not before it (RFC 7523 §3 item 5).
+  final nbf = claims['nbf'];
+  if (nbf is num &&
+      DateTime.fromMillisecondsSinceEpoch(nbf.toInt() * 1000, isUtc: true)
+          .isAfter(at.add(assertionClockSkew))) {
+    return _error(bad, 'the assertion is not valid yet');
+  }
+  // jti: required, and never seen before for this iss
+  // (client-confidential-asymmetric.html).
+  final jti = claims['jti'];
+  if (jti is! String || jti.isEmpty) {
+    return _error(bad, 'the assertion must carry jti');
+  }
+  // Kept as long as the assertion could still be taken: past its exp by
+  // the clock skew allowed above. Kept only until exp, an assertion
+  // replayed inside that minute was taken again (review 2026-12-06).
+  // RFC 7523 §3 item 7: kept "for the length of time for which the JWT
+  // would be considered valid based on the applicable exp instant".
+  if (!await db.claimAssertionJti(
+    iss,
+    jti,
+    expires.add(assertionClockSkew),
+  )) {
+    return _error(bad, 'the assertion jti was used before');
+  }
+
+  return CheckedAssertion(client, claims);
+}
+
+/// An assertion that passed [checkAssertion].
+class CheckedAssertion {
+  /// The registered client that signed it, and its claims.
+  CheckedAssertion(this.client, this.claims);
+
+  /// The client that signed it.
+  final OAuthClient client;
+
+  /// Its claims.
+  final Map<String, dynamic> claims;
+}
+
 Response _error(String error, String description) => Response(
       // RFC 6749 §5.2: "The authorization server responds with an HTTP 400
       // (Bad Request) status code (unless specified otherwise)". The app
@@ -125,164 +325,17 @@ Future<Response> clientCredentialsGrant(
     return _error('invalid_request', 'scope is required');
   }
 
-  final Map<String, dynamic> header;
-  final Map<String, dynamic> claims;
-  try {
-    final parts = assertion.split('.');
-    if (parts.length != 3) throw const FormatException('not three parts');
-    header = jsonDecode(
-      utf8.decode(base64Url.decode(base64Url.normalize(parts[0]))),
-    ) as Map<String, dynamic>;
-    claims = JWT.decode(assertion).payload as Map<String, dynamic>;
-  } catch (_) {
-    return _error('invalid_client', 'client_assertion is not a JWT');
-  }
-
-  // Header: alg, kid and typ are all required
-  // (client-confidential-asymmetric.html, "Authentication JWT Header
-  // Values"); typ is the fixed value `JWT`.
-  final alg = header['alg'];
-  final kid = header['kid'];
-  if (!assertionAlgorithms.contains(alg)) {
-    return _error(
-      'invalid_client',
-      'the assertion must be signed with RS384 or ES384',
-    );
-  }
-  if (kid is! String || kid.isEmpty) {
-    return _error('invalid_client', 'the assertion header must carry a kid');
-  }
-  if (header['typ'] != 'JWT') {
-    return _error('invalid_client', 'the assertion header typ must be JWT');
-  }
-
-  // iss and sub are both the client_id (RFC 7523 §3 items 1 and 2B).
-  final iss = claims['iss'];
-  if (iss is! String || iss.isEmpty || claims['sub'] != iss) {
-    return _error(
-      'invalid_client',
-      'the assertion iss and sub must both be the client_id',
-    );
-  }
-  final named = body['client_id'];
-  if (named != null && named != iss) {
-    return _error('invalid_client', 'client_id does not match the assertion');
-  }
-  // "ensure that the `client_id` provided is known and matches the JWT's
-  // `iss` claim" (client-confidential-asymmetric.html).
-  final client = await db.getOAuthClient(iss);
-  if (client == null || !client.signsInAsItself) {
-    return _error(
-      'invalid_client',
-      'no app that signs in as itself is registered as this client_id',
-    );
-  }
-
-  // The keys to try. With `jku`, it must be the address registered
-  // ("verify that the `jku` is whitelisted"); without it, the registered
-  // set, which for an app registered by address is the one published there.
-  final jku = header['jku'];
-  if (jku != null && jku != client.jwksUri) {
-    return _error(
-      'invalid_client',
-      'the assertion jku is not the key set address registered',
-    );
-  }
-  final List<Map<String, dynamic>> keys;
-  try {
-    final text = client.jwks ?? await fetch(Uri.parse(client.jwksUri!));
-    final set = jsonDecode(text);
-    final listed = set is Map<String, dynamic> ? set['keys'] : null;
-    if (listed is! List) throw const FormatException('no keys');
-    keys = listed.whereType<Map<String, dynamic>>().toList();
-  } catch (e) {
-    return _error('invalid_client', 'the app key set could not be read: $e');
-  }
-  // "the `kid` must match and `kty` must fit the algorithm. If no keys
-  // match, or more than one key matches, the verification fails."
-  final fitting = keys.where((k) {
-    if (k['kid'] != kid) return false;
-    if (alg == 'RS384') return k['kty'] == 'RSA';
-    return k['kty'] == 'EC' && k['crv'] == 'P-384';
-  }).toList();
-  if (fitting.length != 1) {
-    return _error(
-      'invalid_client',
-      'the app key set has ${fitting.length} keys for kid "$kid" and $alg; '
-          'exactly one is needed',
-    );
-  }
-  try {
-    final key = JWTKey.fromJWK(fitting.single);
-    // Signature only; the claims are checked below, each by its rule.
-    JWT.verify(
-      assertion,
-      key,
-      checkExpiresIn: false,
-      checkNotBefore: false,
-    );
-  } catch (_) {
-    return _error('invalid_client', 'the assertion signature is not valid');
-  }
-
-  // aud: this server's token endpoint (RFC 7523 §3 item 3).
-  if (audiences.isEmpty) {
-    return _error(
-      'invalid_client',
-      'this server has no address set, so no assertion can name it',
-    );
-  }
-  final aud = claims['aud'];
-  final auds = aud is String ? [aud] : (aud is List ? aud : const <Object?>[]);
-  if (!auds.any(audiences.contains)) {
-    return _error(
-      'invalid_client',
-      'the assertion aud must be this token endpoint: ${audiences.first}',
-    );
-  }
-  // exp: required, not past, and no more than five minutes ahead (RFC
-  // 7523 §3 item 4; client-confidential-asymmetric.html).
-  final exp = claims['exp'];
-  final at = now();
-  if (exp is! num) {
-    return _error('invalid_client', 'the assertion must carry exp');
-  }
-  final expires =
-      DateTime.fromMillisecondsSinceEpoch(exp.toInt() * 1000, isUtc: true);
-  if (expires.isBefore(at.subtract(assertionClockSkew))) {
-    return _error('invalid_client', 'the assertion has expired');
-  }
-  if (expires.isAfter(at.add(assertionLifetime + assertionClockSkew))) {
-    return _error(
-      'invalid_client',
-      'the assertion exp is more than five minutes ahead',
-    );
-  }
-  // nbf, when present: not before it (RFC 7523 §3 item 5).
-  final nbf = claims['nbf'];
-  if (nbf is num &&
-      DateTime.fromMillisecondsSinceEpoch(nbf.toInt() * 1000, isUtc: true)
-          .isAfter(at.add(assertionClockSkew))) {
-    return _error('invalid_client', 'the assertion is not valid yet');
-  }
-  // jti: required, and never seen before for this iss
-  // (client-confidential-asymmetric.html).
-  final jti = claims['jti'];
-  if (jti is! String || jti.isEmpty) {
-    return _error('invalid_client', 'the assertion must carry jti');
-  }
-  // Kept as long as the assertion could still be taken: past its exp by
-  // the clock skew allowed above. Kept only until exp, an assertion
-  // replayed inside that minute was taken again (review 2026-12-06).
-  // RFC 7523 §3 item 7: kept "for the length of time for which the JWT
-  // would be considered valid based on the applicable exp instant".
-  if (!await db.claimAssertionJti(
-    iss,
-    jti,
-    expires.add(assertionClockSkew),
-  )) {
-    return _error('invalid_client', 'the assertion jti was used before');
-  }
+  final checked = await checkAssertion(
+    assertion,
+    db,
+    audiences: audiences,
+    fetch: fetch,
+    now: now,
+    namedClientId: body['client_id'],
+  );
+  if (checked is Response) return checked;
+  final CheckedAssertion(:client) = checked as CheckedAssertion;
+  final iss = client.clientId;
 
   // "the scope requested is within the scope pre-authorized to the
   // client" (backend-services.html). Every requested scope must parse; the

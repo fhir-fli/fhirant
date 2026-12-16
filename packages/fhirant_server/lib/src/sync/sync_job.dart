@@ -83,7 +83,20 @@ class SyncReport {
   /// Resources a side refused to write, with its answer; the next sync
   /// tries them again.
   final List<String> failures = [];
+
+  /// Records held back here because who saved them cannot send them up yet
+  /// (`Type/id: why`): not approved at the level above, not recorded, or
+  /// not allowed to write them there. Each is tried again at every sync;
+  /// it stays here as it is meanwhile.
+  final List<String> waiting = [];
 }
+
+/// Who sends up the versions one person saved below: the client signed in
+/// as them, or why there is none ([why]); [who] names them for people.
+typedef UpSender = ({SyncClient? client, String? why, String who});
+
+/// The sender of the versions [saver] saved (null: not recorded).
+typedef UpAs = Future<UpSender> Function(String? saver);
 
 /// One `$sync` run against one peer.
 class SyncJob {
@@ -153,6 +166,7 @@ class SyncJobs {
     required SyncClient remote,
     StorageFloor? floor,
     Set<String> alsoSkipped = const {},
+    UpAs? upAs,
     void Function()? onDone,
   }) async {
     // Two starts at once in this process both reach the claim; the store
@@ -184,6 +198,7 @@ class SyncJobs {
         remote: remote,
         floor: floor,
         alsoSkipped: alsoSkipped,
+        upAs: upAs,
         report: job.report,
         stillHeld: () {
           if (lost) throw const SyncLeaseLost();
@@ -230,6 +245,16 @@ typedef _Seen = ({String? versionId, bool spec});
 /// One record's versions on their way up, and the version here the last
 /// of them is.
 typedef _Up = ({String key, List<UpVersion> versions, String last, int bytes});
+
+/// A run of one record's versions saved by one person ([saver], null when
+/// not recorded, or when every version goes up as one), the version here
+/// it ends at, and its size.
+typedef _Run = ({
+  String? saver,
+  List<UpVersion> versions,
+  String last,
+  int bytes,
+});
 
 /// What this side holds of a record now: its newest version, whether that
 /// is a delete or the specification's own copy, and its content's digest
@@ -280,6 +305,7 @@ class Synchronizer {
     this.floor,
     this.stillHeld,
     this.alsoSkipped = const {},
+    this.upAs,
   });
 
   /// This server's store, for the sync bookkeeping and the field times.
@@ -291,8 +317,14 @@ class Synchronizer {
   /// This server.
   final SyncClient local;
 
-  /// The level above.
+  /// The level above, as whoever reads its changes and takes them down:
+  /// one who may read every record there (its `_history` asks so).
   final SyncClient remote;
+
+  /// Who sends up each version, by who saved it (a phone: each person on
+  /// it, Grey 2026-12-16), or null when every version goes up as [remote]
+  /// (a server, as itself).
+  final UpAs? upAs;
 
   /// What the run did.
   final SyncReport report;
@@ -316,6 +348,9 @@ class Synchronizer {
 
   final Set<String> _touched = {};
 
+  /// Records held back for the next sync ([_hold]).
+  final Set<String> _waiting = {};
+
   /// The newest version here of each record the up step read
   /// ([_up]), so the down step does not read its history again. A save
   /// here after that read is caught by `If-Match` on the version kept here
@@ -331,6 +366,7 @@ class Synchronizer {
   /// Runs the sync.
   Future<void> run() async {
     final cursor = await db.syncCursor(peer);
+    final waitingBefore = await db.syncWaiting(peer);
 
     final seenHere = <String, _Seen>{};
     // A history lists each resource's newest version first (R4B http.html
@@ -342,7 +378,7 @@ class Synchronizer {
             (versionId: version?.versionId, spec: isSpecVersion(version?.json)),
       );
     });
-    final activeHere = await _up(seenHere);
+    final activeHere = await _up(seenHere, waitingBefore);
 
     final seenThere = <String, _Seen>{};
     final there = await remote.scan(cursor?.remoteSince, (key, version) {
@@ -366,6 +402,24 @@ class Synchronizer {
     // A record held back for next time (retryLater: changed during the
     // sync, here or above) holds the cursors too: past them, a record
     // nobody saves again would never be looked at (review 2026-12-15).
+    // Held back records are kept by name, so the cursors pass them. One
+    // held back last time whose send failed this time for another reason
+    // (the level above out of reach) is still behind the cursors: it stays
+    // on the list until its newest version here has gone up (review
+    // 2026-12-16: it was dropped, and never went up).
+    final stillBehind = waitingBefore.difference(_waiting).toList();
+    if (stillBehind.isNotEmpty) {
+      final pairs = await db.syncPairs(peer, stillBehind);
+      for (final k in stillBehind) {
+        final slash = k.indexOf('/');
+        final newest = await db.latestVersionId(
+          k.substring(0, slash),
+          k.substring(slash + 1),
+        );
+        if (newest != null && pairs[k]?.local != newest) _waiting.add(k);
+      }
+    }
+    await db.setSyncWaiting(peer, _waiting);
     if (report.failures.isEmpty && report.retryLater.isEmpty) {
       await db.setSyncCursor(
         peer,
@@ -381,26 +435,41 @@ class Synchronizer {
   /// sync ([_down]) may hold nothing new to send (saved again unchanged),
   /// and the level above's change to it, read last time, is behind the
   /// cursor now (measured: the phone never got it).
-  Future<Set<String>> _up(Map<String, _Seen> seen) async {
+  ///
+  /// With [upAs] (a phone), each version goes up as the person who saved
+  /// it: a record's versions in runs of one saver each, oldest first, the
+  /// next run only once the one before it went through. A run whose saver
+  /// cannot send holds back its record ([_waiting]); the records held back
+  /// last time ([waitingBefore]) are looked at again whatever the cursor.
+  Future<Set<String>> _up(
+    Map<String, _Seen> seen,
+    Set<String> waitingBefore,
+  ) async {
     final active = <String>{};
-    final keys = [
+    final keys = {
       for (final k in seen.keys)
         if (!_typeSkipped(k) && !seen[k]!.spec) k,
-    ]..sort();
-    final batch = <_Up>[];
-    var bytes = 0;
+      for (final k in waitingBefore)
+        if (!_typeSkipped(k)) k,
+    }.toList()
+      ..sort();
     for (var at = 0; at < keys.length; at += SyncClient.pageSize) {
       final chunk =
           keys.sublist(at, (at + SyncClient.pageSize).clamp(0, keys.length));
       final pairs = await db.syncPairs(peer, chunk);
       // A record whose newest version here is the one the last sync left
-      // it at has nothing new: its history is not read.
+      // it at has nothing new: its history is not read. One held back
+      // last time has a newer one, or no pair, and is read.
       final todo = [
         for (final k in chunk)
-          if (pairs[k] == null || pairs[k]!.local != seen[k]!.versionId) k,
+          if (pairs[k] == null || pairs[k]!.local != seen[k]?.versionId) k,
       ];
       final histories = await local.histories(todo);
       final rows = await db.syncTimes(todo);
+      final savers = upAs == null
+          ? const <String, Map<String, String>>{}
+          : await db.versionSavers(todo);
+      final runs = <String, List<_Run>>{};
       for (final key in todo) {
         final List<SyncVersion> versions;
         try {
@@ -424,36 +493,129 @@ class Synchronizer {
           );
           continue;
         }
-        final size = up.fold<int>(
-          0,
-          (n, v) =>
-              n + (v.json == null ? 0 : utf8.encode(jsonEncode(v.json)).length),
-        );
-        if (batch.isNotEmpty &&
-            (batch.length >= syncWireMaxKeys || bytes + size > batchBytes)) {
-          await _sendUp(batch, pairs);
-          batch.clear();
-          bytes = 0;
-        }
-        batch.add(
-          (key: key, versions: up, last: versions.last.versionId, bytes: size),
-        );
-        bytes += size;
+        runs[key] = _runsOf(up, savers[key], versions.last.versionId);
       }
-      if (batch.isNotEmpty) {
-        await _sendUp(batch, pairs);
-        batch.clear();
-        bytes = 0;
+      // Round r sends each record's r-th run, grouped by who sends it.
+      final stopped = <String>{};
+      for (var round = 0;; round++) {
+        final due = <String?, List<_Up>>{};
+        for (final MapEntry(:key, value: list) in runs.entries) {
+          if (round >= list.length || stopped.contains(key)) continue;
+          final run = list[round];
+          (due[run.saver] ??= []).add(
+            (
+              key: key,
+              versions: run.versions,
+              last: run.last,
+              bytes: run.bytes,
+            ),
+          );
+        }
+        if (due.isEmpty) break;
+        for (final MapEntry(key: saver, value: items) in due.entries) {
+          final SyncClient client;
+          if (upAs == null) {
+            client = remote;
+          } else {
+            final sender = await _senderFor(saver);
+            if (sender.client == null) {
+              for (final item in items) {
+                _hold(item.key, sender.why!);
+                stopped.add(item.key);
+              }
+              continue;
+            }
+            client = sender.client!;
+          }
+          final batch = <_Up>[];
+          var bytes = 0;
+          Future<void> send() async {
+            final sent = await _sendUp(batch, pairs, client, saver);
+            stopped.addAll(batch.map((b) => b.key).where((k) => !sent(k)));
+            batch.clear();
+            bytes = 0;
+          }
+
+          for (final item in items) {
+            if (batch.isNotEmpty &&
+                (batch.length >= syncWireMaxKeys ||
+                    bytes + item.bytes > batchBytes)) {
+              await send();
+            }
+            batch.add(item);
+            bytes += item.bytes;
+          }
+          if (batch.isNotEmpty) await send();
+        }
       }
     }
     return active;
+  }
+
+  /// [up], one record's versions to send, in runs of one saver each: the
+  /// saver of each version by its id ([savers]; null when not recorded).
+  /// Each run's `last` is the version here it ends at; the last run's is
+  /// [newest], the record's newest version here, past which nothing is
+  /// left to send. Without [upAs], one run.
+  List<_Run> _runsOf(
+    List<({String versionId, UpVersion version})> up,
+    Map<String, String>? savers,
+    String newest,
+  ) {
+    int size(UpVersion v) =>
+        v.json == null ? 0 : utf8.encode(jsonEncode(v.json)).length;
+    final out = <_Run>[];
+    for (final (:versionId, :version) in up) {
+      final saver = upAs == null ? null : savers?[versionId];
+      if (out.isNotEmpty && out.last.saver == saver) {
+        final last = out.removeLast();
+        out.add(
+          (
+            saver: saver,
+            versions: [...last.versions, version],
+            last: versionId,
+            bytes: last.bytes + size(version),
+          ),
+        );
+      } else {
+        out.add(
+          (
+            saver: saver,
+            versions: [version],
+            last: versionId,
+            bytes: size(version),
+          ),
+        );
+      }
+    }
+    final end = out.removeLast();
+    out.add(
+      (
+        saver: end.saver,
+        versions: end.versions,
+        last: newest,
+        bytes: end.bytes,
+      ),
+    );
+    return out;
+  }
+
+  final Map<String?, UpSender> _senders = {};
+
+  Future<UpSender> _senderFor(String? saver) async =>
+      _senders[saver] ??= await upAs!(saver);
+
+  /// Holds back [key] for the next sync, saying [why].
+  void _hold(String key, String why) {
+    _touched.add(key);
+    if (_waiting.add(key)) report.waiting.add('$key: $why');
   }
 
   /// The versions of one record to send up: those after the version the
   /// last sync left it at ([pair]'s `local`; all of them when there is
   /// none, or it is not in the history), less the specification's own,
   /// each with the fields it changed over the version before it.
-  static List<UpVersion> _versionsUp(
+  static List<({String versionId, UpVersion version})> _versionsUp(
     List<SyncVersion> versions,
     Map<String, ({String hash, String times})> rows,
     ({String? local, String? remote})? pair,
@@ -462,7 +624,7 @@ class Synchronizer {
     final from = pair?.local == null
         ? 0
         : versions.indexWhere((v) => v.versionId == pair!.local) + 1;
-    final out = <UpVersion>[];
+    final out = <({String versionId, UpVersion version})>[];
     for (var i = from; i < versions.length; i++) {
       final v = versions[i];
       if (isSpecVersion(v.json)) continue;
@@ -470,10 +632,13 @@ class Synchronizer {
       if (v.deleted) {
         if (before == null || before.deletedAt != null) continue;
         out.add(
-          UpVersion(
-            json: null,
-            changed: const {},
-            deletedAt: times[i].deletedAt,
+          (
+            versionId: v.versionId,
+            version: UpVersion(
+              json: null,
+              changed: const {},
+              deletedAt: times[i].deletedAt,
+            ),
           ),
         );
         continue;
@@ -484,40 +649,58 @@ class Synchronizer {
       final made = before == null || before.deletedAt != null;
       if (changed.isEmpty && !made) continue;
       out.add(
-        UpVersion(
-          json: v.json,
-          changed: changed,
-          createdAt: made ? v.lastUpdated.millisecondsSinceEpoch : null,
-          replaced: {
-            for (final name in changed.keys)
-              if (before?.fields[name] case final at?) name: at,
-          },
+        (
+          versionId: v.versionId,
+          version: UpVersion(
+            json: v.json,
+            changed: changed,
+            createdAt: made ? v.lastUpdated.millisecondsSinceEpoch : null,
+            replaced: {
+              for (final name in changed.keys)
+                if (before?.fields[name] case final at?) name: at,
+            },
+          ),
         ),
       );
     }
     return out;
   }
 
-  /// One `$sync-up` call; records each record the level above took.
-  Future<void> _sendUp(
+  /// One `$sync-up` call through [client], as the person [saver] when a
+  /// phone's; records each record the level above took. Returns whether a
+  /// record went through.
+  Future<bool Function(String key)> _sendUp(
     List<_Up> batch,
     Map<String, ({String? local, String? remote})> pairs,
+    SyncClient client,
+    String? saver,
   ) async {
     stillHeld?.call();
     _touched.addAll(batch.map((b) => b.key));
     final List<UpResult> results;
     try {
-      results = await remote.syncUp([
+      results = await client.syncUp([
         for (final b in batch)
           for (final v in b.versions) (key: b.key, version: v),
       ]);
     } on SyncFailure catch (e) {
-      for (final b in batch) {
-        report.failures.add('${b.key}: send up: $e');
+      // A person the level above lets in but not send up (`$sync-up`
+      // asks for a scope on every type): held back, not a failure every
+      // run.
+      if (upAs != null && _statusOf(e) == 403) {
+        final who = (await _senderFor(saver)).who;
+        for (final b in batch) {
+          _hold(b.key, '$who may not send records up there: $e');
+        }
+      } else {
+        for (final b in batch) {
+          report.failures.add('${b.key}: send up: $e');
+        }
       }
-      return;
+      return (_) => false;
     }
     final byKey = {for (final r in results) r.key: r};
+    final through = <String>{};
     await db.transaction<void>(() async {
       for (final b in batch) {
         final r = byKey[b.key];
@@ -530,6 +713,13 @@ class Synchronizer {
         }
         if (r.status == 412) {
           report.retryLater.add('${b.key} (changed above during the sync)');
+          continue;
+        }
+        // A person whose role may not write it: held back with what they
+        // saved, not tried as a failure every run.
+        if (r.status == 403 && upAs != null) {
+          final who = (await _senderFor(saver)).who;
+          _hold(b.key, '$who may not write it there: ${r.detail}');
           continue;
         }
         if (r.status != 200) {
@@ -550,8 +740,10 @@ class Synchronizer {
           local: b.last,
           remote: pairs[b.key]?.remote,
         );
+        through.add(b.key);
       }
     });
+    return through.contains;
   }
 
   /// Takes down the level above's current record of everything it changed
@@ -565,11 +757,12 @@ class Synchronizer {
     Set<String> activeHere,
     Map<String, _Seen>? wholeHere,
   ) async {
+    // A record held back stays here as it is until it goes up.
     final keys = {
       for (final k in seen.keys)
         if (!_typeSkipped(k) && !seen[k]!.spec) k,
       ...activeHere,
-    }.toList()
+    }.difference(_waiting).toList()
       ..sort();
     for (var at = 0; at < keys.length; at += syncWireMaxKeys) {
       final chunk =
@@ -677,6 +870,12 @@ class Synchronizer {
     }
   }
 
+  /// The status the reply carried (`... answered 412: ...`); the text
+  /// after it may hold any number (a free-space count, an id).
+  static int? _statusOf(SyncFailure e) => int.tryParse(
+        RegExp(r'answered (\d{3})').firstMatch(e.message)?.group(1) ?? '',
+      );
+
   /// Whether [key] has a version here newer than [versionId].
   Future<bool> _savedSince(String key, String versionId) async {
     final slash = key.indexOf('/');
@@ -734,6 +933,15 @@ class Synchronizer {
           contentHash: contentHash(v.json),
           times: rec.times.toJson(),
         );
+        // The pair in the same commit as the record: written after it, a
+        // stop between the two left a version here past the pair, saved by
+        // nobody, held back for good (review 2026-12-16).
+        await db.setSyncPair(
+          peer,
+          v.key,
+          local: versionId,
+          remote: rec.versionId,
+        );
         versionIds[v.key] = versionId;
       }
     }
@@ -753,11 +961,7 @@ class Synchronizer {
       }
     } on SyncFailure catch (e) {
       refusal = e.message;
-      // The status the reply carried (`... answered 412: ...`); the text
-      // after it may hold any number (a free-space count, an id).
-      refusedStatus = int.tryParse(
-        RegExp(r'answered (\d{3})').firstMatch(e.message)?.group(1) ?? '',
-      );
+      refusedStatus = _statusOf(e);
     }
     if (refusal != null) {
       if (writes.length == 1) {
@@ -771,19 +975,14 @@ class Synchronizer {
       }
       return false;
     }
-    await db.transaction<void>(() async {
-      for (final w in writes) {
-        final key = w.record.key;
-        _touched.add(key);
-        w.record.json == null ? report.deletedHere++ : report.writtenHere++;
-        await db.setSyncPair(
-          peer,
-          key,
-          local: versionIds[key],
-          remote: w.record.versionId,
-        );
+    for (final w in writes) {
+      final key = w.record.key;
+      if (!versionIds.containsKey(key)) {
+        throw StateError('$key: written with no pair');
       }
-    });
+      _touched.add(key);
+      w.record.json == null ? report.deletedHere++ : report.writtenHere++;
+    }
     return true;
   }
 }

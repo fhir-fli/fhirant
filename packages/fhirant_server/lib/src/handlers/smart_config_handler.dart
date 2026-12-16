@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fhirant_server/src/auth/person_grant.dart';
 import 'package:shelf/shelf.dart';
 
 /// Handler for `.well-known/smart-configuration`.
@@ -33,6 +34,9 @@ Response smartConfigHandler(Request request) {
       'authorization_code',
       'refresh_token',
       'client_credentials',
+      // A phone signing in as a person on it (auth/person_grant.dart;
+      // RFC 7523 §2.1).
+      personGrantType,
     ],
     // An app signing in as itself (auth/client_credentials.dart).
     // client-confidential-asymmetric.html, "Advertising server support"
