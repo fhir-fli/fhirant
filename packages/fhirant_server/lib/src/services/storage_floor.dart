@@ -50,6 +50,10 @@ const _computeOnly = {
   r'$immds-forecast',
   r'$immds-forecast-who',
   r'$transform',
+  // Reads each record asked for and its field times (sync/upper_side.dart
+  // syncDownHandler): the level below takes records down from a server
+  // whose disk is full.
+  r'$sync-down',
 };
 
 /// The [StorageNeed] of [method] on [path] (`request.url.path`, no leading

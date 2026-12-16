@@ -78,11 +78,12 @@ void main() {
     // `GET /admin/sync-peers`; 98 with `GET /admin/search-parameters`
     // (2026-11-28); 101 with the three `/admin/audit-forwarding` routes
     // (2026-12-06); 103 with `POST /auth/register-device` and
-    // `POST /admin/device-invitations` (2026-12-07).
-    expect(routes, hasLength(103));
+    // `POST /admin/device-invitations` (2026-12-07); 105 with `POST /$sync-up`
+    // and `POST /$sync-down` (2026-12-15).
+    expect(routes, hasLength(105));
     expect(
       routes.where((r) => r.path.contains(r'$')),
-      hasLength(53),
+      hasLength(55),
     );
     expect(
       routes.map((r) => '${r.verb} ${r.path}'),

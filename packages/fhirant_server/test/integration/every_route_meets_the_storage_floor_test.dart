@@ -102,6 +102,10 @@ const _expected = <String, StorageNeed>{
   // here is checked against the floor (sync_job.dart).
   r'POST /$sync': StorageNeed.record,
   r'GET /$sync-status': StorageNeed.none,
+  // What the level below sends up is kept here; each write inside is
+  // checked against the floor too (syncLocalHandler).
+  r'POST /$sync-up': StorageNeed.record,
+  r'POST /$sync-down': StorageNeed.none,
   r'POST /$backup': StorageNeed.backup,
   r'POST /$restore': StorageNeed.restore,
   r'GET /$fhirpath': StorageNeed.none,
@@ -181,8 +185,9 @@ void main() {
       // `GET /admin/sync-peers`; 98 with `GET /admin/search-parameters`
       // (2026-11-28); 101 with the three `/admin/audit-forwarding` routes
       // (2026-12-06); 103 with `POST /auth/register-device` and
-      // `POST /admin/device-invitations` (2026-12-07).
-      expect(registered.length, 103);
+      // `POST /admin/device-invitations` (2026-12-07); 105 with
+      // `POST /$sync-up` and `POST /$sync-down` (2026-12-15).
+      expect(registered.length, 105);
       expect(
         registered.difference(_expected.keys.toSet()),
         isEmpty,

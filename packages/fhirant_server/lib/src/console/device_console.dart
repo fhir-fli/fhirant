@@ -459,7 +459,9 @@ class DeviceConsole {
     );
   }
 
-  /// Starts a sync with the server at [peer] (`POST /$sync`).
+  /// Starts a sync with the server above this one, at [peer] (`POST
+  /// /$sync`): what was saved here goes up, [peer] settles any clash, and
+  /// its current records come down.
   ///
   /// With [username] and [password], signs in at the peer first, with its
   /// own `/auth/login` (a fhirant server: its lockout and audit apply
@@ -477,7 +479,6 @@ class DeviceConsole {
     String? username,
     String? password,
     String? token,
-    bool upstream = false,
   }) async {
     final problem = syncPeerProblem(peer);
     if (problem != null) {
@@ -503,7 +504,6 @@ class DeviceConsole {
         'parameter': [
           {'name': 'peer', 'valueUrl': '$base'},
           if (runToken != null) {'name': 'token', 'valueString': runToken},
-          if (upstream) {'name': 'upstream', 'valueBoolean': true},
         ],
       },
     );

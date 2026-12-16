@@ -1,11 +1,13 @@
 /// A phone's sync with its main server.
 ///
 /// A phone that keeps the main server's records (Scarab SYNC-PLAN.md) holds
-/// them in a fhirant store of its own. It syncs with the main server by the
-/// same `$sync` merge two fhirant servers use (sync_job.dart: field by field,
-/// the later save winning a field both changed), run on the phone against its
-/// own store through fhirant's request handling in process, with no port open
-/// ([LocalEndpoint]).
+/// them in a fhirant store of its own. The main server is the level above it
+/// (Grey 2026-12-15): the phone sends up what it saved and takes down the
+/// main server's current records (sync_job.dart [Synchronizer]); the main
+/// server settles any clash (upper_side.dart). The phone's side runs against
+/// its own store through fhirant's request handling in process, with no port
+/// open ([LocalEndpoint]). The ground server syncs with the cloud server the
+/// same way, as the cloud server's device (records_upload.dart).
 ///
 /// The phone signs in at the main server as itself (SMART Backend Services,
 /// deviceSignIn) for [auditForwardScope] and [deviceRecordsScope]; the main
@@ -212,9 +214,6 @@ class MainServerSync {
         }),
       ),
       remote: SyncClient(remote),
-      // The main server is the phone's upstream: it is sent every version the
-      // phone saved, not only the merged record (Grey 2026-12-08).
-      peerIsUpstream: true,
       alsoSkipped: deviceSkippedTypes,
       floor: floor,
       onDone: remote.close,

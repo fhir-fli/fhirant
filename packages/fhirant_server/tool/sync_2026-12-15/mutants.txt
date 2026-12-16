@@ -1,0 +1,62 @@
+# Run 2026-12-15 against branch sync-upper-decides. 13 of 14 caught;
+# upper-never-batches is a speed choice (one Bundle per call), no test
+# observes it.
+field-later-flipped exit 1 failed 20
+    test/sync/decide_test.dart: field by field (Patient) a field changed only below is taken [E]
+    test/sync/decide_test.dart: field by field (Patient) the same field, later below: below wins [E]
+    test/sync/decide_test.dart: field by field (Patient) the same field, earlier below: above wins, and the lost value is written to the history first [E]
+    test/sync/decide_test.dart: field by field (Patient) a field removed below, later, is removed [E]
+    test/sync/decide_test.dart: a clock more than 5 minutes ahead wins no clash [E]
+    test/integration/sync_chain_test.dart: the same field on a phone and on the cloud, the cloud saving later: the later save everywhere, the other in the
+    test/integration/sync_chain_test.dart: the same field on a phone and on the cloud, the phone saving later: the later save everywhere, the other in the
+    test/integration/sync_chain_test.dart: the same field on two phones: the later save wins at the ground and at the cloud, whichever phone syncs first [
+    test/integration/sync_chain_test.dart: a field the cloud settled: its time reaches the ground, so an older save from a phone loses there too [E]
+    test/integration/sync_chain_test.dart: the cloud out of reach: the ground keeps settling for its phones, and the cloud settles once it is back [E]
+    test/integration/sync_chain_test.dart: a phone that saves during its own sync loses nothing [E]
+    test/integration/server_sync_test.dart: fields changed on different sides are both kept [E]
+    test/integration/server_sync_test.dart: a field both sides changed takes the later save: here later [E]
+    test/integration/server_sync_test.dart: a field both sides changed takes the later save: peer later [E]
+    test/integration/server_sync_test.dart: runs that do not finish a change made at the peer just before the upload is settled with it in the same run [E
+    test/integration/server_sync_test.dart: runs that do not finish versions that reached the peer in a run that then failed here are not sent again [E]
+    test/integration/server_sync_test.dart: runs that do not finish every version saved here goes up, oldest first, one call for all [E]
+    test/integration/server_sync_test.dart: a sync started from the peer's side, this server then the level above, agrees with this side [E]
+    test/integration/server_sync_test.dart: every version saved here since the last sync goes up, at every sync [E]
+    test/integration/server_sync_test.dart: the rule decides with each save's field times [E]
+no-skip-local-changed exit 1 failed 1
+    test/integration/sync_chain_test.dart: a phone that saves a record again, unchanged, during its own sync still gets the change made above [E]
+no-times-down exit 1 failed 1
+    test/integration/sync_chain_test.dart: a field the cloud settled: its time reaches the ground, so an older save from a phone loses there too [E]
+order-field-by-field exit 1 failed 3
+    test/sync/decide_test.dart: whole (MedicationRequest) drug changed above, dose below later: the later whole order, never a mix [E]
+    test/sync/decide_test.dart: whole (MedicationRequest) dose below earlier: the order above, whole; below into history [E]
+    test/integration/sync_chain_test.dart: an order changed on a phone and on the cloud: the later whole order everywhere, never a mix [E]
+no-lost-into-history exit 1 failed 3
+    test/sync/decide_test.dart: field by field (Patient) the same field, earlier below: above wins, and the lost value is written to the history first [E]
+    test/integration/sync_chain_test.dart: the same field on a phone and on the cloud, the cloud saving later: the later save everywhere, the other in the
+    test/integration/sync_chain_test.dart: the same field on two phones: the later save wins at the ground and at the cloud, whichever phone syncs first [
+down-ignores-sentUp exit 1 failed 1
+    test/integration/sync_chain_test.dart: a phone that saves a record again, unchanged, during its own sync still gets the change made above [E]
+no-createdAt-news exit 1 failed 5
+    test/sync/decide_test.dart: a record with no field but its id new below, is written [E]
+    test/sync/decide_test.dart: a record with no field but its id made again below after a delete above, later, comes back [E]
+    test/integration/server_sync_test.dart: a first sync takes one call each way, and the next sends nothing up [E]
+    test/integration/server_sync_test.dart: after a first sync, records new on either side are read and written a page at a time, not one request each [E]
+    test/integration/server_sync_test.dart: records past 500 go up in more than one call [E]
+pair-remote-at-upload exit 1 failed 1
+    test/integration/server_sync_test.dart: runs that do not finish versions that reached the peer in a run that then failed here are not sent again [E]
+no-lost-here-check exit 1 failed 1
+    test/integration/server_sync_test.dart: a resource this store lost after the last sync is brought back [E]
+no-saved-since-check exit 1 failed 1
+    test/integration/sync_chain_test.dart: a phone that saves during its own sync loses nothing [E]
+no-made-goes-up exit 1 failed 4
+    test/integration/server_sync_test.dart: a first sync takes one call each way, and the next sends nothing up [E]
+    test/integration/server_sync_test.dart: after a first sync, records new on either side are read and written a page at a time, not one request each [E]
+    test/integration/server_sync_test.dart: records past 500 go up in more than one call [E]
+    test/integration/server_sync_test.dart: runs that do not finish an upload the peer refuses whole is a failure for each record [E]
+upper-never-batches exit 0 failed 0
+sync-down-needs-floor exit 1 failed 1
+    test/integration/every_route_meets_the_storage_floor_test.dart: what each route writes the classifier agrees with the list on every route [E]
+delete-always-loses exit 1 failed 3
+    test/sync/decide_test.dart: deletes a delete below later than every change above deletes it [E]
+    test/integration/sync_chain_test.dart: a delete on a phone later than an edit on the cloud: deleted everywhere [E]
+    test/integration/sync_chain_test.dart: an edit on the cloud later than a delete on a phone: kept everywhere [E]

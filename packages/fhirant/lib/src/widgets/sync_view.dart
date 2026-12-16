@@ -13,13 +13,16 @@ import 'package:fhirant_server/fhirant_server.dart'
         kRecordsUploadEvery;
 import 'package:material_ui/material_ui.dart';
 
-/// Sync with another server: the servers synced with before, a sync
-/// running now, and what the last one did. A sync merges the two record
-/// sets field by field; nobody decides a clash by hand (CLAUDE.md, `$sync`).
+/// Sync with the server above this one (the cloud server, for the ground
+/// server): the servers synced with before, a sync running now, and what
+/// the last one did. What was saved here goes up, the server above settles
+/// any clash, and its current records come down; nobody decides a clash by
+/// hand (Grey 2026-12-15; fhirant_server sync_job.dart).
 ///
 /// The administrator signs in at the other fhirant server with an account
-/// there; that sign-in is ended when the sync does. Only a server that is
-/// not fhirant takes a token pasted in. Each action is one of the server's
+/// there; that sign-in is ended when the sync does. The server above must
+/// be fhirant: it settles what is sent up (`$sync-up`), which a server
+/// that is not fhirant does not offer. Each action is one of the server's
 /// own routes (`DeviceConsole`): `$sync`, `$sync-status` and
 /// `admin/sync-peers`. A sync goes on after this screen is signed out of
 /// or closed, and only one runs on the phone at a time.
@@ -147,8 +150,6 @@ class _SyncViewState extends State<SyncView> {
     final address = TextEditingController(text: peer);
     final username = TextEditingController();
     final password = TextEditingController();
-    final token = TextEditingController();
-    var notFhirant = false;
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -183,36 +184,21 @@ class _SyncViewState extends State<SyncView> {
                       key: Key('sync-unencrypted'),
                     ),
                   ),
-                SwitchListTile(
-                  key: const Key('sync-not-fhirant'),
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('The other server is not fhirant'),
-                  value: notFhirant,
-                  onChanged: (v) => setDialog(() => notFhirant = v),
+                TextField(
+                  key: const Key('sync-username'),
+                  controller: username,
+                  autocorrect: false,
+                  decoration: const InputDecoration(
+                    labelText: 'Your account there',
+                  ),
                 ),
-                if (notFhirant)
-                  PasswordInput(
-                    key: const Key('sync-token'),
-                    controller: token,
-                    label: 'Its access token (blank for none)',
-                  )
-                else ...[
-                  TextField(
-                    key: const Key('sync-username'),
-                    controller: username,
-                    autocorrect: false,
-                    decoration: const InputDecoration(
-                      labelText: 'Your account there',
-                    ),
-                  ),
-                  PasswordInput(
-                    key: const Key('sync-password'),
-                    controller: password,
-                    label: 'Its password',
-                    helperText: 'Used to sign in there for this sync only',
-                    helperMaxLines: 2,
-                  ),
-                ],
+                PasswordInput(
+                  key: const Key('sync-password'),
+                  controller: password,
+                  label: 'Its password',
+                  helperText: 'Used to sign in there for this sync only',
+                  helperMaxLines: 2,
+                ),
               ],
             ),
           ),
@@ -236,22 +222,14 @@ class _SyncViewState extends State<SyncView> {
     final console = await widget.session.console();
     // One fhirant server on the ground, its phones, one cloud server
     // (Grey 2026-12-09). This screen runs on the ground server, and the
-    // server it syncs with is the cloud, which keeps the full record:
-    // every version goes up (Grey 2026-12-08, HIPAA R18).
-    final result = notFhirant
-        ? await console.startSync(
-            session,
-            address.text,
-            token: token.text.trim().isEmpty ? null : token.text.trim(),
-            upstream: true,
-          )
-        : await console.startSync(
-            session,
-            address.text,
-            username: username.text.trim(),
-            password: password.text,
-            upstream: true,
-          );
+    // server it syncs with is the one above it, the cloud, which settles
+    // every clash and keeps every version (Grey 2026-12-15).
+    final result = await console.startSync(
+      session,
+      address.text,
+      username: username.text.trim(),
+      password: password.text,
+    );
     if (!mounted) return;
     if (result.ok) {
       showMessage(context, 'Sync started.');
@@ -273,10 +251,7 @@ class _UploadCard extends StatelessWidget {
     final receiver = state.receiver;
     final every = kRecordsUploadEvery.inMinutes;
     final lines = <Widget>[
-      Text(
-        'Automatic upload',
-        style: Theme.of(context).textTheme.titleSmall,
-      ),
+      Text('Automatic upload', style: Theme.of(context).textTheme.titleSmall),
       const SizedBox(height: 8),
     ];
     if (receiver == null) {
@@ -298,9 +273,7 @@ class _UploadCard extends StatelessWidget {
       final success = state.recordsLastSuccess;
       final error = state.recordsLastError;
       if (attempt == null) {
-        lines.add(
-          const Text('Not tried yet.', key: Key('upload-not-yet')),
-        );
+        lines.add(const Text('Not tried yet.', key: Key('upload-not-yet')));
       }
       if (success != null) {
         lines.add(
@@ -394,9 +367,7 @@ class _StatusCard extends StatelessWidget {
             style: Theme.of(context).textTheme.titleSmall,
           ),
           if (status.started != null && status.finished != null)
-            Text(
-              '${clock(status.started!)} to ${clock(status.finished!)}',
-            ),
+            Text('${clock(status.started!)} to ${clock(status.finished!)}'),
           const SizedBox(height: 8),
           Text(
             '${n('considered')} changed on either side since the sync '
