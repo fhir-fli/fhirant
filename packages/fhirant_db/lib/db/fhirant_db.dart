@@ -1284,6 +1284,16 @@ class FhirAntDb extends FhirDb {
             'INSERT OR IGNORE INTO main."$table" SELECT * FROM bk."$table"',
           );
         }
+        // An approval whose person has no account here (the backup's
+        // account was left out: its username or key is taken) asks again,
+        // so an administrator sees it and approving makes the account
+        // (review 2026-12-16: it stayed approved, with no account).
+        await customStatement(
+          "UPDATE main.person_phones SET status = 'waiting', decided = NULL "
+          "WHERE status = 'approved' AND NOT EXISTS "
+          '(SELECT 1 FROM main.users u WHERE u.person_id = '
+          'main.person_phones.person_id)',
+        );
         final n = await customSelect('SELECT count(*) AS c FROM bk.resources')
             .getSingle();
         return n.read<int>('c');

@@ -64,3 +64,7 @@ person-grant-invalid-client exit 1 failed 5
     test/integration/person_sign_in_test.dart: an assertion is taken once [E]
 join-keeps-records exit 1 failed 1
     test/integration/device_join_test.dart: one scan: the phone registers itself for its access log alone; once the person on it is approved, it syncs as 
+held-unread-with-null-pair exit 1 failed 1
+    test/integration/main_server_sync_test.dart: a record deleted above before the phone held it, then made on the phone by a person who waits: it goes up
+restore-leaves-orphan-approval exit 1 failed 1
+    test/integration/restore_people_test.dart: a backup's approved person whose account is left out (its name is taken here) is asked about again, not app

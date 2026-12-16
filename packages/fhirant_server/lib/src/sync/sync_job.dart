@@ -458,11 +458,16 @@ class Synchronizer {
           keys.sublist(at, (at + SyncClient.pageSize).clamp(0, keys.length));
       final pairs = await db.syncPairs(peer, chunk);
       // A record whose newest version here is the one the last sync left
-      // it at has nothing new: its history is not read. One held back
-      // last time has a newer one, or no pair, and is read.
+      // it at has nothing new: its history is not read. One held back last
+      // time is read whatever its pair says: past the cursors it is not in
+      // [seen], and a pair with no version here (a record deleted above
+      // before this side held it) matched that (review 2026-12-16).
       final todo = [
         for (final k in chunk)
-          if (pairs[k] == null || pairs[k]!.local != seen[k]?.versionId) k,
+          if (waitingBefore.contains(k) ||
+              pairs[k] == null ||
+              pairs[k]!.local != seen[k]?.versionId)
+            k,
       ];
       final histories = await local.histories(todo);
       final rows = await db.syncTimes(todo);

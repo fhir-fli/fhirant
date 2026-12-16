@@ -108,4 +108,36 @@ void main() {
     expect(here.role, 'readonly');
     expect(await to.getResource(fhir.R4ResourceType.Patient, 'p1'), isNotNull);
   });
+
+  test(
+      "a backup's approved person whose account is left out (its name is "
+      'taken here) is asked about again, not approved with no account',
+      () async {
+    const other = 'urn:uuid:6f1c2c1e-0f0a-4c3b-9d0e-222222222222';
+    await to.putOAuthClient(
+      phone,
+      name: 'Phone',
+      redirectUris: const [],
+      jwks: '{"keys":[]}',
+      systemScopes: const ['system/AuditEvent.c'],
+      device: true,
+    );
+    await to.askPersonOnPhone(other, phone, 'Amina Okello');
+    await to.approvePersonPhone(
+      other,
+      phone,
+      passwordHash: 'x',
+      salt: 'y',
+    );
+    await to.restoreEncrypted(await backup(), 'correct horse');
+    expect(await to.getUserByPersonId(amina), isNull);
+    expect(
+      (await to.personPhone(amina, phone))?.status,
+      PersonPhoneStatus.waiting,
+    );
+    expect(
+      (await to.personPhone(other, phone))?.status,
+      PersonPhoneStatus.approved,
+    );
+  });
 }

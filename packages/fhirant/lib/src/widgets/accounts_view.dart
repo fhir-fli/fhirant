@@ -107,7 +107,10 @@ class _AccountsViewState extends State<AccountsView> {
                         ),
                         for (final w in _waiting)
                           ListTile(
-                            key: Key('phone-person-${w.personId}'),
+                            // One person may ask from several phones.
+                            key: Key(
+                              'phone-person-${w.personId}-${w.clientId}',
+                            ),
                             leading: const Icon(Icons.phone_android),
                             title: Text(w.name),
                             subtitle: Text(

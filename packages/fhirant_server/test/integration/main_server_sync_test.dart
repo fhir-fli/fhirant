@@ -384,6 +384,25 @@ void main() {
   });
 
   test(
+      'a record deleted above before the phone held it, then made on the '
+      'phone by a person who waits: it goes up once they are approved',
+      () async {
+    final a = await newPhone([_amina, _akello]);
+    await enrol(a, approved: [_amina]);
+    await save(mainServerDb, {'id': 'p5'});
+    await mainServerDb.deleteResource(fhir.R4ResourceType.Patient, 'p5');
+    await syncNow(a);
+    await save(a.db, {'id': 'p5', 'gender': 'male'}, by: _akello);
+    await save(a.db, {'id': 'p3'});
+    expect((await syncNow(a)).report.waiting, [contains('Patient/p5')]);
+    await approve(a, _akello);
+    final job = await syncNow(a);
+    expect(job.report.waiting, isEmpty);
+    expect(await a.db.syncWaiting(mainServerBase), isEmpty);
+    expect((await read(mainServerDb, 'p5'))!['gender'], 'male');
+  });
+
+  test(
       'a record held back, then out of reach once approved: it stays on '
       'the list and goes up when the main server answers', () async {
     final flaky = <_Flaky>[];
