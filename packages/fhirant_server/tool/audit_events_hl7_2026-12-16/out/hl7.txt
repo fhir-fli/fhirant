@@ -1,0 +1,162 @@
+FHIR Validation tool Version 7.0.2 (Git# de3463393298). Built 2026-10-15T16:42:38.193Z (62 days old)
+  Java:   17.0.21.1 from /usr/lib/jvm/java-17-openjdk-amd64 on amd64 (64bit). 14984MB available
+  Paths:  Current = /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server, Package Cache = /home/grey/.fhir/packages
+  Params: -version 4.3.0 -tx n/a /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events
+  Locale: United States/US
+  Jurisdiction: United States of America
+Loading
+  Loading FHIR v4.3.0 from hl7.fhir.r4b.core#4.3.0
+  Load hl7.terminology.r4#6.2.0 - 4288 resources (00:08.418)
+  Load hl7.fhir.uv.extensions.r4#5.2.0 - 759 resources (00:02.816)
+  Loaded FHIR - 8372 resources (00:00.000)
+  Terminology Cache at /tmp/default-tx-cache/r4
+  Terminology server null - Version n/a: No Terminology Server (00:00.087)
+  Load hl7.terminology#7.5.0 - 4190 resources (00:01.475)
+  Load hl7.terminology.r5#7.5.0 - 4190 resources (00:00.401)
+  Load hl7.fhir.uv.extensions#5.4.1 - 885 resources (00:01.647)
+  Package Summary: [hl7.fhir.r4b.core#4.3.0, hl7.fhir.xver-extensions#0.1.0, hl7.terminology.r4#6.2.0, hl7.fhir.uv.extensions.r4#5.2.0, hl7.terminology#7.5.0, hl7.terminology.r5#7.5.0, hl7.fhir.uv.extensions#5.4.1]
+  Get set... 
+  ...go! (00:02.334)
+Cached new session. Cache size = 1
+Sources to validate: /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events
+Validating
+  Validate /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-095cf8c9-522a-428d-a594-73d05b9b97e6.json
+ 00:00.498
+  Validate /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-29d66d1f-c3bd-4a4b-a005-7988e10051ef.json
+ 00:00.151
+  Validate /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-35f884b4-f95a-4406-91dc-4f5e7a50fde5.json
+ 00:00.103
+  Validate /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-58355317-1d53-409b-b00e-c0e79a245228.json
+ 00:00.079
+  Validate /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-f151acaf-54c3-4896-95e9-062b7961f175.json
+ 00:00.065
+  Validate /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-dd29e900-637b-4725-af99-1d5b70ca1c99.json
+ 00:00.192
+  Validate /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-64cc110e-7d86-4e97-885d-6724cd867a4b.json
+ 00:00.053
+  Validate /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-2586e0bd-02cc-47b6-9c3a-2ab24326ef82.json
+ 00:00.042
+  Validate /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-cbcfb4f2-772b-405f-9d02-2b9e94e63605.json
+ 00:00.050
+  Validate /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-b0f452e8-b513-4c7a-95ab-8327df677fb0.json
+ 00:00.043
+  Validate /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-17d4b7ad-77ba-4e47-a8eb-f8889b32487a.json
+ 00:00.038
+  Validate /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-5eb05a1c-4e0b-4a66-a5ef-847a57878fd5.json
+ 00:00.042
+  Validate /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-3b0ee4ad-4391-4fe7-b794-ab5c5f1698e7.json
+ 00:00.038
+  Validate /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-59e95b7a-d15a-471a-979a-40588178e8db.json
+ 00:00.036
+  Validate /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-a91ed457-0305-4c02-ac6e-ec7e1153f489.json
+ 00:00.034
+  Validate /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-19129099-2e8e-4fde-aacd-40673507e8f5.json
+ 00:00.032
+  Validate /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-51b5e0dc-3f43-496b-9087-5ef3622739fc.json
+ 00:00.037
+  Validate /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-89c92d03-87e1-4ad2-8af7-ef494493b188.json
+ 00:00.036
+  Validate /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-3dee7c0f-7618-4bcc-9ce2-d5ed23bc1869.json
+ 00:00.029
+Done. Times: Loading: 00:17.340, validation: 00:01.620 (#19). Memory = 766Mb
+
+-- /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-095cf8c9-522a-428d-a594-73d05b9b97e6.json --------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+Success: 0 errors, 1 warnings, 0 notes
+  Warning @ AuditEvent (line 1, col751): Constraint failed: dom-6: 'A resource should have narrative for robust management' (defined in http://hl7.org/fhir/StructureDefinition/DomainResource) (Best Practice Recommendation), validating against Base FHIR Standard
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-29d66d1f-c3bd-4a4b-a005-7988e10051ef.json --------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+Success: 0 errors, 1 warnings, 0 notes
+  Warning @ AuditEvent (line 1, col907): Constraint failed: dom-6: 'A resource should have narrative for robust management' (defined in http://hl7.org/fhir/StructureDefinition/DomainResource) (Best Practice Recommendation), validating against Base FHIR Standard
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-35f884b4-f95a-4406-91dc-4f5e7a50fde5.json --------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+Success: 0 errors, 1 warnings, 0 notes
+  Warning @ AuditEvent (line 1, col754): Constraint failed: dom-6: 'A resource should have narrative for robust management' (defined in http://hl7.org/fhir/StructureDefinition/DomainResource) (Best Practice Recommendation), validating against Base FHIR Standard
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-58355317-1d53-409b-b00e-c0e79a245228.json --------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+Success: 0 errors, 1 warnings, 0 notes
+  Warning @ AuditEvent (line 1, col907): Constraint failed: dom-6: 'A resource should have narrative for robust management' (defined in http://hl7.org/fhir/StructureDefinition/DomainResource) (Best Practice Recommendation), validating against Base FHIR Standard
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-f151acaf-54c3-4896-95e9-062b7961f175.json --------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+Success: 0 errors, 1 warnings, 0 notes
+  Warning @ AuditEvent (line 1, col907): Constraint failed: dom-6: 'A resource should have narrative for robust management' (defined in http://hl7.org/fhir/StructureDefinition/DomainResource) (Best Practice Recommendation), validating against Base FHIR Standard
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-dd29e900-637b-4725-af99-1d5b70ca1c99.json --------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+Success: 0 errors, 3 warnings, 0 notes
+  Warning @ AuditEvent.subtype[0].system (line 1, col348): A definition for CodeSystem 'urn:ihe:event-type-code' could not be found, so the code cannot be validated, validating against Base FHIR Standard
+  Warning @ AuditEvent.subtype[0] (line 1, col348): The Coding provided (urn:ihe:event-type-code#ITI-71) was not found in the value set 'Audit Event Sub-Type' (http://hl7.org/fhir/ValueSet/audit-event-sub-type|4.3.0), and a code should come from this value set unless it has no suitable code (note that the validator cannot judge what is suitable).  (error message = A definition for CodeSystem 'urn:ihe:event-type-code' could not be found, so the code cannot be validated; The provided code 'urn:ihe:event-type-code#ITI-71 ('Get Access Token')' was not found in the value set 'http://hl7.org/fhir/ValueSet/audit-event-sub-type|4.3.0'), validating against Base FHIR Standard
+  Warning @ AuditEvent (line 1, col673): Constraint failed: dom-6: 'A resource should have narrative for robust management' (defined in http://hl7.org/fhir/StructureDefinition/DomainResource) (Best Practice Recommendation), validating against Base FHIR Standard
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-64cc110e-7d86-4e97-885d-6724cd867a4b.json --------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+Success: 0 errors, 1 warnings, 0 notes
+  Warning @ AuditEvent (line 1, col907): Constraint failed: dom-6: 'A resource should have narrative for robust management' (defined in http://hl7.org/fhir/StructureDefinition/DomainResource) (Best Practice Recommendation), validating against Base FHIR Standard
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-2586e0bd-02cc-47b6-9c3a-2ab24326ef82.json --------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+Success: 0 errors, 1 warnings, 0 notes
+  Warning @ AuditEvent (line 1, col821): Constraint failed: dom-6: 'A resource should have narrative for robust management' (defined in http://hl7.org/fhir/StructureDefinition/DomainResource) (Best Practice Recommendation), validating against Base FHIR Standard
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-cbcfb4f2-772b-405f-9d02-2b9e94e63605.json --------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+Success: 0 errors, 1 warnings, 0 notes
+  Warning @ AuditEvent (line 1, col753): Constraint failed: dom-6: 'A resource should have narrative for robust management' (defined in http://hl7.org/fhir/StructureDefinition/DomainResource) (Best Practice Recommendation), validating against Base FHIR Standard
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-b0f452e8-b513-4c7a-95ab-8327df677fb0.json --------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+Success: 0 errors, 1 warnings, 0 notes
+  Warning @ AuditEvent (line 1, col907): Constraint failed: dom-6: 'A resource should have narrative for robust management' (defined in http://hl7.org/fhir/StructureDefinition/DomainResource) (Best Practice Recommendation), validating against Base FHIR Standard
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-17d4b7ad-77ba-4e47-a8eb-f8889b32487a.json --------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+Success: 0 errors, 1 warnings, 0 notes
+  Warning @ AuditEvent (line 1, col907): Constraint failed: dom-6: 'A resource should have narrative for robust management' (defined in http://hl7.org/fhir/StructureDefinition/DomainResource) (Best Practice Recommendation), validating against Base FHIR Standard
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-5eb05a1c-4e0b-4a66-a5ef-847a57878fd5.json --------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+Success: 0 errors, 1 warnings, 0 notes
+  Warning @ AuditEvent (line 1, col907): Constraint failed: dom-6: 'A resource should have narrative for robust management' (defined in http://hl7.org/fhir/StructureDefinition/DomainResource) (Best Practice Recommendation), validating against Base FHIR Standard
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-3b0ee4ad-4391-4fe7-b794-ab5c5f1698e7.json --------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+Success: 0 errors, 1 warnings, 0 notes
+  Warning @ AuditEvent (line 1, col821): Constraint failed: dom-6: 'A resource should have narrative for robust management' (defined in http://hl7.org/fhir/StructureDefinition/DomainResource) (Best Practice Recommendation), validating against Base FHIR Standard
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-59e95b7a-d15a-471a-979a-40588178e8db.json --------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+Success: 0 errors, 1 warnings, 0 notes
+  Warning @ AuditEvent (line 1, col907): Constraint failed: dom-6: 'A resource should have narrative for robust management' (defined in http://hl7.org/fhir/StructureDefinition/DomainResource) (Best Practice Recommendation), validating against Base FHIR Standard
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-a91ed457-0305-4c02-ac6e-ec7e1153f489.json --------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+Success: 0 errors, 1 warnings, 0 notes
+  Warning @ AuditEvent (line 1, col764): Constraint failed: dom-6: 'A resource should have narrative for robust management' (defined in http://hl7.org/fhir/StructureDefinition/DomainResource) (Best Practice Recommendation), validating against Base FHIR Standard
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-19129099-2e8e-4fde-aacd-40673507e8f5.json --------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+Success: 0 errors, 1 warnings, 0 notes
+  Warning @ AuditEvent (line 1, col907): Constraint failed: dom-6: 'A resource should have narrative for robust management' (defined in http://hl7.org/fhir/StructureDefinition/DomainResource) (Best Practice Recommendation), validating against Base FHIR Standard
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-51b5e0dc-3f43-496b-9087-5ef3622739fc.json --------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+Success: 0 errors, 1 warnings, 0 notes
+  Warning @ AuditEvent (line 1, col751): Constraint failed: dom-6: 'A resource should have narrative for robust management' (defined in http://hl7.org/fhir/StructureDefinition/DomainResource) (Best Practice Recommendation), validating against Base FHIR Standard
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-89c92d03-87e1-4ad2-8af7-ef494493b188.json --------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+Success: 0 errors, 1 warnings, 0 notes
+  Warning @ AuditEvent (line 1, col907): Constraint failed: dom-6: 'A resource should have narrative for robust management' (defined in http://hl7.org/fhir/StructureDefinition/DomainResource) (Best Practice Recommendation), validating against Base FHIR Standard
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- /home/grey/.cache/claude-wt/fhirant-dates/packages/fhirant_server/tool/audit_events_hl7_2026-12-16/out/events/AuditEvent-3dee7c0f-7618-4bcc-9ce2-d5ed23bc1869.json --------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+Success: 0 errors, 3 warnings, 0 notes
+  Warning @ AuditEvent.subtype[0].system (line 1, col348): A definition for CodeSystem 'urn:ihe:event-type-code' could not be found, so the code cannot be validated, validating against Base FHIR Standard
+  Warning @ AuditEvent.subtype[0] (line 1, col348): The Coding provided (urn:ihe:event-type-code#ITI-71) was not found in the value set 'Audit Event Sub-Type' (http://hl7.org/fhir/ValueSet/audit-event-sub-type|4.3.0), and a code should come from this value set unless it has no suitable code (note that the validator cannot judge what is suitable).  (error message = A definition for CodeSystem 'urn:ihe:event-type-code' could not be found, so the code cannot be validated; The provided code 'urn:ihe:event-type-code#ITI-71 ('Get Access Token')' was not found in the value set 'http://hl7.org/fhir/ValueSet/audit-event-sub-type|4.3.0'), validating against Base FHIR Standard
+  Warning @ AuditEvent (line 1, col673): Constraint failed: dom-6: 'A resource should have narrative for robust management' (defined in http://hl7.org/fhir/StructureDefinition/DomainResource) (Best Practice Recommendation), validating against Base FHIR Standard
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+Done. Times: Loading: 00:17.340, validation: 00:01.620 (#19). Max Memory = 14Gb

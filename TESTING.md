@@ -7,9 +7,6 @@ running every package the way `.github/workflows/ci.yml` runs it, not from
 memory (the 2026-08-30 figure was 936 across 69; before that a months-old 690
 across 45 that listed the Flutter app not at all and gave `flutter test` for
 packages that have no `flutter_test` dependency and cannot be run that way).
-The server, db and app packages need the gitignored `pubspec_overrides.yaml`
-pointing `fhir_r4` and `fhir_r4_db` at the dev checkouts until the family's
-next release.
 
 The tool is not a preference. A package whose pubspec has `sdk: flutter`
 must use `flutter test`; the pure Dart ones must use `dart test`.
@@ -116,6 +113,7 @@ must use `flutter test`; the pure Dart ones must use `dart test`.
 | `test/integration/bundle_e2e_test.dart` | Transaction/batch with real DB |
 | `test/integration/history_bundle_test.dart` | R4B http.html §3.1.0.11.4: one server's `_history` posted to another replays every version oldest first (create kept its id, two updates, a delete); one bad entry applies nothing; a `response.location` naming another resource, a missing request, a resource with no id and a DELETE with no id are refused; a history create entry carries its Location (5). Mutants: `tool/history_bundle_2026-11-19/mutants.tsv`, 6 of 6 caught |
 | `test/integration/history_since_clock_test.dart` | R4B http.html §3.1.0.12 `_since` "at or after": a version at the instant is kept by system, type and instance history; a save after the clock is set back still reaches a `_since` reader (fhir_db 0.15.3 stamps). Both seen failing before the fix (2) |
+| `test/integration/impossible_dates_refused_test.dart` | R4B profiles-types.json 4.3.0 date/dateTime "Dates SHALL be valid dates": POST and PUT refuse a birthDate that is not a real date (2025-13-45, 2025-02-30, 2025-1-01, junk after the day), an Observation refuses a cut-short offset, a forecast refuses a dose date; each 400 has a control with a real date that is stored or answered. fhir_r4 0.15.0 stored them cut short (4) |
 | `test/integration/compartment_e2e_test.dart` | Compartment search with real DB |
 | `test/integration/export_integration_test.dart` | Bulk export end-to-end |
 | `test/integration/export_scale_test.dart` | REVIEW-2026-09-06 finding 34: export file is the stored JSON streamed with Content-Length, `Expires` = completion + retention, the sweep removes expired jobs and orphan directories, a job left running at restart is reported failed, an empty type leaves no output item (5) |
