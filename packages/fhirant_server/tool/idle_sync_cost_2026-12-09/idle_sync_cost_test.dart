@@ -1,8 +1,10 @@
 // What one automatic upload costs when nothing changed (R3 plan,
 // 2026-12-09): a ground server holding N patients, already synced
 // upstream to a cloud server over TLS, syncs again with no change.
-// Records wall time and the requests the cloud server received, to
-// result.txt, one line per run, flushed as it goes.
+// Records wall time and the requests the cloud server received, one line
+// per run, flushed as it goes: result.txt was the two-equal-servers sync
+// (before 2026-12-15); result_upper_decides.txt is the sync where the
+// level above settles every clash ($sync-up, $sync-down; Grey 2026-12-15).
 //
 //   cd packages/fhirant_server
 //   dart test tool/idle_sync_cost_2026-12-09/idle_sync_cost_test.dart
@@ -18,8 +20,9 @@ void main() {
   test(
     'idle upstream sync cost',
     () async {
-      final out = File('tool/idle_sync_cost_2026-12-09/result.txt')
-          .openSync(mode: FileMode.write);
+      final out =
+          File('tool/idle_sync_cost_2026-12-09/result_upper_decides.txt')
+              .openSync(mode: FileMode.write);
       void log(String s) {
         out
           ..writeStringSync('$s\n')
@@ -62,7 +65,6 @@ void main() {
               'resourceType': 'Parameters',
               'parameter': [
                 {'name': 'peer', 'valueUrl': peer},
-                {'name': 'upstream', 'valueBoolean': true},
               ],
             }),
           ),

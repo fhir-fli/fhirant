@@ -13,10 +13,12 @@ import 'package:http/http.dart' as http;
 import 'package:shelf/shelf.dart';
 
 /// `POST /$sync` (admin or a `system/` scope, enforced by the authorization
-/// layer as for `$reindex`): brings this server and the peer named by the
-/// `peer` parameter (its base URL) to the same content for everything
-/// either changed since their last sync, through the peer's REST
-/// interface with the `token` parameter as its bearer token.
+/// layer as for `$reindex`): syncs this server with the level above it, the
+/// fhirant server named by the `peer` parameter (its base URL), with the
+/// `token` parameter as its bearer token there: what was saved here goes up
+/// with `$sync-up`, the level above settles any clash, and its current
+/// records come down with `$sync-down` (sync_job.dart [Synchronizer]; Grey
+/// 2026-12-15: there is always a server above that decides).
 ///
 /// Asynchronous, as `$reindex` is: 202 with `Content-Location` to
 /// `/$sync-status`; 409 while one is running. The token is held for the
@@ -41,19 +43,6 @@ Future<Response> syncKickoffHandler(
   final peer = Uri.parse((peerText as String).trim());
   if (token != null && token is! String) {
     return outcomeResponse(400, 'invalid', 'token must be a string.');
-  }
-  // Versions go up, current records come down (Grey 2026-12-08): the peer
-  // is sent every version saved here only when it is this server's
-  // upstream (Synchronizer.peerIsUpstream).
-  final upstreamParam = read.params['upstream'];
-  final upstream = switch (upstreamParam) {
-    null => false,
-    true || 'true' => true,
-    false || 'false' => false,
-    _ => null,
-  };
-  if (upstream == null) {
-    return outcomeResponse(400, 'invalid', 'upstream must be true or false.');
   }
   final peerKey = syncPeerKey(peer);
   final origin = request.requestedUri;
@@ -81,7 +70,6 @@ Future<Response> syncKickoffHandler(
     ),
     remote: SyncClient(remoteEndpoint),
     floor: floor,
-    peerIsUpstream: upstream,
     onDone: remoteEndpoint.close,
   );
   if (job == null) {

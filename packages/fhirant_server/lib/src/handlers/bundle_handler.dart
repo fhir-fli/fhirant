@@ -16,6 +16,7 @@ import 'package:fhirant_server/src/handlers/resource_handler.dart'
         typeSearch;
 import 'package:fhirant_server/src/services/file_scanner.dart';
 import 'package:fhirant_server/src/services/subscription_service.dart';
+import 'package:fhirant_server/src/sync/sync_version.dart';
 import 'package:fhirant_server/src/utils/fhir_id.dart';
 import 'package:fhirant_server/src/utils/file_refusal.dart';
 import 'package:fhirant_server/src/utils/http_headers.dart';
@@ -257,6 +258,24 @@ Future<Response> _processTransaction(
         failedIndex = e.index;
         failure = e.cause;
         rethrow;
+      }
+      // A sync's own work in this commit (sync_version.dart): the field
+      // times of what it wrote. Only a request made in process carries it.
+      final written = request.context[syncWrittenHookKey];
+      if (written is SyncWrittenHook) {
+        await written([
+          for (final i in order)
+            if (operationByIndex[i] case final op?
+                when op.method != fhir.HTTPVerb.gET &&
+                    op.method != fhir.HTTPVerb.hEAD)
+              (
+                key: '${op.resourceType.name}/${op.resourceId}',
+                versionId: op.notifiableResource?.meta?.versionId?.valueString,
+                json: op.method == fhir.HTTPVerb.dELETE
+                    ? null
+                    : op.notifiableResource?.toJson(),
+              ),
+        ]);
       }
     });
   } catch (e, stackTrace) {

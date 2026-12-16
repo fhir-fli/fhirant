@@ -29,6 +29,7 @@ import 'package:fhirant_server/src/sync/audit_forwarder.dart';
 import 'package:fhirant_server/src/sync/main_server_sync.dart';
 import 'package:fhirant_server/src/sync/records_upload.dart';
 import 'package:fhirant_server/src/sync/sync_job.dart';
+import 'package:fhirant_server/src/sync/upper_side.dart';
 import 'package:fhirant_server/src/utils/breached_passwords.dart';
 import 'package:fhirant_server/src/utils/expiring_rate_limit_storage.dart';
 import 'package:fhirant_server/src/utils/jwt_secret.dart';
@@ -716,6 +717,25 @@ class FhirAntServer {
           baseUrl: baseUrl,
           floor: storageFloor,
           httpClient: syncPeerClient,
+        ),
+      )
+      // The level above's side of a sync (sync/upper_side.dart): what a
+      // phone, or the ground server, sends up, settled here; and the
+      // current records it takes down.
+      ..post(
+        r'/$sync-up',
+        (Request req) => syncUpHandler(
+          req,
+          db: dbInterface,
+          router: syncLocalHandler(_router.call),
+        ),
+      )
+      ..post(
+        r'/$sync-down',
+        (Request req) => syncDownHandler(
+          req,
+          db: dbInterface,
+          router: syncLocalHandler(_router.call),
         ),
       )
       // The servers a sync completed with, for the Administration screen.

@@ -239,6 +239,18 @@ Future<Response> metadataHandler(
               ),
             ),
             CapabilityStatementOperation(
+              name: 'sync-up'.toFhirString,
+              definition: FhirCanonical(
+                'http://fhirfli.dev/fhirant/OperationDefinition/sync-up',
+              ),
+            ),
+            CapabilityStatementOperation(
+              name: 'sync-down'.toFhirString,
+              definition: FhirCanonical(
+                'http://fhirfli.dev/fhirant/OperationDefinition/sync-down',
+              ),
+            ),
+            CapabilityStatementOperation(
               name: 'export'.toFhirString,
               definition: FhirCanonical(
                 'http://hl7.org/fhir/uv/bulkdata/OperationDefinition/export',

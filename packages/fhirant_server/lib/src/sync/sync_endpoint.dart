@@ -3,9 +3,8 @@ import 'dart:convert';
 import 'dart:io' show HttpDate, HttpException;
 
 import 'package:fhir_r4/fhir_r4.dart' show R4ResourceType;
-import 'package:fhirant_server/src/middlewares/body_limit_middleware.dart'
-    show kMaxRequestBody;
-import 'package:fhirant_server/src/sync/merge.dart';
+import 'package:fhirant_server/src/sync/sync_version.dart';
+import 'package:fhirant_server/src/sync/sync_wire.dart';
 import 'package:fhirant_server/src/utils/fhir_id.dart';
 import 'package:http/http.dart' as http;
 import 'package:shelf/shelf.dart';
@@ -24,12 +23,14 @@ abstract class SyncEndpoint {
   Uri get base;
 
   /// Sends [method] to [pathAndQuery] (relative to [base], no leading
-  /// slash).
+  /// slash). [context] goes on the request's context in process (a
+  /// [SyncWrittenHook]); a request over the network carries none.
   Future<SyncReply> send(
     String method,
     String pathAndQuery, {
     Map<String, String>? headers,
     String? body,
+    Map<String, Object>? context,
   });
 }
 
@@ -90,6 +91,7 @@ class RemoteEndpoint implements SyncEndpoint {
     String pathAndQuery, {
     Map<String, String>? headers,
     String? body,
+    Map<String, Object>? context,
   }) async {
     final target = base.resolve(pathAndQuery);
     var renewed = false;
@@ -149,13 +151,17 @@ class LocalEndpoint implements SyncEndpoint {
     String pathAndQuery, {
     Map<String, String>? headers,
     String? body,
+    Map<String, Object>? context,
   }) async {
     final request = Request(
       method,
       base.resolve(pathAndQuery),
       headers: {'accept': 'application/fhir+json', ...?headers},
       body: body,
-      context: {if (authUser != null) 'auth_user': authUser!},
+      context: {
+        ...?context,
+        if (authUser != null) 'auth_user': authUser!,
+      },
     );
     final response = await router(request);
     return (
@@ -261,10 +267,13 @@ class SyncClient {
   /// together". Returns each entry's status, new version id (from its
   /// `etag`) and the start of its outcome, in order. A Bundle refused whole
   /// is a [SyncFailure].
+  ///
+  /// [context] goes on the request in process ([SyncEndpoint.send]).
   Future<List<({int status, String? versionId, String detail})>> bundle(
     String type,
-    List<Map<String, dynamic>> entries,
-  ) async {
+    List<Map<String, dynamic>> entries, {
+    Map<String, Object>? context,
+  }) async {
     final what = '$type of ${entries.length}';
     final reply = await endpoint.send(
       'POST',
@@ -275,6 +284,7 @@ class SyncClient {
         'type': type,
         'entry': entries,
       }),
+      context: context,
     );
     final answer = _decode(reply, what, 'POST');
     final answers = _entries(answer).toList();
@@ -473,121 +483,52 @@ class SyncClient {
           },
       ];
 
-  /// Sends [versions] of [key] (oldest first) as one history Bundle
-  /// ([historyEntries]), all applied or none. Returns the status (412 when
-  /// the resource was not at [ifMatch]), the version the newest became, and
-  /// the reply's body.
-  ///
-  /// R4B http.html §3.1.0.11.4 (hl7.org/fhir/R4B/http.html, read
-  /// 2026-12-08): history Bundles "can be treated as either a transaction
-  /// or batch, so servers SHOULD accept a history Bundle"; and "A server
-  /// may choose to accept bundle types other than batch or transaction".
-  /// So the answer is taken as applied whole only when it is a
-  /// transaction-response whose every entry is 2xx, since a batch could
-  /// refuse the checked entry and apply the rest. A server that refuses
-  /// the Bundle, or a Bundle over [maxBody], gets the versions one request
-  /// at a time instead ([_replayEach]).
-  Future<({int status, String? versionId, String body})> replay(
-    String key,
-    List<SyncVersion> versions, {
-    String? ifMatch,
-    int maxBody = kMaxRequestBody,
-  }) async {
-    final body = jsonEncode({
-      'resourceType': 'Bundle',
-      'type': 'history',
-      'entry': historyEntries(key, versions, ifMatch: ifMatch),
-    });
-    if (utf8.encode(body).length > maxBody) {
-      return _replayEach(key, versions, ifMatch: ifMatch);
-    }
+  /// Sends [versions] to the level above with `$sync-up` (sync_wire.dart),
+  /// and returns what it did with each record. A refusal of the whole call
+  /// is a [SyncFailure].
+  Future<List<UpResult>> syncUp(List<KeyedUp> versions) async {
     final reply = await endpoint.send(
       'POST',
-      '',
+      r'$sync-up',
       headers: {'content-type': 'application/fhir+json'},
-      body: body,
+      body: jsonEncode(upRequest(versions)),
     );
-    if (reply.status == 412) {
-      return (status: 412, versionId: null, body: reply.body);
-    }
-    if (reply.status != 200) {
-      return _replayEach(key, versions, ifMatch: ifMatch);
-    }
-    final answer = _decode(reply, 'history of $key', 'POST');
-    final answers = _entries(answer).toList();
-    final statuses = [
-      for (final a in answers)
-        int.tryParse(
-              '${(a['response'] as Map?)?['status'] ?? ''}'.split(' ').first,
-            ) ??
-            0,
-    ];
-    final allApplied = answers.length == versions.length &&
-        statuses.every((s) => s >= 200 && s < 300);
-    if (answer['type'] == 'transaction-response' && allApplied) {
-      return (
-        status: 200,
-        versionId: etagVersion(
-          (answers.first['response'] as Map?)?['etag'] as String?,
-        ),
-        body: reply.body,
-      );
-    }
-    if (!allApplied) {
-      // Some entries may be applied (a batch). Never taken as written; the
-      // next sync compares content and sends what the peer lacks.
-      return (
-        status: statuses.contains(412) ? 412 : 409,
-        versionId: null,
-        body: reply.body,
-      );
-    }
-    // Every entry applied as a batch: the reply does not show which
-    // version is current, so it is read back.
-    final after = await history(key);
-    return (
-      status: 200,
-      versionId: after.isEmpty ? null : after.last.versionId,
-      body: reply.body,
-    );
+    return readUpResponse(_parameters(reply, r'$sync-up'));
   }
 
-  /// [versions] of [key], oldest first, one request each: a PUT, or a
-  /// DELETE when the resource is there, each with `If-Match` on the version
-  /// the one before it made (the first on [ifMatch]), so a save made there
-  /// in between stops the run with 412. Not all or nothing: a stop leaves
-  /// the versions before it written, and the next sync, which compares
-  /// content, does not send them again.
-  Future<({int status, String? versionId, String body})> _replayEach(
-    String key,
-    List<SyncVersion> versions, {
-    String? ifMatch,
-  }) async {
-    var at = ifMatch;
-    var body = '';
-    for (final v in versions) {
-      if (v.deleted) {
-        if (at == null) continue;
-        final r = await delete(key, ifMatch: at);
-        if (r.status >= 300) {
-          return (status: r.status, versionId: null, body: r.body);
-        }
-        body = r.body;
-        at = null;
-        continue;
-      }
-      final r = await put(key, v.json!, ifMatch: at);
-      if (r.status >= 300) return r;
-      body = r.body;
-      at = r.versionId;
-    }
-    if (at != null) return (status: 200, versionId: at, body: body);
-    final after = await history(key);
-    return (
-      status: 200,
-      versionId: after.isEmpty ? null : after.last.versionId,
-      body: body,
+  /// The level above's current record and field times of each of [keys]
+  /// (at most [syncWireMaxKeys]), with `$sync-down` (sync_wire.dart). A
+  /// refusal of the whole call, or an answer naming something that is not
+  /// a record, is a [SyncFailure].
+  Future<List<DownRecord>> syncDown(List<String> keys) async {
+    final reply = await endpoint.send(
+      'POST',
+      r'$sync-down',
+      headers: {'content-type': 'application/fhir+json'},
+      body: jsonEncode(downRequest(keys)),
     );
+    try {
+      return readDownResponse(_parameters(reply, r'$sync-down'));
+    } on FormatException catch (e) {
+      throw SyncFailure(r'$sync-down: ' '${e.message}');
+    }
+  }
+
+  Map<String, dynamic> _parameters(SyncReply reply, String what) {
+    if (reply.status != 200) {
+      throw SyncFailure('POST $what answered ${reply.status}: '
+          '${_start(reply.body)}');
+    }
+    final Object? body;
+    try {
+      body = jsonDecode(reply.body);
+    } on FormatException {
+      throw SyncFailure('POST $what did not answer JSON');
+    }
+    if (body is! Map<String, dynamic> || body['resourceType'] != 'Parameters') {
+      throw SyncFailure('POST $what did not answer a Parameters');
+    }
+    return body;
   }
 
   /// Deletes [key], with `If-Match` on [ifMatch]; returns the reply.

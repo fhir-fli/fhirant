@@ -1,0 +1,371 @@
+import 'package:fhirant_server/src/sync/decide.dart';
+import 'package:fhirant_server/src/sync/record_times.dart';
+import 'package:fhirant_server/src/sync/sync_version.dart';
+import 'package:test/test.dart';
+
+/// The level above settles each version sent up to it (Grey 2026-12-15):
+/// newest save wins, field by field for Patient, Practitioner, Organization
+/// and Location, whole for every other type; a delete against an edit, the
+/// later wins; what loses goes into the history first (HIPAA R18).
+void main() {
+  Map<String, dynamic> patient(Map<String, dynamic> fields) =>
+      {'resourceType': 'Patient', 'id': 'p1', ...fields};
+  Map<String, dynamic> order(Map<String, dynamic> fields) => {
+        'resourceType': 'MedicationRequest',
+        'id': 'm1',
+        'status': 'active',
+        'intent': 'order',
+        ...fields,
+      };
+  Held held(
+    Map<String, dynamic>? json,
+    Map<String, int> times, {
+    int? deletedAt,
+  }) =>
+      Held(json, RecordTimes(times, deletedAt: deletedAt), exists: true);
+
+  group('field by field (Patient)', () {
+    final base = patient({'gender': 'female', 'birthDate': '1990-01-01'});
+    final heldBase = held(base, {'gender': 10, 'birthDate': 10});
+
+    test('a field changed only below is taken', () {
+      final d = decide(
+        heldBase,
+        UpVersion(
+          json: patient({'gender': 'female', 'birthDate': '1991-01-01'}),
+          changed: {'birthDate': 20},
+          // Below changed the value it had from above (time 10): no clash.
+          replaced: {'birthDate': 10},
+        ),
+      );
+      expect(d.writes, hasLength(1));
+      expect(d.after.json!['birthDate'], '1991-01-01');
+      expect(d.after.times.fields['birthDate'], 20);
+      expect(d.clashes, isEmpty);
+    });
+
+    test('different fields changed above and below: both kept', () {
+      // Above, the phone number at 15; below, the address at 20, on a copy
+      // that never saw the phone number.
+      final above = patient({
+        'gender': 'female',
+        'birthDate': '1990-01-01',
+        'telecom': [
+          {'value': '0772 000 111'},
+        ],
+      });
+      final d = decide(
+        held(above, {'gender': 10, 'birthDate': 10, 'telecom': 15}),
+        UpVersion(
+          json: patient({
+            'gender': 'female',
+            'birthDate': '1990-01-01',
+            'address': [
+              {'city': 'Gulu'},
+            ],
+          }),
+          changed: {'address': 20},
+        ),
+      );
+      expect(d.after.json!['telecom'], [
+        {'value': '0772 000 111'},
+      ]);
+      expect(d.after.json!['address'], [
+        {'city': 'Gulu'},
+      ]);
+      expect(d.writes, hasLength(1));
+    });
+
+    test('the same field, later below: below wins', () {
+      final d = decide(
+        held(patient({'birthDate': '1992-02-02'}), {'birthDate': 15}),
+        UpVersion(
+          json: patient({'birthDate': '1991-01-01'}),
+          changed: {'birthDate': 20},
+          // Changed above (15) since below had it (10): a clash.
+          replaced: {'birthDate': 10},
+        ),
+      );
+      expect(d.after.json!['birthDate'], '1991-01-01');
+      expect(d.clashes, ['birthDate: kept from below']);
+    });
+
+    test(
+        'the same field, earlier below: above wins, and the lost value is '
+        'written to the history first', () {
+      final d = decide(
+        held(patient({'birthDate': '1992-02-02'}), {'birthDate': 25}),
+        UpVersion(
+          json: patient({'birthDate': '1991-01-01'}),
+          changed: {'birthDate': 20},
+        ),
+      );
+      expect(d.after.json!['birthDate'], '1992-02-02');
+      expect([
+        for (final w in d.writes) w.json!['birthDate'],
+      ], [
+        '1991-01-01',
+        '1992-02-02',
+      ]);
+      expect(d.clashes, ['birthDate: kept here']);
+    });
+
+    test('an equal time keeps the value above', () {
+      final d = decide(
+        held(patient({'birthDate': '1992-02-02'}), {'birthDate': 20}),
+        UpVersion(
+          json: patient({'birthDate': '1991-01-01'}),
+          changed: {'birthDate': 20},
+        ),
+      );
+      expect(d.after.json!['birthDate'], '1992-02-02');
+    });
+
+    test('a field removed below, later, is removed', () {
+      final d = decide(
+        heldBase,
+        UpVersion(
+          json: patient({'gender': 'female'}),
+          changed: {'birthDate': 20},
+        ),
+      );
+      expect(d.after.json!.containsKey('birthDate'), isFalse);
+      expect(d.after.times.fields['birthDate'], 20);
+    });
+
+    test('a version that changed nothing writes nothing', () {
+      final d = decide(heldBase, UpVersion(json: base, changed: const {}));
+      expect(d.writes, isEmpty);
+      expect(identical(d.after, heldBase), isTrue);
+    });
+  });
+
+  group('whole (MedicationRequest)', () {
+    const amoxicillin = {'text': 'amoxicillin 500 mg capsule'};
+    const azithromycin = {'text': 'azithromycin 250 mg tablet'};
+    const once = [
+      {'text': '1 capsule three times a day'},
+    ];
+    const twice = [
+      {'text': '2 capsules three times a day'},
+    ];
+
+    test(
+        'drug changed above, dose below later: the later whole order, never '
+        'a mix', () {
+      final d = decide(
+        held(
+          order({
+            'medicationCodeableConcept': azithromycin,
+            'dosageInstruction': once,
+          }),
+          {'medicationCodeableConcept': 15, 'dosageInstruction': 10},
+        ),
+        UpVersion(
+          json: order({
+            'medicationCodeableConcept': amoxicillin,
+            'dosageInstruction': twice,
+          }),
+          changed: {'dosageInstruction': 20},
+        ),
+      );
+      expect(d.after.json!['medicationCodeableConcept'], amoxicillin);
+      expect(d.after.json!['dosageInstruction'], twice);
+    });
+
+    test('dose below earlier: the order above, whole; below into history', () {
+      final above = order({
+        'medicationCodeableConcept': azithromycin,
+        'dosageInstruction': once,
+      });
+      final d = decide(
+        held(above, {'medicationCodeableConcept': 25, 'dosageInstruction': 10}),
+        UpVersion(
+          json: order({
+            'medicationCodeableConcept': amoxicillin,
+            'dosageInstruction': twice,
+          }),
+          changed: {'dosageInstruction': 20},
+        ),
+      );
+      expect(d.after.json, above);
+      expect(d.writes, hasLength(2));
+      expect(d.writes.first.json!['dosageInstruction'], twice);
+      expect(d.writes.last.json, above);
+    });
+  });
+
+  group('deletes', () {
+    final p = patient({'gender': 'female'});
+
+    test('a delete below later than every change above deletes it', () {
+      final d = decide(
+        held(p, {'gender': 10}),
+        const UpVersion(json: null, changed: {}, deletedAt: 20),
+      );
+      expect(d.after.present, isFalse);
+      expect(d.writes.single.json, isNull);
+      expect(d.after.times.deletedAt, 20);
+    });
+
+    test('an edit above later than the delete below keeps the record', () {
+      final d = decide(
+        held(p, {'gender': 30}),
+        const UpVersion(json: null, changed: {}, deletedAt: 20),
+      );
+      expect(d.after.json, p);
+      expect([for (final w in d.writes) w.json], [null, p]);
+    });
+
+    test('an edit below later than the delete above brings it back', () {
+      final d = decide(
+        held(null, {'gender': 10}, deletedAt: 15),
+        UpVersion(json: patient({'gender': 'male'}), changed: {'gender': 20}),
+      );
+      expect(d.after.json!['gender'], 'male');
+    });
+
+    test(
+        'an edit below earlier than the delete above: deleted, the edit in '
+        'the history', () {
+      final d = decide(
+        held(null, {'gender': 10}, deletedAt: 25),
+        UpVersion(json: patient({'gender': 'male'}), changed: {'gender': 20}),
+      );
+      expect(d.after.present, isFalse);
+      expect([for (final w in d.writes) w.json?['gender']], ['male', null]);
+    });
+
+    test('a delete of what is not held writes nothing', () {
+      final d = decide(
+        Held.nothing,
+        const UpVersion(json: null, changed: {}, deletedAt: 20),
+      );
+      expect(d.writes, isEmpty);
+    });
+  });
+
+  test('a record new below is written as sent', () {
+    final p = patient({'gender': 'female'});
+    final d = decide(Held.nothing, UpVersion(json: p, changed: {'gender': 5}));
+    expect(d.writes.single.json, p);
+    expect(d.after.times.fields, {'gender': 5});
+  });
+
+  group('a record with no field but its id', () {
+    // Measured 2026-12-15: `Patient/{id}` with nothing else changed no
+    // field, so it never went up (server_sync_test, 'a first sync takes one
+    // call each way'). Its making is a save of its own.
+    final bare = patient({});
+
+    test('new below, is written', () {
+      final d = decide(
+        Held.nothing,
+        UpVersion(json: bare, changed: const {}, createdAt: 5),
+      );
+      expect(d.writes.single.json, bare);
+    });
+
+    test('made again below after a delete above, later, comes back', () {
+      final d = decide(
+        held(null, const {}, deletedAt: 10),
+        UpVersion(json: bare, changed: const {}, createdAt: 20),
+      );
+      expect(d.writes.last.json, bare);
+      expect(d.after.present, isTrue);
+    });
+
+    test('made again below before a delete above, the delete stands', () {
+      final d = decide(
+        held(null, const {}, deletedAt: 30),
+        UpVersion(json: bare, changed: const {}, createdAt: 20),
+      );
+      expect(d.after.present, isFalse);
+    });
+
+    test('already held above, writes nothing', () {
+      final d = decide(
+        held(patient({'gender': 'male'}), {'gender': 10}),
+        UpVersion(json: bare, changed: const {}, createdAt: 20),
+      );
+      expect(d.writes, isEmpty);
+    });
+  });
+
+  group('a clock more than 5 minutes ahead', () {
+    final now = DateTime.utc(2026, 12, 15, 12);
+    final ahead = now.add(const Duration(minutes: 6)).millisecondsSinceEpoch;
+    final justAhead =
+        now.add(const Duration(minutes: 4)).millisecondsSinceEpoch;
+
+    test('wins no clash', () {
+      final d = decide(
+        held(patient({'birthDate': '1992-02-02'}), {'birthDate': 1}),
+        UpVersion(
+          json: patient({'birthDate': '1991-01-01'}),
+          changed: {'birthDate': ahead},
+        ).distrustingAfter(now),
+      );
+      expect(d.after.json!['birthDate'], '1992-02-02');
+    });
+
+    test('still reaches a store that does not have the record', () {
+      final d = decide(
+        Held.nothing,
+        UpVersion(
+          json: patient({'birthDate': '1991-01-01'}),
+          changed: {'birthDate': ahead},
+        ).distrustingAfter(now),
+      );
+      expect(d.after.json!['birthDate'], '1991-01-01');
+      expect(d.after.times.fields['birthDate'], 0);
+    });
+
+    test('within 5 minutes is believed', () {
+      final v = UpVersion(
+        json: patient({'birthDate': '1991-01-01'}),
+        changed: {'birthDate': justAhead},
+      ).distrustingAfter(now);
+      expect(v.changed['birthDate'], justAhead);
+    });
+  });
+
+  group('field times', () {
+    SyncVersion v(String id, int at, Map<String, dynamic>? json) =>
+        SyncVersion(id, DateTime.fromMillisecondsSinceEpoch(at), json);
+
+    test('a version with no row: changed fields at its own save time', () {
+      final times = timesThrough(
+        [
+          v('1', 10, patient({'gender': 'female', 'birthDate': '1990-01-01'})),
+          v('2', 20, patient({'gender': 'male', 'birthDate': '1990-01-01'})),
+          v('3', 30, null),
+          v('4', 40, patient({'gender': 'male'})),
+        ],
+        const {},
+      );
+      expect(times[0].fields, {'gender': 10, 'birthDate': 10});
+      expect(times[1].fields, {'gender': 20, 'birthDate': 10});
+      expect(times[2].deletedAt, 30);
+      expect(times[3].fields, {'gender': 40, 'birthDate': 10});
+      expect(changedTimes(times[0], times[1]), {'gender': 20});
+    });
+
+    test('a row is believed only for the content it was written for', () {
+      final p = patient({'gender': 'female'});
+      final row = (
+        hash: contentHash(p),
+        times: const RecordTimes({'gender': 5}).toJson(),
+      );
+      expect(
+        timesThrough([v('1', 10, p)], {'1': row}).single.fields,
+        {'gender': 5},
+      );
+      final other = patient({'gender': 'male'});
+      expect(
+        timesThrough([v('1', 10, other)], {'1': row}).single.fields,
+        {'gender': 10},
+      );
+    });
+  });
+}

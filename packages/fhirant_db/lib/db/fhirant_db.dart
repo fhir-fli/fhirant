@@ -1,13 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' show Random, min;
+import 'dart:math' show min;
 
 import 'package:drift/drift.dart';
 import 'package:drift/isolate.dart' show DriftRemoteException;
 import 'package:drift/native.dart';
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhir_r4_db/fhir_r4_db.dart';
-import 'package:fhirant_db/db/field_stamps.dart';
 import 'package:fhirant_db/db/server_types.dart';
 import 'package:fhirant_db/db/spec_tag.dart';
 import 'package:fhirant_db/db/store_cipher.dart';
@@ -31,7 +30,7 @@ class FhirAntDb extends FhirDb {
   }
 
   @override
-  int get schemaVersion => 40;
+  int get schemaVersion => 41;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -47,7 +46,7 @@ class FhirAntDb extends FhirDb {
           await _createSyncLeaseTable();
           await _createBackendServiceTables();
           await _createAuditForwardingTables();
-          await _createSyncClockTable();
+          await _createSyncTimesTable();
           await _createDeviceInvitationsTable();
           await _createDefinitionGenerationTable();
           await _createDeviceLogRelayTable();
@@ -66,19 +65,87 @@ class FhirAntDb extends FhirDb {
         beforeOpen: prepareStore,
       );
 
-  /// This store's hybrid logical clock and its id, for the field stamps a
-  /// sync compares (field_stamps.dart). Schema 36. One row, made at the
-  /// first save. Not in a backup ([deviceOnlyTables]): a restored copy is
-  /// another store, with an id and a clock of its own.
-  Future<void> _createSyncClockTable() async {
+  /// When each field of each synced version got its value (schema 41):
+  /// one row per version a sync wrote, or decided, keyed by `resource_key`
+  /// (`Patient/123`) and `version_id`, with `content_hash`, a digest of the
+  /// version's content, and `times`, a JSON object of field name to save
+  /// time (milliseconds since 1970). The times live here, never inside the
+  /// record (Grey 2026-12-15: the level above decides a clash and keeps the
+  /// field times in its own table, as PowerSync's per-field columns do). A
+  /// row whose digest no longer matches its version's content (a restore
+  /// renumbers versions) is not believed; the reader checks it.
+  /// One `resource_key` column, not `resource_type` + `id`:
+  /// [restoreEncrypted] treats a table with those two columns as part of
+  /// the FHIR record.
+  Future<void> _createSyncTimesTable() async {
     await customStatement('''
-      CREATE TABLE IF NOT EXISTS sync_clock (
-        id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
-        node TEXT NOT NULL,
-        l INTEGER NOT NULL,
-        c INTEGER NOT NULL
+      CREATE TABLE IF NOT EXISTS sync_times (
+        resource_key TEXT NOT NULL,
+        version_id TEXT NOT NULL,
+        content_hash TEXT NOT NULL,
+        times TEXT NOT NULL,
+        PRIMARY KEY (resource_key, version_id)
       )
     ''');
+  }
+
+  /// The `sync_times` rows of each of [resourceKeys]: by key, then by
+  /// version id, the row's content digest and times (JSON). A key with no
+  /// rows is absent. Any number of keys, read 400 at a time.
+  Future<Map<String, Map<String, ({String hash, String times})>>> syncTimes(
+    List<String> resourceKeys,
+  ) async {
+    final out = <String, Map<String, ({String hash, String times})>>{};
+    for (var i = 0; i < resourceKeys.length; i += 400) {
+      final chunk = resourceKeys.sublist(i, min(i + 400, resourceKeys.length));
+      final rows = await customSelect(
+        'SELECT resource_key, version_id, content_hash, times FROM sync_times '
+        'WHERE resource_key IN (${List.filled(chunk.length, '?').join(', ')})',
+        variables: [for (final k in chunk) Variable.withString(k)],
+      ).get();
+      for (final row in rows) {
+        (out[row.read<String>('resource_key')] ??=
+            {})[row.read<String>('version_id')] = (
+          hash: row.read<String>('content_hash'),
+          times: row.read<String>('times'),
+        );
+      }
+    }
+    return out;
+  }
+
+  /// The newest version id the store holds of [resourceType]/[id], a
+  /// delete's tombstone included, or null when it never held it. Version
+  /// ids here count up from 1 (`versionIdAsTime` is false).
+  Future<String?> latestVersionId(String resourceType, String id) async {
+    const where = ' WHERE resource_type = ? AND id = ?';
+    final row = await customSelect(
+      'SELECT version_id FROM ${_versionsSql(where)} '
+      'ORDER BY CAST(version_id AS INTEGER) DESC LIMIT 1',
+      variables: [
+        Variable.withString(resourceType),
+        Variable.withString(id),
+        Variable.withString(resourceType),
+        Variable.withString(id),
+      ],
+    ).getSingleOrNull();
+    return row?.read<String>('version_id');
+  }
+
+  /// Records the field times of version [versionId] of [resourceKey], whose
+  /// content digests to [contentHash]; replaces a row already there.
+  Future<void> setSyncTimes(
+    String resourceKey,
+    String versionId, {
+    required String contentHash,
+    required String times,
+  }) async {
+    await customStatement(
+      'INSERT INTO sync_times (resource_key, version_id, content_hash, times) '
+      'VALUES (?, ?, ?, ?) ON CONFLICT(resource_key, version_id) DO UPDATE '
+      'SET content_hash = excluded.content_hash, times = excluded.times',
+      [resourceKey, versionId, contentHash, times],
+    );
   }
 
   /// One-time codes an administrator makes so one phone can register
@@ -440,7 +507,6 @@ class FhirAntDb extends FhirDb {
   /// copied one would read as a run here.
   static const Set<String> deviceOnlyTables = {
     'sync_lease',
-    'sync_clock',
     'device_identity',
     'audit_forwarding',
     'audit_outbox',
@@ -1166,135 +1232,12 @@ class FhirAntDb extends FhirDb {
     bool mergeTags = true,
     bool asServer = false,
   }) async {
-    // The server's own writes (the specification load) are no one's
-    // change to sync, and carry no stamps.
-    if (asServer) {
-      return fhirDao.saveResource(
-        resource,
-        ifMatchVersion: ifMatchVersion,
-        mergeTags: mergeTags,
-        asServer: true,
-      );
-    }
-    return transaction(() async {
-      final stamped = (await _stamped([resource])).single;
-      final saved = await fhirDao.saveResource(
-        stamped,
-        ifMatchVersion: ifMatchVersion,
-        mergeTags: mergeTags,
-      );
-      await _keepClock();
-      return saved;
-    });
-  }
-
-  StoreClock? _clock;
-  Future<StoreClock>? _clockReading;
-
-  /// This store's clock, read once (made at the first save).
-  ///
-  /// The clock is kept, not the Future that read it: a completed Future
-  /// runs its listeners in the zone it was made in, so a save in another
-  /// zone waited on that zone (measured 2026-12-07: in the app's widget
-  /// test, the sign-out's audit save, in a real-async zone, waited forever
-  /// on the clock read in the test's fake-async zone). Only two first reads
-  /// at once share the reading Future, so the store has one clock.
-  Future<StoreClock> get storeClock async {
-    final held = _clock;
-    if (held != null) return held;
-    final read = await (_clockReading ??= _readClock());
-    return _clock ??= read;
-  }
-
-  Future<StoreClock> _readClock() async {
-    final rows =
-        await customSelect('SELECT node, l, c FROM sync_clock WHERE id = 1')
-            .get();
-    if (rows.isNotEmpty) {
-      final row = rows.single;
-      return StoreClock(
-        row.read<String>('node'),
-        l: row.read<int>('l'),
-        c: row.read<int>('c'),
-      );
-    }
-    final random = Random.secure();
-    final node = List.generate(
-      8,
-      (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-    ).join();
-    await customStatement(
-      'INSERT INTO sync_clock (id, node, l, c) VALUES (1, ?, 0, 0)',
-      [node],
+    return fhirDao.saveResource(
+      resource,
+      ifMatchVersion: ifMatchVersion,
+      mergeTags: mergeTags,
+      asServer: asServer,
     );
-    return StoreClock(node);
-  }
-
-  /// The stored JSON of each of [resources] that has an id and is held, by
-  /// `Type/id`.
-  Future<Map<String, Map<String, dynamic>>> _storedJson(
-    List<fhir.Resource> resources,
-  ) async {
-    final wanted = {
-      for (final r in resources)
-        if (r.id?.valueString != null)
-          (r.resourceType.name, r.id!.valueString!),
-    }.toList();
-    final out = <String, Map<String, dynamic>>{};
-    for (var i = 0; i < wanted.length; i += 400) {
-      final chunk = wanted.sublist(i, min(i + 400, wanted.length));
-      final rows = await customSelect(
-        'SELECT resource_type, id, resource FROM resources '
-        'WHERE (resource_type, id) IN '
-        "(VALUES ${List.filled(chunk.length, '(?, ?)').join(', ')})",
-        variables: [
-          for (final (type, id) in chunk) ...[
-            Variable.withString(type),
-            Variable.withString(id),
-          ],
-        ],
-      ).get();
-      for (final row in rows) {
-        out['${row.read<String>('resource_type')}/${row.read<String>('id')}'] =
-            jsonDecode(row.read<String>('resource')) as Map<String, dynamic>;
-      }
-    }
-    return out;
-  }
-
-  /// Writes the clock where it now stands, so a restart never runs it back.
-  Future<void> _keepClock() async {
-    final clock = await storeClock;
-    await customStatement(
-      'UPDATE sync_clock SET l = ?, c = ? WHERE id = 1',
-      [clock.l, clock.c],
-    );
-  }
-
-  /// [resources] with their field stamps ([stampSave]) over what the store
-  /// holds of each now. A stamp received more than [maxClockDrift] ahead
-  /// of this device's clock is kept with its time not trusted.
-  Future<List<fhir.Resource>> _stamped(List<fhir.Resource> resources) async {
-    final clock = await storeClock;
-    final out = <fhir.Resource>[];
-    // What is stored of the list, in one query per 400 (a save of a list is
-    // a handful of statements, not one per resource: transaction_held_
-    // creates_test). Two versions of one resource in one list: the second
-    // is over the first, not over what is stored.
-    final pending = await _storedJson(resources);
-    for (final resource in resources) {
-      final id = resource.id?.valueString;
-      final key = '${resource.resourceType.name}/$id';
-      Map<String, dynamic>? previous;
-      if (id != null) previous = pending[key];
-      final json = resource.toJson();
-      final stamps =
-          stampSave(previous: previous, incoming: json, clock: clock);
-      final stamped = withStamps(json, stamps);
-      if (id != null) pending[key] = stamped;
-      out.add(fhir.Resource.fromJson(stamped));
-    }
-    return out;
   }
 
   /// See [FhirDao.saveResources]: a first version is stored once, and a
@@ -1305,14 +1248,8 @@ class FhirAntDb extends FhirDb {
   Future<bool> saveResources(
     List<fhir.Resource> resourcesList, {
     bool asServer = false,
-  }) async {
-    if (asServer) return fhirDao.saveResources(resourcesList, asServer: true);
-    return transaction(() async {
-      final ok = await fhirDao.saveResources(await _stamped(resourcesList));
-      await _keepClock();
-      return ok;
-    });
-  }
+  }) =>
+      fhirDao.saveResources(resourcesList, asServer: asServer);
 
   /// Saves [resourcesList] in one transaction and returns each as stored
   /// (version, lastUpdated), in the order given; a failure is thrown and
@@ -1322,12 +1259,7 @@ class FhirAntDb extends FhirDb {
   Future<List<fhir.Resource>> saveResourceList(
     List<fhir.Resource> resourcesList,
   ) =>
-      transaction(() async {
-        final saved =
-            await fhirDao.saveResourceList(await _stamped(resourcesList));
-        await _keepClock();
-        return saved;
-      });
+      fhirDao.saveResourceList(resourcesList);
 
   /// Which of [resourcesList] the store already holds a current version of,
   /// as `Type/id` keys. One query; a resource with no id is held by nothing.

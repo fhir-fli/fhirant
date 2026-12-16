@@ -112,8 +112,11 @@ void main() {
     final jobs = SyncJobs(heartbeat: const Duration(milliseconds: 20));
     final a = serverOn(jobs);
     final ha = a.createHandler(a.createRouter());
-    await db.saveResource(
-      fhir.Patient.fromJson({'resourceType': 'Patient', 'id': 'only-here'}),
+    // Nothing here to send up: the run's first call to the peer is the
+    // read of its history, and the record it would bring down is its next
+    // write.
+    await peer.db.saveResource(
+      fhir.Patient.fromJson({'resourceType': 'Patient', 'id': 'only-there'}),
     );
 
     expect((await ha(kick(peerUrl))).statusCode, 202);
@@ -127,7 +130,7 @@ void main() {
     await job.done.timeout(const Duration(seconds: 60));
     expect(job.error, contains('Another sync took over'));
     expect(
-      await peer.db.getResource(fhir.R4ResourceType.Patient, 'only-here'),
+      await db.getResource(fhir.R4ResourceType.Patient, 'only-there'),
       isNull,
     );
     // Not its lease to release: the other holder keeps it, and the status

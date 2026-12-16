@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:fhirant_server/src/utils/smart_scopes.dart';
 import 'package:test/test.dart';
 
-/// The per-route table of what each of the 103 routes asks a caller for
+/// The per-route table of what each of the 105 routes asks a caller for
 /// (REVIEW-2026-09-17 ST2b): the SMART permission `authorizeRequest`
 /// derives from the method and path, the resource type it derives it on,
 /// and the class of rule that applies before the scope check. The list is
@@ -116,6 +116,10 @@ void main() {
     ('GET', r'/$reindex-status', 'r', '-', 'system'),
     ('POST', r'/$sync', 'r', '-', 'system'),
     ('GET', r'/$sync-status', 'r', '-', 'system'),
+    // The level above's side of a sync (sync/upper_side.dart): each record
+    // read or written inside is checked against the caller's scopes.
+    ('POST', r'/$sync-up', 'r', '-', 'rootData'),
+    ('POST', r'/$sync-down', 'r', '-', 'rootData'),
     ('POST', r'/$backup', 'r', '-', 'system'),
     ('POST', r'/$restore', 'r', '-', 'system'),
     ('GET', r'/$fhirpath', 'r', '-', 'rootData'),
@@ -196,7 +200,7 @@ void main() {
     final rows = table.map((r) => '${r.$1} ${r.$2}').toSet();
     expect(routes.difference(rows), isEmpty, reason: 'routes with no row');
     expect(rows.difference(routes), isEmpty, reason: 'rows with no route');
-    expect(table, hasLength(103));
+    expect(table, hasLength(105));
   });
 
   test('each row says what authorizeRequest derives for its route', () {

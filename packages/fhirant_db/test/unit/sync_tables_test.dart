@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:drift/native.dart';
+import 'package:fhir_r4/fhir_r4.dart' show Patient, R4ResourceType;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:test/test.dart';
 
@@ -94,6 +95,72 @@ void main() {
         FhirAntDb.serverStateTables,
         containsAll(<String>['sync_peers', 'sync_pairs']),
       );
+    });
+
+    test('field times are kept per version, read by key, replaced on write',
+        () async {
+      await db.setSyncTimes(
+        'Patient/x',
+        '1',
+        contentHash: 'h1',
+        times: '{"f":{"gender":1}}',
+      );
+      await db.setSyncTimes(
+        'Patient/x',
+        '2',
+        contentHash: 'h2',
+        times: '{"f":{"gender":2}}',
+      );
+      await db.setSyncTimes(
+        'Patient/x',
+        '2',
+        contentHash: 'h2b',
+        times: '{"f":{"gender":3}}',
+      );
+      await db.setSyncTimes(
+        'Patient/y',
+        '1',
+        contentHash: 'h',
+        times: '{}',
+      );
+      final rows = await db.syncTimes(['Patient/x', 'Patient/z']);
+      expect(rows.keys, ['Patient/x']);
+      expect(
+        rows['Patient/x']!['1'],
+        (hash: 'h1', times: '{"f":{"gender":1}}'),
+      );
+      expect(
+        rows['Patient/x']!['2'],
+        (hash: 'h2b', times: '{"f":{"gender":3}}'),
+      );
+      // More keys than one query's 400.
+      final many = await db.syncTimes([
+        for (var i = 0; i < 900; i++) 'Patient/n$i',
+        'Patient/y',
+      ]);
+      expect(many.keys, ['Patient/y']);
+    });
+
+    test(
+        'field times travel with a backup: neither device-only nor '
+        'server state', () {
+      expect(FhirAntDb.deviceOnlyTables, isNot(contains('sync_times')));
+      expect(FhirAntDb.serverStateTables, isNot(contains('sync_times')));
+    });
+
+    test('the newest version id counts a delete', () async {
+      expect(await db.latestVersionId('Patient', 'v'), isNull);
+      await db.saveResource(
+        Patient.fromJson({'resourceType': 'Patient', 'id': 'v'}),
+      );
+      await db.saveResource(
+        Patient.fromJson(
+          {'resourceType': 'Patient', 'id': 'v', 'gender': 'male'},
+        ),
+      );
+      expect(await db.latestVersionId('Patient', 'v'), '2');
+      await db.deleteResource(R4ResourceType.Patient, 'v');
+      expect(await db.latestVersionId('Patient', 'v'), '3');
     });
   });
 }

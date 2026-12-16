@@ -6,19 +6,23 @@ import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/fhirant_server.dart';
 import 'package:fhirant_server/src/services/disk_space.dart';
-import 'package:fhirant_server/src/sync/merge.dart';
+import 'package:fhirant_server/src/sync/decide.dart';
+import 'package:fhirant_server/src/sync/record_times.dart';
 import 'package:fhirant_server/src/sync/sync_endpoint.dart';
 import 'package:fhirant_server/src/sync/sync_job.dart';
+import 'package:fhirant_server/src/sync/sync_wire.dart';
 import 'package:shelf/shelf.dart';
 import 'package:test/test.dart';
 
 import 'test_helpers.dart';
 
 /// `$sync` between two running servers, each with its own store, the peer
-/// over a real socket (Grey, 2026-10-30 and 2026-11-19: new resources are
-/// copied, a field changed on one side takes that change, a field both
-/// changed takes the newer save by each server's own clock, every version
-/// stays in history).
+/// over a real socket. This server is the lower side and the peer the
+/// level above (Grey 2026-12-15: the level above settles every clash). New
+/// records go both ways; a field changed on one side takes that change; a
+/// field both changed takes the later save, by the field times each save
+/// carries up (`$sync-up`); every version saved here reaches the peer's
+/// history, and the current record comes down (`$sync-down`).
 void main() {
   // Every peer is https; one identity serves them all here.
   final tls = TestTls();
@@ -63,7 +67,6 @@ void main() {
     String? token,
     Handler? on,
     String? caller,
-    bool? upstream,
   }) async {
     final handler = on ?? here.handler;
     final kick = await handler(
@@ -77,8 +80,6 @@ void main() {
           'parameter': [
             {'name': 'peer', 'valueUrl': peerUrl},
             if (token != null) {'name': 'token', 'valueString': token},
-            if (upstream != null)
-              {'name': 'upstream', 'valueBoolean': upstream},
           ],
         }),
       ),
@@ -134,13 +135,6 @@ void main() {
     await db.deleteResource(fhir.R4ResourceType.Patient, id);
   }
 
-  const patient = {
-    'resourceType': 'Patient',
-    'id': 'p1',
-    'gender': 'female',
-    'birthDate': '1980-01-01',
-  };
-
   const start = {
     'id': 'p1',
     'gender': 'female',
@@ -179,9 +173,8 @@ void main() {
     );
   });
 
-  test(
-      'a first sync copies in one batch each way, and the next reads no '
-      "resource's history", () async {
+  test('a first sync takes one call each way, and the next sends nothing up',
+      () async {
     for (final id in ['h1', 'h2', 'h3']) {
       await save(here.db, {'id': id});
     }
@@ -193,9 +186,10 @@ void main() {
 
     expect(count(first, 'writtenToPeer'), 3);
     expect(count(first, 'writtenHere'), 2);
-    // One transaction to the peer, no write of its own per resource, and no
-    // resource's history read: the copies came from the history pages.
-    expect(peerRequests.where((r) => r == 'POST transaction'), hasLength(1));
+    // One call up with the three, one call down for all five, no write of
+    // its own per record and no record's history read at the peer.
+    expect(peerRequests.where((r) => r == r'POST $sync-up'), hasLength(1));
+    expect(peerRequests.where((r) => r == r'POST $sync-down'), hasLength(1));
     expect(peerRequests.where((r) => r.startsWith('PUT ')), isEmpty);
     final perResource = RegExp('^GET [A-Za-z]+/[^/]+/_history');
     expect(peerRequests.where(perResource.hasMatch), isEmpty);
@@ -209,10 +203,11 @@ void main() {
     peerRequests.clear();
     final second = await sync();
 
-    // The first sync's own writes are all the two sides show; each is the
-    // version it recorded, so none is read or written again.
-    expect(count(second, 'considered'), 5);
-    expect(count(second, 'unchanged'), 5);
+    // The first sync's own writes are all the two sides show (the peer's
+    // scan came after the upload, so its writes are behind its cursor);
+    // each is the version it recorded, so none goes up or comes down again.
+    expect(count(second, 'considered'), greaterThan(0));
+    expect(count(second, 'unchanged'), count(second, 'considered'));
     expect(count(second, 'writtenToPeer'), 0);
     expect(count(second, 'writtenHere'), 0);
     expect(peerRequests.where(perResource.hasMatch), isEmpty);
@@ -242,29 +237,26 @@ void main() {
     final perResource = RegExp('^GET [A-Za-z]+/[^/]+/_history');
     expect(peerRequests.where(perResource.hasMatch), isEmpty);
     expect(peerRequests.where((r) => r.startsWith('PUT ')), isEmpty);
-    expect(peerRequests.where((r) => r == 'POST batch'), hasLength(1));
-    expect(peerRequests.where((r) => r == 'POST transaction'), hasLength(1));
+    expect(peerRequests.where((r) => r == r'POST $sync-up'), hasLength(1));
+    expect(peerRequests.where((r) => r == r'POST $sync-down'), hasLength(1));
     for (final id in ['h1', 'h2', 'h3']) {
       expect(await read(there.db, id), isNotNull);
     }
     for (final id in ['t1', 't2']) {
       expect(await read(here.db, id), isNotNull);
     }
-    // The five this run wrote are all the next run sees, each unchanged.
+    // What this run wrote is all the next run sees, each unchanged.
     final again = await sync();
-    expect(count(again, 'unchanged'), 5);
+    expect(count(again, 'unchanged'), count(again, 'considered'));
     expect(count(again, 'writtenToPeer') + count(again, 'writtenHere'), 0);
   });
 
-  test(
-      'one record whose history the peer will not give holds back only '
-      'itself', () async {
+  test('one record the level above refuses holds back only itself', () async {
     await save(here.db, {'id': 'seed'});
     await sync();
     final cursor = await here.db.syncCursor(peerUrl);
     for (final id in ['a', 'bad', 'c']) {
-      await save(here.db, {'id': id});
-      await save(there.db, {'id': id, 'gender': 'other'});
+      await save(here.db, {'id': id, 'gender': 'male'});
     }
     final report = SyncReport();
     await Synchronizer(
@@ -278,9 +270,9 @@ void main() {
         ),
       ),
       remote: SyncClient(
-        _ReadsRefused(
+        _RefusesOne(
           RemoteEndpoint(Uri.parse(peerUrl), client: tls.client()),
-          'Patient/bad/_history',
+          'Patient/bad',
         ),
       ),
       report: report,
@@ -288,13 +280,52 @@ void main() {
     expect(report.failures, hasLength(1), reason: '${report.failures}');
     expect(report.failures.single, startsWith('Patient/bad:'));
     for (final id in ['a', 'c']) {
-      expect((await read(here.db, id))!['gender'], 'other');
+      expect((await read(there.db, id))!['gender'], 'male');
     }
     // Not past the refused one: the next run takes it up again.
     expect(
       (await here.db.syncCursor(peerUrl))!.localSince,
       cursor!.localSince,
     );
+  });
+
+  test(
+      'a record the level above could not settle (412) moves no cursor, '
+      'and goes up next run', () async {
+    await save(here.db, {'id': 'seed'});
+    await sync();
+    for (final id in ['a', 'raced']) {
+      await save(here.db, {'id': id, 'gender': 'male'});
+    }
+    final cursor = await here.db.syncCursor(peerUrl);
+    final report = SyncReport();
+    await Synchronizer(
+      db: here.db,
+      peer: peerUrl,
+      local: SyncClient(
+        LocalEndpoint(
+          here.server.routerHandler,
+          Uri.parse('http://localhost:8080'),
+          null,
+        ),
+      ),
+      remote: SyncClient(
+        _RefusesOne(
+          RemoteEndpoint(Uri.parse(peerUrl), client: tls.client()),
+          'Patient/raced',
+          status: 412,
+        ),
+      ),
+      report: report,
+    ).run();
+    expect(report.retryLater, hasLength(1), reason: '${report.failures}');
+    expect(
+      (await here.db.syncCursor(peerUrl))!.localSince,
+      cursor!.localSince,
+    );
+    final r = await sync();
+    expect(r['failure'], isNull);
+    expect((await read(there.db, 'raced'))!['gender'], 'male');
   });
 
   test(
@@ -321,7 +352,9 @@ void main() {
     expect(peerRequests.where((r) => r.startsWith('POST')), isEmpty);
   });
 
-  test('copies past 500 go in more than one batch', () async {
+  // 17-24 s alone (2026-12-15), past the 30 s default under a full run.
+  test('records past 500 go up in more than one call',
+      timeout: const Timeout(Duration(minutes: 3)), () async {
     await here.db.saveResources([
       for (var i = 0; i < 501; i++) fhir.Patient(id: 'p$i'.toFhirString),
     ]);
@@ -330,7 +363,7 @@ void main() {
 
     expect(count(r, 'writtenToPeer'), 501);
     expect(r['failure'], isNull);
-    expect(peerRequests.where((r) => r == 'POST transaction'), hasLength(2));
+    expect(peerRequests.where((r) => r == r'POST $sync-up'), hasLength(2));
     expect(
       await there.db.getResourceCount(fhir.R4ResourceType.Patient),
       501,
@@ -443,7 +476,7 @@ void main() {
     final r = await sync();
 
     expect(r['conflict'], hasLength(1));
-    expect(r['conflict']!.single, contains('birthDate: local kept'));
+    expect(r['conflict']!.single, contains('birthDate: kept from below'));
     for (final db in [here.db, there.db]) {
       expect((await read(db, 'p1'))!['birthDate'], '1981-01-01');
     }
@@ -457,13 +490,13 @@ void main() {
 
     final r = await sync();
 
-    expect(r['conflict']!.single, contains('birthDate: remote kept'));
+    expect(r['conflict']!.single, contains('birthDate: kept here'));
     for (final db in [here.db, there.db]) {
       expect((await read(db, 'p1'))!['birthDate'], '1982-01-01');
     }
   });
 
-  test("every version stays in each side's history", () async {
+  test("every version saved here stays in the peer's history", () async {
     await save(here.db, start);
     await sync();
     await save(here.db, {...start, 'gender': 'male'});
@@ -514,10 +547,19 @@ void main() {
       await here.db.getResourceCount(fhir.R4ResourceType.AuditEvent),
       greaterThan(0),
     );
-    expect(
-      await there.db.getResourceCount(fhir.R4ResourceType.AuditEvent),
-      0,
-    );
+    // The peer keeps its own log of the calls it was sent; none of this
+    // side's entries is among them.
+    final ours = {
+      for (final e
+          in await here.db.getResourcesByType(fhir.R4ResourceType.AuditEvent))
+        e.id?.valueString,
+    };
+    final theirs = {
+      for (final e
+          in await there.db.getResourcesByType(fhir.R4ResourceType.AuditEvent))
+        e.id?.valueString,
+    };
+    expect(ours.intersection(theirs), isEmpty);
     expect(r['failure'], isNull);
     expect(
       syncSkippedTypes,
@@ -551,27 +593,24 @@ void main() {
         (await db.getResource(fhir.R4ResourceType.CodeSystem, id))
             ?.toJson()['title'] as String?;
 
-    for (final upstream in [false, true]) {
-      test('is neither copied nor merged${upstream ? ', upstream' : ''}',
-          () async {
-        await specLoad(here.db, 'only-here', 'here');
-        await specLoad(there.db, 'only-there', 'there');
-        await specLoad(here.db, 'both', 'here');
-        await specLoad(there.db, 'both', 'there');
-        await save(here.db, start);
+    test('is neither copied nor settled', () async {
+      await specLoad(here.db, 'only-here', 'here');
+      await specLoad(there.db, 'only-there', 'there');
+      await specLoad(here.db, 'both', 'here');
+      await specLoad(there.db, 'both', 'there');
+      await save(here.db, start);
 
-        final r = await sync(upstream: upstream);
+      final r = await sync();
 
-        expect(r['failure'], isNull);
-        expect(await title(there.db, 'only-here'), isNull);
-        expect(await title(here.db, 'only-there'), isNull);
-        expect(await title(here.db, 'both'), 'here');
-        expect(await title(there.db, 'both'), 'there');
-        // The patient alone was considered and copied.
-        expect(count(r, 'considered'), 1);
-        expect(await read(there.db, 'p1'), isNotNull);
-      });
-    }
+      expect(r['failure'], isNull);
+      expect(await title(there.db, 'only-here'), isNull);
+      expect(await title(here.db, 'only-there'), isNull);
+      expect(await title(here.db, 'both'), 'here');
+      expect(await title(there.db, 'both'), 'there');
+      // The patient alone was considered and copied.
+      expect(count(r, 'considered'), 1);
+      expect(await read(there.db, 'p1'), isNotNull);
+    });
 
     // A client save drops the tag (FhirDao.serverOwnedTags): an
     // administrator's edit.
@@ -600,7 +639,7 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 3));
         await specLoad(later, 'cs', 'stock-later-side');
 
-        final r = await sync(upstream: true);
+        final r = await sync();
 
         expect(r['failure'], isNull);
         expect(await title(here.db, 'cs'), 'ADMIN EDIT');
@@ -623,12 +662,11 @@ void main() {
       });
     }
 
-    test('to an upstream without it, only the edit goes, not the copy',
-        () async {
+    test('to a peer without it, only the edit goes, not the copy', () async {
       await specLoad(here.db, 'cs', 'stock');
       await edit(here.db, 'cs', 'ADMIN EDIT');
 
-      final r = await sync(upstream: true);
+      final r = await sync();
 
       expect(r['failure'], isNull);
       expect(
@@ -645,11 +683,11 @@ void main() {
 
     test('after a first sync, only the edit goes up too', () async {
       await save(here.db, start);
-      expect((await sync(upstream: true))['failure'], isNull);
+      expect((await sync())['failure'], isNull);
       await specLoad(here.db, 'cs', 'stock');
       await edit(here.db, 'cs', 'ADMIN EDIT');
 
-      final r = await sync(upstream: true);
+      final r = await sync();
 
       expect(r['failure'], isNull);
       expect(
@@ -666,35 +704,35 @@ void main() {
 
     test(
         'after a first sync, a copy deleted and made again goes up in one '
-        'Bundle', () async {
+        'call', () async {
       await save(here.db, start);
-      expect((await sync(upstream: true))['failure'], isNull);
+      expect((await sync())['failure'], isNull);
       await specLoad(here.db, 'cs', 'stock');
       await Future<void>.delayed(const Duration(milliseconds: 3));
       await here.db.deleteResource(fhir.R4ResourceType.CodeSystem, 'cs');
       await edit(here.db, 'cs', 'RECREATED');
       peerRequests.clear();
 
-      final r = await sync(upstream: true);
+      final r = await sync();
 
       expect(r['failure'], isNull);
       expect(await title(there.db, 'cs'), 'RECREATED');
       expect(
-        peerRequests.where((q) => q.startsWith('POST history')),
+        peerRequests.where((q) => q == r'POST $sync-up'),
         hasLength(1),
         reason: '$peerRequests',
       );
     });
 
     test(
-        'a copy deleted and made again goes to an upstream without it in '
-        'one Bundle, without the delete', () async {
+        'a copy deleted and made again goes to a peer without it in one '
+        'call, without the delete', () async {
       await specLoad(here.db, 'cs', 'stock');
       await Future<void>.delayed(const Duration(milliseconds: 3));
       await here.db.deleteResource(fhir.R4ResourceType.CodeSystem, 'cs');
       await edit(here.db, 'cs', 'RECREATED');
 
-      final r = await sync(upstream: true);
+      final r = await sync();
 
       expect(r['failure'], isNull);
       expect(
@@ -707,9 +745,9 @@ void main() {
         ],
         ['RECREATED'],
       );
-      // The first copy's Bundle was taken: nothing sent again one by one.
+      // The first call was taken: nothing sent again one by one.
       expect(
-        peerRequests.where((q) => q.startsWith('POST')),
+        peerRequests.where((q) => q == r'POST $sync-up'),
         hasLength(1),
         reason: '$peerRequests',
       );
@@ -749,15 +787,6 @@ void main() {
   });
 
   group('runs that do not finish', () {
-    /// The peer, failing every write after [allowed] writes went through,
-    /// including the entries of a batch past that count.
-    SyncClient failingPeer(int allowed) => SyncClient(
-          _GoesDown(
-            RemoteEndpoint(Uri.parse(peerUrl), client: tls.client()),
-            allowed,
-          ),
-        );
-
     SyncClient localClient() => SyncClient(
           LocalEndpoint(
             here.server.routerHandler,
@@ -766,161 +795,187 @@ void main() {
           ),
         );
 
-    test('a run cut off partway moves no cursor, and the next run finishes',
-        () async {
-      for (final id in ['a', 'b', 'c']) {
-        await save(here.db, {'id': id, 'gender': 'male'});
-      }
+    SyncClient peerClient([
+      SyncReply? Function(String method, String path)? answer,
+      Future<void> Function(String method, String path)? before,
+    ]) =>
+        SyncClient(
+          _Intercept(
+            RemoteEndpoint(Uri.parse(peerUrl), client: tls.client()),
+            answer ?? (method, path) => null,
+            before: before,
+          ),
+        );
+
+    Future<SyncReport> run({SyncClient? local, SyncClient? remote}) async {
       final report = SyncReport();
       await Synchronizer(
         db: here.db,
         peer: peerUrl,
-        local: localClient(),
-        remote: failingPeer(1),
+        local: local ?? localClient(),
+        remote: remote ?? peerClient(),
         report: report,
       ).run();
-      expect(report.writtenToPeer, 1);
-      expect(report.failures, hasLength(2));
+      return report;
+    }
+
+    const down = (status: 503, headers: <String, String>{}, body: 'down');
+
+    test(
+        'a peer gone after the upload moves no cursor, and the next run '
+        'finishes', () async {
+      for (final id in ['a', 'b', 'c']) {
+        await save(here.db, {'id': id, 'gender': 'male'});
+      }
+      await save(there.db, {'id': 't', 'gender': 'female'});
+
+      final report = await run(
+        remote: peerClient(
+          (method, path) => path == r'$sync-down' ? down : null,
+        ),
+      );
+      expect(report.writtenToPeer, 3);
+      expect(report.failures, isNotEmpty);
       expect(await here.db.syncCursor(peerUrl), isNull);
+      expect(await read(here.db, 't'), isNull);
 
       final r = await sync();
       expect(r['failure'], isNull);
       for (final id in ['a', 'b', 'c']) {
         expect((await read(there.db, id))!['gender'], 'male');
       }
+      expect((await read(here.db, 't'))!['gender'], 'female');
       expect(await here.db.syncCursor(peerUrl), isNotNull);
+      // What reached the peer in the first run is not sent again.
+      for (final id in ['a', 'b', 'c']) {
+        expect(
+          await there.db.getResourceHistory(fhir.R4ResourceType.Patient, id),
+          hasLength(1),
+        );
+      }
     });
 
-    test('a peer that refuses the transaction takes the copies as a batch',
+    test('an upload the peer refuses whole is a failure for each record',
         () async {
-      for (final id in ['a', 'b', 'c']) {
-        await save(here.db, {'id': id});
-      }
-      final report = SyncReport();
-      await Synchronizer(
-        db: here.db,
-        peer: peerUrl,
-        local: localClient(),
-        remote: failingPeer(1000),
-        report: report,
-      ).run();
-      expect(report.failures, isEmpty);
-      expect(report.writtenToPeer, 3);
-      for (final id in ['a', 'b', 'c']) {
-        expect(await read(there.db, id), isNotNull);
-      }
-    });
-
-    test('copies the peer refuses whole are each a failure', () async {
       for (final id in ['a', 'b']) {
         await save(here.db, {'id': id});
       }
-      final report = SyncReport();
-      await Synchronizer(
-        db: here.db,
-        peer: peerUrl,
-        local: localClient(),
-        remote: SyncClient(
-          _Intercept(
-            RemoteEndpoint(Uri.parse(peerUrl), client: tls.client()),
-            (method, path) => method == 'POST'
-                ? (status: 500, headers: <String, String>{}, body: 'no')
-                : null,
-          ),
+      final report = await run(
+        remote: peerClient(
+          (method, path) => path == r'$sync-up'
+              ? (status: 500, headers: <String, String>{}, body: 'no')
+              : null,
         ),
-        report: report,
-      ).run();
+      );
       expect(report.writtenToPeer, 0);
       expect(report.failures, hasLength(2));
-      expect(report.failures.first, contains('answered 500'));
+      expect(report.failures.first, contains('500'));
       expect(await here.db.syncCursor(peerUrl), isNull);
     });
 
     test(
-        'to an upstream peer, a resource the peer changes during the sync '
-        'is not written over: none of the versions go, and next time all do',
-        () async {
-      await save(here.db, start);
-      await sync(upstream: true);
-      await save(here.db, {...start, 'gender': 'male'});
-      await save(here.db, {...start, 'gender': 'other'});
-      var raced = false;
-      // The peer's first POST is the batch read of its histories
-      // (SyncClient.histories); the second is the write the save races.
-      var posts = 0;
-      final racingPeer = SyncClient(
-        _Intercept(
-          RemoteEndpoint(Uri.parse(peerUrl), client: tls.client()),
-          (method, path) => null,
-          before: (method, path) async {
-            if (method == 'POST' && ++posts == 2 && !raced) {
-              raced = true;
-              await save(there.db, {...start, 'birthDate': '1990-09-09'});
-            }
-          },
+        'when this side refuses the records together, each is written on its '
+        'own', () async {
+      for (final id in ['a', 'b', 'c']) {
+        await save(there.db, {'id': id});
+      }
+      // A transaction of more than one entry here is refused.
+      final report = await run(
+        local: SyncClient(
+          _Intercept(
+            LocalEndpoint(
+              here.server.routerHandler,
+              Uri.parse('http://localhost:8080'),
+              null,
+            ),
+            (method, path) => null,
+            refuseBody: (body) =>
+                body.contains('"type":"transaction"') &&
+                ((jsonDecode(body) as Map)['entry'] as List).length > 1,
+          ),
         ),
       );
-      final report = SyncReport();
-      await Synchronizer(
-        db: here.db,
-        peer: peerUrl,
-        local: localClient(),
-        remote: racingPeer,
-        report: report,
-        peerIsUpstream: true,
-      ).run();
-      expect(report.retryLater, hasLength(1), reason: '${report.failures}');
-      expect(await genders(there.db), ['female', 'female']);
-
-      await sync(upstream: true);
-      expect(
-        await genders(there.db),
-        containsAllInOrder(<String>['female', 'male', 'other']),
-      );
-      final p = (await read(there.db, 'p1'))!;
-      expect(p['gender'], 'other');
-      expect(p['birthDate'], '1990-09-09');
+      expect(report.failures, isEmpty);
+      expect(report.writtenHere, 3);
+      for (final id in ['a', 'b', 'c']) {
+        expect(await read(here.db, id), isNotNull);
+      }
     });
 
-    Future<SyncReport> runUp({
-      SyncClient? local,
-      SyncClient? remote,
-    }) async {
-      final report = SyncReport();
-      await Synchronizer(
-        db: here.db,
-        peer: peerUrl,
-        local: local ?? localClient(),
-        remote: remote ??
-            SyncClient(
-              RemoteEndpoint(Uri.parse(peerUrl), client: tls.client()),
-            ),
-        report: report,
-        peerIsUpstream: true,
-      ).run();
-      return report;
-    }
+    test(
+        'a change made at the peer between the upload and the download comes '
+        'down in the same run', () async {
+      await save(here.db, start);
+      await sync();
+      await save(here.db, {...start, 'gender': 'male'});
+      var raced = false;
+      final report = await run(
+        remote: peerClient(null, (method, path) async {
+          if (path == r'$sync-down' && !raced) {
+            raced = true;
+            await save(there.db, {
+              ...start,
+              'gender': 'male',
+              'birthDate': '1990-09-09',
+            });
+          }
+        }),
+      );
+      expect(report.failures, isEmpty);
+      for (final db in [here.db, there.db]) {
+        final p = (await read(db, 'p1'))!;
+        expect(p['gender'], 'male');
+        expect(p['birthDate'], '1990-09-09');
+      }
+    });
 
     test(
-        'to an upstream peer, a record both sides deleted is no failure, '
-        'and the run finishes', () async {
+        'a change made at the peer just before the upload is settled with it '
+        'in the same run', () async {
       await save(here.db, start);
-      await sync(upstream: true);
+      await sync();
+      await save(here.db, {...start, 'gender': 'male'});
+      var raced = false;
+      final report = await run(
+        remote: peerClient(null, (method, path) async {
+          if (path == r'$sync-up' && !raced) {
+            raced = true;
+            await save(there.db, {...start, 'birthDate': '1990-09-09'});
+          }
+        }),
+      );
+      expect(report.failures, isEmpty);
+      expect(report.conflicts, isEmpty);
+      expect(
+        await genders(there.db),
+        containsAllInOrder(<String>['female', 'male']),
+      );
+      for (final db in [here.db, there.db]) {
+        final p = (await read(db, 'p1'))!;
+        expect(p['gender'], 'male');
+        expect(p['birthDate'], '1990-09-09');
+      }
+    });
+
+    test('a record both sides deleted is no failure, and the run finishes',
+        () async {
+      await save(here.db, start);
+      await sync();
       await remove(here.db, 'p1');
       await remove(there.db, 'p1');
-      final report = await runUp();
+      final report = await run();
       expect(report.failures, isEmpty);
       expect(report.retryLater, isEmpty);
-      final again = await runUp();
+      final again = await run();
       expect(again.failures, isEmpty);
       expect(again.unchanged, 1);
     });
 
     test(
-        'to an upstream peer, versions that reached it in a run that then '
-        'failed here are not sent again', () async {
+        'versions that reached the peer in a run that then failed here are '
+        'not sent again', () async {
       await save(here.db, start);
-      await sync(upstream: true);
+      await sync();
       await save(here.db, {...start, 'gender': 'male'});
       await save(there.db, {...start, 'birthDate': '1990-09-09'});
       // The peer takes the versions; the write here fails.
@@ -931,15 +986,14 @@ void main() {
             Uri.parse('http://localhost:8080'),
             null,
           ),
-          (method, path) => method == 'PUT'
-              ? (status: 500, headers: <String, String>{}, body: 'no')
-              : null,
+          (method, path) => null,
+          refuseBody: (body) => body.contains('"type":"transaction"'),
         ),
       );
-      final first = await runUp(local: failing);
+      final first = await run(local: failing);
       expect(first.failures, isNotEmpty);
       final after = await genders(there.db);
-      final second = await runUp();
+      final second = await run();
       expect(second.failures, isEmpty);
       expect(await genders(there.db), after);
       final p = (await read(here.db, 'p1'))!;
@@ -947,25 +1001,18 @@ void main() {
       expect(p['birthDate'], '1990-09-09');
     });
 
-    test(
-        'to an upstream peer that refuses history Bundles, the versions go '
-        'one request each, in order', () async {
+    test('every version saved here goes up, oldest first, one call for all',
+        () async {
       await save(here.db, start);
-      await sync(upstream: true);
+      await sync();
       await save(here.db, {...start, 'gender': 'male'});
       await save(here.db, {...start, 'gender': 'other'});
       await save(here.db, {'id': 'p2', 'gender': 'male'});
       await save(here.db, {'id': 'p2', 'gender': 'female'});
-      final refusing = SyncClient(
-        _Intercept(
-          RemoteEndpoint(Uri.parse(peerUrl), client: tls.client()),
-          (method, path) => method == 'POST' && path.isEmpty
-              ? (status: 405, headers: <String, String>{}, body: 'no')
-              : null,
-        ),
-      );
-      final report = await runUp(remote: refusing);
+      peerRequests.clear();
+      final report = await run();
       expect(report.failures, isEmpty);
+      expect(peerRequests.where((r) => r == r'POST $sync-up'), hasLength(1));
       expect(await genders(there.db), ['female', 'male', 'other']);
       expect(
         [
@@ -975,116 +1022,15 @@ void main() {
         ].reversed,
         ['male', 'female'],
       );
-      expect((await runUp()).unchanged, 2);
-    });
-
-    test(
-        'a history Bundle answered as a batch with an entry refused is not '
-        'taken as written', () async {
-      await save(there.db, start);
-      final batch = SyncClient(
-        _Intercept(
-          RemoteEndpoint(Uri.parse(peerUrl), client: tls.client()),
-          (method, path) => method == 'POST'
-              ? (
-                  status: 200,
-                  headers: <String, String>{},
-                  body: jsonEncode({
-                    'resourceType': 'Bundle',
-                    'type': 'batch-response',
-                    'entry': [
-                      {
-                        'response': {'status': '200', 'etag': 'W/"3"'},
-                      },
-                      {
-                        'response': {'status': '412'},
-                      },
-                    ],
-                  }),
-                )
-              : null,
-        ),
-      );
-      final reply = await batch.replay(
-        'Patient/p1',
-        [
-          SyncVersion('a', DateTime.now(), {...patient, 'gender': 'male'}),
-          SyncVersion('b', DateTime.now(), {...patient, 'gender': 'other'}),
-        ],
-        ifMatch: '7',
-      );
-      expect(reply.status, 412);
-      expect(reply.versionId, isNull);
-    });
-
-    test('a history too large for one request goes one version at a time',
-        () async {
-      peerRequests.clear();
-      final client =
-          SyncClient(RemoteEndpoint(Uri.parse(peerUrl), client: tls.client()));
-      final reply = await client.replay(
-        'Patient/p1',
-        [
-          SyncVersion('a', DateTime.now(), {...patient, 'gender': 'male'}),
-          SyncVersion('b', DateTime.now(), {...patient, 'gender': 'other'}),
-        ],
-        maxBody: 10,
-      );
-      expect(reply.status, 200, reason: reply.body);
-      expect(peerRequests.where((r) => r.startsWith('POST')), isEmpty);
-      expect(await genders(there.db), ['male', 'other']);
-      expect(
-        reply.versionId,
-        (await read(there.db, 'p1'))!['meta']['versionId'],
-      );
-    });
-
-    test('a resource the peer changes during the sync is merged next time',
-        () async {
-      await save(here.db, start);
-      await sync();
-      await save(here.db, {...start, 'gender': 'male'});
-      // Just before the sync's write reaches the peer, someone there
-      // changes another field.
-      var raced = false;
-      final racingPeer = SyncClient(
-        _Intercept(
-          RemoteEndpoint(Uri.parse(peerUrl), client: tls.client()),
-          (method, path) {
-            if (method == 'PUT' && !raced) {
-              raced = true;
-              return null;
-            }
-            return null;
-          },
-          before: (method, path) async {
-            if (method == 'PUT' && !raced) {
-              await save(there.db, {...start, 'birthDate': '1990-09-09'});
-            }
-          },
-        ),
-      );
-      final report = SyncReport();
-      await Synchronizer(
-        db: here.db,
-        peer: peerUrl,
-        local: localClient(),
-        remote: racingPeer,
-        report: report,
-      ).run();
-      expect(report.retryLater, hasLength(1));
-      expect((await read(there.db, 'p1'))!['gender'], 'female');
-
-      await sync();
-      for (final db in [here.db, there.db]) {
-        final p = (await read(db, 'p1'))!;
-        expect(p['gender'], 'male');
-        expect(p['birthDate'], '1990-09-09');
-      }
+      final again = await run();
+      expect(again.unchanged, again.considered);
+      expect(again.writtenToPeer + again.writtenHere, 0);
     });
   });
 
-  test("a sync started from the peer's side agrees with this side", () async {
+  test(
+      "a sync started from the peer's side, this server then the level "
+      'above, agrees with this side', () async {
     final hereSocket = await tls.serve(here.handler);
     final hereUrl = TestTls.base(hereSocket);
     await save(here.db, start);
@@ -1094,7 +1040,7 @@ void main() {
     await save(there.db, {...start, 'gender': 'male', 'birthDate': '1982'});
 
     // The peer runs it, against this server: it has no record of the
-    // earlier sync, so each side's whole history is read.
+    // earlier sync, so all its versions go up, each with its field times.
     final kick = await there.handler(
       testRequest(
         'POST',
@@ -1121,7 +1067,18 @@ void main() {
       expect(p['birthDate'], '1982');
     }
 
-    // And this side's next sync finds nothing to change.
+    // This side syncs with the peer as its level above now. Its own
+    // versions since go up once more (birthDate 1981 lost to the peer's
+    // later 1982 and goes into the peer's history first, HIPAA R18); the
+    // record stays as agreed, and the sync after that writes nothing.
+    // Two servers each the level above of the other is not a deployment
+    // shape (Grey 2026-12-09); only the agreement is asserted here.
+    await sync();
+    for (final db in [here.db, there.db]) {
+      final p = (await read(db, 'p1'))!;
+      expect(p['gender'], 'male');
+      expect(p['birthDate'], '1982');
+    }
     final r = await sync();
     expect(count(r, 'writtenToPeer'), 0);
     expect(count(r, 'writtenHere'), 0);
@@ -1150,39 +1107,23 @@ void main() {
     await secured.db.close();
   });
 
-  test(
-      'to an upstream peer, every version saved here since the last sync '
-      'goes up; to any other, only the latest', () async {
+  test('every version saved here since the last sync goes up, at every sync',
+      () async {
     await save(here.db, start);
-    await sync(upstream: true);
+    await sync();
     await save(here.db, {...start, 'gender': 'male'});
     await save(here.db, {...start, 'gender': 'other'});
-    final up = await sync(upstream: true);
+    final up = await sync();
     expect(up['failures'], isNull);
     expect(await genders(there.db), ['female', 'male', 'other']);
 
     await save(here.db, {...start, 'gender': 'unknown'});
     await save(here.db, {...start, 'gender': 'female'});
     await sync();
-    expect(await genders(there.db), ['female', 'male', 'other', 'female']);
-  });
-
-  test('upstream must be true or false', () async {
-    final r = await here.handler(
-      testRequest(
-        'POST',
-        r'/$sync',
-        headers: {'content-type': 'application/fhir+json'},
-        body: jsonEncode({
-          'resourceType': 'Parameters',
-          'parameter': [
-            {'name': 'peer', 'valueUrl': peerUrl},
-            {'name': 'upstream', 'valueString': 'maybe'},
-          ],
-        }),
-      ),
+    expect(
+      await genders(there.db),
+      ['female', 'male', 'other', 'unknown', 'female'],
     );
-    expect(r.statusCode, 400);
   });
 
   test('a peer that is not an http(s) URL is refused', () async {
@@ -1322,6 +1263,53 @@ void main() {
           reason: '$resource',
         );
       }
+    });
+
+    test(
+        r'$sync-up from a caller who may only read: each record refused, '
+        'nothing written', () async {
+      final secured = await createTestServer(syncPeerClient: tls.client);
+      final reader = await issueTestToken(
+        secured.db,
+        username: 'reader',
+        scopes: ['system/*.rs'],
+      );
+      final reply = await secured.handler(
+        testRequest(
+          'POST',
+          r'/$sync-up',
+          authToken: reader,
+          headers: {'content-type': 'application/fhir+json'},
+          body: jsonEncode(
+            upRequest([
+              (
+                key: 'Patient/pushed',
+                version: UpVersion(
+                  json: const {
+                    'resourceType': 'Patient',
+                    'id': 'pushed',
+                    'gender': 'male',
+                  },
+                  changed: {'gender': DateTime.now().millisecondsSinceEpoch},
+                  createdAt: DateTime.now().millisecondsSinceEpoch,
+                ),
+              ),
+            ]),
+          ),
+        ),
+      );
+      // The call itself is a read of the root (route_scope_table_test);
+      // each record's write is the caller's and refused on its own.
+      final body = await reply.readAsString();
+      expect(reply.statusCode, 200, reason: body);
+      final results = readUpResponse(jsonDecode(body) as Map<String, dynamic>);
+      expect(results.single.status, 403, reason: body);
+      expect(
+        await secured.db.getResource(fhir.R4ResourceType.Patient, 'pushed'),
+        isNull,
+      );
+      await secured.server.stop();
+      await secured.db.close();
     });
 
     test('a caller who may only read writes nothing here', () async {
@@ -1479,38 +1467,37 @@ void main() {
     });
   });
 
-  test("the merge rule decides with each server's own times", () {
+  test("the rule decides with each save's field times", () {
     // A check that the integration above runs the rule under test, not
-    // another: the same inputs straight through mergeResource.
-    final t0 = DateTime.utc(2026);
-    final merged = mergeResource(
-      local: SyncSide(
-        base: SyncVersion('1', t0, {'resourceType': 'Patient', ...start}),
-        since: const [],
-      ),
-      remote: SyncSide(
-        base: SyncVersion('1', t0, {'resourceType': 'Patient', ...start}),
-        since: [
-          SyncVersion(
-            '2',
-            t0.add(const Duration(minutes: 1)),
-            {'resourceType': 'Patient', ...start, 'gender': 'other'},
-          ),
-        ],
+    // another: the same inputs straight through decide.
+    final t0 = DateTime.utc(2026).millisecondsSinceEpoch;
+    final held = Held(
+      {'resourceType': 'Patient', ...start},
+      RecordTimes({'gender': t0, 'birthDate': t0}),
+      exists: true,
+    );
+    final d = decide(
+      held,
+      UpVersion(
+        json: {'resourceType': 'Patient', ...start, 'gender': 'other'},
+        changed: {'gender': t0 + 60000},
+        replaced: {'gender': t0},
       ),
     );
-    expect(merged.json!['gender'], 'other');
+    expect(d.writes.last.json!['gender'], 'other');
   });
 }
 
 /// A [SyncEndpoint] that can answer in place of [inner] ([answer] returns a
-/// reply) or act just before a request goes through ([before]).
+/// reply), act just before a request goes through ([before]), or refuse a
+/// request whose body [refuseBody] picks, with 500.
 class _Intercept implements SyncEndpoint {
-  _Intercept(this.inner, this.answer, {this.before});
+  _Intercept(this.inner, this.answer, {this.before, this.refuseBody});
 
   final SyncEndpoint inner;
   final SyncReply? Function(String method, String path) answer;
   final Future<void> Function(String method, String path)? before;
+  final bool Function(String body)? refuseBody;
 
   @override
   Uri get base => inner.base;
@@ -1521,24 +1508,32 @@ class _Intercept implements SyncEndpoint {
     String pathAndQuery, {
     Map<String, String>? headers,
     String? body,
+    Map<String, Object>? context,
   }) async {
     await before?.call(method, pathAndQuery);
     final canned = answer(method, pathAndQuery);
     if (canned != null) return canned;
-    return inner.send(method, pathAndQuery, headers: headers, body: body);
+    if (body != null && (refuseBody?.call(body) ?? false)) {
+      return (status: 500, headers: <String, String>{}, body: 'refused');
+    }
+    return inner.send(
+      method,
+      pathAndQuery,
+      headers: headers,
+      body: body,
+      context: context,
+    );
   }
 }
 
-/// A peer that refuses a batch of history reads, and [refused]'s history
-/// read on its own, with 500.
-class _ReadsRefused implements SyncEndpoint {
-  _ReadsRefused(this.inner, this.refused);
+/// A level above that answers [status] (500 unless given) for [refused]
+/// in its `$sync-up` reply and takes every other record sent with it.
+class _RefusesOne implements SyncEndpoint {
+  _RefusesOne(this.inner, this.refused, {this.status = 500});
 
   final SyncEndpoint inner;
   final String refused;
-
-  static const SyncReply _no =
-      (status: 500, headers: <String, String>{}, body: 'no');
+  final int status;
 
   @override
   Uri get base => inner.base;
@@ -1549,80 +1544,48 @@ class _ReadsRefused implements SyncEndpoint {
     String pathAndQuery, {
     Map<String, String>? headers,
     String? body,
+    Map<String, Object>? context,
   }) async {
-    if (pathAndQuery.startsWith(refused)) return _no;
-    if (method == 'POST' &&
-        body != null &&
-        body.contains('"type":"batch"') &&
-        body.contains('"method":"GET"')) {
-      return _no;
-    }
-    return inner.send(method, pathAndQuery, headers: headers, body: body);
-  }
-}
-
-/// A peer that takes [allowed] writes and refuses every later one with
-/// 503, counting each entry of a batch as one write: a server that goes
-/// down partway through a run.
-class _GoesDown implements SyncEndpoint {
-  _GoesDown(this.inner, this.allowed);
-
-  final SyncEndpoint inner;
-  final int allowed;
-  int _writes = 0;
-
-  static const SyncReply _down =
-      (status: 503, headers: <String, String>{}, body: 'down');
-
-  @override
-  Uri get base => inner.base;
-
-  @override
-  Future<SyncReply> send(
-    String method,
-    String pathAndQuery, {
-    Map<String, String>? headers,
-    String? body,
-  }) async {
-    if (method == 'PUT' || method == 'DELETE') {
-      if (++_writes > allowed) return _down;
-    }
-    if (method != 'POST' || body == null) {
-      return inner.send(method, pathAndQuery, headers: headers, body: body);
-    }
-    final bundle = jsonDecode(body) as Map<String, dynamic>;
-    // A server that goes down during a transaction takes none of it.
-    if (bundle['type'] == 'transaction') return _down;
-    final entries = (bundle['entry'] as List).cast<Map<String, dynamic>>();
-    final through = <Map<String, dynamic>>[];
-    for (final e in entries) {
-      if (++_writes > allowed) break;
-      through.add(e);
-    }
-    var answered = <dynamic>[];
-    if (through.isNotEmpty) {
-      final reply = await inner.send(
+    if (pathAndQuery != r'$sync-up' || body == null) {
+      return inner.send(
         method,
         pathAndQuery,
         headers: headers,
-        body: jsonEncode({...bundle, 'entry': through}),
+        body: body,
+        context: context,
       );
-      answered = (jsonDecode(reply.body) as Map)['entry'] as List;
     }
+    final request = readUpRequest(jsonDecode(body) as Map<String, dynamic>);
+    final kept = [
+      for (final v in request.versions)
+        if (v.key != refused) v,
+    ];
+    final reply = await inner.send(
+      method,
+      pathAndQuery,
+      headers: headers,
+      body: jsonEncode(upRequest(kept)),
+      context: context,
+    );
+    final results =
+        readUpResponse(jsonDecode(reply.body) as Map<String, dynamic>);
     return (
       status: 200,
       headers: <String, String>{},
-      body: jsonEncode({
-        'resourceType': 'Bundle',
-        'type': 'batch-response',
-        'entry': [
-          ...answered,
-          for (var i = through.length; i < entries.length; i++)
-            {
-              'response': {'status': '503'},
-            },
-        ],
-      }),
+      body: jsonEncode(
+        upResponse([
+          ...results,
+          (
+            key: refused,
+            status: status,
+            versionId: null,
+            wrote: 0,
+            deleted: false,
+            clashes: const <String>[],
+            detail: 'refused',
+          ),
+        ]),
+      ),
     );
   }
 }
