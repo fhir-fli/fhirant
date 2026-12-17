@@ -246,18 +246,18 @@ packages:
     dependency: transitive
     description:
       name: fhir_node
-      sha256: bd5995322cec96a7048e90389c0c1505b734e1016d36e24cb60b658a75fd8a2f
+      sha256: "31f89ac6c9118d8dfbfc1fc14a2a44184cd2a8108321a4602150dd1b872b2f93"
       url: "https://pub.dev"
     source: hosted
-    version: "0.6.2"
+    version: "0.6.3"
   fhir_path:
     dependency: transitive
     description:
       name: fhir_path
-      sha256: a0c829528ced523ef6790ac3ff7d341ced7827bd5ecdb38f90eff9a284f25a72
+      sha256: e6e1813964385de5428c17a44da833afa29cc4e1819b156b6356c71de44e53f8
       url: "https://pub.dev"
     source: hosted
-    version: "0.15.15"
+    version: "0.15.18"
   fhir_r4:
     dependency: "direct main"
     description:
@@ -318,10 +318,10 @@ packages:
     dependency: transitive
     description:
       name: fhir_validation
-      sha256: "6342de6e332b54f15b1d04c2a3486622dd297ef140539a816e64b65610896630"
+      sha256: "9de67630c4ba46d00e4e9b52b1a7dac7d9cbef17abecfdb48098c7e6b6da199b"
       url: "https://pub.dev"
     source: hosted
-    version: "0.13.19"
+    version: "0.13.29"
   fhirant_crypto:
     dependency: "direct main"
     description:
@@ -511,10 +511,10 @@ packages:
     dependency: transitive
     description:
       name: http
-      sha256: "87721a4a50b19c7f1d49001e51409bddc46303966ce89a65af4f4e6004896412"
+      sha256: "79f17b885a65319586e991fd2a5adaf1cb5d42e2a5c284ed9eb214fb7fa0346c"
       url: "https://pub.dev"
     source: hosted
-    version: "1.6.0"
+    version: "1.7.0"
   http_methods:
     dependency: transitive
     description:
@@ -535,10 +535,10 @@ packages:
     dependency: transitive
     description:
       name: http_parser
-      sha256: "178d74305e7866013777bab2c3d8726205dc5a4dd935297175b19a23a2e66571"
+      sha256: "4cd9cbf928bc9317e66a752acb5a2bc04b35a69d3297526d6e754eca29b672be"
       url: "https://pub.dev"
     source: hosted
-    version: "4.1.2"
+    version: "4.1.3"
   image:
     dependency: transitive
     description:
@@ -1281,10 +1281,10 @@ packages:
     dependency: transitive
     description:
       name: web
-      sha256: "868d88a33d8a87b18ffc05f9f030ba328ffefba92d6c127917a2ba740f9cfe4a"
+      sha256: e119e82ac4795c7925103b7cf3768191f33941b99e7ccffbd6c645201d9f606b
       url: "https://pub.dev"
     source: hosted
-    version: "1.1.1"
+    version: "1.1.2"
   web_socket:
     dependency: transitive
     description:
