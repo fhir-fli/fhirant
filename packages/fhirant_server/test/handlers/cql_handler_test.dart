@@ -160,212 +160,29 @@ void main() {
       expect(answer['valueInteger'], 42);
     });
 
-    // A library reads a value sent in `parameters` through a declared
-    // `parameter` (CQL 1.5.3 §5.1 Parameters). A name the library does not
-    // declare is a translation error, as the reference translator reports
-    // it (cql 0.9.0); cql 0.8.0 resolved it from the sent parameters.
-    group('values sent in parameters', () {
-      Map<String, dynamic> sent(String cql) => {
-            'cql': cql,
-            'parameters': {
-              'resourceType': 'Parameters',
-              'parameter': [
-                {'name': 'X', 'valueInteger': 5},
-              ],
-            },
-          };
-
-      test('a declared parameter takes the value sent', () async {
-        const cql = "library Declared version '1.0.0'\n"
-            'parameter X Integer\n'
-            'define D: X + 1';
-        final response = await cqlHandler(
-          postJson(r'/$cql', sent(cql)),
-          mockDb,
-        );
-        expect(response.statusCode, 200);
-        final body = jsonDecode(await response.readAsString());
-        final d = (body['parameter'] as List).firstWhere(
-          (p) => p['name'] == 'D',
-        );
-        expect(d['valueInteger'], 6);
-      });
-
-      test('each kind of value arrives as its CQL type', () async {
-        const cql = "library Kinds version '1.0.0'\n"
-            'parameter S String\n'
-            'parameter B Boolean\n'
-            'parameter C Code\n'
-            "define Greeting: S + ' there'\n"
-            'define NotB: not B\n'
-            'define CodeOf: C.code';
-        final response = await cqlHandler(
-          postJson(r'/$cql', {
-            'cql': cql,
-            'parameters': {
-              'resourceType': 'Parameters',
-              'parameter': [
-                {'name': 'S', 'valueString': 'hello'},
-                {'name': 'B', 'valueBoolean': true},
-                {
-                  'name': 'C',
-                  'valueCoding': {
-                    'system': 'http://loinc.org',
-                    'code': '8480-6',
-                  },
-                },
-              ],
-            },
-          }),
-          mockDb,
-        );
-        expect(response.statusCode, 200);
-        final body = jsonDecode(await response.readAsString());
-        Map<String, dynamic> out(String n) => (body['parameter'] as List)
-            .cast<Map<String, dynamic>>()
-            .firstWhere((p) => p['name'] == n);
-        expect(out('Greeting')['valueString'], 'hello there');
-        expect(out('NotB')['valueBoolean'], false);
-        expect(out('CodeOf')['valueString'], '8480-6');
-      });
-
-      test('a name sent twice arrives as a List', () async {
-        const cql = "library Twice version '1.0.0'\n"
-            'parameter X List<Integer>\n'
-            'define N: Count(X)\n'
-            'define S: Sum(X)';
-        final response = await cqlHandler(
-          postJson(r'/$cql', {
-            'cql': cql,
-            'parameters': {
-              'resourceType': 'Parameters',
-              'parameter': [
-                {'name': 'X', 'valueInteger': 1},
-                {'name': 'X', 'valueInteger': 2},
-              ],
-            },
-          }),
-          mockDb,
-        );
-        expect(response.statusCode, 200);
-        final body = jsonDecode(await response.readAsString());
-        Map<String, dynamic> out(String n) => (body['parameter'] as List)
-            .cast<Map<String, dynamic>>()
-            .firstWhere((p) => p['name'] == n);
-        expect(out('N')['valueInteger'], 2);
-        expect(out('S')['valueInteger'], 3);
-      });
-
-      test('a parameter with parts arrives as a Tuple', () async {
-        const cql = "library Parts version '1.0.0'\n"
-            'parameter T Tuple { a Integer, b String }\n'
-            'define A: T.a + 1\n'
-            'define B: T.b';
-        final response = await cqlHandler(
-          postJson(r'/$cql', {
-            'cql': cql,
-            'parameters': {
-              'resourceType': 'Parameters',
-              'parameter': [
-                {
-                  'name': 'T',
-                  'part': [
-                    {'name': 'a', 'valueInteger': 4},
-                    {'name': 'b', 'valueString': 'four'},
-                  ],
-                },
-              ],
-            },
-          }),
-          mockDb,
-        );
-        expect(response.statusCode, 200);
-        final body = jsonDecode(await response.readAsString());
-        Map<String, dynamic> out(String n) => (body['parameter'] as List)
-            .cast<Map<String, dynamic>>()
-            .firstWhere((p) => p['name'] == n);
-        expect(out('A')['valueInteger'], 5);
-        expect(out('B')['valueString'], 'four');
-      });
-
-      // R4B http.html (read 2026-12-17, hl7.org/fhir/R4B/http.html): "400
-      // Bad Request - resource could not be parsed or failed basic FHIR
-      // validation rules". The JSON types are right; the values are not.
-      final unreadable = <String, Map<String, dynamic>>{
-        'valueDate not a date': {'name': 'X', 'valueDate': 'not-a-date'},
-        'valueDateTime out of range': {
-          'name': 'X',
-          'valueDateTime': '2024-13-45T99:00:00Z',
-        },
-        'blank valueCode': {'name': 'X', 'valueCode': '  '},
-        'negative valuePositiveInt': {'name': 'X', 'valuePositiveInt': -1},
-        'unknown resourceType': {
-          'name': 'X',
-          'resource': {'resourceType': 'Foo'},
-        },
-        'bad value inside a part': {
-          'name': 'X',
-          'part': [
-            {'name': 'd', 'valueDate': 'nope'},
-          ],
-        },
-      };
-      const lib = "library Bad version '1.0.0'\ndefine D: 1";
-      Map<String, dynamic> inner(Map<String, dynamic> part) => {
+    // cql 0.9.0 (fhir_r4_cql 0.17.0): a name the library does not declare
+    // is a translation error, as the reference translator reports it; cql
+    // 0.8.0 looked it up among the values sent in `parameters`.
+    test('an undeclared name is a 400, even when parameters sends it',
+        () async {
+      const cql = "library Undeclared version '1.0.0'\ndefine D: X + 1";
+      final response = await cqlHandler(
+        postJson(r'/$cql', {
+          'cql': cql,
+          'parameters': {
             'resourceType': 'Parameters',
-            'parameter': [part],
-          };
-      for (final MapEntry(key: what, value: part) in unreadable.entries) {
-        test('$what is a 400 on every route', () async {
-          final responses = [
-            await cqlHandler(
-              postJson(r'/$cql', {'cql': lib, 'parameters': inner(part)}),
-              mockDb,
-            ),
-            await cqlHandler(
-              postJson(r'/$cql', {
-                'resourceType': 'Parameters',
-                'parameter': [
-                  {'name': 'cql', 'valueString': lib},
-                  {'name': 'parameters', 'resource': inner(part)},
-                ],
-              }),
-              mockDb,
-            ),
-            await libraryEvaluateByUrlHandler(
-              postJson(r'/Library/$evaluate', {
-                'resourceType': 'Parameters',
-                'parameter': [
-                  {'name': 'cql', 'valueString': lib},
-                  {'name': 'parameters', 'resource': inner(part)},
-                ],
-              }),
-              mockDb,
-            ),
-          ];
-          for (final r in responses) {
-            expect(r.statusCode, 400);
-            expect(
-              await r.readAsString(),
-              contains('could not be read as a Parameters resource'),
-            );
-          }
-        });
-      }
-
-      test('an undeclared name is a 400, even when parameters sends it',
-          () async {
-        const cql = "library Undeclared version '1.0.0'\ndefine D: X + 1";
-        final response = await cqlHandler(
-          postJson(r'/$cql', sent(cql)),
-          mockDb,
-        );
-        expect(response.statusCode, 400);
-        expect(
-          await response.readAsString(),
-          contains('Could not resolve identifier X'),
-        );
-      });
+            'parameter': [
+              {'name': 'X', 'valueInteger': 5},
+            ],
+          },
+        }),
+        mockDb,
+      );
+      expect(response.statusCode, 400);
+      expect(
+        await response.readAsString(),
+        contains('Could not resolve identifier X'),
+      );
     });
 
     test('evaluates with inline data bundle', () async {

@@ -377,7 +377,7 @@ class _EvalParams {
   final String? problem;
   final String? subject;
   final Map<String, dynamic>? dataBundle;
-  final fhir.Parameters? inputParameters;
+  final Map<String, dynamic>? inputParameters;
   final String? cqlSource;
   final String? elmJson;
   final String? url;
@@ -405,26 +405,15 @@ _EvalParams _parsePlainJson(Map<String, dynamic> json) {
   }
 
   final inputParameters = f.object('parameters');
-  // Read as a FHIR Parameters resource: the JSON types first, then the
-  // model, whose refusal of a value it cannot read (valueDate "not-a-date")
-  // is the client's 400, as an inline Library's is.
-  String? inputProblem;
-  fhir.Parameters? input;
-  if (inputParameters?['resourceType'] == 'Parameters') {
-    inputProblem = parametersProblem(inputParameters!);
-    if (inputProblem == null) {
-      try {
-        input = fhir.Parameters.fromJson(inputParameters);
-      } catch (e) {
-        inputProblem = 'could not be read as a Parameters resource: $e';
-      }
-    }
-  }
+  // Read by _buildContext as a Parameters resource, walking its JSON.
+  final inputProblem = inputParameters?['resourceType'] == 'Parameters'
+      ? parametersProblem(inputParameters!)
+      : null;
 
   return _EvalParams(
     subject: subject,
     dataBundle: f.object('data'),
-    inputParameters: input,
+    inputParameters: inputParameters,
     cqlSource: f.string('cql'),
     elmJson: f.string('elm'),
     url: f.string('url'),
@@ -596,9 +585,20 @@ Future<Map<String, dynamic>> _buildContext(
     }
   }
 
-  // Add input parameters.
-  if (params.inputParameters?.parameter case final input?) {
-    context.addAll(_cqlParameters(input));
+  // Add input parameters
+  if (params.inputParameters != null &&
+      params.inputParameters!['resourceType'] == 'Parameters') {
+    final paramList =
+        params.inputParameters!['parameter'] as List<dynamic>? ?? [];
+    for (final param in paramList) {
+      if (param is! Map<String, dynamic>) continue;
+      final name = param['name'] as String?;
+      if (name == null) continue;
+      final value = _extractParameterValue(param);
+      if (value != null) {
+        context[name] = value;
+      }
+    }
   }
 
   return context;
@@ -726,43 +726,18 @@ Future<void> _loadPatientData(
   }
 }
 
-/// The values sent in an evaluation's `parameters`, by name, as the CQL
-/// engine reads them. hl7.fhir.uv.cql#2.0.0, OperationDefinition cql-cql and
-/// cql-library-evaluate, `parameters` (read 2026-12-17): "If a parameter
-/// appears more than once in the input Parameters resource, it is
-/// represented with a List in the input CQL. If a parameter has parts, it
-/// is represented as a Tuple in the input CQL."
-///
-/// A value[x] goes as its CQL System type (integer → Integer, Coding →
-/// Code, Period → `Interval<DateTime>`…), the conversion the R4 model
-/// resolver declares; the engine's operators answer null on a bare Dart
-/// value (`X + 1` with X the int 5 is null). A resource goes as its JSON,
-/// as the patient and the data bundle do.
-Map<String, dynamic> _cqlParameters(List<fhir.ParametersParameter> input) {
-  const resolver = R4ModelResolver();
-  final byName = <String, List<dynamic>>{};
-  for (final param in input) {
-    final name = param.name.valueString;
-    if (name == null) continue;
-    final dynamic value;
-    if (param.valueX case final v?) {
-      value = resolver.toCqlSystemType(v);
-    } else if (param.resource case final resource?) {
-      value = resource.toJson();
-    } else if (param.part_ case final parts? when parts.isNotEmpty) {
-      // A plain map: the engine's Property reads a tuple's elements from
-      // one (cql 0.9.0 property.dart, "For plain Maps (CQL tuples)"), and a
-      // tuple selector evaluates to one; a CqlTuple there reads as null.
-      value = _cqlParameters(parts);
-    } else {
-      continue;
-    }
-    (byName[name] ??= []).add(value);
-  }
-  return {
-    for (final MapEntry(:key, :value) in byName.entries)
-      key: value.length == 1 ? value.single : value,
-  };
+/// Extract a typed value from a FHIR Parameters parameter entry.
+dynamic _extractParameterValue(Map<String, dynamic> param) {
+  if (param.containsKey('valueString')) return param['valueString'];
+  if (param.containsKey('valueBoolean')) return param['valueBoolean'];
+  if (param.containsKey('valueInteger')) return param['valueInteger'];
+  if (param.containsKey('valueDecimal')) return param['valueDecimal'];
+  if (param.containsKey('valueDate')) return param['valueDate'];
+  if (param.containsKey('valueDateTime')) return param['valueDateTime'];
+  if (param.containsKey('valueCode')) return param['valueCode'];
+  if (param.containsKey('valueUri')) return param['valueUri'];
+  if (param.containsKey('resource')) return param['resource'];
+  return null;
 }
 
 /// Build a FHIR Parameters response from CQL execution results.
