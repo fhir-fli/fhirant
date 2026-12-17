@@ -8,7 +8,6 @@ environment:
 
 dependencies:
   crypto: ^3.0.3
-  cupertino_icons: ^1.0.8
   drift: ^2.29.0
   fhir_r4: ^0.16.0
   fhirant_crypto:
@@ -33,6 +32,9 @@ dependencies:
   qr_flutter: ^4.1.0
   share_plus: ^10.1.4
   shared_preferences: ^2.3.0
+  # unimported: the app reaches sqlite3 through fhirant_db; it is named here
+  # beside the hooks block below, which builds it from the sqlite3mc source
+  # (SQLite3 Multiple Ciphers) so the store can be encrypted.
   sqlite3: ^3.1.5
   url_launcher: ^6.3.1
 
