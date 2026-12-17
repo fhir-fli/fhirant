@@ -123,13 +123,13 @@ packages:
     source: hosted
     version: "1.15.1"
   cql:
-    dependency: "direct main"
+    dependency: transitive
     description:
       name: cql
-      sha256: b24771719a3d9140fd0a82393318afd4ca92424cb6184829fbcbfae901db9129
+      sha256: "0b2a38ab5a09e9116ac942f5ec6fc3174a8910fc4a3a49f0e890e972f8b9526a"
       url: "https://pub.dev"
     source: hosted
-    version: "0.8.0"
+    version: "0.9.0"
   crypto:
     dependency: "direct main"
     description:
@@ -198,10 +198,10 @@ packages:
     dependency: transitive
     description:
       name: fhir_path
-      sha256: e6e1813964385de5428c17a44da833afa29cc4e1819b156b6356c71de44e53f8
+      sha256: "354f5e7b50c29aee84de6563bfa12d4c678f0379fe6f2bd01837a2c7dbe0b64b"
       url: "https://pub.dev"
     source: hosted
-    version: "0.15.18"
+    version: "0.15.19"
   fhir_r4:
     dependency: "direct main"
     description:
@@ -222,10 +222,10 @@ packages:
     dependency: "direct main"
     description:
       name: fhir_r4_cql
-      sha256: "7ad683776458a00815627e82e4068955b9e94e90f6f3b34bfb577068371d6395"
+      sha256: "6cc638fabcbc1923626631a8a2b3888f18cf2ce679405934c8af7233c3c19452"
       url: "https://pub.dev"
     source: hosted
-    version: "0.16.0"
+    version: "0.17.0"
   fhir_r4_db:
     dependency: transitive
     description:
@@ -707,10 +707,10 @@ packages:
     dependency: transitive
     description:
       name: ucum
-      sha256: "9e4730ee9b6a847aea20fbbbb4e11eeee0ac14205e1ed70cd3f6ba7a0c87121f"
+      sha256: c1af38e2d76bf3cd97514774a95a17ef5df327b693f7a908550f1c061d336573
       url: "https://pub.dev"
     source: hosted
-    version: "0.9.1"
+    version: "0.10.0"
   uuid:
     dependency: "direct main"
     description:

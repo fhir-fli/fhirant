@@ -83,6 +83,11 @@ jobs:
           fi
           echo "All packages passed"
 
+  # Fails when a package declares a dependency it does not use, or requires
+  # an older version of one of fhir-fli's pub.dev packages than the latest.
+  dependencies:
+    uses: fhir-fli/.github/.github/workflows/dependencies.yml@main
+
   # The dependency versions that ship, against the OSV vulnerability
   # database: the committed lock files and the Android libraries in the
   # release APK. It fails on any advisory, and first proves the scanner

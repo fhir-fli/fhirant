@@ -160,6 +160,31 @@ void main() {
       expect(answer['valueInteger'], 42);
     });
 
+    // cql 0.9.0 (fhir_r4_cql 0.17.0): a name the library does not declare
+    // is a translation error, as the reference translator reports it; cql
+    // 0.8.0 looked it up among the values sent in `parameters`.
+    test('an undeclared name is a 400, even when parameters sends it',
+        () async {
+      const cql = "library Undeclared version '1.0.0'\ndefine D: X + 1";
+      final response = await cqlHandler(
+        postJson(r'/$cql', {
+          'cql': cql,
+          'parameters': {
+            'resourceType': 'Parameters',
+            'parameter': [
+              {'name': 'X', 'valueInteger': 5},
+            ],
+          },
+        }),
+        mockDb,
+      );
+      expect(response.statusCode, 400);
+      expect(
+        await response.readAsString(),
+        contains('Could not resolve identifier X'),
+      );
+    });
+
     test('evaluates with inline data bundle', () async {
       const cql = "library PatientTest version '1.0.0'\n"
           "using FHIR version '4.0.1'\n"
