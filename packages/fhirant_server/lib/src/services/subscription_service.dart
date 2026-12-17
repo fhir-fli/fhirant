@@ -106,16 +106,19 @@ class SubscriptionService {
   /// our own namespace so it can never be mistaken for an HL7 extension.
   /// It persists in the stored resource on purpose — an in-memory counter
   /// would reset every time the phone backgrounds the server, so a dead
-  /// endpoint would never reach the threshold.
+  /// endpoint would never reach the threshold. Defined, with
+  /// [compartmentExtensionUrl], in assets/fhir_spec/fhirant-extensions.ndjson
+  /// (tool/make_own_extension_definitions.py), so `$validate` and HL7's
+  /// validator accept a Subscription this server wrote.
   static const failureCountExtensionUrl =
-      'http://fhirant.fhir-fli.dev/StructureDefinition/'
+      'http://fhirfli.dev/fhirant/StructureDefinition/'
       'subscription-consecutive-failures';
 
   /// Where the compartment the creator's search of the criteria type was
   /// confined to is kept, as a `Patient/[id]` reference.
   ///
-  /// R4B subscription.html, Security Considerations (read 2026-10-06,
-  /// verbatim): "The criteria are subject to the same limitations as the
+  /// R4B subscription.html 2.46.6, Managing Subscriptions and Errors (read
+  /// 2026-10-06, verbatim): "The criteria are subject to the same limitations as the
   /// client that created it, such as access to patient compartments etc."
   /// The criteria used to run against the whole store, so a token confined
   /// to one patient's Observations was pinged whenever ANOTHER patient's
@@ -125,7 +128,7 @@ class SubscriptionService {
   /// probe P11). Written by [activate] from the creator's principal on
   /// every save, so a client cannot set or clear it; read by [matches].
   static const compartmentExtensionUrl =
-      'http://fhirant.fhir-fli.dev/StructureDefinition/'
+      'http://fhirfli.dev/fhirant/StructureDefinition/'
       'subscription-compartment';
 
   /// Channel types this server delivers to. A subscription asking for anything
@@ -249,16 +252,24 @@ class SubscriptionService {
   /// [matches] runs the criteria inside it; otherwise any such extension the
   /// client sent is removed. Null (dev mode, a handler test) confines
   /// nothing.
+  /// Any failure count the client sent ([failureCountExtensionUrl]) is
+  /// removed too: the count is what this server saw.
   Future<fhir.Subscription> activate(
     fhir.Subscription original, {
     Principal? principal,
   }) async {
     final criteria = parseCriteria(original.criteria.valueString ?? '');
-    final subscription = _withCompartment(
-      original,
-      criteria == null
-          ? null
-          : principal?.compartmentFor(criteria.resourceType.toString(), 's'),
+    // Both extensions are the server's statement, never the client's: the
+    // compartment is set from the caller, and the failure count starts from
+    // none (a client-sent 4 meant off at the first failed delivery).
+    final subscription = _withFailureCount(
+      _withCompartment(
+        original,
+        criteria == null
+            ? null
+            : principal?.compartmentFor(criteria.resourceType.toString(), 's'),
+      ),
+      0,
     );
     final status = subscription.status.valueString;
     if (status == 'off') {

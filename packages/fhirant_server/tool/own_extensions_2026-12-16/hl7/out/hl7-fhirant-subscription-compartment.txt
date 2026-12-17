@@ -1,0 +1,32 @@
+FHIR Validation tool Version 7.0.2 (Git# de3463393298). Built 2026-10-15T16:42:38.193Z (62 days old)
+  Java:   17.0.21.1 from /usr/lib/jvm/java-17-openjdk-amd64 on amd64 (64bit). 14984MB available
+  Paths:  Current = /home/grey/.cache/claude-wt/fhirant-subext/packages/fhirant_server/tool/own_extensions_2026-12-16/hl7/out, Package Cache = /home/grey/.fhir/packages
+  Params: -version 4.3.0 -tx n/a defs/fhirant-subscription-compartment.json
+  Locale: United States/US
+  Jurisdiction: United States of America
+Loading
+  Loading FHIR v4.3.0 from hl7.fhir.r4b.core#4.3.0
+  Load hl7.terminology.r4#6.2.0 - 4288 resources (00:05.404)
+  Load hl7.fhir.uv.extensions.r4#5.2.0 - 759 resources (00:01.789)
+  Loaded FHIR - 8372 resources (00:00.000)
+  Terminology Cache at /tmp/default-tx-cache/r4
+  Terminology server null - Version n/a: No Terminology Server (00:00.068)
+  Load hl7.terminology#7.5.0 - 4190 resources (00:00.924)
+  Load hl7.terminology.r5#7.5.0 - 4190 resources (00:00.268)
+  Load hl7.fhir.uv.extensions#5.4.1 - 885 resources (00:00.854)
+  Package Summary: [hl7.fhir.r4b.core#4.3.0, hl7.fhir.xver-extensions#0.1.0, hl7.terminology.r4#6.2.0, hl7.fhir.uv.extensions.r4#5.2.0, hl7.terminology#7.5.0, hl7.terminology.r5#7.5.0, hl7.fhir.uv.extensions#5.4.1]
+  Get set... 
+  ...go! (00:01.346)
+Cached new session. Cache size = 1
+Sources to validate: defs/fhirant-subscription-compartment.json
+Validating
+  Validate defs/fhirant-subscription-compartment.json
+ 00:00.504
+Done. Times: Loading: 00:10.765, validation: 00:00.506. Memory = 493Mb
+
+Success: 0 errors, 4 warnings, 0 notes
+  Warning @ StructureDefinition.snapshot.element[2].type[0].code (line 115, col26): The value provided ('Extension') was not found in the value set 'Common Tags' (http://hl7.org/fhir/ValueSet/fhir-element-types|4.3.0), and a code should come from this value set unless it has no suitable code (note that the validator cannot judge what is suitable)  (error message = Cannot invoke "String.equals(Object)" because "system" is null), validating against Base FHIR Standard
+  Warning @ StructureDefinition.snapshot.element[4].type[0].code (line 184, col26): The value provided ('Reference') was not found in the value set 'Common Tags' (http://hl7.org/fhir/ValueSet/fhir-element-types|4.3.0), and a code should come from this value set unless it has no suitable code (note that the validator cannot judge what is suitable)  (error message = Cannot invoke "String.equals(Object)" because "system" is null), validating against Base FHIR Standard
+  Warning @ StructureDefinition.differential.element[3].type[0].code (line 231, col26): The value provided ('Reference') was not found in the value set 'Common Tags' (http://hl7.org/fhir/ValueSet/fhir-element-types|4.3.0), and a code should come from this value set unless it has no suitable code (note that the validator cannot judge what is suitable)  (error message = Cannot invoke "String.equals(Object)" because "system" is null), validating against Base FHIR Standard
+  Warning @ StructureDefinition (line 1, col2): Constraint failed: dom-6: 'A resource should have narrative for robust management' (defined in http://hl7.org/fhir/StructureDefinition/DomainResource) (Best Practice Recommendation), validating against Base FHIR Standard
+Done. Times: Loading: 00:10.765, validation: 00:00.506. Max Memory = 14Gb

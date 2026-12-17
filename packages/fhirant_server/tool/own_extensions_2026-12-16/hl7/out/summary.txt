@@ -1,0 +1,10 @@
+defs/fhirant-subscription-compartment.json exit 0 0 errors, 4 warnings
+defs/fhirant-subscription-consecutive-failures.json exit 0 0 errors, 4 warnings
+cases/bad-failures-on-patient.json exit 1 1 errors, 0 warnings
+cases/bad-failures-text.json exit 1 2 errors, 0 warnings
+cases/clean-both.json exit 0 0 errors, 0 warnings
+cases/clean-compartment.json exit 0 0 errors, 0 warnings
+cases/clean-failures.json exit 0 0 errors, 0 warnings
+cases/clean-none.json exit 0 0 errors, 0 warnings
+cases/wrong-compartment-observation.json exit 0 0 errors, 0 warnings
+cases/wrong-failures-twice.json exit 0 0 errors, 0 warnings

@@ -398,9 +398,44 @@ void main() {
         extension.url.valueString,
         equals(SubscriptionService.failureCountExtensionUrl),
       );
-      expect(extension.url.valueString, startsWith('http://fhirant.'));
+      expect(
+        extension.url.valueString,
+        startsWith('http://fhirfli.dev/fhirant/'),
+      );
       expect((extension.valueX! as fhir.FhirInteger).valueInt, equals(1));
     });
+  });
+
+  group('the failure count is the server\'s, never the client\'s', () {
+    // A client that sent the count with its Subscription set how soon the
+    // server gave up on it: 4 meant off at the first failed delivery, a
+    // negative number put the limit off (review of 2026-12-16, by probe).
+    // The count is the server's record of what it saw, as the compartment
+    // is, so a client's save starts from none.
+    for (final count in [4, -100]) {
+      test('a count of $count sent by the client is not kept', () async {
+        final sent = subscription().copyWith(
+          extension_: [
+            fhir.FhirExtension(
+              url: fhir.FhirString(
+                SubscriptionService.failureCountExtensionUrl,
+              ),
+              valueX: fhir.FhirInteger(count),
+            ),
+          ],
+        );
+        final stored = await service.activate(sent);
+        expect(stored.status.valueString, 'active');
+        expect(
+          stored.extension_?.where(
+            (e) =>
+                e.url.valueString ==
+                SubscriptionService.failureCountExtensionUrl,
+          ),
+          anyOf(isNull, isEmpty),
+        );
+      });
+    }
   });
 
   group('delivery happens after the write, from a queue (finding 37)', () {

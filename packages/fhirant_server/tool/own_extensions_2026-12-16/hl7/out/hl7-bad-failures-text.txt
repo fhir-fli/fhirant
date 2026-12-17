@@ -1,0 +1,31 @@
+FHIR Validation tool Version 7.0.2 (Git# de3463393298). Built 2026-10-15T16:42:38.193Z (62 days old)
+  Java:   17.0.21.1 from /usr/lib/jvm/java-17-openjdk-amd64 on amd64 (64bit). 14984MB available
+  Paths:  Current = /home/grey/.cache/claude-wt/fhirant-subext/packages/fhirant_server/tool/own_extensions_2026-12-16/hl7/out, Package Cache = /home/grey/.fhir/packages
+  Params: -version 4.3.0 -tx n/a -ig defs cases/bad-failures-text.json
+  Locale: United States/US
+  Jurisdiction: United States of America
+Loading
+  Loading FHIR v4.3.0 from hl7.fhir.r4b.core#4.3.0
+  Load hl7.terminology.r4#6.2.0 - 4288 resources (00:05.713)
+  Load hl7.fhir.uv.extensions.r4#5.2.0 - 759 resources (00:01.925)
+  Loaded FHIR - 8372 resources (00:00.000)
+  Terminology Cache at /tmp/default-tx-cache/r4
+  Terminology server null - Version n/a: No Terminology Server (00:00.057)
+  Load hl7.terminology#7.5.0 - 4190 resources (00:01.557)
+  Load hl7.terminology.r5#7.5.0 - 4190 resources (00:00.267)
+  Load hl7.fhir.uv.extensions#5.4.1 - 885 resources (00:00.965)
+  Load defs - 2 resources (00:00.007)
+  Package Summary: [hl7.fhir.r4b.core#4.3.0, hl7.fhir.xver-extensions#0.1.0, hl7.terminology.r4#6.2.0, hl7.fhir.uv.extensions.r4#5.2.0, hl7.terminology#7.5.0, hl7.terminology.r5#7.5.0, hl7.fhir.uv.extensions#5.4.1]
+  Get set... 
+  ...go! (00:01.444)
+Cached new session. Cache size = 1
+Sources to validate: cases/bad-failures-text.json
+Validating
+  Validate cases/bad-failures-text.json
+ 00:00.746
+Done. Times: Loading: 00:12.063, validation: 00:00.747. Memory = 559Mb
+
+*FAILURE*: 2 errors, 0 warnings, 0 notes
+  Error @ Subscription.extension[0] (line 16, col4): The Extension 'http://fhirfli.dev/fhirant/StructureDefinition/subscription-consecutive-failures' definition allows for the types [integer] but found type string, validating against Base FHIR Standard
+  Error @ Subscription.extension[0].value.ofType(string) (line 18, col26): The value 'three' is not a valid integer, validating against Base FHIR Standard
+Done. Times: Loading: 00:12.063, validation: 00:00.747. Max Memory = 14Gb
