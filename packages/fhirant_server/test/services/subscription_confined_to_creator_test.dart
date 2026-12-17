@@ -10,8 +10,8 @@ import 'package:test/test.dart';
 
 import '../integration/test_helpers.dart';
 
-/// R4B subscription.html, Security Considerations (read 2026-10-06,
-/// verbatim): "The criteria are subject to the same limitations as the
+/// R4B subscription.html 2.46.6, Managing Subscriptions and Errors (read
+/// 2026-10-06, verbatim): "The criteria are subject to the same limitations as the
 /// client that created it, such as access to patient compartments etc."
 ///
 /// REVIEW-2026-10-06 finding 3 (probe P11, `tool/review_2026-10-06/`): the

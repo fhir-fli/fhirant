@@ -1,0 +1,27 @@
+{
+ "resourceType": "Subscription",
+ "id": "both",
+ "text": {
+  "status": "generated",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\">Potassium results</div>"
+ },
+ "status": "active",
+ "reason": "Tell the ward when a potassium result is saved",
+ "criteria": "Observation?code=http://loinc.org|2823-3",
+ "channel": {
+  "type": "rest-hook",
+  "endpoint": "https://ward-alerts.fhirfli.dev/hook"
+ },
+ "extension": [
+  {
+   "url": "http://fhirfli.dev/fhirant/StructureDefinition/subscription-consecutive-failures",
+   "valueInteger": 3
+  },
+  {
+   "url": "http://fhirfli.dev/fhirant/StructureDefinition/subscription-compartment",
+   "valueReference": {
+    "reference": "Patient/p1"
+   }
+  }
+ ]
+}

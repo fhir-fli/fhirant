@@ -10,7 +10,7 @@
 /// it, and only a save made `asServer`, the specification load, writes it.
 /// It is declared here, with the store, so that every `FhirAntDb` has the
 /// rule however it was opened.
-const specTagSystem = 'http://fhirant.fhir-fli.dev/CodeSystem/tags';
+const specTagSystem = 'http://fhirfli.dev/fhirant/CodeSystem/tags';
 
 /// The code of the specification tag.
 const specTagCode = 'spec';

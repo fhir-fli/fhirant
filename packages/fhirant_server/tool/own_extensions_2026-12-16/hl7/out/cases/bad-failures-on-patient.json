@@ -1,0 +1,14 @@
+{
+ "resourceType": "Patient",
+ "id": "onpatient",
+ "text": {
+  "status": "generated",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\">A patient</div>"
+ },
+ "extension": [
+  {
+   "url": "http://fhirfli.dev/fhirant/StructureDefinition/subscription-consecutive-failures",
+   "valueInteger": 3
+  }
+ ]
+}

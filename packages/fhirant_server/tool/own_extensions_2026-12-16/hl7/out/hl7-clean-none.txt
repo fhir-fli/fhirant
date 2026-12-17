@@ -1,0 +1,30 @@
+FHIR Validation tool Version 7.0.2 (Git# de3463393298). Built 2026-10-15T16:42:38.193Z (62 days old)
+  Java:   17.0.21.1 from /usr/lib/jvm/java-17-openjdk-amd64 on amd64 (64bit). 14984MB available
+  Paths:  Current = /home/grey/.cache/claude-wt/fhirant-subext/packages/fhirant_server/tool/own_extensions_2026-12-16/hl7/out, Package Cache = /home/grey/.fhir/packages
+  Params: -version 4.3.0 -tx n/a -ig defs cases/clean-none.json
+  Locale: United States/US
+  Jurisdiction: United States of America
+Loading
+  Loading FHIR v4.3.0 from hl7.fhir.r4b.core#4.3.0
+  Load hl7.terminology.r4#6.2.0 - 4288 resources (00:05.647)
+  Load hl7.fhir.uv.extensions.r4#5.2.0 - 759 resources (00:01.885)
+  Loaded FHIR - 8372 resources (00:00.000)
+  Terminology Cache at /tmp/default-tx-cache/r4
+  Terminology server null - Version n/a: No Terminology Server (00:00.052)
+  Load hl7.terminology#7.5.0 - 4190 resources (00:00.902)
+  Load hl7.terminology.r5#7.5.0 - 4190 resources (00:00.250)
+  Load hl7.fhir.uv.extensions#5.4.1 - 885 resources (00:00.915)
+  Load defs - 2 resources (00:00.009)
+  Package Summary: [hl7.fhir.r4b.core#4.3.0, hl7.fhir.xver-extensions#0.1.0, hl7.terminology.r4#6.2.0, hl7.fhir.uv.extensions.r4#5.2.0, hl7.terminology#7.5.0, hl7.terminology.r5#7.5.0, hl7.fhir.uv.extensions#5.4.1]
+  Get set... 
+  ...go! (00:01.674)
+Cached new session. Cache size = 1
+Sources to validate: cases/clean-none.json
+Validating
+  Validate cases/clean-none.json
+ 00:00.937
+Done. Times: Loading: 00:11.466, validation: 00:00.938. Memory = 639Mb
+
+Success: 0 errors, 0 warnings, 1 notes
+  Information: All OK
+Done. Times: Loading: 00:11.466, validation: 00:00.938. Max Memory = 14Gb

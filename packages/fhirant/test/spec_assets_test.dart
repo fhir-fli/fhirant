@@ -23,7 +23,10 @@ void main() {
     expect(spec, contains('assets/fhir_spec/bulkdata-operations.ndjson'));
     // And `$sync`'s definition, in a file of its own (2026-11-19).
     expect(spec, contains('assets/fhir_spec/fhirant-sync-operations.ndjson'));
-    expect(spec, hasLength(12));
+    // And the definitions of the two extensions it writes on a
+    // Subscription (2026-12-16).
+    expect(spec, contains('assets/fhir_spec/fhirant-extensions.ndjson'));
+    expect(spec, hasLength(13));
     final text = await rootBundle
         .loadString('assets/fhir_spec/search-parameters.ndjson');
     expect(text, startsWith('{"resourceType":"SearchParameter"'));
