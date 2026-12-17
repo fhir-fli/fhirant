@@ -208,18 +208,21 @@ void main() {
   // R4B defining-extensions.html, "Maximum Cardinality" (read 2026-12-16):
   // "If the Extension maximum cardinality is 1, then the extension is only
   // allowed once on any element on which it appears." fhir_validation
-  // 0.13.19 does not apply it (fhir-fli/fhir_validation#35); HL7's
-  // validator_cli 7.0.2 does not either (tool/own_extensions_2026-12-16/hl7/
-  // out/hl7-wrong-failures-twice.txt). fhirant itself never writes a second
-  // copy: _withFailureCount and _withCompartment remove any before adding.
-  test(
-    'the count twice on one Subscription is an error',
-    skip: 'fhir_validation 0.13.19 does not enforce an extension\'s maximum '
-        'cardinality: fhir-fli/fhir_validation#35',
-    () async {
-      expect(await errors(subscription([failures, failures])), isNotEmpty);
-    },
-  );
+  // applies it from 0.13.29 (fhir-fli/fhir_validation#35); HL7's
+  // validator_cli 7.0.2 and 7.0.10 do not (tool/own_extensions_2026-12-16/
+  // hl7/out/hl7-wrong-failures-twice.txt). fhirant itself never writes a
+  // second copy: _withFailureCount and _withCompartment remove any first.
+  test('the count twice on one Subscription is an error', () async {
+    expect(
+      await errors(subscription([failures, failures])),
+      contains(
+        contains(
+          'extension:${SubscriptionService.failureCountExtensionUrl}: '
+          'max allowed = 1, but found 2',
+        ),
+      ),
+    );
+  });
 
   test('the count on a Patient is an error: its context is Subscription',
       () async {
