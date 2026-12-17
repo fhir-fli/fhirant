@@ -585,18 +585,22 @@ Future<Map<String, dynamic>> _buildContext(
     }
   }
 
-  // Add input parameters
+  // Add input parameters. A value[x] goes to the engine as its CQL System
+  // type (integer → Integer, Coding → Code, Period → Interval<DateTime>…),
+  // the conversion the R4 model resolver declares; the engine's operators
+  // answer null on a bare Dart value (`X + 1` with X the int 5 is null).
+  // A resource goes as its JSON, as the patient and the data bundle do.
   if (params.inputParameters != null &&
       params.inputParameters!['resourceType'] == 'Parameters') {
-    final paramList =
-        params.inputParameters!['parameter'] as List<dynamic>? ?? [];
-    for (final param in paramList) {
-      if (param is! Map<String, dynamic>) continue;
-      final name = param['name'] as String?;
+    const resolver = R4ModelResolver();
+    final input = fhir.Parameters.fromJson(params.inputParameters!);
+    for (final param in input.parameter ?? const <fhir.ParametersParameter>[]) {
+      final name = param.name.valueString;
       if (name == null) continue;
-      final value = _extractParameterValue(param);
-      if (value != null) {
-        context[name] = value;
+      if (param.valueX case final value?) {
+        context[name] = resolver.toCqlSystemType(value);
+      } else if (param.resource case final resource?) {
+        context[name] = resource.toJson();
       }
     }
   }
@@ -724,20 +728,6 @@ Future<void> _loadPatientData(
       context[type.name] = results.map((r) => r.toJson()).toList();
     }
   }
-}
-
-/// Extract a typed value from a FHIR Parameters parameter entry.
-dynamic _extractParameterValue(Map<String, dynamic> param) {
-  if (param.containsKey('valueString')) return param['valueString'];
-  if (param.containsKey('valueBoolean')) return param['valueBoolean'];
-  if (param.containsKey('valueInteger')) return param['valueInteger'];
-  if (param.containsKey('valueDecimal')) return param['valueDecimal'];
-  if (param.containsKey('valueDate')) return param['valueDate'];
-  if (param.containsKey('valueDateTime')) return param['valueDateTime'];
-  if (param.containsKey('valueCode')) return param['valueCode'];
-  if (param.containsKey('valueUri')) return param['valueUri'];
-  if (param.containsKey('resource')) return param['resource'];
-  return null;
 }
 
 /// Build a FHIR Parameters response from CQL execution results.

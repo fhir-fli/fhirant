@@ -160,6 +160,90 @@ void main() {
       expect(answer['valueInteger'], 42);
     });
 
+    // A library reads a value sent in `parameters` through a declared
+    // `parameter` (CQL 1.5.3 §5.1 Parameters). A name the library does not
+    // declare is a translation error, as the reference translator reports
+    // it (cql 0.9.0); cql 0.8.0 resolved it from the sent parameters.
+    group('values sent in parameters', () {
+      Map<String, dynamic> sent(String cql) => {
+            'cql': cql,
+            'parameters': {
+              'resourceType': 'Parameters',
+              'parameter': [
+                {'name': 'X', 'valueInteger': 5},
+              ],
+            },
+          };
+
+      test('a declared parameter takes the value sent', () async {
+        const cql = "library Declared version '1.0.0'\n"
+            'parameter X Integer\n'
+            'define D: X + 1';
+        final response = await cqlHandler(
+          postJson(r'/$cql', sent(cql)),
+          mockDb,
+        );
+        expect(response.statusCode, 200);
+        final body = jsonDecode(await response.readAsString());
+        final d = (body['parameter'] as List).firstWhere(
+          (p) => p['name'] == 'D',
+        );
+        expect(d['valueInteger'], 6);
+      });
+
+      test('each kind of value arrives as its CQL type', () async {
+        const cql = "library Kinds version '1.0.0'\n"
+            'parameter S String\n'
+            'parameter B Boolean\n'
+            'parameter C Code\n'
+            "define Greeting: S + ' there'\n"
+            'define NotB: not B\n'
+            'define CodeOf: C.code';
+        final response = await cqlHandler(
+          postJson(r'/$cql', {
+            'cql': cql,
+            'parameters': {
+              'resourceType': 'Parameters',
+              'parameter': [
+                {'name': 'S', 'valueString': 'hello'},
+                {'name': 'B', 'valueBoolean': true},
+                {
+                  'name': 'C',
+                  'valueCoding': {
+                    'system': 'http://loinc.org',
+                    'code': '8480-6',
+                  },
+                },
+              ],
+            },
+          }),
+          mockDb,
+        );
+        expect(response.statusCode, 200);
+        final body = jsonDecode(await response.readAsString());
+        Map<String, dynamic> out(String n) => (body['parameter'] as List)
+            .cast<Map<String, dynamic>>()
+            .firstWhere((p) => p['name'] == n);
+        expect(out('Greeting')['valueString'], 'hello there');
+        expect(out('NotB')['valueBoolean'], false);
+        expect(out('CodeOf')['valueString'], '8480-6');
+      });
+
+      test('an undeclared name is a 400, even when parameters sends it',
+          () async {
+        const cql = "library Undeclared version '1.0.0'\ndefine D: X + 1";
+        final response = await cqlHandler(
+          postJson(r'/$cql', sent(cql)),
+          mockDb,
+        );
+        expect(response.statusCode, 400);
+        expect(
+          await response.readAsString(),
+          contains('Could not resolve identifier X'),
+        );
+      });
+    });
+
     test('evaluates with inline data bundle', () async {
       const cql = "library PatientTest version '1.0.0'\n"
           "using FHIR version '4.0.1'\n"

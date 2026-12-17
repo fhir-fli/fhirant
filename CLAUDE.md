@@ -295,7 +295,7 @@ Flutter app wrapping the server for on-device use. Not published: v1.0.0 is buil
 
 See **TESTING.md** for full inventory by file.
 
-Server and db tests use `package:test` + `mocktail`; the app uses `flutter_test`. `FhirAntDb` is mocked in server handler tests. Database tests require sqlite3 native library.
+Server tests use `package:test` + `mocktail`, db tests `package:test`; the app uses `flutter_test`. `FhirAntDb` is mocked in server handler tests. Database tests require sqlite3 native library.
 
 ## Server CLI Options
 
