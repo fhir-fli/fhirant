@@ -539,6 +539,77 @@ void main() {
     expect(await read(mainServerDb, 'p1'), isNull);
   });
 
+  group('changes the main server refused', () {
+    // Kept on the phone with the main server's answer until they go
+    // through, as DHIS2 keeps a refused upload's conflicts
+    // (dhis2-android-sdk workflow.md "Tracker conflicts") and CommCare a
+    // refused form in quarantine: the phone's sync screen lists them, and
+    // never says synced while one is held (Grey 2026-12-18).
+    test('a refused change is kept with its answer until it goes through',
+        () async {
+      final a = await newPhone();
+      await register(a);
+      await expectLater(startSync(a), throwsA(isA<PersonSignInFailure>()));
+      await approve(a, _amina, role: 'readonly');
+      final before = DateTime.now().subtract(const Duration(seconds: 1));
+      await save(a.db, {'id': 'p1'});
+      await syncNow(a);
+      var refused = await a.sync.refusedChanges(mainServer: mainServerBase);
+      expect(refused, hasLength(1));
+      final r = refused.single;
+      expect(r.key, 'Patient/p1');
+      expect(r.versionId, '1');
+      expect(r.savedBy, _amina.id);
+      expect(r.status, 403);
+      expect(r.answer, isNotEmpty);
+      expect(r.since.isAfter(before), isTrue);
+      final since = r.since;
+
+      // Tried again at the next sync: still refused, first refusal kept.
+      await syncNow(a);
+      refused = await a.sync.refusedChanges(mainServer: mainServerBase);
+      expect(refused.single.since, since);
+      expect(refused.single.last.isAfter(since), isTrue);
+      // Read on the phone alone.
+      expect(
+        await a.sync.refusedChanges(mainServer: 'https://nowhere.invalid'),
+        isEmpty,
+      );
+
+      // Her role now lets her write: it goes through, and the list empties.
+      final account = (await mainServerDb.getUserByPersonId(_amina.id))!;
+      await mainServerDb.updateUserRole(account.id, 'clinician');
+      await mainServerDb.bumpTokenGeneration(account.id);
+      await syncNow(a);
+      expect(await read(mainServerDb, 'p1'), isNotNull);
+      expect(await a.sync.refusedChanges(mainServer: mainServerBase), isEmpty);
+    });
+
+    test('a main server out of reach refused nothing', () async {
+      final flaky = <_Flaky>[];
+      final a = await newPhone(
+        [_amina],
+        (c) => (flaky..add(_Flaky(c))).last,
+      );
+      await enrol(a);
+      await save(a.db, {'id': 'p1'});
+      final job = await startSync(a);
+      flaky.last.failNext = true;
+      await job!.done;
+      expect(job.report.failures, isNotEmpty);
+      expect(await a.sync.refusedChanges(mainServer: mainServerBase), isEmpty);
+    });
+
+    test('a person not yet approved: their changes wait, not refused',
+        () async {
+      final a = await newPhone([_amina, _akello]);
+      await enrol(a, approved: [_amina]);
+      await save(a.db, {'id': 'p2'}, by: _akello);
+      await syncNow(a);
+      expect(await a.sync.refusedChanges(mainServer: mainServerBase), isEmpty);
+    });
+  });
+
   test(
       'with nobody on the phone approved, the sync stops at the sign-in '
       'and says who waits', () async {
