@@ -60,6 +60,7 @@ class RemoteEndpoint implements SyncEndpoint {
     this.maxRetries = 20,
     this.wait = _sleep,
     this.renewToken,
+    this.refuseBefore,
   })  : base = _directory(base),
         _client = client ?? http.Client();
 
@@ -69,11 +70,16 @@ class RemoteEndpoint implements SyncEndpoint {
   /// The bearer token sent to the peer, or null.
   String? token;
 
-  /// Gets a fresh token when the peer answers 401, or null when the token
-  /// cannot be renewed. A phone's token lasts five minutes (SMART Backend
-  /// Services), and a first sync runs longer; the request is sent once
-  /// more with the new token.
-  final Future<String> Function()? renewToken;
+  /// Gets a fresh token when the peer answers 401. A phone's token lasts
+  /// five minutes (SMART Backend Services), and a first sync runs longer;
+  /// the request is sent once more with the new token. When it answers
+  /// null (the peer will not sign this one in again), the 401 is returned.
+  final Future<String?> Function()? renewToken;
+
+  /// Asked before each request: a reason when this endpoint may no longer
+  /// be used (the person it signed in signed out of the phone), and the
+  /// request is not sent; a 401 with the reason is returned instead.
+  final String? Function()? refuseBefore;
 
   /// How many 429s in a row are waited out.
   final int maxRetries;
@@ -96,6 +102,9 @@ class RemoteEndpoint implements SyncEndpoint {
     final target = base.resolve(pathAndQuery);
     var renewed = false;
     for (var attempt = 0;; attempt++) {
+      if (refuseBefore?.call() case final why?) {
+        return (status: 401, headers: const <String, String>{}, body: why);
+      }
       final request = http.Request(method, target)
         ..headers.addAll({
           'accept': 'application/fhir+json',
@@ -106,8 +115,11 @@ class RemoteEndpoint implements SyncEndpoint {
       final reply = await http.Response.fromStream(await _client.send(request));
       if (reply.statusCode == 401 && renewToken != null && !renewed) {
         renewed = true;
-        token = await renewToken!();
-        continue;
+        final fresh = await renewToken!();
+        if (fresh != null) {
+          token = fresh;
+          continue;
+        }
       }
       if (reply.statusCode == 429 && attempt < maxRetries) {
         final seconds = int.tryParse(reply.headers['retry-after'] ?? '');

@@ -268,6 +268,89 @@ void main() {
     expect((await grant(asPerson())).statusCode, 400);
   });
 
+  test("refusing a person on a phone ends their token from it", () async {
+    // A phone keeps a person's token between syncs (main_server_sync.dart):
+    // the refusal, not the token's five minutes, decides (review
+    // 2026-12-18: it was used for up to 270 s after the refusal).
+    await grant(asPerson());
+    await approve();
+    final token =
+        (await json(await grant(asPerson())))['access_token'] as String;
+    expect(
+      (await handler(testRequest('GET', '/Patient', authToken: token)))
+          .statusCode,
+      200,
+    );
+    final refused = await adminSend('POST', '/admin/phone-people/refuse', {
+      'person_id': _amina,
+      'client_id': phone.clientId,
+    });
+    expect(refused.statusCode, 200);
+    expect(
+      (await handler(testRequest('GET', '/Patient', authToken: token)))
+          .statusCode,
+      401,
+    );
+  });
+
+  test('refused on one phone, a person keeps their token from another',
+      () async {
+    await grant(asPerson());
+    await approve();
+    final token =
+        (await json(await grant(asPerson())))['access_token'] as String;
+    final otherDb = FhirAntDb(NativeDatabase.memory());
+    addTearDown(otherDb.close);
+    final other = await DeviceIdentity.load(otherDb);
+    await db.putOAuthClient(
+      other.clientId,
+      name: 'Ward 4 phone',
+      redirectUris: const [],
+      jwks: jsonEncode(other.publicJwks),
+      systemScopes: const ['system/AuditEvent.c'],
+      device: true,
+    );
+    final asked = await grant(
+      other.signPersonAssertion(
+        _tokenUrl,
+        person: _amina,
+        name: 'Amina Okello',
+      ),
+    );
+    expect(asked.statusCode, 400);
+    final refused = await adminSend('POST', '/admin/phone-people/refuse', {
+      'person_id': _amina,
+      'client_id': other.clientId,
+    });
+    expect(refused.statusCode, 200);
+    expect(
+      (await handler(testRequest('GET', '/Patient', authToken: token)))
+          .statusCode,
+      200,
+    );
+  });
+
+  test('a refused person on a phone reads no public route as themselves',
+      () async {
+    await grant(asPerson());
+    await approve();
+    final token =
+        (await json(await grant(asPerson())))['access_token'] as String;
+    // Approved: the public route takes the token as them (the control).
+    final before =
+        await handler(testRequest('GET', '/metadata', authToken: token));
+    expect(before.context['audit_agent'], isNotNull);
+    await adminSend('POST', '/admin/phone-people/refuse', {
+      'person_id': _amina,
+      'client_id': phone.clientId,
+    });
+    // /metadata takes a token when one comes (auth_middleware's public
+    // routes); a refused person's is not taken as them.
+    final r = await handler(testRequest('GET', '/metadata', authToken: token));
+    expect(r.statusCode, 200);
+    expect(r.context['audit_agent'], isNull);
+  });
+
   final refusals = <String, ({Map<String, dynamic> claims, String error})>{
     'an assertion whose sub is not a person id': (
       claims: {'sub': 'Amina'},

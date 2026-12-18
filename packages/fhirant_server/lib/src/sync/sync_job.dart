@@ -89,7 +89,16 @@ class SyncReport {
   /// not allowed to write them there. Each is tried again at every sync;
   /// it stays here as it is meanwhile.
   final List<String> waiting = [];
+
+  /// For each person a phone's sync was started for, by their id: their
+  /// name, whether they signed in at the level above, and why not (the
+  /// level above's answer: waiting for an administrator's approval,
+  /// refused, the phone not registered). Empty for a server's sync.
+  final Map<String, PersonOutcome> people = {};
 }
+
+/// One person's sign-in at a phone's sync ([SyncReport.people]).
+typedef PersonOutcome = ({String name, bool signedIn, String? why});
 
 /// Who sends up the versions one person saved below: the client signed in
 /// as them, or why there is none ([why]); [who] names them for people.
@@ -167,6 +176,7 @@ class SyncJobs {
     StorageFloor? floor,
     Set<String> alsoSkipped = const {},
     UpAs? upAs,
+    bool Function()? shouldStop,
     void Function()? onDone,
   }) async {
     // Two starts at once in this process both reach the claim; the store
@@ -202,6 +212,7 @@ class SyncJobs {
         report: job.report,
         stillHeld: () {
           if (lost) throw const SyncLeaseLost();
+          if (shouldStop?.call() ?? false) throw const SyncStopped();
         },
       ).run().then(
         (_) {},
@@ -235,6 +246,85 @@ class SyncLeaseLost implements Exception {
   @override
   String toString() => 'Another sync took over: this one went '
       'unrenewed for too long and stopped before its next write.';
+}
+
+/// The caller of a sync stopped it ([SyncJobs.start]'s `shouldStop`): it
+/// wrote nothing more. What went through stays done; the rest goes at the
+/// next sync.
+class SyncStopped implements Exception {
+  const SyncStopped();
+
+  @override
+  String toString() => 'The sync was stopped before its next write; what '
+      'went through is kept, and the rest goes at the next sync.';
+}
+
+/// A change saved here that has not gone up to the level above yet
+/// ([changesWaiting]): the record (`Type/id`), the version here, when it
+/// was saved, and who saved it (a person's id; null when not recorded).
+typedef WaitingChange = ({
+  String key,
+  String versionId,
+  DateTime savedAt,
+  String? savedBy,
+});
+
+/// The changes saved here that the next sync with [peer] would send up,
+/// read from this side alone through [local]: every version saved since
+/// the version the last sync left each record at, less those that changed
+/// nothing and the specification's own, as [Synchronizer] picks them;
+/// records in key order, versions oldest first. A change held back
+/// because who saved it cannot send it yet is among them.
+Future<List<WaitingChange>> changesWaiting({
+  required FhirAntDb db,
+  required String peer,
+  required SyncClient local,
+  Set<String> alsoSkipped = const {},
+}) async {
+  bool skipped(String key) {
+    final type = key.split('/').first;
+    return syncSkippedTypes.contains(type) || alsoSkipped.contains(type);
+  }
+
+  final cursor = await db.syncCursor(peer);
+  final waitingBefore = await db.syncWaiting(peer);
+  final seen = <String, _Seen>{};
+  await local.scan(cursor?.localSince, (key, version) {
+    seen.putIfAbsent(
+      key,
+      () => (versionId: version?.versionId, spec: isSpecVersion(version?.json)),
+    );
+  });
+  final keys = Synchronizer._keysUp(seen, waitingBefore, skipped);
+  final out = <WaitingChange>[];
+  for (var at = 0; at < keys.length; at += SyncClient.pageSize) {
+    final chunk =
+        keys.sublist(at, (at + SyncClient.pageSize).clamp(0, keys.length));
+    final pairs = await db.syncPairs(peer, chunk);
+    final todo = Synchronizer._toRead(chunk, pairs, seen, waitingBefore);
+    final histories = await local.histories(todo);
+    final rows = await db.syncTimes(todo);
+    final savers = await db.versionSavers(todo);
+    for (final key in todo) {
+      final versions = histories[key] ?? await local.history(key);
+      final at = {for (final v in versions) v.versionId: v.lastUpdated};
+      for (final (:versionId, version: _) in Synchronizer._versionsUp(
+        versions,
+        rows[key] ?? const {},
+        pairs[key],
+      )) {
+        out.add(
+          (
+            key: key,
+            versionId: versionId,
+            savedAt: at[versionId]!,
+            savedBy: savers[key]?[versionId],
+          ),
+        );
+      }
+    }
+  }
+  return out;
 }
 
 /// What a history scan showed of one record on one side: its newest
@@ -446,29 +536,12 @@ class Synchronizer {
     Set<String> waitingBefore,
   ) async {
     final active = <String>{};
-    final keys = {
-      for (final k in seen.keys)
-        if (!_typeSkipped(k) && !seen[k]!.spec) k,
-      for (final k in waitingBefore)
-        if (!_typeSkipped(k)) k,
-    }.toList()
-      ..sort();
+    final keys = _keysUp(seen, waitingBefore, _typeSkipped);
     for (var at = 0; at < keys.length; at += SyncClient.pageSize) {
       final chunk =
           keys.sublist(at, (at + SyncClient.pageSize).clamp(0, keys.length));
       final pairs = await db.syncPairs(peer, chunk);
-      // A record whose newest version here is the one the last sync left
-      // it at has nothing new: its history is not read. One held back last
-      // time is read whatever its pair says: past the cursors it is not in
-      // [seen], and a pair with no version here (a record deleted above
-      // before this side held it) matched that (review 2026-12-16).
-      final todo = [
-        for (final k in chunk)
-          if (waitingBefore.contains(k) ||
-              pairs[k] == null ||
-              pairs[k]!.local != seen[k]?.versionId)
-            k,
-      ];
+      final todo = _toRead(chunk, pairs, seen, waitingBefore);
       final histories = await local.histories(todo);
       final rows = await db.syncTimes(todo);
       final savers = upAs == null
@@ -556,6 +629,43 @@ class Synchronizer {
     }
     return active;
   }
+
+  /// The records whose versions may go up, in key order: those [seen]
+  /// changed here since the cursor and those held back last time
+  /// ([waitingBefore]), less the types left alone ([skipped]) and the
+  /// specification's own.
+  static List<String> _keysUp(
+    Map<String, _Seen> seen,
+    Set<String> waitingBefore,
+    bool Function(String key) skipped,
+  ) =>
+      {
+        for (final k in seen.keys)
+          if (!skipped(k) && !seen[k]!.spec) k,
+        for (final k in waitingBefore)
+          if (!skipped(k)) k,
+      }.toList()
+        ..sort();
+
+  /// Of [chunk], the records whose history is read. A record whose newest
+  /// version here is the one the last sync left it at has nothing new: its
+  /// history is not read. One held back last time is read whatever its
+  /// pair says: past the cursors it is not in [seen], and a pair with no
+  /// version here (a record deleted above before this side held it)
+  /// matched that (review 2026-12-16).
+  static List<String> _toRead(
+    List<String> chunk,
+    Map<String, ({String? local, String? remote})> pairs,
+    Map<String, _Seen> seen,
+    Set<String> waitingBefore,
+  ) =>
+      [
+        for (final k in chunk)
+          if (waitingBefore.contains(k) ||
+              pairs[k] == null ||
+              pairs[k]!.local != seen[k]?.versionId)
+            k,
+      ];
 
   /// [up], one record's versions to send, in runs of one saver each: the
   /// saver of each version by its id ([savers]; null when not recorded).
@@ -690,12 +800,19 @@ class Synchronizer {
       ]);
     } on SyncFailure catch (e) {
       // A person the level above lets in but not send up (`$sync-up`
-      // asks for a scope on every type): held back, not a failure every
-      // run.
-      if (upAs != null && _statusOf(e) == 403) {
+      // asks for a scope on every type), or no longer lets in (their kept
+      // sign-in ended and a new one was refused: MainServerSync): held
+      // back, not a failure every run, and the others' sync goes on.
+      final status = upAs == null ? null : _statusOf(e);
+      if (status == 403 || status == 401) {
         final who = (await _senderFor(saver)).who;
         for (final b in batch) {
-          _hold(b.key, '$who may not send records up there: $e');
+          _hold(
+            b.key,
+            status == 403
+                ? '$who may not send records up there: $e'
+                : '$who could not sign in there: $e',
+          );
         }
       } else {
         for (final b in batch) {
