@@ -268,6 +268,31 @@ void main() {
     expect((await grant(asPerson())).statusCode, 400);
   });
 
+  test("refusing a person on a phone ends their token from it", () async {
+    // A phone keeps a person's token between syncs (main_server_sync.dart):
+    // the refusal, not the token's five minutes, decides (review
+    // 2026-12-18: it was used for up to 270 s after the refusal).
+    await grant(asPerson());
+    await approve();
+    final token =
+        (await json(await grant(asPerson())))['access_token'] as String;
+    expect(
+      (await handler(testRequest('GET', '/Patient', authToken: token)))
+          .statusCode,
+      200,
+    );
+    final refused = await adminSend('POST', '/admin/phone-people/refuse', {
+      'person_id': _amina,
+      'client_id': phone.clientId,
+    });
+    expect(refused.statusCode, 200);
+    expect(
+      (await handler(testRequest('GET', '/Patient', authToken: token)))
+          .statusCode,
+      401,
+    );
+  });
+
   final refusals = <String, ({Map<String, dynamic> claims, String error})>{
     'an assertion whose sub is not a person id': (
       claims: {'sub': 'Amina'},

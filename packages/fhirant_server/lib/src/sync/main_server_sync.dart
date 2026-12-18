@@ -105,14 +105,28 @@ class MainServerSync {
 
   static String _keptKey(Uri peer, String personId) => '$peer\n$personId';
 
+  /// Counts [forget] calls, so a sync running when one is made keeps no
+  /// sign-in it gets after it for whom it forgot ([_forgottenAt],
+  /// [_forgotAllAt]).
+  int _forgets = 0;
+  final Map<String, int> _forgottenAt = {};
+  int _forgotAllAt = 0;
+
+  bool _forgottenSince(int mark, String personId) =>
+      _forgotAllAt > mark || (_forgottenAt[personId] ?? 0) > mark;
+
   /// Drops the kept sign-in of [personId] at every main server, or every
   /// kept sign-in when null: a person signing out of the phone (Grey
   /// 2026-12-18: the phone syncs a person only while they are signed in).
+  /// A sync running now keeps none it gets for them after this.
   void forget([String? personId]) {
+    _forgets++;
     if (personId == null) {
       _kept.clear();
+      _forgotAllAt = _forgets;
     } else {
       _kept.removeWhere((k, _) => k.endsWith('\n$personId'));
+      _forgottenAt[personId] = _forgets;
     }
   }
 
@@ -247,6 +261,7 @@ class MainServerSync {
     _kept.removeWhere(
       (k, _) => k.startsWith('$peer\n') && !named.contains(k),
     );
+    final mark = _forgets;
     final identity = await DeviceIdentity.load(db);
     final client = _client(certificate);
     final base = Uri.parse(peer.toString().endsWith('/') ? '$peer' : '$peer/');
@@ -254,9 +269,12 @@ class MainServerSync {
     final signedIn = <String, RemoteEndpoint>{};
     final readsAll = <String>{};
     final refused = <String, String>{};
+    // Whose endpoint this run took from a kept sign-in, not a new one.
+    final fromKept = <String>{};
+    SyncReport? report;
 
-    /// Signs [person] in and keeps the sign-in; drops the kept one when
-    /// refused.
+    /// Signs [person] in and keeps the sign-in, unless they were
+    /// forgotten since this sync began; drops the kept one when refused.
     Future<_Kept> signIn(PhonePerson person) async {
       final key = _keptKey(peer, person.id);
       final at = _now();
@@ -267,12 +285,18 @@ class MainServerSync {
           scopes: grant.scopes,
           until: at.add(grant.lifetime),
         );
-        _kept[key] = kept;
+        if (!_forgottenSince(mark, person.id)) _kept[key] = kept;
         return kept;
       } on PersonSignInFailure {
         _kept.remove(key);
         rethrow;
       }
+    }
+
+    void refuse(PhonePerson person, String why) {
+      refused[person.id] = why;
+      report?.people[person.id] =
+          (name: person.name, signedIn: false, why: why);
     }
 
     /// The endpoint signed in as [person], or why there is none.
@@ -281,10 +305,10 @@ class MainServerSync {
       if (refused.containsKey(person.id)) return null;
       try {
         final held = _kept[_keptKey(peer, person.id)];
-        final kept =
-            held != null && held.until.difference(_now()) > keepUntilLeft
-                ? held
-                : await signIn(person);
+        final reuse =
+            held != null && held.until.difference(_now()) > keepUntilLeft;
+        final kept = reuse ? held : await signIn(person);
+        if (reuse) fromKept.add(person.id);
         if (SmartScopeEnforcer.isUnscopedDataAccessAuthorized(
           kept.scopes,
           'r',
@@ -295,12 +319,34 @@ class MainServerSync {
           peer,
           token: kept.token,
           client: client,
-          renewToken: () async => (await signIn(person)).token,
+          // A kept sign-in the main server no longer takes (the account
+          // deactivated, its role changed, the person refused on this
+          // phone) is signed in again once; refused, the 401 stands and
+          // only this person's saves wait (Synchronizer holds them).
+          renewToken: () async {
+            if (refused.containsKey(person.id)) return null;
+            try {
+              return (await signIn(person)).token;
+            } on PersonSignInFailure catch (e) {
+              refuse(person, e.message);
+              return null;
+            }
+          },
         );
       } on PersonSignInFailure catch (e) {
-        refused[person.id] = e.message;
+        refuse(person, e.message);
         return null;
       }
+    }
+
+    /// The first of [people] who may read every record there.
+    Future<RemoteEndpoint?> firstReader() async {
+      RemoteEndpoint? first;
+      for (final p in people) {
+        final e = await endpointFor(p);
+        if (first == null && e != null && readsAll.contains(p.id)) first = e;
+      }
+      return first;
     }
 
     // Every person named is signed in first, so the report says for each
@@ -309,10 +355,17 @@ class MainServerSync {
     // that (history_handler.dart).
     final RemoteEndpoint down;
     try {
-      RemoteEndpoint? first;
-      for (final p in people) {
-        final e = await endpointFor(p);
-        if (first == null && e != null && readsAll.contains(p.id)) first = e;
+      var first = await firstReader();
+      // What a kept sign-in granted may be out of date (a role widened
+      // since): before saying nobody may read, sign those in again.
+      if (first == null && fromKept.isNotEmpty) {
+        for (final id in fromKept) {
+          _kept.remove(_keptKey(peer, id));
+          signedIn.remove(id);
+          readsAll.remove(id);
+        }
+        fromKept.clear();
+        first = await firstReader();
       }
       if (first == null) {
         throw PersonSignInFailure(
@@ -369,10 +422,11 @@ class MainServerSync {
       client.close();
       return null;
     }
+    report = job.report;
     for (final p in people) {
       job.report.people[p.id] = (
         name: p.name,
-        signedIn: signedIn.containsKey(p.id),
+        signedIn: signedIn.containsKey(p.id) && !refused.containsKey(p.id),
         why: refused[p.id],
       );
     }

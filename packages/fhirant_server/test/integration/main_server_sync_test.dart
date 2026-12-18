@@ -1032,6 +1032,141 @@ void main() {
     });
   });
 
+  group('a kept sign-in that stops working', () {
+    Future<void> endSessions(PhonePerson p, {String? scopes}) async {
+      final account = (await mainServerDb.getUserByPersonId(p.id))!;
+      if (scopes != null) {
+        await mainServerDb.updateUserScopes(account.id, scopes);
+      }
+      // As the account handlers do on every role, scope or activation
+      // change (token_bound.dart).
+      await mainServerDb.bumpTokenGeneration(account.id);
+    }
+
+    test(
+      "one person's refused renewal holds their saves; the others' sync "
+      'goes on',
+      () async {
+        final a = await newPhone([_amina, _okot]);
+        await enrol(a);
+        await syncNow(a);
+        final okot = (await mainServerDb.getUserByPersonId(_okot.id))!;
+        await mainServerDb.deactivateUser(okot.id);
+        await mainServerDb.bumpTokenGeneration(okot.id);
+        await save(a.db, {'id': 'p1'});
+        await save(a.db, {'id': 'p2'}, by: _okot);
+        final job = await syncNow(a);
+        expect(job.error, isNull);
+        expect(job.report.failures, isEmpty);
+        expect(await read(mainServerDb, 'p1'), isNotNull);
+        expect(await read(mainServerDb, 'p2'), isNull);
+        expect(job.report.waiting, [
+          allOf(contains('Patient/p2'), contains('Okot Ojok')),
+        ]);
+        expect(job.report.people[_okot.id]!.signedIn, isFalse);
+        expect(job.report.people[_okot.id]!.why, contains('deactivated'));
+        expect(job.report.people[_amina.id]!.signedIn, isTrue);
+      },
+    );
+
+    test('a person whose role now reads everything is used at once', () async {
+      final a = await newPhone([_okot]);
+      await enrol(a);
+      await endSessions(_okot, scopes: jsonEncode(['user/Observation.cruds']));
+      await expectLater(startSync(a), throwsA(isA<PersonSignInFailure>()));
+      // Kept with what it granted then; the role back to its defaults.
+      final account = (await mainServerDb.getUserByPersonId(_okot.id))!;
+      await mainServerDb.updateUserScopes(account.id, null);
+      await mainServerDb.bumpTokenGeneration(account.id);
+      final job = await syncNow(a);
+      expect(job.error, isNull);
+    });
+
+    test(
+      'a reader whose role no longer reads everything: the next sync takes '
+      'another',
+      () async {
+        final a = await newPhone([_amina, _okot]);
+        await enrol(a);
+        await syncNow(a);
+        await endSessions(_amina, scopes: jsonEncode(['user/Patient.cruds']));
+        // This run takes Amina down from what her kept sign-in said; it
+        // learns her new role on the 401 and fails once.
+        await syncNow(a);
+        final next = await syncNow(a);
+        expect(next.error, isNull);
+        expect(next.report.failures, isEmpty);
+      },
+    );
+
+    test('signing out during a sync keeps no sign-in for them', () async {
+      var signIns = 0;
+      final clock = DateTime.now();
+      final a = await newPhone(
+        [_amina],
+        (c) => _Counting(c, () => signIns++),
+        null,
+        () => clock,
+      );
+      await enrol(a);
+      await syncNow(a);
+      await endSessions(_amina);
+      await save(a.db, {'id': 'p1'});
+      signIns = 0;
+      // Signed out before the first write; the run's 401 signs in again.
+      final job = await startSync(
+        a,
+        shouldStop: () {
+          a.sync.forget(_amina.id);
+          return false;
+        },
+      );
+      await job!.done;
+      expect(signIns, 1);
+      await syncNow(a);
+      expect(signIns, 2);
+    });
+  });
+
+  test('a reply with no expires_in is not kept', () async {
+    var signIns = 0;
+    final a = await newPhone(
+      [_amina],
+      (c) => _Counting(c, () => signIns++, dropExpiresIn: true),
+    );
+    await enrol(a);
+    signIns = 0;
+    await syncNow(a);
+    await syncNow(a);
+    expect(signIns, 2);
+  });
+
+  test('the waiting list leaves out what a sync leaves alone', () async {
+    final a = await newPhone();
+    await save(a.db, {'id': 'p1'});
+    await a.db.saveResource(
+      fhir.SearchParameter.fromJson({
+        'resourceType': 'SearchParameter',
+        'id': 'sp1',
+        'url': 'http://example.org/sp1',
+        'name': 'sp1',
+        'status': 'active',
+        'description': 'x',
+        'code': 'sp1',
+        'base': ['Patient'],
+        'type': 'token',
+        'expression': 'Patient.id',
+      }),
+    );
+    expect(
+      [
+        for (final c in await a.sync.waitingToSend(mainServer: mainServerBase))
+          c.key,
+      ],
+      ['Patient/p1'],
+    );
+  });
+
   test(
     'the report says, for each person, whether they signed in and why not',
     () async {
@@ -1137,18 +1272,28 @@ void main() {
 }
 
 /// Calls [onSignIn] at each sign-in (a post to the token endpoint)
-/// through it.
+/// through it; with [dropExpiresIn], takes `expires_in` out of the reply.
 class _Counting extends http.BaseClient {
-  _Counting(this.inner, this.onSignIn);
+  _Counting(this.inner, this.onSignIn, {this.dropExpiresIn = false});
   final http.Client inner;
   final void Function() onSignIn;
+  final bool dropExpiresIn;
 
   @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) {
-    if (request.method == 'POST' && request.url.path.endsWith('/auth/token')) {
-      onSignIn();
-    }
-    return inner.send(request);
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final signIn =
+        request.method == 'POST' && request.url.path.endsWith('/auth/token');
+    if (signIn) onSignIn();
+    final reply = await inner.send(request);
+    if (!signIn || !dropExpiresIn || reply.statusCode != 200) return reply;
+    final body = jsonDecode(await reply.stream.bytesToString())
+        as Map<String, dynamic>
+      ..remove('expires_in');
+    return http.StreamedResponse(
+      Stream.value(utf8.encode(jsonEncode(body))),
+      200,
+      headers: reply.headers,
+    );
   }
 
   @override

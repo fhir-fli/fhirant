@@ -216,7 +216,12 @@ Middleware authMiddleware(JwtService jwtService, FhirAntDb dbInterface) {
             if (account != null &&
                 account.active &&
                 !tokenPredatesAccount(payload, account) &&
-                !await tokenAppRemoved(payload, dbInterface)) {
+                !await tokenAppRemoved(payload, dbInterface) &&
+                !await tokenPersonRefusedOnPhone(
+                  payload,
+                  account,
+                  dbInterface,
+                )) {
               final authUser = _authUser(
                 payload,
                 account,
@@ -331,6 +336,12 @@ Middleware authMiddleware(JwtService jwtService, FhirAntDb dbInterface) {
       if (await tokenAppRemoved(payload, dbInterface)) {
         return _withAgent(
           unauthorized('The app this session belongs to is not registered'),
+          known,
+        );
+      }
+      if (await tokenPersonRefusedOnPhone(payload, account, dbInterface)) {
+        return _withAgent(
+          unauthorized('This person is not approved on this phone'),
           known,
         );
       }

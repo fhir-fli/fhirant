@@ -800,12 +800,19 @@ class Synchronizer {
       ]);
     } on SyncFailure catch (e) {
       // A person the level above lets in but not send up (`$sync-up`
-      // asks for a scope on every type): held back, not a failure every
-      // run.
-      if (upAs != null && _statusOf(e) == 403) {
+      // asks for a scope on every type), or no longer lets in (their kept
+      // sign-in ended and a new one was refused: MainServerSync): held
+      // back, not a failure every run, and the others' sync goes on.
+      final status = upAs == null ? null : _statusOf(e);
+      if (status == 403 || status == 401) {
         final who = (await _senderFor(saver)).who;
         for (final b in batch) {
-          _hold(b.key, '$who may not send records up there: $e');
+          _hold(
+            b.key,
+            status == 403
+                ? '$who may not send records up there: $e'
+                : '$who could not sign in there: $e',
+          );
         }
       } else {
         for (final b in batch) {

@@ -38,3 +38,23 @@ Future<bool> tokenAppRemoved(Map<String, dynamic> payload, FhirAntDb db) async {
   if (clientId is! String) return false;
   return !await db.isOAuthClientRegistered(clientId);
 }
+
+/// Whether [payload], a verified JWT of [account], is a token a phone got
+/// for a person on it (auth/person_grant.dart: its `client_id` is the
+/// phone) whose ask an administrator has since refused there. Refusing a
+/// person on a phone ends what that phone holds for them: a phone keeps a
+/// person's token between syncs (main_server_sync.dart), and it was used
+/// for up to five minutes after the refusal (review 2026-12-18). A token
+/// of an app that never asked for the person (no `person_phones` row) is
+/// not one, and is not refused here.
+Future<bool> tokenPersonRefusedOnPhone(
+  Map<String, dynamic> payload,
+  User account,
+  FhirAntDb db,
+) async {
+  final clientId = payload['client_id'];
+  final personId = account.personId;
+  if (clientId is! String || personId == null) return false;
+  final ask = await db.personPhone(personId, clientId);
+  return ask != null && ask.status != PersonPhoneStatus.approved;
+}
