@@ -64,7 +64,8 @@ class MainServerSync {
     http.Client Function(String? certificate)? client,
     DateTime Function()? now,
   })  : jobs = jobs ?? SyncJobs(),
-        _client = client ?? AuditForwarder.pinnedClient;
+        _client = client ?? AuditForwarder.pinnedClient,
+        _now = now ?? DateTime.now;
 
   /// This phone's store.
   final FhirAntDb db;
@@ -82,6 +83,38 @@ class MainServerSync {
   final StorageFloor? floor;
 
   final http.Client Function(String? certificate) _client;
+
+  /// The clock the kept sign-ins are timed by; replaced in tests.
+  final DateTime Function() _now;
+
+  /// Each person's sign-in at a main server, kept in memory only, by
+  /// [_keptKey], until [keepUntilLeft] before it ends. A main server takes
+  /// 10 sign-ins a minute from one address ([FhirAntServer.authMaxRequests]),
+  /// and a phone signing each person in at every sync was refused there
+  /// (Scarab's sync runner, 2026-12-17: the 5th or 6th sync in a minute
+  /// with two people). Kept as phone apps keep theirs: Simple its access
+  /// token (simple-android LoggedInUserHttpInterceptor), DHIS2 its session
+  /// (dhis2-android-sdk PasswordAndCookieAuthenticator). Never written to
+  /// the store: a token is a credential, and it lasts five minutes.
+  final Map<String, _Kept> _kept = {};
+
+  /// How long a kept sign-in must still have to be used again. A run that
+  /// outlasts it signs in again when the main server answers 401
+  /// ([RemoteEndpoint.renewToken]).
+  static const Duration keepUntilLeft = Duration(seconds: 30);
+
+  static String _keptKey(Uri peer, String personId) => '$peer\n$personId';
+
+  /// Drops the kept sign-in of [personId] at every main server, or every
+  /// kept sign-in when null: a person signing out of the phone (Grey
+  /// 2026-12-18: the phone syncs a person only while they are signed in).
+  void forget([String? personId]) {
+    if (personId == null) {
+      _kept.clear();
+    } else {
+      _kept.removeWhere((k, _) => k.endsWith('\n$personId'));
+    }
+  }
 
   /// The scopes a server signs in for at the server above it
   /// ([startAsServer]): its access log and that server's records.
@@ -181,11 +214,19 @@ class MainServerSync {
 
   /// Starts this phone's sync with [mainServer] (https; [certificate] is
   /// its SHA-256 fingerprint when no authority signed it) as the [people]
-  /// on it. Each person the main server has not seen is asked for there
-  /// and waits for an administrator's approval; their saves wait here.
-  /// Records come down as the first of [people] who can sign in and may
-  /// read every record there, so the person using the phone now goes
-  /// first.
+  /// on it: the person signed in on the phone now (Grey 2026-12-18: a
+  /// person is synced only while they are signed in; what others saved
+  /// waits here for them). Each person the main server has not seen is
+  /// asked for there and waits for an administrator's approval; their
+  /// saves wait here. Records come down as the first of [people] who can
+  /// sign in and may read every record there.
+  ///
+  /// Each person's sign-in is kept and used again by the next sync until
+  /// near its end ([keepUntilLeft]); a person left out of [people] loses
+  /// theirs here. [shouldStop], when given, is asked before each write,
+  /// and the run stops when it answers true ([SyncStopped]); what went
+  /// through stays done. The job's report says, for each of [people],
+  /// whether they signed in and why not ([SyncReport.people]).
   ///
   /// Returns the job, or null when one is already running on this store.
   /// Throws [PersonSignInFailure] when none of [people] can sign in, and
@@ -201,6 +242,11 @@ class MainServerSync {
     if (people.isEmpty) {
       throw ArgumentError.value(people, 'people', 'name at least one person');
     }
+    // Only the people this sync is for keep a sign-in at this main server.
+    final named = {for (final p in people) _keptKey(peer, p.id)};
+    _kept.removeWhere(
+      (k, _) => k.startsWith('$peer\n') && !named.contains(k),
+    );
     final identity = await DeviceIdentity.load(db);
     final client = _client(certificate);
     final base = Uri.parse(peer.toString().endsWith('/') ? '$peer' : '$peer/');
@@ -209,25 +255,47 @@ class MainServerSync {
     final readsAll = <String>{};
     final refused = <String, String>{};
 
+    /// Signs [person] in and keeps the sign-in; drops the kept one when
+    /// refused.
+    Future<_Kept> signIn(PhonePerson person) async {
+      final key = _keptKey(peer, person.id);
+      final at = _now();
+      try {
+        final grant = await personGrantAt(client, base, identity, person);
+        final kept = (
+          token: grant.token,
+          scopes: grant.scopes,
+          until: at.add(grant.lifetime),
+        );
+        _kept[key] = kept;
+        return kept;
+      } on PersonSignInFailure {
+        _kept.remove(key);
+        rethrow;
+      }
+    }
+
     /// The endpoint signed in as [person], or why there is none.
     Future<RemoteEndpoint?> endpointFor(PhonePerson person) async {
       if (signedIn[person.id] case final e?) return e;
       if (refused.containsKey(person.id)) return null;
-      Future<String> signIn() =>
-          personSignIn(client, base, identity, person: person);
       try {
-        final grant = await personGrantAt(client, base, identity, person);
+        final held = _kept[_keptKey(peer, person.id)];
+        final kept =
+            held != null && held.until.difference(_now()) > keepUntilLeft
+                ? held
+                : await signIn(person);
         if (SmartScopeEnforcer.isUnscopedDataAccessAuthorized(
-          grant.scopes,
+          kept.scopes,
           'r',
         )) {
           readsAll.add(person.id);
         }
         return signedIn[person.id] = RemoteEndpoint(
           peer,
-          token: grant.token,
+          token: kept.token,
           client: client,
-          renewToken: signIn,
+          renewToken: () async => (await signIn(person)).token,
         );
       } on PersonSignInFailure catch (e) {
         refused[person.id] = e.message;
@@ -235,18 +303,16 @@ class MainServerSync {
       }
     }
 
-    // Records come down as the first person who may read every record
-    // there: the level above's `_history` of every type asks that
-    // (history_handler.dart).
+    // Every person named is signed in first, so the report says for each
+    // whether they could; records come down as the first who may read
+    // every record there: the level above's `_history` of every type asks
+    // that (history_handler.dart).
     final RemoteEndpoint down;
     try {
       RemoteEndpoint? first;
       for (final p in people) {
         final e = await endpointFor(p);
-        if (e != null && readsAll.contains(p.id)) {
-          first = e;
-          break;
-        }
+        if (first == null && e != null && readsAll.contains(p.id)) first = e;
       }
       if (first == null) {
         throw PersonSignInFailure(
@@ -296,18 +362,39 @@ class MainServerSync {
       upAs: upAs,
       alsoSkipped: deviceSkippedTypes,
       floor: floor,
+      shouldStop: shouldStop,
       onDone: client.close,
     );
-    if (job == null) client.close();
+    if (job == null) {
+      client.close();
+      return null;
+    }
+    for (final p in people) {
+      job.report.people[p.id] = (
+        name: p.name,
+        signedIn: signedIn.containsKey(p.id),
+        why: refused[p.id],
+      );
+    }
     return job;
   }
 
-  void forget([String? personId]) {}
-
+  /// The changes saved on this phone that have not gone up to
+  /// [mainServer] yet, each with who saved it and when ([changesWaiting]).
+  /// Read here alone: the main server is not asked, so it answers offline.
+  /// Throws [ArgumentError] for an address that is not a main server's.
   Future<List<WaitingChange>> waitingToSend({
     required String mainServer,
-  }) async =>
-      const [];
+  }) async {
+    final peer = _peerOf(mainServer);
+    final identity = await DeviceIdentity.load(db);
+    return changesWaiting(
+      db: db,
+      peer: '$peer',
+      local: _localAs(identity),
+      alsoSkipped: deviceSkippedTypes,
+    );
+  }
 
   /// Signs in at [mainServer] (https; [certificate] is its SHA-256
   /// fingerprint when no authority signed it) as this server and starts a
@@ -438,7 +525,7 @@ Future<String> personSignIn(
 /// §5.1: `scope` is "OPTIONAL, if identical to the scope requested by the
 /// client"; none were asked for, so a reply without it granted nothing
 /// known here.
-Future<({String token, List<String> scopes})> personGrantAt(
+Future<({String token, List<String> scopes, Duration lifetime})> personGrantAt(
   http.Client client,
   Uri base,
   DeviceIdentity identity,
@@ -487,7 +574,13 @@ Future<({String token, List<String> scopes})> personGrantAt(
     throw PersonSignInFailure('the main server sent no access token');
   }
   final granted = body?['scope'];
+  // RFC 6749 §5.1: `expires_in` is RECOMMENDED; without it the token is
+  // not kept past this sync ([MainServerSync.keepUntilLeft]).
+  final expiresIn = body?['expires_in'];
   return (
+    lifetime: Duration(
+      seconds: expiresIn is int && expiresIn > 0 ? expiresIn : 0,
+    ),
     token: token,
     scopes: granted is String
         ? granted.split(' ').where((s) => s.isNotEmpty).toList()
@@ -495,10 +588,6 @@ Future<({String token, List<String> scopes})> personGrantAt(
   );
 }
 
-class WaitingChange {
-  const WaitingChange(this.key, this.versionId, this.savedAt, this.savedBy);
-  final String key;
-  final String versionId;
-  final DateTime savedAt;
-  final String? savedBy;
-}
+/// A person's sign-in kept between syncs: the token, what it grants, and
+/// when it ends.
+typedef _Kept = ({String token, List<String> scopes, DateTime until});
