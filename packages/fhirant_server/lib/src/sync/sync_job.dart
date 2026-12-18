@@ -89,6 +89,8 @@ class SyncReport {
   /// not allowed to write them there. Each is tried again at every sync;
   /// it stays here as it is meanwhile.
   final List<String> waiting = [];
+
+  final Map<String, ({String name, bool signedIn, String? why})> people = {};
 }
 
 /// Who sends up the versions one person saved below: the client signed in

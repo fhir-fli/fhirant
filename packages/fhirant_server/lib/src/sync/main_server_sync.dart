@@ -62,6 +62,7 @@ class MainServerSync {
     SyncJobs? jobs,
     this.floor,
     http.Client Function(String? certificate)? client,
+    DateTime Function()? now,
   })  : jobs = jobs ?? SyncJobs(),
         _client = client ?? AuditForwarder.pinnedClient;
 
@@ -194,6 +195,7 @@ class MainServerSync {
     required String mainServer,
     String? certificate,
     required List<PhonePerson> people,
+    bool Function()? shouldStop,
   }) async {
     final peer = _peerOf(mainServer);
     if (people.isEmpty) {
@@ -299,6 +301,13 @@ class MainServerSync {
     if (job == null) client.close();
     return job;
   }
+
+  void forget([String? personId]) {}
+
+  Future<List<WaitingChange>> waitingToSend({
+    required String mainServer,
+  }) async =>
+      const [];
 
   /// Signs in at [mainServer] (https; [certificate] is its SHA-256
   /// fingerprint when no authority signed it) as this server and starts a
@@ -484,4 +493,12 @@ Future<({String token, List<String> scopes})> personGrantAt(
         ? granted.split(' ').where((s) => s.isNotEmpty).toList()
         : const <String>[],
   );
+}
+
+class WaitingChange {
+  const WaitingChange(this.key, this.versionId, this.savedAt, this.savedBy);
+  final String key;
+  final String versionId;
+  final DateTime savedAt;
+  final String? savedBy;
 }
