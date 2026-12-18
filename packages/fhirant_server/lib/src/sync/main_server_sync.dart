@@ -103,7 +103,17 @@ class MainServerSync {
   /// ([RemoteEndpoint.renewToken]).
   static const Duration keepUntilLeft = Duration(seconds: 30);
 
-  static String _keptKey(Uri peer, String personId) => '$peer\n$personId';
+  /// A kept sign-in's key: the main server's address, the certificate
+  /// fingerprint it was pinned to (another server answering at the same
+  /// address gets none: review 2026-12-18), this phone's identity, and the
+  /// person.
+  static String _keptKey(
+    Uri peer,
+    String? certificate,
+    String clientId,
+    String personId,
+  ) =>
+      '$peer\n${certificate ?? ''}\n$clientId\n$personId';
 
   /// Counts [forget] calls, so a sync running when one is made keeps no
   /// sign-in it gets after it for whom it forgot ([_forgottenAt],
@@ -256,13 +266,15 @@ class MainServerSync {
     if (people.isEmpty) {
       throw ArgumentError.value(people, 'people', 'name at least one person');
     }
+    final mark = _forgets;
+    final identity = await DeviceIdentity.load(db);
+    String keyOf(String personId) =>
+        _keptKey(peer, certificate, identity.clientId, personId);
     // Only the people this sync is for keep a sign-in at this main server.
-    final named = {for (final p in people) _keptKey(peer, p.id)};
+    final named = {for (final p in people) keyOf(p.id)};
     _kept.removeWhere(
       (k, _) => k.startsWith('$peer\n') && !named.contains(k),
     );
-    final mark = _forgets;
-    final identity = await DeviceIdentity.load(db);
     final client = _client(certificate);
     final base = Uri.parse(peer.toString().endsWith('/') ? '$peer' : '$peer/');
     final byId = {for (final p in people) p.id: p};
@@ -276,7 +288,7 @@ class MainServerSync {
     /// Signs [person] in and keeps the sign-in, unless they were
     /// forgotten since this sync began; drops the kept one when refused.
     Future<_Kept> signIn(PhonePerson person) async {
-      final key = _keptKey(peer, person.id);
+      final key = keyOf(person.id);
       final at = _now();
       try {
         final grant = await personGrantAt(client, base, identity, person);
@@ -299,12 +311,22 @@ class MainServerSync {
           (name: person.name, signedIn: false, why: why);
     }
 
+    /// Why [person] may not be synced as any more in this run: they signed
+    /// out of the phone since it began (Grey 2026-12-18: a person syncs
+    /// only while signed in), or null.
+    String? signedOut(PhonePerson person) {
+      if (!_forgottenSince(mark, person.id)) return null;
+      final why = '${person.name} signed out of this phone';
+      if (refused[person.id] != why) refuse(person, why);
+      return why;
+    }
+
     /// The endpoint signed in as [person], or why there is none.
     Future<RemoteEndpoint?> endpointFor(PhonePerson person) async {
       if (signedIn[person.id] case final e?) return e;
       if (refused.containsKey(person.id)) return null;
       try {
-        final held = _kept[_keptKey(peer, person.id)];
+        final held = _kept[keyOf(person.id)];
         final reuse =
             held != null && held.until.difference(_now()) > keepUntilLeft;
         final kept = reuse ? held : await signIn(person);
@@ -323,6 +345,7 @@ class MainServerSync {
           // deactivated, its role changed, the person refused on this
           // phone) is signed in again once; refused, the 401 stands and
           // only this person's saves wait (Synchronizer holds them).
+          refuseBefore: () => signedOut(person),
           renewToken: () async {
             if (refused.containsKey(person.id)) return null;
             try {
@@ -360,7 +383,7 @@ class MainServerSync {
       // since): before saying nobody may read, sign those in again.
       if (first == null && fromKept.isNotEmpty) {
         for (final id in fromKept) {
-          _kept.remove(_keptKey(peer, id));
+          _kept.remove(keyOf(id));
           signedIn.remove(id);
           readsAll.remove(id);
         }
@@ -398,6 +421,9 @@ class MainServerSync {
               'sync was started for',
           who: saver,
         );
+      }
+      if (signedOut(person) case final why?) {
+        return (client: null, why: why, who: person.name);
       }
       final endpoint = await endpointFor(person);
       return (

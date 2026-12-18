@@ -60,6 +60,7 @@ class RemoteEndpoint implements SyncEndpoint {
     this.maxRetries = 20,
     this.wait = _sleep,
     this.renewToken,
+    this.refuseBefore,
   })  : base = _directory(base),
         _client = client ?? http.Client();
 
@@ -74,6 +75,11 @@ class RemoteEndpoint implements SyncEndpoint {
   /// the request is sent once more with the new token. When it answers
   /// null (the peer will not sign this one in again), the 401 is returned.
   final Future<String?> Function()? renewToken;
+
+  /// Asked before each request: a reason when this endpoint may no longer
+  /// be used (the person it signed in signed out of the phone), and the
+  /// request is not sent; a 401 with the reason is returned instead.
+  final String? Function()? refuseBefore;
 
   /// How many 429s in a row are waited out.
   final int maxRetries;
@@ -96,6 +102,9 @@ class RemoteEndpoint implements SyncEndpoint {
     final target = base.resolve(pathAndQuery);
     var renewed = false;
     for (var attempt = 0;; attempt++) {
+      if (refuseBefore?.call() case final why?) {
+        return (status: 401, headers: const <String, String>{}, body: why);
+      }
       final request = http.Request(method, target)
         ..headers.addAll({
           'accept': 'application/fhir+json',

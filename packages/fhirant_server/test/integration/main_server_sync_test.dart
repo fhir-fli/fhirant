@@ -1090,40 +1090,83 @@ void main() {
         await enrol(a);
         await syncNow(a);
         await endSessions(_amina, scopes: jsonEncode(['user/Patient.cruds']));
+        await save(a.db, {'id': 'p1'}, by: _okot);
         // This run takes Amina down from what her kept sign-in said; it
-        // learns her new role on the 401 and fails once.
-        await syncNow(a);
+        // learns her new role on the 401 and fails once. What went up
+        // stays up, and the old token reads nothing.
+        final once = await syncNow(a);
+        expect(once.error, isNotNull);
+        expect(await read(mainServerDb, 'p1'), isNotNull);
         final next = await syncNow(a);
         expect(next.error, isNull);
         expect(next.report.failures, isEmpty);
       },
     );
 
-    test('signing out during a sync keeps no sign-in for them', () async {
+    test(
+      'a person signed out during a sync is not synced as them any more',
+      () async {
+        var signIns = 0;
+        final clock = DateTime.now();
+        final a = await newPhone(
+          [_amina, _okot],
+          (c) => _Counting(c, () => signIns++),
+          null,
+          () => clock,
+        );
+        await enrol(a);
+        await syncNow(a);
+        // Her kept sign-in ended at the main server: the run would sign
+        // her in again on its 401.
+        await endSessions(_amina);
+        await save(a.db, {'id': 'p1'});
+        await save(a.db, {'id': 'p2'}, by: _okot);
+        signIns = 0;
+        // Signed out before the first write.
+        final job = await startSync(
+          a,
+          shouldStop: () {
+            a.sync.forget(_amina.id);
+            return false;
+          },
+        );
+        await job!.done;
+        expect(signIns, 0);
+        expect(await read(mainServerDb, 'p1'), isNull);
+        expect(job.report.waiting, [contains('Patient/p1')]);
+        expect(job.report.people[_amina.id]!.signedIn, isFalse);
+        expect(job.report.people[_amina.id]!.why, contains('signed out'));
+        // Okot's sync goes on.
+        expect(await read(mainServerDb, 'p2'), isNotNull);
+        // Signed in again (a later sync names her): she is signed in anew.
+        final next = await syncNow(a);
+        expect(next.error, isNull);
+        expect(signIns, 1);
+        expect(await read(mainServerDb, 'p1'), isNotNull);
+      },
+    );
+
+    test('a sign-in is kept for one main server certificate only', () async {
       var signIns = 0;
-      final clock = DateTime.now();
       final a = await newPhone(
         [_amina],
-        (c) => _Counting(c, () => signIns++),
-        null,
-        () => clock,
+        // Every client trusts the real main server, whatever pin the sync
+        // names: the count shows whether the kept token was used.
+        (_) => _Counting(
+          AuditForwarder.pinnedClient(mainServerCertificate),
+          () => signIns++,
+        ),
       );
       await enrol(a);
-      await syncNow(a);
-      await endSessions(_amina);
-      await save(a.db, {'id': 'p1'});
       signIns = 0;
-      // Signed out before the first write; the run's 401 signs in again.
-      final job = await startSync(
-        a,
-        shouldStop: () {
-          a.sync.forget(_amina.id);
-          return false;
-        },
-      );
-      await job!.done;
-      expect(signIns, 1);
       await syncNow(a);
+      expect(signIns, 1);
+      final other = await a.sync.startAsPeople(
+        mainServer: mainServerBase,
+        certificate: List.filled(32, 'ab').join(':'),
+        people: a.people,
+      );
+      await other!.done;
       expect(signIns, 2);
     });
   });
