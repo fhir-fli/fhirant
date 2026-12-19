@@ -1085,11 +1085,8 @@ class Synchronizer {
     }
   }
 
-  /// The status the reply carried (`... answered 412: ...`); the text
-  /// after it may hold any number (a free-space count, an id).
-  static int? _statusOf(SyncFailure e) => int.tryParse(
-        RegExp(r'answered (\d{3})').firstMatch(e.message)?.group(1) ?? '',
-      );
+  /// The status the reply carried ([SyncFailure.status]).
+  static int? _statusOf(SyncFailure e) => e.status;
 
   /// Whether [key] has a version here newer than [versionId].
   Future<bool> _savedSince(String key, String versionId) async {

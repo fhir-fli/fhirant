@@ -80,32 +80,35 @@ SyncClient _asCaller(Request request, Handler router) {
 /// Each of [keys]' history here, oldest first, read as the caller: in one
 /// batch, then one at a time for any the batch left out. A key the caller
 /// may not read, or that cannot be read, maps to the refusal.
-Future<Map<String, ({List<SyncVersion>? versions, String? refusal})>>
+Future<
+        Map<String,
+            ({List<SyncVersion>? versions, String? refusal, int status})>>
     _histories(SyncClient client, List<String> keys) async {
-  final out = <String, ({List<SyncVersion>? versions, String? refusal})>{};
+  final out =
+      <String, ({List<SyncVersion>? versions, String? refusal, int status})>{};
   final batch = await client.histories(keys);
   for (final key in keys) {
     final read = batch[key];
     if (read != null) {
-      out[key] = (versions: read, refusal: null);
+      out[key] = (versions: read, refusal: null, status: 200);
       continue;
     }
     try {
-      out[key] = (versions: await client.history(key), refusal: null);
+      out[key] = (
+        versions: await client.history(key),
+        refusal: null,
+        status: 200,
+      );
     } on SyncFailure catch (e) {
-      out[key] = (versions: null, refusal: e.message);
+      out[key] = (
+        versions: null,
+        refusal: e.answer ?? e.message,
+        status: e.status ?? 500,
+      );
     }
   }
   return out;
 }
-
-/// The status a refusal's message carries (`... answered 403: ...`), else
-/// 500.
-int _statusOf(String refusal) =>
-    int.tryParse(
-      RegExp(r'answered (\d{3})').firstMatch(refusal)?.group(1) ?? '',
-    ) ??
-    500;
 
 /// What this server holds of a record, from its [versions] here (oldest
 /// first) and their `sync_times` [rows].
@@ -186,7 +189,7 @@ Future<Response> syncUpHandler(
   };
   _Plan settle(
     String key,
-    ({List<SyncVersion>? versions, String? refusal}) history,
+    ({List<SyncVersion>? versions, String? refusal, int status}) history,
     Map<String, ({String hash, String times})>? row,
     DateTime at,
   ) =>
@@ -327,7 +330,7 @@ List<Clash> planClashes(
     _plan(
       key,
       ups,
-      (versions: versions, refusal: null),
+      (versions: versions, refusal: null, status: 200),
       null,
       now,
       caller: caller,
@@ -338,7 +341,7 @@ List<Clash> planClashes(
 _Plan _plan(
   String key,
   List<UpVersion> ups,
-  ({List<SyncVersion>? versions, String? refusal}) history,
+  ({List<SyncVersion>? versions, String? refusal, int status}) history,
   Map<String, ({String hash, String times})>? rows,
   DateTime now, {
   required String? caller,
@@ -351,7 +354,7 @@ _Plan _plan(
       key,
       (
         key: key,
-        status: _statusOf(history.refusal!),
+        status: history.status,
         versionId: null,
         wrote: 0,
         deleted: false,
@@ -557,7 +560,7 @@ Future<({String? refusal, int status})> _write(
     for (final p in plans) {
       p.newest = null;
     }
-    return (refusal: e.message, status: _statusOf(e.message));
+    return (refusal: e.answer ?? e.message, status: e.status ?? 500);
   }
   final failed = answers.where((a) => a.status < 200 || a.status >= 300);
   if (failed.isNotEmpty) {
@@ -602,7 +605,7 @@ Future<Response> syncDownHandler(
       records.add(
         (
           key: key,
-          status: _statusOf(h.refusal!),
+          status: h.status,
           versionId: null,
           json: null,
           times: RecordTimes.none,

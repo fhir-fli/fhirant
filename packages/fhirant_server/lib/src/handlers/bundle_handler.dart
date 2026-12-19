@@ -13,7 +13,8 @@ import 'package:fhirant_server/src/handlers/resource_handler.dart'
         ConditionalUpdateRefused,
         SearchRefused,
         resolveConditionalUpdate,
-        typeSearch;
+        typeSearch,
+        valueSetIssue;
 import 'package:fhirant_server/src/services/file_scanner.dart';
 import 'package:fhirant_server/src/services/subscription_service.dart';
 import 'package:fhirant_server/src/sync/sync_version.dart';
@@ -193,6 +194,7 @@ Future<Response> _processTransaction(
         throw BundleEntryException(
           refused.status,
           'Bundle entry $i: ${refused.message}',
+          code: refused.code,
         );
       }
     }
@@ -289,10 +291,14 @@ Future<Response> _processTransaction(
     final statusCode = cause is BundleEntryException ? cause.statusCode : 400;
     // Rolled back: no entry changed anything, and every one is recorded as
     // attempted and failed, the failing entry's status on all of them.
-    return exceptionOutcome(
-      'Transaction failed at entry $index',
-      cause is BundleEntryException ? cause.message : 'Internal error',
-      statusCode: statusCode,
+    // An entry's refusal names its entry already ("Bundle entry N: ...").
+    return outcome(
+      statusCode,
+      (cause is BundleEntryException ? cause.code : null) ??
+          issueTypeForStatus(statusCode),
+      cause is BundleEntryException
+          ? cause.message
+          : 'Transaction failed at entry $index: Internal error',
       context: {
         'audit_subtype': 'transaction',
         'audit_entries': _auditEntries(
@@ -470,6 +476,7 @@ Future<Response> _processBatch(
           throw BundleEntryException(
             refused.status,
             'Bundle entry $i: ${refused.message}',
+            code: refused.code,
           );
         }
       }
@@ -524,7 +531,8 @@ Future<Response> _processBatch(
               issue: [
                 fhir.OperationOutcomeIssue(
                   severity: fhir.IssueSeverity.error,
-                  code: fhir.IssueType.exception,
+                  code: (e is BundleEntryException ? e.code : null) ??
+                      issueTypeForStatus(statusCode),
                   diagnostics: diagnostic.toFhirString,
                 ),
               ],
@@ -920,19 +928,36 @@ Future<String> _resolveOneConditionalReference(
       compartment: principal?.compartmentFor(typeName, 's'),
     );
   } on UnsupportedSearchModifier catch (e) {
-    throw BundleEntryException(400, 'Bundle entry $entryIndex: ${e.message}');
+    throw BundleEntryException(
+      400,
+      'Bundle entry $entryIndex: ${e.message}',
+      code: fhir.IssueType.notSupported,
+    );
   } on InvalidSearchValue catch (e) {
-    throw BundleEntryException(400, 'Bundle entry $entryIndex: ${e.message}');
+    throw BundleEntryException(
+      400,
+      'Bundle entry $entryIndex: ${e.message}',
+      code: fhir.IssueType.invalid,
+    );
   } on AmbiguousReference catch (e) {
-    throw BundleEntryException(400, 'Bundle entry $entryIndex: ${e.message}');
+    throw BundleEntryException(
+      400,
+      'Bundle entry $entryIndex: ${e.message}',
+      code: fhir.IssueType.invalid,
+    );
   } on ValueSetRefusal catch (e) {
-    throw BundleEntryException(400, 'Bundle entry $entryIndex: ${e.message}');
+    throw BundleEntryException(
+      400,
+      'Bundle entry $entryIndex: ${e.message}',
+      code: valueSetIssue(e),
+    );
   }
   if (found.length != 1) {
     throw BundleEntryException(
       412,
       'Bundle entry $entryIndex: conditional reference $reference matched '
       '${found.isEmpty ? 'no' : 'more than one'} resource',
+      code: fhir.IssueType.multipleMatches,
     );
   }
   return '$typeName/${found.single.id!.valueString}';
@@ -1140,10 +1165,7 @@ Future<_BundleOperation?> _processBundleEntry(
           dbInterface,
         );
         if (reply.statusCode != 200) {
-          throw BundleEntryException(
-            reply.statusCode,
-            'Bundle entry $entryIndex: ${await _diagnostics(reply)}',
-          );
+          throw await _refusalOf(reply, entryIndex);
         }
         resultResource = fhir.Bundle.fromJson(
           jsonDecode(await reply.readAsString()) as Map<String, dynamic>,
@@ -1237,21 +1259,25 @@ Future<_BundleOperation?> _processBundleEntry(
           throw BundleEntryException(
             400,
             'Bundle entry $entryIndex: ifNoneExist: ${e.message}',
+            code: valueSetIssue(e),
           );
         } on UnsupportedSearchModifier catch (e) {
           throw BundleEntryException(
             400,
             'Bundle entry $entryIndex: ifNoneExist: ${e.message}',
+            code: fhir.IssueType.notSupported,
           );
         } on InvalidSearchValue catch (e) {
           throw BundleEntryException(
             400,
             'Bundle entry $entryIndex: ifNoneExist: ${e.message}',
+            code: fhir.IssueType.invalid,
           );
         } on AmbiguousReference catch (e) {
           throw BundleEntryException(
             400,
             'Bundle entry $entryIndex: ifNoneExist: ${e.message}',
+            code: fhir.IssueType.invalid,
           );
         }
         if (existing.length == 1) {
@@ -1263,6 +1289,7 @@ Future<_BundleOperation?> _processBundleEntry(
           throw BundleEntryException(
             412,
             'Bundle entry $entryIndex: ifNoneExist matched multiple resources',
+            code: fhir.IssueType.multipleMatches,
           );
         }
         // 0 matches → proceed with create
@@ -1378,21 +1405,25 @@ Future<_BundleOperation?> _processBundleEntry(
           throw BundleEntryException(
             400,
             'Bundle entry $entryIndex: ${e.message}',
+            code: fhir.IssueType.notSupported,
           );
         } on InvalidSearchValue catch (e) {
           throw BundleEntryException(
             400,
             'Bundle entry $entryIndex: ${e.message}',
+            code: fhir.IssueType.invalid,
           );
         } on AmbiguousReference catch (e) {
           throw BundleEntryException(
             400,
             'Bundle entry $entryIndex: ${e.message}',
+            code: fhir.IssueType.invalid,
           );
         } on ValueSetRefusal catch (e) {
           throw BundleEntryException(
             400,
             'Bundle entry $entryIndex: ${e.message}',
+            code: valueSetIssue(e),
           );
         }
         if (putId == null) {
@@ -1474,6 +1505,7 @@ Future<_BundleOperation?> _processBundleEntry(
           412,
           'Bundle entry $entryIndex: version mismatch (ifMatch precondition '
           'failed)',
+          code: fhir.IssueType.conflict,
         );
       } on InvalidSearchParameter catch (e) {
         throw BundleEntryException(
@@ -1550,7 +1582,11 @@ Future<_BundleOperation?> _processBundleEntry(
           patchOperations,
         );
       } on NarrativeWouldMislead catch (e) {
-        throw BundleEntryException(422, 'Bundle entry $entryIndex: $e');
+        throw BundleEntryException(
+          422,
+          'Bundle entry $entryIndex: $e',
+          code: fhir.IssueType.businessRule,
+        );
       }
       final patchedResource = fhir.Resource.fromJson(patchedJson);
 
@@ -1607,6 +1643,7 @@ Future<_BundleOperation?> _processBundleEntry(
           412,
           'Bundle entry $entryIndex: version mismatch (ifMatch precondition '
           'failed)',
+          code: fhir.IssueType.conflict,
         );
       }
       resultResource = patchSaved;
@@ -1662,6 +1699,7 @@ Future<_BundleOperation?> _processBundleEntry(
           412,
           'Bundle entry $entryIndex: version mismatch (ifMatch precondition '
           'failed)',
+          code: fhir.IssueType.conflict,
         );
       }
       if (!deleteSuccess) {
@@ -1793,15 +1831,32 @@ Future<fhir.Bundle> _entrySearch(
     throw BundleEntryException(
       e.statusCode,
       'Bundle entry $entryIndex: ${e.message}',
+      code: e.code,
     );
   } on UnsupportedSearchModifier catch (e) {
-    throw BundleEntryException(400, 'Bundle entry $entryIndex: ${e.message}');
+    throw BundleEntryException(
+      400,
+      'Bundle entry $entryIndex: ${e.message}',
+      code: fhir.IssueType.notSupported,
+    );
   } on InvalidSearchValue catch (e) {
-    throw BundleEntryException(400, 'Bundle entry $entryIndex: ${e.message}');
+    throw BundleEntryException(
+      400,
+      'Bundle entry $entryIndex: ${e.message}',
+      code: fhir.IssueType.invalid,
+    );
   } on AmbiguousReference catch (e) {
-    throw BundleEntryException(400, 'Bundle entry $entryIndex: ${e.message}');
+    throw BundleEntryException(
+      400,
+      'Bundle entry $entryIndex: ${e.message}',
+      code: fhir.IssueType.invalid,
+    );
   } on ValueSetRefusal catch (e) {
-    throw BundleEntryException(400, 'Bundle entry $entryIndex: ${e.message}');
+    throw BundleEntryException(
+      400,
+      'Bundle entry $entryIndex: ${e.message}',
+      code: valueSetIssue(e),
+    );
   }
 }
 
@@ -1838,6 +1893,7 @@ Future<int> _entryConditionalDelete(
       412,
       'Bundle entry $entryIndex: conditional delete matches more than '
       '$kMaxConditionalDeletes resources; narrow the criteria',
+      code: fhir.IssueType.tooCostly,
     );
   }
   var deleted = 0;
@@ -1869,20 +1925,14 @@ Future<fhir.Resource> _activated(
 ) async {
   final refused = storeRefusal(principal, resource);
   if (refused != null) {
-    throw BundleEntryException(
-      403,
-      'Bundle entry $entryIndex: ${await _diagnostics(refused)}',
-    );
+    throw await _refusalOf(refused, entryIndex);
   }
   // A device's log entry (auth/audit_feed.dart): IHE ITI-20 "shall
   // validate Resources included in it".
   if (resource is fhir.AuditEvent) {
     final invalid = await auditEventInvalid(dbInterface, resource);
     if (invalid != null) {
-      throw BundleEntryException(
-        invalid.statusCode,
-        'Bundle entry $entryIndex: ${await _diagnostics(invalid)}',
-      );
+      throw await _refusalOf(invalid, entryIndex);
     }
   }
   // REVIEW-2026-10-17 finding 8 (utils/unknown_codes.dart).
@@ -2084,30 +2134,48 @@ class _BundleOperation {
 
 /// Exception for bundle entry processing that carries an HTTP status code.
 class BundleEntryException implements Exception {
-  BundleEntryException(this.statusCode, this.message);
+  BundleEntryException(this.statusCode, this.message, {this.code});
   final int statusCode;
   final String message;
+
+  /// The OperationOutcome issue code, the one the REST route answers for
+  /// the same refusal; null where only [statusCode] is known
+  /// ([issueTypeForStatus]). R4B operationoutcome-definitions.html (read
+  /// 2026-12-19), issue.code: "The system that creates an OperationOutcome
+  /// SHALL choose the most applicable code from the IssueType value set".
+  final fhir.IssueType? code;
 
   @override
   String toString() => message;
 }
 
-/// The diagnostics of the OperationOutcome [response] carries, for a Bundle
-/// entry's answer: the same words the REST route would have given.
-Future<String> _diagnostics(Response response) async {
+/// Entry [entryIndex]'s refusal from the REST answer [response]: its
+/// status, the OperationOutcome's diagnostics and its first issue's code,
+/// the same words and code the REST route would have given.
+Future<BundleEntryException> _refusalOf(
+  Response response,
+  int entryIndex,
+) async {
   final body = await response.readAsString();
+  var diagnostics = body;
+  fhir.IssueType? code;
   try {
     final issues = (jsonDecode(body) as Map<String, dynamic>)['issue'];
     if (issues is List) {
-      final said = issues
-          .whereType<Map<String, dynamic>>()
-          .map((i) => i['diagnostics'])
-          .whereType<String>()
-          .toList();
-      if (said.isNotEmpty) return said.join('; ');
+      final each = issues.whereType<Map<String, dynamic>>().toList();
+      final said =
+          each.map((i) => i['diagnostics']).whereType<String>().toList();
+      if (said.isNotEmpty) diagnostics = said.join('; ');
+      if (each.isNotEmpty && each.first['code'] is String) {
+        code = issueTypeOfCode(each.first['code'] as String);
+      }
     }
   } on FormatException {
     // Not JSON: the body as it is.
   }
-  return body;
+  return BundleEntryException(
+    response.statusCode,
+    'Bundle entry $entryIndex: $diagnostics',
+    code: code,
+  );
 }

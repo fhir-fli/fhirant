@@ -187,10 +187,21 @@ class LocalEndpoint implements SyncEndpoint {
 /// A sync step got an answer it cannot use.
 class SyncFailure implements Exception {
   /// Creates a failure.
-  SyncFailure(this.message);
+  SyncFailure(this.message, {this.status, this.answer});
 
   /// What went wrong, with the status and the start of the reply.
   final String message;
+
+  /// The HTTP status the server answered; null when it answered nothing
+  /// readable (no reply, or one of the wrong shape).
+  final int? status;
+
+  /// The server's reply body, whole, when it answered a status other than
+  /// 200: its OperationOutcome, what a refusal is kept with. [message] is
+  /// this side's account of the failure, for logs (Scarab security
+  /// 2026-12-19: a refused change showed "POST history of 1 answered
+  /// 403:" before the main server's own answer).
+  final String? answer;
 
   @override
   String toString() => message;
@@ -277,8 +288,8 @@ class SyncClient {
   /// treated as if an individual interaction or operation, in the case of
   /// a transaction all interactions or operations either succeed or fail
   /// together". Returns each entry's status, new version id (from its
-  /// `etag`) and the start of its outcome, in order. A Bundle refused whole
-  /// is a [SyncFailure].
+  /// `etag`) and its outcome, whole, in order. A Bundle refused whole is a
+  /// [SyncFailure].
   ///
   /// [context] goes on the request in process ([SyncEndpoint.send]).
   Future<List<({int status, String? versionId, String detail})>> bundle(
@@ -319,7 +330,7 @@ class SyncClient {
           return (
             status: status,
             versionId: etagVersion(response['etag'] as String?),
-            detail: _start(jsonEncode(response['outcome'] ?? response)),
+            detail: jsonEncode(response['outcome'] ?? response),
           );
         }(),
     ];
@@ -528,8 +539,11 @@ class SyncClient {
 
   Map<String, dynamic> _parameters(SyncReply reply, String what) {
     if (reply.status != 200) {
-      throw SyncFailure('POST $what answered ${reply.status}: '
-          '${_start(reply.body)}');
+      throw SyncFailure(
+        'POST $what answered ${reply.status}: ${_start(reply.body)}',
+        status: reply.status,
+        answer: reply.body,
+      );
     }
     final Object? body;
     try {
@@ -553,8 +567,11 @@ class SyncClient {
     String method = 'GET',
   ]) {
     if (reply.status != 200) {
-      throw SyncFailure('$method $what answered ${reply.status}: '
-          '${_start(reply.body)}');
+      throw SyncFailure(
+        '$method $what answered ${reply.status}: ${_start(reply.body)}',
+        status: reply.status,
+        answer: reply.body,
+      );
     }
     final body = jsonDecode(reply.body);
     if (body is! Map<String, dynamic> || body['resourceType'] != 'Bundle') {

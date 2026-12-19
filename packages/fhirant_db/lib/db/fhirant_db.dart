@@ -353,15 +353,18 @@ class FhirAntDb extends FhirDb {
     DateTime at(int ms) => DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
     return [
       for (final r in rows)
-        (
-          key: r.read<String>('resource_key'),
-          versionId: r.read<String>('version_id'),
-          savedBy: r.readNullable<String>('saved_by'),
-          status: r.read<int>('status'),
-          answer: r.read<String>('answer'),
-          since: at(r.read<int>('since')),
-          last: at(r.read<int>('last')),
-        ),
+        if (r.read<String>('answer') case final answer)
+          (
+            key: r.read<String>('resource_key'),
+            versionId: r.read<String>('version_id'),
+            savedBy: r.readNullable<String>('saved_by'),
+            status: r.read<int>('status'),
+            answer: answer,
+            code: firstIssueOf(answer).code,
+            diagnostics: firstIssueOf(answer).diagnostics,
+            since: at(r.read<int>('since')),
+            last: at(r.read<int>('last')),
+          ),
     ];
   }
 
@@ -3682,17 +3685,55 @@ class HistoryPosition {
 
 /// A change the level above refused ([FhirAntDb.syncRefused]): the record
 /// (`Type/id`), the version here it was sent through, who saved it (null:
-/// not recorded), the level above's HTTP status and answer, when it was
-/// first refused and when last.
+/// not recorded), the level above's HTTP status and answer (its reply
+/// body as sent, usually an OperationOutcome), when it was first refused
+/// and when last.
+///
+/// [code] and [diagnostics] are the first issue's `code` and
+/// `diagnostics` in [answer], null when it is not an OperationOutcome or
+/// the issue has none: R4B operationoutcome-definitions.html,
+/// `issue.code` (1..1, from the required IssueType value set) "Describes
+/// the type of the issue", `issue.diagnostics` (0..1) is "Additional
+/// diagnostic information about the issue" (read 2026-12-19). A screen
+/// shows a sentence of its own for [code] rather than parse [answer]. The
+/// diagnostics are the main server's own words, written for its log: a
+/// refusal inside the Bundle it applied names that Bundle's entry ("Bundle
+/// entry 0: not authorized for PUT Patient/p1"), which the phone never
+/// sent; a person reads the sentence chosen by [code].
 typedef SyncRefusal = ({
   String key,
   String versionId,
   String? savedBy,
   int status,
   String answer,
+  String? code,
+  String? diagnostics,
   DateTime since,
   DateTime last,
 });
+
+/// The first issue's `code` and `diagnostics` in [answer], when it is an
+/// OperationOutcome ([SyncRefusal]).
+({String? code, String? diagnostics}) firstIssueOf(String answer) {
+  final Object? body;
+  try {
+    body = jsonDecode(answer);
+  } on FormatException {
+    return (code: null, diagnostics: null);
+  }
+  if (body is! Map || body['resourceType'] != 'OperationOutcome') {
+    return (code: null, diagnostics: null);
+  }
+  final issues = body['issue'];
+  final first = issues is List && issues.isNotEmpty ? issues.first : null;
+  if (first is! Map) return (code: null, diagnostics: null);
+  final code = first['code'];
+  final diagnostics = first['diagnostics'];
+  return (
+    code: code is String ? code : null,
+    diagnostics: diagnostics is String ? diagnostics : null,
+  );
+}
 
 /// A value that lost to a later save, to keep ([FhirAntDb.addSyncClashes]):
 /// the record (`Type/id`), the field (or `(deleted)`), whether the value

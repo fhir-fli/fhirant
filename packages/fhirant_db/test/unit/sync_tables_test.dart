@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -243,6 +244,44 @@ void main() {
       );
       expect(await db.syncRefused('http://b'), hasLength(1));
       expect(await db.syncRefused('http://c'), isEmpty);
+    });
+
+    test("a refusal's first issue code and diagnostics are read out", () async {
+      final t = DateTime.utc(2026, 12, 19);
+      await db.refuseSync(
+        'http://a',
+        'Patient/p',
+        versionId: '1',
+        savedBy: null,
+        status: 403,
+        answer: jsonEncode({
+          'resourceType': 'OperationOutcome',
+          'issue': [
+            {
+              'severity': 'error',
+              'code': 'forbidden',
+              'diagnostics': 'not authorized for PUT Patient/p',
+            },
+            {'severity': 'warning', 'code': 'informational'},
+          ],
+        }),
+        at: t,
+      );
+      await db.refuseSync(
+        'http://a',
+        'Patient/q',
+        versionId: '1',
+        savedBy: null,
+        status: 400,
+        answer: 'not JSON',
+        at: t,
+      );
+      final [p, q] = await db.syncRefused('http://a');
+      expect(p.code, 'forbidden');
+      expect(p.diagnostics, 'not authorized for PUT Patient/p');
+      expect(q.code, isNull);
+      expect(q.diagnostics, isNull);
+      expect(q.answer, 'not JSON');
     });
 
     test('field times are kept per version, read by key, replaced on write',
