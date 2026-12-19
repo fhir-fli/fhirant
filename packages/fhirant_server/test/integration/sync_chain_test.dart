@@ -423,6 +423,76 @@ void main() {
   });
 
   test(
+      'a record decided whole: the save that lost is still in the history '
+      'at the ground and the cloud', () async {
+    // Every type but Patient, Practitioner, Organization and Location is
+    // decided whole (decide.dart fieldByFieldTypes): the later save keeps
+    // its whole record, and the earlier one goes into the history first
+    // (decide.dart, HIPAA risk R18).
+    final a = await newPhone('A');
+    final b = await newPhone('B');
+    Future<void> saveCondition(FhirAntDb db, String status) => save(db, {
+          'resourceType': 'Condition',
+          'id': 'c1',
+          'subject': {'reference': 'Patient/p1'},
+          'clinicalStatus': {
+            'coding': [
+              {
+                'system':
+                    'http://terminology.hl7.org/CodeSystem/condition-clinical',
+                'code': status,
+              },
+            ],
+          },
+          'note': [
+            {'text': 'saved on ${identical(db, a.db) ? 'A' : 'B'}'},
+          ],
+        });
+    Future<List<String>> statuses(FhirAntDb db) async => [
+          for (final v in await db.getResourceHistory(
+            fhir.R4ResourceType.Condition,
+            'c1',
+          ))
+            jsonEncode(v.toJson()['note']),
+        ];
+    await saveCondition(a.db, 'active');
+    await syncPhone(a);
+    await syncPhone(b);
+    await saveCondition(a.db, 'remission');
+    await saveCondition(b.db, 'resolved');
+    // The later save syncs first; the earlier one then loses whole.
+    await syncPhone(b);
+    final job = await syncPhone(a);
+    expect(job.report.conflicts, isNotEmpty);
+    expect(await syncGround(), isNull);
+    for (final db in [groundDb, cloudDb]) {
+      final c =
+          (await db.getResource(fhir.R4ResourceType.Condition, 'c1'))!.toJson();
+      expect(
+        (c['clinicalStatus'] as Map)['coding'],
+        [
+          {
+            'system':
+                'http://terminology.hl7.org/CodeSystem/condition-clinical',
+            'code': 'resolved',
+          },
+        ],
+      );
+      // A's losing save, whole, is a version there.
+      final history = await db.getResourceHistory(
+        fhir.R4ResourceType.Condition,
+        'c1',
+      );
+      expect(
+        history.map((v) => jsonEncode(v.toJson()['clinicalStatus'])),
+        contains(contains('remission')),
+        reason: identical(db, groundDb) ? 'ground' : 'cloud',
+      );
+      expect(await statuses(db), contains(contains('saved on A')));
+    }
+  });
+
+  test(
       'a field the cloud settled: its time reaches the ground, so an older '
       'save from a phone loses there too', () async {
     final a = await newPhone('A');
