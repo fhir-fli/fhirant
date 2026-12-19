@@ -31,7 +31,7 @@ class FhirAntDb extends FhirDb {
   }
 
   @override
-  int get schemaVersion => 42;
+  int get schemaVersion => 43;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -166,6 +166,9 @@ class FhirAntDb extends FhirDb {
   ///
   /// `sync_waiting`: records a sync could not send yet (their saver is not
   /// approved above), looked at again on every run past the cursor.
+  ///
+  /// `sync_refused` (schema 43): changes the level above refused, with its
+  /// answer, kept until they go through ([refuseSync]).
   Future<void> _createPeopleTables() async {
     await customStatement('''
       CREATE TABLE IF NOT EXISTS person_phones (
@@ -191,6 +194,19 @@ class FhirAntDb extends FhirDb {
       CREATE TABLE IF NOT EXISTS sync_waiting (
         peer TEXT NOT NULL,
         resource_key TEXT NOT NULL,
+        PRIMARY KEY (peer, resource_key)
+      )
+    ''');
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS sync_refused (
+        peer TEXT NOT NULL,
+        resource_key TEXT NOT NULL,
+        version_id TEXT NOT NULL,
+        saved_by TEXT,
+        status INTEGER NOT NULL,
+        answer TEXT NOT NULL,
+        since INTEGER NOT NULL,
+        last INTEGER NOT NULL,
         PRIMARY KEY (peer, resource_key)
       )
     ''');
@@ -264,6 +280,74 @@ class FhirAntDb extends FhirDb {
         for (final k in keys) {
           await customStatement(
             'INSERT INTO sync_waiting (peer, resource_key) VALUES (?, ?)',
+            [peer, k],
+          );
+        }
+      });
+
+  /// Records that [peer], the level above, refused the change to
+  /// [resourceKey] sent up to it, through version [versionId] saved by
+  /// [savedBy] (null: not recorded), answering HTTP [status] with
+  /// [answer], at [at]. A record refused before keeps when it was first
+  /// refused; the rest is replaced. Kept until [clearSyncRefused]: as
+  /// DHIS2 keeps a refused upload's conflicts until it goes through
+  /// (dhis2-android-sdk workflow.md, "Tracker conflicts").
+  Future<void> refuseSync(
+    String peer,
+    String resourceKey, {
+    required String versionId,
+    required String? savedBy,
+    required int status,
+    required String answer,
+    required DateTime at,
+  }) =>
+      customStatement(
+        'INSERT INTO sync_refused (peer, resource_key, version_id, saved_by, '
+        'status, answer, since, last) VALUES (?, ?, ?, ?, ?, ?, ?, ?) '
+        'ON CONFLICT(peer, resource_key) DO UPDATE SET '
+        'version_id = excluded.version_id, saved_by = excluded.saved_by, '
+        'status = excluded.status, answer = excluded.answer, '
+        'last = excluded.last',
+        [
+          peer,
+          resourceKey,
+          versionId,
+          savedBy,
+          status,
+          answer,
+          at.millisecondsSinceEpoch,
+          at.millisecondsSinceEpoch,
+        ],
+      );
+
+  /// The changes [peer] refused and that have not gone through since, in
+  /// key order.
+  Future<List<SyncRefusal>> syncRefused(String peer) async {
+    final rows = await customSelect(
+      'SELECT * FROM sync_refused WHERE peer = ? ORDER BY resource_key',
+      variables: [Variable.withString(peer)],
+    ).get();
+    DateTime at(int ms) => DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
+    return [
+      for (final r in rows)
+        (
+          key: r.read<String>('resource_key'),
+          versionId: r.read<String>('version_id'),
+          savedBy: r.readNullable<String>('saved_by'),
+          status: r.read<int>('status'),
+          answer: r.read<String>('answer'),
+          since: at(r.read<int>('since')),
+          last: at(r.read<int>('last')),
+        ),
+    ];
+  }
+
+  /// Forgets [peer]'s refusals of [resourceKeys]: they went through.
+  Future<void> clearSyncRefused(String peer, List<String> resourceKeys) =>
+      transaction(() async {
+        for (final k in resourceKeys) {
+          await customStatement(
+            'DELETE FROM sync_refused WHERE peer = ? AND resource_key = ?',
             [peer, k],
           );
         }
@@ -1011,6 +1095,7 @@ class FhirAntDb extends FhirDb {
     'person_phones',
     'version_savers',
     'sync_waiting',
+    'sync_refused',
   };
 
   /// Writes every table of this database to [path] as a SQLite file
@@ -3410,3 +3495,17 @@ class HistoryPosition {
   /// The resource id.
   final String id;
 }
+
+/// A change the level above refused ([FhirAntDb.syncRefused]): the record
+/// (`Type/id`), the version here it was sent through, who saved it (null:
+/// not recorded), the level above's HTTP status and answer, when it was
+/// first refused and when last.
+typedef SyncRefusal = ({
+  String key,
+  String versionId,
+  String? savedBy,
+  int status,
+  String answer,
+  DateTime since,
+  DateTime last,
+});

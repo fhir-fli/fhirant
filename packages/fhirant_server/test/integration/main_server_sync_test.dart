@@ -61,6 +61,29 @@ class _Flaky extends http.BaseClient {
 
 /// One phone: its store, its in-process request handling, its sync and
 /// the people on it.
+/// Answers every `$sync-up` with [status] and [body] itself; passes the
+/// rest on.
+class _AnswersUp extends http.BaseClient {
+  _AnswersUp(this.inner, this.status, this.body);
+  final http.Client inner;
+  final int status;
+  final String body;
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.url.path.endsWith(r'$sync-up')) {
+      return http.StreamedResponse(
+        Stream.value(utf8.encode(body)),
+        status,
+        headers: {'retry-after': '0'},
+      );
+    }
+    return inner.send(request);
+  }
+
+  @override
+  void close() => inner.close();
+}
+
 class _Phone {
   _Phone(this.db, this.server, this.sync, this.people);
   final FhirAntDb db;
@@ -537,6 +560,111 @@ void main() {
     expect(job.report.failures, isEmpty);
     expect(job.report.waiting, [contains('Patient/p1')]);
     expect(await read(mainServerDb, 'p1'), isNull);
+  });
+
+  group('changes the main server refused', () {
+    // Kept on the phone with the main server's answer until they go
+    // through, as DHIS2 keeps a refused upload's conflicts
+    // (dhis2-android-sdk workflow.md "Tracker conflicts") and CommCare a
+    // refused form in quarantine: the phone's sync screen lists them, and
+    // never says synced while one is held (Grey 2026-12-18).
+    test('a refused change is kept with its answer until it goes through',
+        () async {
+      final a = await newPhone();
+      await register(a);
+      await expectLater(startSync(a), throwsA(isA<PersonSignInFailure>()));
+      await approve(a, _amina, role: 'readonly');
+      final before = DateTime.now().subtract(const Duration(seconds: 1));
+      await save(a.db, {'id': 'p1'});
+      await syncNow(a);
+      var refused = await a.sync.refusedChanges(mainServer: mainServerBase);
+      expect(refused, hasLength(1));
+      final r = refused.single;
+      expect(r.key, 'Patient/p1');
+      expect(r.versionId, '1');
+      expect(r.savedBy, _amina.id);
+      expect(r.status, 403);
+      expect(r.answer, isNotEmpty);
+      expect(r.since.isAfter(before), isTrue);
+      final since = r.since;
+
+      // Tried again at the next sync: still refused, first refusal kept.
+      await syncNow(a);
+      refused = await a.sync.refusedChanges(mainServer: mainServerBase);
+      expect(refused.single.since, since);
+      expect(refused.single.last.isAfter(since), isTrue);
+      // Not on the main server, so still among the changes waiting to send.
+      expect(
+        [
+          for (final w
+              in await a.sync.waitingToSend(mainServer: mainServerBase))
+            w.key,
+        ],
+        ['Patient/p1'],
+      );
+      // Read on the phone alone.
+      expect(
+        await a.sync.refusedChanges(mainServer: 'https://nowhere.invalid'),
+        isEmpty,
+      );
+
+      // Her role now lets her write: it goes through, and the list empties.
+      final account = (await mainServerDb.getUserByPersonId(_amina.id))!;
+      await mainServerDb.updateUserRole(account.id, 'clinician');
+      await mainServerDb.bumpTokenGeneration(account.id);
+      await syncNow(a);
+      expect(await read(mainServerDb, 'p1'), isNotNull);
+      expect(await a.sync.refusedChanges(mainServer: mainServerBase), isEmpty);
+    });
+
+    test('a main server out of reach refused nothing', () async {
+      final flaky = <_Flaky>[];
+      final a = await newPhone(
+        [_amina],
+        (c) => (flaky..add(_Flaky(c))).last,
+      );
+      await enrol(a);
+      await save(a.db, {'id': 'p1'});
+      final job = await startSync(a);
+      flaky.last.failNext = true;
+      await job!.done;
+      expect(job.report.failures, isNotEmpty);
+      expect(await a.sync.refusedChanges(mainServer: mainServerBase), isEmpty);
+    });
+
+    // Answers about the main server or the call, not the change: a busy
+    // main server (429, after the waits run out), a timeout (408), a call
+    // it could not read (400 for the whole call).
+    for (final (status, body) in [
+      (429, 'busy'),
+      (408, 'timeout'),
+      (400, 'Body must be a Parameters.'),
+    ]) {
+      test('a whole-call $status refused no change', () async {
+        final a = await newPhone(
+          [_amina],
+          (c) => _AnswersUp(c, status, body),
+        );
+        await enrol(a);
+        await save(a.db, {'id': 'p1'});
+        final job = await startSync(a);
+        await job!.done;
+        expect(job.report.failures, isNotEmpty);
+        expect(
+          await a.sync.refusedChanges(mainServer: mainServerBase),
+          isEmpty,
+        );
+      });
+    }
+
+    test('a person not yet approved: their changes wait, not refused',
+        () async {
+      final a = await newPhone([_amina, _akello]);
+      await enrol(a, approved: [_amina]);
+      await save(a.db, {'id': 'p2'}, by: _akello);
+      await syncNow(a);
+      expect(await a.sync.refusedChanges(mainServer: mainServerBase), isEmpty);
+    });
   });
 
   test(
@@ -1136,6 +1264,11 @@ void main() {
         expect(job.report.waiting, [contains('Patient/p1')]);
         expect(job.report.people[_amina.id]!.signedIn, isFalse);
         expect(job.report.people[_amina.id]!.why, contains('signed out'));
+        // The phone held it back; the main server refused nothing.
+        expect(
+          await a.sync.refusedChanges(mainServer: mainServerBase),
+          isEmpty,
+        );
         // Okot's sync goes on.
         expect(await read(mainServerDb, 'p2'), isNotNull);
         // Signed in again (a later sync names her): she is signed in anew.

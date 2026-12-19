@@ -563,6 +563,8 @@ class Synchronizer {
         final up = _versionsUp(versions, rows[key] ?? const {}, pairs[key]);
         if (up.isEmpty) {
           // Saved again with nothing changed, or the specification's own.
+          // (A refused change is never here: its pair stays before it, so
+          // it is among the versions sent up until it goes through.)
           await db.setSyncPair(
             peer,
             key,
@@ -799,6 +801,9 @@ class Synchronizer {
           for (final v in b.versions) (key: b.key, version: v),
       ]);
     } on SyncFailure catch (e) {
+      // A whole call's answer says nothing about any one change (its body,
+      // its sender, the level above busy or out of reach): nothing is kept
+      // as refused, and the cursor stays for the next run.
       // A person the level above lets in but not send up (`$sync-up`
       // asks for a scope on every type), or no longer lets in (their kept
       // sign-in ended and a new one was refused: MainServerSync): held
@@ -839,6 +844,9 @@ class Synchronizer {
         }
         // A person whose role may not write it: held back with what they
         // saved, not tried as a failure every run.
+        if (_isRefusal(r.status)) {
+          await _refused(b, saver, r.status, r.detail ?? '');
+        }
         if (r.status == 403 && upAs != null) {
           final who = (await _senderFor(saver)).who;
           _hold(b.key, '$who may not write it there: ${r.detail}');
@@ -864,9 +872,35 @@ class Synchronizer {
         );
         through.add(b.key);
       }
+      await db.clearSyncRefused(peer, through.toList());
     });
     return through.contains;
   }
+
+  /// Whether [status], the level above's answer to one change sent up, is
+  /// a refusal kept on this side ([FhirAntDb.refuseSync]): a 4xx about the
+  /// change or the person's right to write it. Not 401 (a sign-in, or this
+  /// phone's own refusal of a person signed out: RemoteEndpoint
+  /// refuseBefore; held back for the person), 408 or 429 (the level above
+  /// slow or busy), 412 (changed above during the sync, sent again next
+  /// time), and not 5xx (the level above failing).
+  static bool _isRefusal(int status) =>
+      status >= 400 &&
+      status < 500 &&
+      !const {401, 408, 412, 429}.contains(status);
+
+  /// Keeps [b]'s refusal: its record, the version it was sent through, who
+  /// saved it, and the answer.
+  Future<void> _refused(_Up b, String? saver, int status, String answer) =>
+      db.refuseSync(
+        peer,
+        b.key,
+        versionId: b.last,
+        savedBy: saver,
+        status: status,
+        answer: answer,
+        at: DateTime.now(),
+      );
 
   /// Takes down the level above's current record of everything it changed
   /// since the last sync ([seen]) and of everything saved here since

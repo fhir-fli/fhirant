@@ -476,6 +476,20 @@ class MainServerSync {
     );
   }
 
+  /// The changes [mainServer] refused that have not gone through since,
+  /// each with the main server's answer, who saved it and when it was
+  /// first and last refused ([FhirAntDb.syncRefused]). Every sync tries
+  /// them again; one that goes through leaves the list. Read here alone,
+  /// so it answers offline. A phone's sync screen lists them and never
+  /// says synced while one is held (Grey 2026-12-18). Each is also among
+  /// [waitingToSend], the changes not yet on the main server: list them
+  /// apart, not added together. Fails with [ArgumentError] for an address
+  /// that is not a main server's.
+  Future<List<SyncRefusal>> refusedChanges({
+    required String mainServer,
+  }) async =>
+      db.syncRefused('${_peerOf(mainServer)}');
+
   /// Signs in at [mainServer] (https; [certificate] is its SHA-256
   /// fingerprint when no authority signed it) as this server and starts a
   /// sync with it: the ground server with the cloud server

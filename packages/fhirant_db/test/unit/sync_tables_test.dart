@@ -93,8 +93,68 @@ void main() {
     test('the sync tables are server state, not part of the FHIR record', () {
       expect(
         FhirAntDb.serverStateTables,
-        containsAll(<String>['sync_peers', 'sync_pairs']),
+        containsAll(<String>['sync_peers', 'sync_pairs', 'sync_refused']),
       );
+    });
+
+    test(
+        'a refused change is kept per peer and record until cleared; a new '
+        'refusal keeps when it was first refused', () async {
+      final t1 = DateTime.utc(2026, 12, 18, 10);
+      final t2 = DateTime.utc(2026, 12, 18, 11);
+      await db.refuseSync(
+        'http://a',
+        'Patient/x',
+        versionId: '2',
+        savedBy: 'urn:uuid:1',
+        status: 403,
+        answer: 'may not write it',
+        at: t1,
+      );
+      await db.refuseSync(
+        'http://a',
+        'Observation/o',
+        versionId: '1',
+        savedBy: null,
+        status: 422,
+        answer: 'invalid',
+        at: t1,
+      );
+      await db.refuseSync(
+        'http://b',
+        'Patient/x',
+        versionId: '2',
+        savedBy: 'urn:uuid:1',
+        status: 400,
+        answer: 'other peer',
+        at: t1,
+      );
+      await db.refuseSync(
+        'http://a',
+        'Patient/x',
+        versionId: '3',
+        savedBy: 'urn:uuid:2',
+        status: 409,
+        answer: 'again',
+        at: t2,
+      );
+      final a = await db.syncRefused('http://a');
+      expect([for (final r in a) r.key], ['Observation/o', 'Patient/x']);
+      final x = a.last;
+      expect(x.versionId, '3');
+      expect(x.savedBy, 'urn:uuid:2');
+      expect(x.status, 409);
+      expect(x.answer, 'again');
+      expect(x.since, t1);
+      expect(x.last, t2);
+      expect(a.first.savedBy, isNull);
+      await db.clearSyncRefused('http://a', ['Patient/x', 'Patient/none']);
+      expect(
+        [for (final r in await db.syncRefused('http://a')) r.key],
+        ['Observation/o'],
+      );
+      expect(await db.syncRefused('http://b'), hasLength(1));
+      expect(await db.syncRefused('http://c'), isEmpty);
     });
 
     test('field times are kept per version, read by key, replaced on write',
