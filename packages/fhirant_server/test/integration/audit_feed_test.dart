@@ -220,10 +220,18 @@ void main() {
 
     test('found again by the person it names', () async {
       await send('POST', '/AuditEvent', body: _signIn(), token: phone);
+      // Searched by whoever looks after the server: a phone (a nurse's
+      // `user/*.cruds`) may add its own log but not read the server's
+      // (Principal.mayReadAuditLog, 2026-12-19).
+      final admin = await issueTestToken(
+        db,
+        username: 'log-reader',
+        role: 'admin',
+      );
       final r = await send(
         'GET',
         '/AuditEvent?agent:identifier=urn:ietf:rfc:3986|$_person',
-        token: phone,
+        token: admin,
       );
       expect(r.statusCode, 200);
       final found = await json(r);

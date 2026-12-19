@@ -265,6 +265,35 @@ Future<Response> exportKickoffHandler(
         );
       }
     }
+    // The access log is written for nobody who may not read it
+    // ([Principal.mayReadAuditLog]), whatever `_type` says: a `*` scope does
+    // not cover it. Bulk Data STU2 export.html (hl7.org/fhir/uv/bulkdata/
+    // STU2, read 2026-12-19): "The FHIR server SHALL limit the data
+    // returned to only those FHIR resources for which the client is
+    // authorized", and with `_type` omitted "the server SHALL return all
+    // supported resources within the scope of the client authorization".
+    // Kept with the job (ExportJob.withoutTypes): the worker reads the
+    // store's types when it runs, after this check. A system-scoped app's
+    // export used to write the log to disk.
+    final principal = Principal.of(request);
+    final compartmentTypes = <String>{
+      'Patient',
+      ...compartmentDefinitions['Patient']!.keys,
+    };
+    final withoutTypes = <String>{
+      if (principal != null && !principal.may('AuditEvent', 'r')) 'AuditEvent',
+    };
+    // A system export's named types must be readable: they went unchecked,
+    // so a system-scoped app had the log by naming it (review of
+    // 2026-12-19). Patient and Group exports are checked in step 3.
+    if (principal != null && exportLevel == 'system') {
+      final unreadable = principal.unauthorizedTypes(kickoff.types, 'r');
+      if (unreadable.isNotEmpty) {
+        return forbidden(
+          'Insufficient scope to export ${unreadable.join(', ')}.',
+        );
+      }
+    }
     final typeParam = kickoff.types.isEmpty ? null : kickoff.types.join(',');
     final since = kickoff.since;
     final typeFilterParams = [
@@ -278,14 +307,9 @@ Future<Response> exportKickoffHandler(
     // system-level export is admin/system-scoped in the middleware. A
     // caller with a patient compartment on any of the types is refused:
     // the export is not confined to a compartment.
-    final principal = Principal.of(request);
     if (principal != null && exportLevel != 'system') {
-      final compartmentTypes = <String>{
-        'Patient',
-        ...compartmentDefinitions['Patient']!.keys,
-      };
       final wanted = kickoff.types.isEmpty
-          ? compartmentTypes
+          ? compartmentTypes.difference(withoutTypes)
           : compartmentTypes.intersection(kickoff.types.toSet());
       final unreadable = principal.unauthorizedTypes(wanted, 'r');
       if (unreadable.isNotEmpty) {
@@ -333,6 +357,7 @@ Future<Response> exportKickoffHandler(
       // The key its files on disk are written under, held here inside the
       // encrypted store and nowhere else.
       fileKey: base64Encode(ExportFileCrypto.newKey()),
+      withoutTypes: withoutTypes.isEmpty ? null : withoutTypes.join(','),
     );
 
     // 7. Spawn background processing, held by [jobs] so a stop can end it
@@ -677,6 +702,13 @@ Future<void> _processExport(
       typesToExport = await dbInterface.getResourceTypes();
     }
 
+    // The types the requester may not read, whatever `_type` said
+    // (ExportJob.withoutTypes): never written.
+    final without = {
+      for (final t in (job.withoutTypes ?? '').split(','))
+        if (t.trim().isNotEmpty) t.trim(),
+    };
+
     final outputManifest = <Map<String, dynamic>>[];
 
     // Patient-level: the members of the Patient compartments, by type.
@@ -757,11 +789,29 @@ Future<void> _processExport(
         ...compartmentDefinitions['Patient']!.keys,
       };
       final typeFilter = <String>[];
-      if (job.resourceTypes != null && job.resourceTypes!.isNotEmpty) {
+      final named = job.resourceTypes != null && job.resourceTypes!.isNotEmpty;
+      if (named) {
         typeFilter
           ..addAll(job.resourceTypes!.split(',').map((s) => s.trim()))
           // Only keep types that are in the Patient compartment
           ..retainWhere(compartmentTypes.contains);
+      }
+      // Types were named and none is a Patient-compartment type: nothing
+      // to write. An empty filter below means every type, so this went on
+      // to export them all (review of 2026-12-19: `_type=Medication`
+      // exported the group's Patients and the access log).
+      if (named && typeFilter.isEmpty) {
+        await dbInterface.updateExportJob(
+          jobId,
+          status: 'completed',
+          outputJson: jsonEncode(outputManifest),
+          completedAt: DateTime.now().toUtc(),
+        );
+        FhirantLogging().logInfo(
+          'Export job $jobId completed: 0 file(s) '
+          '(no named type is in the Patient compartment)',
+        );
+        return;
       }
 
       // Aggregate resource IDs across all patient members
@@ -810,6 +860,7 @@ Future<void> _processExport(
         if (await _jobEnds(dbInterface, jobId, exportDir, jobs)) return;
 
         final typeName = entry.key;
+        if (without.contains(typeName)) continue;
         final ids = entry.value;
         if (ids.isEmpty) continue;
 
@@ -896,6 +947,7 @@ Future<void> _processExport(
 
     // Export resources (works for both system and patient level)
     for (final resourceType in typesToExport) {
+      if (without.contains(resourceType.toString())) continue;
       if (await _jobEnds(dbInterface, jobId, exportDir, jobs)) return;
 
       final typeName = resourceType.toString();

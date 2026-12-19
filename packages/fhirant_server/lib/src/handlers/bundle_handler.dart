@@ -807,7 +807,9 @@ dynamic _resolveValue(dynamic value, Map<String, String> urnMap) {
 
 /// Refuses the entry (403) when [query]'s criteria on [resourceType] read a
 /// type [principal] may not search, by chain, `_has` or `_filter` (R4B
-/// security.html 6.1.0.5.1; REVIEW-2026-10-17 finding 6).
+/// security.html 6.1.0.5.1; REVIEW-2026-10-17 finding 6), or the type
+/// itself: every caller is a conditional operation, authorized for its
+/// write alone ([unsearchableTypesReachedBy]'s `withSearchedType`).
 void _refuseUnreachable(
   Principal? principal,
   FhirAntDb dbInterface,
@@ -815,8 +817,13 @@ void _refuseUnreachable(
   Map<String, List<String>> query,
   int entryIndex,
 ) {
-  final unreachable =
-      unsearchableTypesReachedBy(principal, dbInterface, resourceType, query);
+  final unreachable = unsearchableTypesReachedBy(
+    principal,
+    dbInterface,
+    resourceType,
+    query,
+    withSearchedType: true,
+  );
   if (unreachable.isEmpty) return;
   throw BundleEntryException(
     403,

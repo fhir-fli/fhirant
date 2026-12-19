@@ -288,6 +288,15 @@ Future<Response> systemHistoryHandler(
         );
       }
     }
+    // The access log is the one type a scope on every type does not
+    // cover ([Principal.mayReadAuditLog]); left out, not refused: SMART
+    // App Launch 2.2.0 scopes-and-launch-context.html (read 2026-12-19),
+    // "results have been omitted from the response Bundle". Every phone
+    // sync read the main server's new log this way (measured 2026-12-19:
+    // 111 of 112 KB of an idle run).
+    final without = {
+      if (principal != null && !principal.may('AuditEvent', 'r')) 'AuditEvent',
+    };
     final position = _position(queryParams, at: at, compartment: compartment);
     if (position.error != null) return validationOutcome(position.error!);
     final after = position.after;
@@ -298,6 +307,7 @@ Future<Response> systemHistoryHandler(
             since: since,
             at: at,
             compartment: compartment,
+            without: without,
           );
     final rows = await dbInterface.getSystemHistory(
       since: since,
@@ -306,6 +316,7 @@ Future<Response> systemHistoryHandler(
       offset: after == null ? offset : null,
       after: after,
       compartment: compartment,
+      without: without,
     );
     final more = keyed && rows.length > count;
     final paginatedHistory = more ? rows.sublist(0, count) : rows;

@@ -291,10 +291,22 @@ class SubscriptionService {
     // REVIEW-2026-10-17 finding 6), so the creator must be able to search
     // those. A Subscription that may not run is kept in `error`, as an
     // unknown criteria type is.
+    // The type watched is searched too: it used to go unchecked, so any
+    // caller who could create a Subscription was told whenever a record of
+    // a type it may not search changed, the access log among them
+    // ([Principal.mayReadAuditLog]; 2026-12-19).
+    final watched = criteria.resourceType.toString();
+    if (principal != null && !principal.may(watched, 's')) {
+      return _withStatus(
+        subscription,
+        'error',
+        'The criteria watch $watched, which this token may not search.',
+      );
+    }
     final unreachable = unsearchableTypesReachedBy(
       principal,
       db,
-      criteria.resourceType.toString(),
+      watched,
       criteria.parameters,
     );
     if (unreachable.isNotEmpty) {

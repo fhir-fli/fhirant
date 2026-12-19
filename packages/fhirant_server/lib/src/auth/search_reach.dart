@@ -60,15 +60,30 @@ Set<String> typesReachedBy(
 /// The types among [typesReachedBy] that [principal] may not search, in
 /// name order; empty when it may search them all (or there is no
 /// principal: authentication is off).
+///
+/// [withSearchedType]: the searched type is checked too. A conditional
+/// create, update or delete is authorized for its write alone, and a
+/// websocket bind for the Subscription alone; both disclose what the
+/// search finds. R4B http.html 3.1.0.8.1 (read 2026-12-19): "When
+/// the server processes this create, it performs a search as specified
+/// using its standard search facilities for the resource type", and the
+/// answer tells the caller what it found: one match is 200, several 412.
+/// Found 2026-12-19: a phone, which may add AuditEvents and not read them,
+/// had the main server's log entry back from `POST /AuditEvent` with
+/// `If-None-Exist: _id=a1`.
 List<String> unsearchableTypesReachedBy(
   Principal? principal,
   FhirAntDb db,
   String resourceType,
-  Map<String, List<String>> query,
-) {
+  Map<String, List<String>> query, {
+  bool withSearchedType = false,
+}) {
   if (principal == null) return const [];
   return [
-    for (final type in typesReachedBy(db, resourceType, query))
+    for (final type in {
+      if (withSearchedType) resourceType,
+      ...typesReachedBy(db, resourceType, query),
+    })
       if (authorizeRequest(principal, 'GET', '/$type') != null) type,
   ]..sort();
 }

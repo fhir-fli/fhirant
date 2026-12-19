@@ -1,6 +1,8 @@
+import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart';
+import 'package:fhirant_server/src/auth/search_reach.dart';
 import 'package:fhirant_server/src/services/websocket_subscriptions.dart';
 import 'package:fhirant_server/src/utils/stored_resource.dart';
 import 'package:shelf/shelf.dart';
@@ -21,7 +23,11 @@ import 'package:shelf_web_socket/shelf_web_socket.dart';
 /// Subscription, the rule every read uses (REVIEW-2026-10-17 finding 11:
 /// one account's socket was bound to another's Subscription and received
 /// its pings). FHIR defines no owner of a Subscription, so readability is
-/// the test. An id that is not stored binds as before: REVIEW_DECISIONS.md,
+/// the test. Its pings say when a record its criteria match was written,
+/// so the token must also be able to search what the criteria read
+/// (review of 2026-12-19: a clinician bound to an administrator's
+/// Subscription on AuditEvent heard each time a phone sent its log).
+/// An id that is not stored binds as before: REVIEW_DECISIONS.md,
 /// A16.6, reverted the existence check (2026-09-19). A refused bind is not
 /// answered, as an unknown message is not.
 Handler websocketHandler(WebSocketSubscriptions registry, FhirAntDb db) {
@@ -42,7 +48,25 @@ Handler websocketHandler(WebSocketSubscriptions registry, FhirAntDb db) {
         id,
         permission: 'r',
       );
-      return lookup is StoredFound || lookup is StoredAbsent;
+      if (lookup is StoredAbsent) return true;
+      if (lookup is! StoredFound) return false;
+      final criteria = (lookup.resource as fhir.Subscription).criteria;
+      final at = criteria.valueString?.indexOf('?') ?? -1;
+      final type = at < 0
+          ? criteria.valueString
+          : criteria.valueString!.substring(0, at);
+      if (type == null || type.isEmpty) return false;
+      final query = at < 0
+          ? <String, List<String>>{}
+          : Uri(query: criteria.valueString!.substring(at + 1))
+              .queryParametersAll;
+      return unsearchableTypesReachedBy(
+        principal,
+        db,
+        type,
+        query,
+        withSearchedType: true,
+      ).isEmpty;
     }
 
     return webSocketHandler((webSocket, _) {

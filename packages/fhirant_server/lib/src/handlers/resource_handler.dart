@@ -1248,6 +1248,7 @@ Future<Response> postResourceHandler(
             dbInterface,
             resourceType,
             searchParams,
+            withSearchedType: true,
           );
           if (unreachable.isNotEmpty) {
             return forbidden(unsearchableTypesMessage(unreachable));
@@ -1813,8 +1814,13 @@ Future<String?> resolveConditionalUpdate(
   CompartmentScope? compartment,
   Principal? principal,
 }) async {
-  final unreachable =
-      unsearchableTypesReachedBy(principal, dbInterface, '$type', query);
+  final unreachable = unsearchableTypesReachedBy(
+    principal,
+    dbInterface,
+    '$type',
+    query,
+    withSearchedType: true,
+  );
   if (unreachable.isNotEmpty) {
     throw ConditionalUpdateRefused(
       403,
@@ -2038,6 +2044,7 @@ Future<Response> conditionalDeleteHandler(
       dbInterface,
       resourceType,
       queryParams,
+      withSearchedType: true,
     );
     if (unreachable.isNotEmpty) {
       return forbidden(unsearchableTypesMessage(unreachable));

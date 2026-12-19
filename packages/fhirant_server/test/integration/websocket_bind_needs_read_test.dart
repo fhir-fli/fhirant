@@ -83,6 +83,24 @@ void main() {
     expect(await bind(patient, 's1'), isNull);
   });
 
+  test('a token that may not search what it watches is not bound', () async {
+    // Review of 2026-12-19: a clinician bound to an administrator's
+    // Subscription on the access log heard each time a phone sent its log.
+    await db.saveResource(
+      fhir.Resource.fromJson({
+        'resourceType': 'Subscription',
+        'id': 'log',
+        'status': 'active',
+        'reason': 'x',
+        'criteria': 'AuditEvent?type=rest',
+        'channel': {'type': 'websocket'},
+      }),
+    );
+    expect(await bind(clinician, 'log'), isNull);
+    final admin = await issueTestToken(db, username: 'adm', role: 'admin');
+    expect(await bind(admin, 'log'), 'bound log');
+  });
+
   test('an id that is not stored still binds (A16.6 ruling)', () async {
     expect(await bind(patient, 'not-stored'), 'bound not-stored');
   });

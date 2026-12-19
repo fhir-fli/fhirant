@@ -4,6 +4,7 @@ import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhir_r4_path/fhir_r4_path.dart';
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
+import 'package:fhirant_server/src/auth/request_authorization.dart';
 import 'package:fhirant_server/src/utils/operation_outcomes.dart';
 import 'package:fhirant_server/src/utils/program_sandbox.dart';
 import 'package:fhirant_server/src/utils/stored_resource.dart';
@@ -45,6 +46,13 @@ Future<Response> fhirPathHandler(
     if (resourceType != null && resourceId != null) {
       // A user- or system-context scope is required for $fhirpath
       // (request_authorization.dart), so no patient compartment applies.
+      // The record is read, so its type must be readable: a token with a
+      // scope on every type passed the route's check and was handed any
+      // stored record, the access log included (review of 2026-12-19).
+      final principal = Principal.of(request);
+      if (principal != null && !principal.may(resourceType, 'r')) {
+        return forbidden('Insufficient scope to read $resourceType.');
+      }
       final lookup =
           await lookupStored(request, dbInterface, resourceType, resourceId);
       if (lookup is! StoredFound) return lookupRefusal(lookup);

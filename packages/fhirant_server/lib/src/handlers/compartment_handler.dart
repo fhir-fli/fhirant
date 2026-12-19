@@ -9,20 +9,8 @@ import 'package:fhirant_server/src/utils/patient_scope.dart';
 import 'package:fhirant_server/src/utils/search_links.dart';
 import 'package:fhirant_server/src/utils/search_page.dart';
 import 'package:fhirant_server/src/utils/search_parser.dart';
-import 'package:fhirant_server/src/utils/smart_scopes.dart';
 import 'package:fhirant_server/src/utils/stored_resource.dart';
 import 'package:shelf/shelf.dart';
-
-/// The token's scopes, or null when no authenticated caller is on the
-/// request (a handler test calling this directly). The middleware in front
-/// of these routes checks the scope against the COMPARTMENT type, which is
-/// the first path segment; what they return is another type, so each
-/// handler checks that here (REVIEW-2026-09-06 findings 3 and 4).
-List<String>? _scopesOf(Request request) {
-  final authUser = request.context['auth_user'] as Map<String, dynamic>?;
-  final scopes = authUser?['scopes'];
-  return scopes is List ? scopes.cast<String>() : null;
-}
 
 /// A patient-scoped token may use these routes only on ITS OWN Patient
 /// compartment. Another patient's compartment is refused; so is a
@@ -127,7 +115,7 @@ Future<Response> everythingHandler(
     // related to the patient(s)"; `_since`: "Resources updated after this
     // period will be included in the response."; `_type`: "In the absence of
     // any specified types, the server returns all resource types".
-    final members = await dbInterface.compartmentMembers(
+    final found = await dbInterface.compartmentMembers(
       CompartmentScope(compartmentType, id),
       types: typeFilter,
       since: since,
@@ -136,11 +124,24 @@ Future<Response> everythingHandler(
     // The token must be able to read every type it is about to be handed.
     // Omitting the types it may not read would answer "$everything" with
     // something less and say nothing; refusing names the types, and `_type`
-    // narrows the request.
-    final scopes = _scopesOf(request);
-    if (scopes != null) {
+    // narrows the request. The access log is the exception: a clinician
+    // may read every other type, every compartment holds log entries about
+    // its patient, and a request without `_type` leaves it out
+    // ([Principal.mayReadAuditLog]). SMART App Launch 2.2.0
+    // scopes-and-launch-context.html (read 2026-12-19): a client may
+    // receive a "200 OK response to a search interaction that appears to
+    // be allowed by the granted scopes, but where results have been
+    // omitted from the response Bundle". Named in `_type`, it is refused
+    // as any other type is.
+    final principal = Principal.of(request);
+    final members = principal == null ||
+            typeFilter != null ||
+            principal.may('AuditEvent', 'r')
+        ? found
+        : ({...found}..remove('AuditEvent'));
+    if (principal != null) {
       final unreadable = {compartmentType, ...members.keys}
-          .where((t) => !SmartScopeEnforcer.isAuthorized(scopes, t, 'r'))
+          .where((t) => !principal.may(t, 'r'))
           .toList()
         ..sort();
       if (unreadable.isNotEmpty) {
@@ -283,9 +284,8 @@ Future<Response> compartmentSearchHandler(
       's',
     );
     if (outside != null) return outside;
-    final scopes = _scopesOf(request);
-    if (scopes != null &&
-        !SmartScopeEnforcer.isAuthorized(scopes, resourceType, 's')) {
+    final principal = Principal.of(request);
+    if (principal != null && !principal.may(resourceType, 's')) {
       return outcome(
         403,
         fhir.IssueType.forbidden,
