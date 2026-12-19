@@ -8,6 +8,8 @@
 /// records (Grey 2026-12-15): a record keeps only what a clinician saved.
 library;
 
+import 'dart:convert';
+
 import 'package:fhir_r4/fhir_r4.dart' show R4ResourceType;
 import 'package:fhirant_server/src/sync/decide.dart';
 import 'package:fhirant_server/src/sync/record_times.dart';
@@ -69,6 +71,19 @@ Map<String, dynamic> upRequest(List<KeyedUp> versions) => {
                   'name': 'createdAt',
                   'valueInstant': instantOf(v.version.createdAt!),
                 },
+              // A delete: the time of each value the record had below.
+              if (v.version.deleted)
+                for (final name in v.version.replaced.keys.toList()..sort())
+                  {
+                    'name': 'had',
+                    'part': [
+                      {'name': 'name', 'valueString': name},
+                      {
+                        'name': 'savedAt',
+                        'valueInstant': instantOf(v.version.replaced[name]!),
+                      },
+                    ],
+                  },
               for (final name in v.version.changed.keys.toList()..sort())
                 {
                   'name': 'field',
@@ -121,6 +136,24 @@ Map<String, dynamic> upRequest(List<KeyedUp> versions) => {
           if (createdAt == null) {
             return (versions: out, problem: 'createdAt must be an instant');
           }
+        case 'had':
+          String? name;
+          int? at;
+          for (final f in _parts(part)) {
+            switch (f['name']) {
+              case 'name':
+                name = f['valueString'] as String?;
+              case 'savedAt':
+                at = msOf(f['valueInstant']);
+            }
+          }
+          if (name == null || at == null) {
+            return (
+              versions: out,
+              problem: 'each had needs a name and a savedAt instant',
+            );
+          }
+          replaced[name] = at;
         case 'field':
           String? name;
           int? savedAt;
@@ -184,9 +217,95 @@ typedef UpResult = ({
   String? versionId,
   int wrote,
   bool deleted,
-  List<String> clashes,
+  List<Clash> clashes,
   String? detail,
 });
+
+/// One clash as a `clash` part: its field, which side was kept, each
+/// side's value as JSON (left out when that side has none), when each was
+/// saved (milliseconds since 1970, as text: R4B has no integer64) and who
+/// saved it, where known.
+/// A clash's value on the wire: its JSON, as an attachment's data. A
+/// value can be larger than a string may be (R4B profiles-types.json,
+/// string: "FHIR strings SHALL NOT exceed 1MB in size"; a photo); an
+/// attachment's data is base64Binary, which states no limit.
+Map<String, dynamic> _valuePart(String name, Object value) => {
+      'name': name,
+      'valueAttachment': {
+        'contentType': 'application/json',
+        'data': base64Encode(utf8.encode(jsonEncode(value))),
+      },
+    };
+
+Map<String, dynamic> _clashPart(Clash c) => {
+      'name': 'clash',
+      'part': [
+        {'name': 'field', 'valueString': c.field},
+        {'name': 'keptFromBelow', 'valueBoolean': c.keptFromBelow},
+        if (c.below case final Object v) _valuePart('below', v),
+        if (c.above case final Object v) _valuePart('above', v),
+        if (c.belowAt != null)
+          {'name': 'belowAt', 'valueString': '${c.belowAt}'},
+        if (c.aboveAt != null)
+          {'name': 'aboveAt', 'valueString': '${c.aboveAt}'},
+        if (c.belowBy != null) {'name': 'belowBy', 'valueString': c.belowBy},
+        if (c.aboveBy != null) {'name': 'aboveBy', 'valueString': c.aboveBy},
+      ],
+    };
+
+/// A `clash` part read; null when it names no field.
+Clash? _readClash(Map<String, dynamic> p) {
+  String? field;
+  var keptFromBelow = false;
+  Object? below;
+  Object? above;
+  int? belowAt;
+  int? aboveAt;
+  String? belowBy;
+  String? aboveBy;
+  Object? json(Object? attachment) {
+    final data = attachment is Map ? attachment['data'] : null;
+    if (data is! String) return null;
+    try {
+      return jsonDecode(utf8.decode(base64Decode(data)));
+    } on FormatException {
+      return null;
+    }
+  }
+
+  int? at(Object? v) => v is String ? int.tryParse(v) : null;
+  for (final part in _parts(p)) {
+    switch (part['name']) {
+      case 'field':
+        field = part['valueString'] as String?;
+      case 'keptFromBelow':
+        keptFromBelow = part['valueBoolean'] == true;
+      case 'below':
+        below = json(part['valueAttachment']);
+      case 'above':
+        above = json(part['valueAttachment']);
+      case 'belowAt':
+        belowAt = at(part['valueString']);
+      case 'aboveAt':
+        aboveAt = at(part['valueString']);
+      case 'belowBy':
+        belowBy = part['valueString'] as String?;
+      case 'aboveBy':
+        aboveBy = part['valueString'] as String?;
+    }
+  }
+  if (field == null) return null;
+  return Clash(
+    field,
+    keptFromBelow: keptFromBelow,
+    below: below,
+    above: above,
+    belowAt: belowAt,
+    aboveAt: aboveAt,
+    belowBy: belowBy,
+    aboveBy: aboveBy,
+  );
+}
 
 /// `$sync-up`'s output.
 Map<String, dynamic> upResponse(List<UpResult> results) => {
@@ -202,7 +321,7 @@ Map<String, dynamic> upResponse(List<UpResult> results) => {
                 {'name': 'versionId', 'valueString': r.versionId},
               {'name': 'wrote', 'valueInteger': r.wrote},
               if (r.deleted) {'name': 'deleted', 'valueBoolean': true},
-              for (final c in r.clashes) {'name': 'clash', 'valueString': c},
+              for (final c in r.clashes) _clashPart(c),
               if (r.detail != null) {'name': 'detail', 'valueString': r.detail},
             ],
           },
@@ -219,7 +338,7 @@ List<UpResult> readUpResponse(Map<String, dynamic> parameters) => [
             String? versionId;
             var wrote = 0;
             var deleted = false;
-            final clashes = <String>[];
+            final clashes = <Clash>[];
             String? detail;
             for (final part in _parts(p)) {
               switch (part['name']) {
@@ -234,8 +353,7 @@ List<UpResult> readUpResponse(Map<String, dynamic> parameters) => [
                 case 'deleted':
                   deleted = part['valueBoolean'] == true;
                 case 'clash':
-                  final c = part['valueString'];
-                  if (c is String) clashes.add(c);
+                  if (_readClash(part) case final c?) clashes.add(c);
                 case 'detail':
                   detail = part['valueString'] as String?;
               }

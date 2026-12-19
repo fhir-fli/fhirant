@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:fhirant/src/screens/administration_screen.dart';
 import 'package:fhirant/src/state/admin_session.dart';
@@ -7,6 +8,7 @@ import 'package:fhirant/src/widgets/password_input.dart';
 import 'package:fhirant_server/fhirant_server.dart'
     show
         AuditForwardingState,
+        SyncClashRow,
         SyncState,
         SyncStatus,
         SyncedPeer,
@@ -17,7 +19,8 @@ import 'package:material_ui/material_ui.dart';
 /// server): the servers synced with before, a sync running now, and what
 /// the last one did. What was saved here goes up, the server above settles
 /// any clash, and its current records come down; nobody decides a clash by
-/// hand (Grey 2026-12-15; fhirant_server sync_job.dart).
+/// hand (Grey 2026-12-15; fhirant_server sync_job.dart). Each value that
+/// lost to a later save is listed here for review (Grey 2026-12-18).
 ///
 /// The administrator signs in at the other fhirant server with an account
 /// there; that sign-in is ended when the sync does. The server above must
@@ -50,6 +53,7 @@ class _SyncViewState extends State<SyncView> {
   List<SyncedPeer>? _peers;
   SyncStatus? _status;
   AuditForwardingState? _upload;
+  List<SyncClashRow>? _clashes;
   String? _error;
   Timer? _poll;
 
@@ -72,8 +76,9 @@ class _SyncViewState extends State<SyncView> {
     final peers = await console.syncPeers(session);
     final status = await console.syncStatus(session);
     final upload = await console.auditForwarding(session);
+    final clashes = await console.syncClashes(session);
     if (!mounted) return;
-    for (final r in [peers, status, upload]) {
+    for (final r in [peers, status, upload, clashes]) {
       if (!r.ok) {
         if (r.refusal!.status == 401) {
           await handleRefusal(context, widget.session, r);
@@ -87,6 +92,7 @@ class _SyncViewState extends State<SyncView> {
       _peers = peers.value;
       _status = status.value;
       _upload = upload.value;
+      _clashes = clashes.value;
       _error = null;
     });
     _poll?.cancel();
@@ -117,6 +123,11 @@ class _SyncViewState extends State<SyncView> {
                     children: [
                       if (_upload != null) _UploadCard(state: _upload!),
                       _StatusCard(status: status),
+                      if (_clashes != null)
+                        _ClashesCard(
+                          clashes: _clashes!,
+                          onReviewed: _reviewed,
+                        ),
                       if (peers.isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
@@ -143,6 +154,18 @@ class _SyncViewState extends State<SyncView> {
                   ),
                 ),
     );
+  }
+
+  /// Marks the clash [id] reviewed, then lists again.
+  Future<void> _reviewed(int id) async {
+    widget.session.touch();
+    final session = widget.session.session;
+    if (session == null) return;
+    final console = await widget.session.console();
+    final result = await console.markSyncClashReviewed(session, id);
+    if (!mounted) return;
+    if (!result.ok) await handleRefusal(context, widget.session, result);
+    await _load();
   }
 
   Future<void> _start({String? peer}) async {
@@ -430,6 +453,98 @@ class _StatusCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: lines,
+        ),
+      ),
+    );
+  }
+}
+
+/// The values that lost to a later save, each with the value kept, who
+/// saved each and when, for an administrator to review (Grey 2026-12-18;
+/// as ODK Central flags a parallel update for a project manager to review
+/// and mark resolved). The record is put right in Scarab, not here.
+class _ClashesCard extends StatelessWidget {
+  const _ClashesCard({required this.clashes, required this.onReviewed});
+  final List<SyncClashRow> clashes;
+  final Future<void> Function(int id) onReviewed;
+
+  /// A value as text: a string as it is, anything else as JSON.
+  static String _shown(Object? v) => switch (v) {
+        null => '(none)',
+        final String s => s,
+        _ => jsonEncode(v),
+      };
+
+  static String _who(String? by, DateTime? at) =>
+      'saved by ${by ?? '(not recorded)'}'
+      '${at == null ? '' : ' at ${clock(at.toLocal())}'}';
+
+  @override
+  Widget build(BuildContext context) {
+    final n = clashes.length;
+    return Card(
+      key: const Key('sync-clashes'),
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              n == 0
+                  ? 'No value lost to a later save waits for review.'
+                  : '$n ${n == 1 ? 'value' : 'values'} lost to a later '
+                      'save, waiting for review',
+              key: n == 0 ? const Key('clashes-none') : null,
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+            if (n > 0)
+              const Text(
+                'Two people changed the same thing; the later save was '
+                "kept. The lost value is in the record's history. Put the "
+                'record right in Scarab if it needs it, then mark it '
+                'reviewed.',
+              ),
+            for (final c in clashes)
+              Padding(
+                key: Key('clash-${c.id}'),
+                padding: const EdgeInsets.only(top: 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${c.key}: ${c.field}',
+                      style: Theme.of(context).textTheme.bodyLarge,
+                    ),
+                    SelectableText(
+                      'Kept: ${_shown(c.keptValue)}, '
+                      '${_who(c.keptBy, c.keptAt)}',
+                    ),
+                    SelectableText(
+                      'Lost: ${_shown(c.lostValue)}, '
+                      '${_who(c.lostBy, c.lostAt)}',
+                    ),
+                    Text(
+                      [
+                        if (c.settledAt == 'here')
+                          'Settled on this server'
+                        else
+                          'Settled on ${c.settledAt}',
+                        if (c.sentBy != null) 'sent by ${c.sentBy}',
+                      ].join(', '),
+                    ),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        key: Key('clash-reviewed-${c.id}'),
+                        onPressed: () => onReviewed(c.id),
+                        child: const Text('Mark reviewed'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
         ),
       ),
     );

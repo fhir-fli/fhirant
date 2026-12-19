@@ -1,0 +1,173 @@
+import 'dart:convert';
+
+import 'package:fhir_r4/fhir_r4.dart' as fhir;
+import 'package:fhirant_server/src/sync/decide.dart';
+import 'package:fhirant_server/src/sync/sync_wire.dart';
+import 'package:test/test.dart';
+
+/// `$sync-up`'s answer carries each clash whole (Grey 2026-12-18): the
+/// level below keeps the clashes the level above settled for review, so
+/// both values, their times and who saved them travel down.
+void main() {
+  test('a clash goes down with both values, times and savers', () {
+    const clash = Clash(
+      'dosageInstruction',
+      keptFromBelow: false,
+      below: [
+        {'text': '2 capsules three times a day'},
+      ],
+      above: [
+        {'text': '1 capsule three times a day'},
+      ],
+      belowAt: 20,
+      aboveAt: 25,
+      belowBy: 'Amina Okello',
+      aboveBy: 'Dr Okot (cloud)',
+    );
+    const deleted = Clash(
+      '(deleted)',
+      keptFromBelow: true,
+      below: 'edited',
+      above: 'deleted',
+      belowAt: 30,
+      aboveAt: null,
+    );
+    final json = upResponse([
+      (
+        key: 'MedicationRequest/m1',
+        status: 200,
+        versionId: '3',
+        wrote: 2,
+        deleted: false,
+        clashes: const [clash, deleted],
+        detail: null,
+      ),
+    ]);
+    // Each parameter has one of value or part (R4B Parameters inv-1).
+    for (final p in json['parameter'] as List) {
+      for (final part in (p as Map)['part'] as List) {
+        final m = part as Map;
+        final has = [
+          for (final k in m.keys)
+            if (k.toString().startsWith('value') || k == 'part') k,
+        ];
+        expect(has, hasLength(1), reason: '$m');
+      }
+    }
+    final back = readUpResponse(json).single.clashes;
+    expect(back, hasLength(2));
+    final c = back.first;
+    expect(c.wire, 'dosageInstruction: kept here');
+    expect(c.below, clash.below);
+    expect(c.above, clash.above);
+    expect((c.belowAt, c.aboveAt), (20, 25));
+    expect((c.belowBy, c.aboveBy), ('Amina Okello', 'Dr Okot (cloud)'));
+    final d = back.last;
+    expect(d.wire, '(deleted): kept from below');
+    expect(
+      (d.below, d.above, d.belowAt, d.aboveAt),
+      ('edited', 'deleted', 30, null),
+    );
+    expect((d.belowBy, d.aboveBy), (null, null));
+  });
+
+  test(
+      'a value over 1 MB (a photo) goes down whole: as an attachment, not a '
+      'string', () {
+    // R4B profiles-types.json, string: "Note that FHIR strings SHALL NOT
+    // exceed 1MB in size". base64Binary states no limit.
+    final photo = [
+      {
+        'contentType': 'image/jpeg',
+        'data': base64Encode(List<int>.filled(1536 * 1024, 7)),
+      },
+    ];
+    final clash = Clash(
+      'photo',
+      keptFromBelow: true,
+      below: photo,
+      above: null,
+      belowAt: 20,
+      aboveAt: 10,
+    );
+    final json = upResponse([
+      (
+        key: 'Patient/p1',
+        status: 200,
+        versionId: '3',
+        wrote: 1,
+        deleted: false,
+        clashes: [clash],
+        detail: null,
+      ),
+    ]);
+    final strings = <int>[];
+    void walk(Object? v) {
+      if (v is Map) {
+        for (final MapEntry(:key, :value) in v.entries) {
+          if (key == 'valueString' && value is String) {
+            strings.add(utf8.encode(value).length);
+          }
+          walk(value);
+        }
+      } else if (v is List) {
+        v.forEach(walk);
+      }
+    }
+
+    walk(json);
+    expect(strings.every((n) => n <= 1024 * 1024), isTrue);
+    expect(fhir.Parameters.fromJson(json).parameter, isNotEmpty);
+    final back = readUpResponse(json).single.clashes.single;
+    expect(back.below, photo);
+    expect(back.above, isNull);
+  });
+
+  test('a delete goes up with the times of the values it removed', () {
+    final json = upRequest([
+      (
+        key: 'Patient/p1',
+        version: const UpVersion(
+          json: null,
+          changed: {},
+          deletedAt: 40,
+          replaced: {'gender': 10, 'birthDate': 20},
+        ),
+      ),
+    ]);
+    final back = readUpRequest(json);
+    expect(back.problem, isNull);
+    expect(back.versions.single.version.replaced, {
+      'gender': 10,
+      'birthDate': 20,
+    });
+  });
+
+  test('a field one side does not have goes down as absent', () {
+    const clash = Clash(
+      'address',
+      keptFromBelow: true,
+      below: null,
+      above: [
+        {'city': 'Gulu'},
+      ],
+      belowAt: 20,
+      aboveAt: 10,
+    );
+    final back = readUpResponse(
+      upResponse([
+        (
+          key: 'Patient/p1',
+          status: 200,
+          versionId: '2',
+          wrote: 1,
+          deleted: false,
+          clashes: const [clash],
+          detail: null,
+        ),
+      ]),
+    ).single.clashes.single;
+    expect(back.below, isNull);
+    expect(back.above, clash.above);
+  });
+}

@@ -1581,7 +1581,7 @@ class _RefusesOne implements SyncEndpoint {
             versionId: null,
             wrote: 0,
             deleted: false,
-            clashes: const <String>[],
+            clashes: const <Clash>[],
             detail: 'refused',
           ),
         ]),

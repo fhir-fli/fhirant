@@ -31,7 +31,7 @@ class FhirAntDb extends FhirDb {
   }
 
   @override
-  int get schemaVersion => 43;
+  int get schemaVersion => 44;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -169,6 +169,10 @@ class FhirAntDb extends FhirDb {
   ///
   /// `sync_refused` (schema 43): changes the level above refused, with its
   /// answer, kept until they go through ([refuseSync]).
+  ///
+  /// `sync_clashes` (schema 44): each value that lost to a later save, as
+  /// this server settled it or the level above told it, kept for an
+  /// administrator to review ([addSyncClashes]).
   Future<void> _createPeopleTables() async {
     await customStatement('''
       CREATE TABLE IF NOT EXISTS person_phones (
@@ -208,6 +212,25 @@ class FhirAntDb extends FhirDb {
         since INTEGER NOT NULL,
         last INTEGER NOT NULL,
         PRIMARY KEY (peer, resource_key)
+      )
+    ''');
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS sync_clashes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        resource_key TEXT NOT NULL,
+        field TEXT NOT NULL,
+        kept_from_below INTEGER NOT NULL,
+        below_value TEXT,
+        above_value TEXT,
+        below_at INTEGER,
+        above_at INTEGER,
+        below_by TEXT,
+        above_by TEXT,
+        settled_at TEXT,
+        sent_by TEXT,
+        recorded INTEGER NOT NULL,
+        reviewed_by TEXT,
+        reviewed_at INTEGER
       )
     ''');
   }
@@ -352,6 +375,122 @@ class FhirAntDb extends FhirDb {
           );
         }
       });
+
+  /// Keeps [clashes], recorded [at], for review (Grey 2026-12-18: each
+  /// value that lost to a later save is listed for an administrator, as
+  /// ODK Central flags a parallel update for a project manager to review
+  /// and mark resolved); returns their ids, in order. A clash kept already
+  /// (the same record, field, side kept, times and place settled) is not
+  /// kept again; its id is returned.
+  Future<List<int>> addSyncClashes(
+    List<NewSyncClash> clashes, {
+    required DateTime at,
+  }) =>
+      transaction(() async {
+        final ids = <int>[];
+        for (final c in clashes) {
+          // The same clash told again (a call made again after its answer
+          // was lost, or a level above telling it again) is kept once.
+          final same = await customSelect(
+            'SELECT id FROM sync_clashes WHERE resource_key = ? AND '
+            'field = ? AND kept_from_below = ? AND below_at IS ? AND '
+            'above_at IS ? AND settled_at IS ?',
+            variables: [
+              Variable.withString(c.key),
+              Variable.withString(c.field),
+              Variable.withBool(c.keptFromBelow),
+              Variable<int>(c.belowAt),
+              Variable<int>(c.aboveAt),
+              Variable<String>(c.settledAt),
+            ],
+          ).getSingleOrNull();
+          if (same != null) {
+            ids.add(same.read<int>('id'));
+            continue;
+          }
+          ids.add(
+            await customInsert(
+              'INSERT INTO sync_clashes (resource_key, field, '
+              'kept_from_below, below_value, above_value, below_at, '
+              'above_at, below_by, above_by, settled_at, sent_by, recorded) '
+              'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+              variables: [
+                Variable.withString(c.key),
+                Variable.withString(c.field),
+                Variable.withBool(c.keptFromBelow),
+                Variable<String>(c.below),
+                Variable<String>(c.above),
+                Variable<int>(c.belowAt),
+                Variable<int>(c.aboveAt),
+                Variable<String>(c.belowBy),
+                Variable<String>(c.aboveBy),
+                Variable<String>(c.settledAt),
+                Variable<String>(c.sentBy),
+                Variable.withInt(at.millisecondsSinceEpoch),
+              ],
+            ),
+          );
+        }
+        return ids;
+      });
+
+  /// The clashes not yet reviewed, or with [reviewed] those reviewed;
+  /// newest first.
+  Future<List<SyncClash>> syncClashes({bool reviewed = false}) async {
+    final rows = await customSelect(
+      'SELECT * FROM sync_clashes WHERE reviewed_at IS '
+      '${reviewed ? 'NOT ' : ''}NULL ORDER BY recorded DESC, id DESC',
+    ).get();
+    DateTime at(int ms) => DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
+    return [
+      for (final r in rows)
+        (
+          id: r.read<int>('id'),
+          key: r.read<String>('resource_key'),
+          field: r.read<String>('field'),
+          keptFromBelow: r.read<int>('kept_from_below') != 0,
+          below: r.readNullable<String>('below_value'),
+          above: r.readNullable<String>('above_value'),
+          belowAt: r.readNullable<int>('below_at'),
+          aboveAt: r.readNullable<int>('above_at'),
+          belowBy: r.readNullable<String>('below_by'),
+          aboveBy: r.readNullable<String>('above_by'),
+          settledAt: r.readNullable<String>('settled_at'),
+          sentBy: r.readNullable<String>('sent_by'),
+          recorded: at(r.read<int>('recorded')),
+          reviewedBy: r.readNullable<String>('reviewed_by'),
+          reviewedAt: switch (r.readNullable<int>('reviewed_at')) {
+            final int ms => at(ms),
+            null => null,
+          },
+        ),
+    ];
+  }
+
+  /// How many clashes wait for review.
+  Future<int> countSyncClashes() async => (await customSelect(
+        'SELECT COUNT(*) AS n FROM sync_clashes WHERE reviewed_at IS NULL',
+      ).getSingle())
+          .read<int>('n');
+
+  /// Marks the clash [id] reviewed by [by] at [at]; false when there is no
+  /// such clash or it was reviewed already.
+  Future<bool> markSyncClashReviewed(
+    int id, {
+    required String by,
+    required DateTime at,
+  }) async =>
+      await customUpdate(
+        'UPDATE sync_clashes SET reviewed_by = ?, reviewed_at = ? '
+        'WHERE id = ? AND reviewed_at IS NULL',
+        variables: [
+          Variable.withString(by),
+          Variable.withInt(at.millisecondsSinceEpoch),
+          Variable.withInt(id),
+        ],
+        updates: const {},
+      ) ==
+      1;
 
   /// Records that the phone [clientId] asks to sync as the person
   /// [personId], named [name]; returns where the ask stands. A first ask
@@ -1096,6 +1235,8 @@ class FhirAntDb extends FhirDb {
     'version_savers',
     'sync_waiting',
     'sync_refused',
+    // Lost values with patient data in them, and who reviewed them.
+    'sync_clashes',
   };
 
   /// Writes every table of this database to [path] as a SQLite file
@@ -3508,4 +3649,44 @@ typedef SyncRefusal = ({
   String answer,
   DateTime since,
   DateTime last,
+});
+
+/// A value that lost to a later save, to keep ([FhirAntDb.addSyncClashes]):
+/// the record (`Type/id`), the field (or `(deleted)`), whether the value
+/// from below was kept, each side's value as JSON (null: that side has
+/// none), when each was saved (milliseconds since 1970) and by whom, where
+/// it was settled (null: here; else the level above's address), and the
+/// phone or server that sent it up.
+typedef NewSyncClash = ({
+  String key,
+  String field,
+  bool keptFromBelow,
+  String? below,
+  String? above,
+  int? belowAt,
+  int? aboveAt,
+  String? belowBy,
+  String? aboveBy,
+  String? settledAt,
+  String? sentBy,
+});
+
+/// A kept clash ([FhirAntDb.syncClashes]): [NewSyncClash]'s fields, its
+/// id, when it was recorded, and who reviewed it when.
+typedef SyncClash = ({
+  int id,
+  String key,
+  String field,
+  bool keptFromBelow,
+  String? below,
+  String? above,
+  int? belowAt,
+  int? aboveAt,
+  String? belowBy,
+  String? aboveBy,
+  String? settledAt,
+  String? sentBy,
+  DateTime recorded,
+  String? reviewedBy,
+  DateTime? reviewedAt,
 });

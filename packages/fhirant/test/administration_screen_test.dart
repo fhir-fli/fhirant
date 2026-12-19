@@ -471,6 +471,126 @@ void main() {
   });
 
   testWidgets(
+      'the Sync tab lists each value that lost to a later save, with both '
+      'values, who and when; marking one reviewed takes it off',
+      (tester) async {
+    // Grey 2026-12-18: the main server lists each lost value for an
+    // administrator to review, as ODK Central flags a parallel update.
+    final ids = await fromStore(
+      tester,
+      () => db.addSyncClashes(
+        [
+          (
+            key: 'Patient/p1',
+            field: 'birthDate',
+            keptFromBelow: false,
+            below: '"1991-01-01"',
+            above: '"1992-02-02"',
+            belowAt: DateTime(2026, 12, 18, 9, 5).millisecondsSinceEpoch,
+            aboveAt: DateTime(2026, 12, 18, 9, 7).millisecondsSinceEpoch,
+            belowBy: 'Amina Okello',
+            aboveBy: 'Okot Ojok',
+            settledAt: null,
+            sentBy: 'Ward 3 phone',
+          ),
+          (
+            key: 'Condition/c1',
+            field: 'clinicalStatus',
+            keptFromBelow: true,
+            below: '{"text":"resolved"}',
+            above: '{"text":"remission"}',
+            belowAt: null,
+            aboveAt: null,
+            belowBy: 'Person on A',
+            aboveBy: null,
+            settledAt: 'https://cloud.example.org',
+            sentBy: null,
+          ),
+        ],
+        at: DateTime.utc(2026, 12, 18, 10),
+      ),
+    );
+    await pumpScreen(tester);
+    await signIn(tester, adminName, adminPassword);
+    await until(tester, find.byKey(const Key('tab-sync')));
+    await openTab(tester, 'tab-sync');
+    await until(tester, find.byKey(const Key('sync-clashes')));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('2 values lost to a later save'),
+      findsOneWidget,
+    );
+    final p = find.byKey(Key('clash-${ids.first}'));
+    await tester.ensureVisible(p);
+    expect(
+      find.descendant(of: p, matching: find.textContaining('Patient/p1')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: p, matching: find.textContaining('birthDate')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: p,
+        matching: find.textContaining('Kept: 1992-02-02, saved by Okot Ojok'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: p,
+        matching:
+            find.textContaining('Lost: 1991-01-01, saved by Amina Okello'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: p, matching: find.textContaining('Ward 3 phone')),
+      findsOneWidget,
+    );
+    final c = find.byKey(Key('clash-${ids.last}'));
+    await tester.ensureVisible(c);
+    expect(
+      find.descendant(
+        of: c,
+        matching: find.textContaining('Settled on https://cloud.example.org'),
+      ),
+      findsOneWidget,
+    );
+    // Who saved the value above is not recorded: it says so.
+    expect(
+      find.descendant(of: c, matching: find.textContaining('not recorded')),
+      findsOneWidget,
+    );
+
+    await tester.ensureVisible(find.byKey(Key('clash-reviewed-${ids.first}')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(Key('clash-reviewed-${ids.first}')));
+    await until(tester, find.textContaining('1 value lost to a later save'));
+    expect(find.byKey(Key('clash-${ids.first}')), findsNothing);
+    final reviewed = await fromStore(
+      tester,
+      () => db.syncClashes(reviewed: true),
+    );
+    expect(reviewed.single.id, ids.first);
+    expect(reviewed.single.reviewedBy, adminName);
+    await finish(tester);
+  });
+
+  testWidgets('with no lost value, the Sync tab says none waits for review',
+      (tester) async {
+    await pumpScreen(tester);
+    await signIn(tester, adminName, adminPassword);
+    await until(tester, find.byKey(const Key('tab-sync')));
+    await openTab(tester, 'tab-sync');
+    await until(tester, find.byKey(const Key('sync-clashes')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('clashes-none')), findsOneWidget);
+    await finish(tester);
+  });
+
+  testWidgets(
       'register an app, change its addresses, remove it '
       '(ASVS 5.0.0 V10.4.1)', (tester) async {
     await pumpScreen(tester);

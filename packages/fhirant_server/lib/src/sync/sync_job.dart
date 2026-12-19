@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/services/storage_floor.dart';
+import 'package:fhirant_server/src/sync/clash_rows.dart';
 import 'package:fhirant_server/src/sync/decide.dart';
 import 'package:fhirant_server/src/sync/record_times.dart';
 import 'package:fhirant_server/src/sync/sync_endpoint.dart';
@@ -334,7 +335,14 @@ typedef _Seen = ({String? versionId, bool spec});
 
 /// One record's versions on their way up, and the version here the last
 /// of them is.
-typedef _Up = ({String key, List<UpVersion> versions, String last, int bytes});
+/// [savers] is who saved each of [versions] here (null: not recorded).
+typedef _Up = ({
+  String key,
+  List<UpVersion> versions,
+  List<String?> savers,
+  String last,
+  int bytes,
+});
 
 /// A run of one record's versions saved by one person ([saver], null when
 /// not recorded, or when every version goes up as one), the version here
@@ -342,6 +350,7 @@ typedef _Up = ({String key, List<UpVersion> versions, String last, int bytes});
 typedef _Run = ({
   String? saver,
   List<UpVersion> versions,
+  List<String?> savers,
   String last,
   int bytes,
 });
@@ -544,9 +553,9 @@ class Synchronizer {
       final todo = _toRead(chunk, pairs, seen, waitingBefore);
       final histories = await local.histories(todo);
       final rows = await db.syncTimes(todo);
-      final savers = upAs == null
-          ? const <String, Map<String, String>>{}
-          : await db.versionSavers(todo);
+      // Who saved each version: whom it goes up as, on a phone; on a
+      // server, whom a clash the level above settles is told of.
+      final savers = await db.versionSavers(todo);
       final runs = <String, List<_Run>>{};
       for (final key in todo) {
         final List<SyncVersion> versions;
@@ -586,6 +595,7 @@ class Synchronizer {
             (
               key: key,
               versions: run.versions,
+              savers: run.savers,
               last: run.last,
               bytes: run.bytes,
             ),
@@ -683,13 +693,15 @@ class Synchronizer {
         v.json == null ? 0 : utf8.encode(jsonEncode(v.json)).length;
     final out = <_Run>[];
     for (final (:versionId, :version) in up) {
-      final saver = upAs == null ? null : savers?[versionId];
+      final savedBy = savers?[versionId];
+      final saver = upAs == null ? null : savedBy;
       if (out.isNotEmpty && out.last.saver == saver) {
         final last = out.removeLast();
         out.add(
           (
             saver: saver,
             versions: [...last.versions, version],
+            savers: [...last.savers, savedBy],
             last: versionId,
             bytes: last.bytes + size(version),
           ),
@@ -699,6 +711,7 @@ class Synchronizer {
           (
             saver: saver,
             versions: [version],
+            savers: [savedBy],
             last: versionId,
             bytes: size(version),
           ),
@@ -710,6 +723,7 @@ class Synchronizer {
       (
         saver: end.saver,
         versions: end.versions,
+        savers: end.savers,
         last: newest,
         bytes: end.bytes,
       ),
@@ -755,6 +769,7 @@ class Synchronizer {
               json: null,
               changed: const {},
               deletedAt: times[i].deletedAt,
+              replaced: before.fields,
             ),
           ),
         );
@@ -836,7 +851,44 @@ class Synchronizer {
           continue;
         }
         for (final c in r.clashes) {
-          report.conflicts.add('${b.key} $c');
+          report.conflicts.add('${b.key} ${c.wire}');
+        }
+        // A server's own sync (the ground server's, up to the cloud): the
+        // values the level above settled are kept here for review too
+        // (Grey 2026-12-18), each with the person here who saved the
+        // version that gave it its time; the level above knows only this
+        // server. A phone keeps none: the ground server lists its clashes.
+        if (upAs == null && r.status == 200 && r.clashes.isNotEmpty) {
+          final names = await PeopleNames.load(db);
+          await names.addAccounts([...b.savers.nonNulls]);
+          String? savedBelow(Clash c) {
+            for (var i = 0; i < b.versions.length; i++) {
+              final v = b.versions[i];
+              final at = c.field == '(deleted)'
+                  ? (v.deletedAt ?? v.latest)
+                  : v.changed[c.field];
+              if (at != null && at == c.belowAt) {
+                return switch (b.savers[i]) {
+                  final String person => names.of(person),
+                  null => null,
+                };
+              }
+            }
+            return null;
+          }
+
+          await db.addSyncClashes(
+            [
+              for (final c in r.clashes)
+                clashRow(
+                  b.key,
+                  c.savedBy(below: savedBelow(c)),
+                  settledAt: peer,
+                  sentBy: null,
+                ),
+            ],
+            at: DateTime.now(),
+          );
         }
         if (r.status == 412) {
           report.retryLater.add('${b.key} (changed above during the sync)');

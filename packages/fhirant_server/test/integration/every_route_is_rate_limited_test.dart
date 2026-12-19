@@ -80,8 +80,9 @@ void main() {
     // (2026-12-06); 103 with `POST /auth/register-device` and
     // `POST /admin/device-invitations` (2026-12-07); 105 with `POST /$sync-up`
     // and `POST /$sync-down` (2026-12-15); 108 with the three
-    // `/admin/phone-people` routes (2026-12-16).
-    expect(routes, hasLength(108));
+    // `/admin/phone-people` routes (2026-12-16); 110 with the two
+    // `/admin/sync-clashes` routes (2026-12-18).
+    expect(routes, hasLength(110));
     expect(
       routes.where((r) => r.path.contains(r'$')),
       hasLength(55),
