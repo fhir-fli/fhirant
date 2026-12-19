@@ -18,6 +18,7 @@ import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart'
     show outcomeResponse;
+import 'package:fhirant_server/src/sync/clash_rows.dart';
 import 'package:fhirant_server/src/sync/decide.dart';
 import 'package:fhirant_server/src/sync/record_times.dart';
 import 'package:fhirant_server/src/sync/sync_endpoint.dart';
@@ -25,6 +26,7 @@ import 'package:fhirant_server/src/sync/sync_job.dart' show isSpecVersion;
 import 'package:fhirant_server/src/sync/sync_version.dart';
 import 'package:fhirant_server/src/sync/sync_wire.dart';
 import 'package:fhirant_server/src/utils/parameters_body.dart';
+import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:shelf/shelf.dart';
 
 /// Reads a request's Parameters body, or the 400 that refuses it.
@@ -166,9 +168,44 @@ Future<Response> syncUpHandler(
   final histories = await _histories(client, keys);
   final rows = await db.syncTimes(keys);
   final now = clock();
+  // Who saved what, by name, for the clashes kept for review.
+  final names = await PeopleNames.load(db);
+  final claims = request.context['auth_user'];
+  final caller =
+      claims is Map<String, dynamic> ? claims : const <String, dynamic>{};
+  final savers = await db.versionSavers(keys);
+  await names.addAccounts([
+    if (caller['person_id'] case final String person) person,
+    for (final byVersion in savers.values) ...byVersion.values,
+  ]);
+  // A person, as a phone sends what they saved; a server sending up for
+  // its own people names none of them, so who saved it is not known here.
+  final callerName = switch (caller['person_id']) {
+    final String person => names.of(person),
+    _ => null,
+  };
+  _Plan settle(
+    String key,
+    ({List<SyncVersion>? versions, String? refusal}) history,
+    Map<String, ({String hash, String times})>? row,
+    DateTime at,
+  ) =>
+      _plan(
+        key,
+        byKey[key]!,
+        history,
+        row,
+        at,
+        caller: callerName,
+        callerIsServer: caller['person_id'] == null,
+        saverOf: (version) => switch (savers[key]?[version]) {
+          final String person => names.of(person),
+          null => null,
+        },
+      );
   final plans = <String, _Plan>{};
   for (final key in keys) {
-    plans[key] = _plan(key, byKey[key]!, histories[key]!, rows[key], now);
+    plans[key] = settle(key, histories[key]!, rows[key], now);
   }
   // Every record's writes in one Bundle, applied whole, rather than a
   // Bundle each. When it is refused, each record goes on its own, so a
@@ -188,7 +225,7 @@ Future<Response> syncUpHandler(
         // Changed here meanwhile: read it again and settle once more.
         final again = await _histories(client, [key]);
         final againRows = await db.syncTimes([key]);
-        plan = _plan(key, byKey[key]!, again[key]!, againRows[key], clock());
+        plan = settle(key, again[key]!, againRows[key], clock());
         if (plan.result == null) {
           outcome = await _write(db, client, [plan], now);
         }
@@ -198,6 +235,26 @@ Future<Response> syncUpHandler(
       }
     }
     results.add(plan.answer());
+  }
+  // Every value that lost, kept for an administrator to review (Grey
+  // 2026-12-18), once what settled it is written.
+  final lost = [
+    for (final r in results)
+      if (r.status == 200)
+        for (final c in r.clashes) (key: r.key, clash: c),
+  ];
+  if (lost.isNotEmpty) {
+    final sentBy = switch (caller['client_id']) {
+      final String id => (await db.getOAuthClient(id))?.name ?? id,
+      _ => caller['username'] as String?,
+    };
+    await db.addSyncClashes(
+      [
+        for (final l in lost)
+          clashRow(l.key, l.clash, settledAt: null, sentBy: sentBy),
+      ],
+      at: clock(),
+    );
   }
   return Response.ok(
     jsonEncode(upResponse(results)),
@@ -222,7 +279,7 @@ class _Plan {
   final List<Write> writes;
   final SyncVersion? current;
   final Held held;
-  final List<String> clashes;
+  final List<Clash> clashes;
   UpResult? result;
 
   /// The newest version id this server wrote for it, once written.
@@ -255,13 +312,39 @@ class _Plan {
 }
 
 /// Settles [ups], oldest first, against [key]'s [history] here.
+/// The values [ups] (one call's versions of [key]) lose or win against
+/// [versions] (the history here), as [_plan] lists them.
+@visibleForTesting
+List<Clash> planClashes(
+  String key,
+  List<UpVersion> ups,
+  List<SyncVersion> versions,
+  DateTime now, {
+  required String? caller,
+  required bool callerIsServer,
+  String? Function(String versionId)? saverOf,
+}) =>
+    _plan(
+      key,
+      ups,
+      (versions: versions, refusal: null),
+      null,
+      now,
+      caller: caller,
+      callerIsServer: callerIsServer,
+      saverOf: saverOf ?? (_) => caller,
+    ).clashes;
+
 _Plan _plan(
   String key,
   List<UpVersion> ups,
   ({List<SyncVersion>? versions, String? refusal}) history,
   Map<String, ({String hash, String times})>? rows,
-  DateTime now,
-) {
+  DateTime now, {
+  required String? caller,
+  required bool callerIsServer,
+  required String? Function(String versionId) saverOf,
+}) {
   final versions = history.versions;
   if (versions == null) {
     return _Plan.answered(
@@ -279,11 +362,114 @@ _Plan _plan(
   }
   var held = heldOf(versions, rows ?? const {});
   final writes = <Write>[];
-  final clashes = <String>[];
+  final clashes = <Clash>[];
+  // Who saved each held value: the version here that gave the field the
+  // time it has ([timesThrough]), or the caller, once one of its versions
+  // in this call gave it that time.
+  final historyTimes = versions.isEmpty
+      ? const <RecordTimes>[]
+      : timesThrough(versions, rows ?? const {});
+  final byCaller = <String, int>{};
+  String? savedHere(String field, int? at) {
+    if (at == null) return null;
+    if (byCaller[field] == at) return caller;
+    for (var i = 0; i < versions.length; i++) {
+      final t = historyTimes[i];
+      // A '(deleted)' clash's held side is the delete, or the newest of
+      // the values a delete removes: the first version with that time set
+      // it.
+      final match = field == '(deleted)'
+          ? t.deletedAt == at || t.fields.containsValue(at)
+          : t.fields[field] == at;
+      if (match) {
+        return saverOf(versions[i].versionId);
+      }
+    }
+    return null;
+  }
+
+  // Two kinds of loss are no clash here, and are not listed:
+  //
+  // - A server's version whose field a later version of its own in this
+  //   call gives a newer time. The server settled it below already: its
+  //   value went into the history there first (decide.dart) and is listed
+  //   there (measured 2026-12-18: the ground server sent the cloud a
+  //   phone's losing version and its winner, and both servers listed the
+  //   one lost value). Only a server: a phone settles nothing, so a
+  //   person's save that loses to their own earlier one (a phone clock
+  //   set back between them) is a loss, listed here.
+  // - A value this server held already, at the same time, and replaced
+  //   (measured 2026-12-18: a consultant on the cloud replaced a value the
+  //   ground had sent up; the ground sending it again listed it as lost
+  //   to the consultant's).
+  //
+  // The same clash twice in one call (a version sent again) is listed once.
+  //
+  // A time of 0 (one not trusted, or not known) proves nothing: two saves
+  // at 0 are not the same save.
+  final newestSent = <String, int>{};
+  if (callerIsServer) {
+    for (final up in ups) {
+      final u = up.distrustingAfter(now);
+      for (final MapEntry(key: f, value: at) in u.changed.entries) {
+        if ((newestSent[f] ?? at) <= at) newestSent[f] = at;
+      }
+      // A delete the server sends after a value settles the record below:
+      // a field value older than it lost there.
+      if (u.deletedAt case final at?) {
+        final d = newestSent['(deleted)'];
+        if (d == null || d <= at) newestSent['(deleted)'] = at;
+      }
+    }
+  }
+  int? newerSent(String field) {
+    final f = newestSent[field];
+    final d = field == '(deleted)' ? null : newestSent['(deleted)'];
+    if (f == null) return d;
+    if (d == null) return f;
+    return f > d ? f : d;
+  }
+
+  bool heldAlready(String field, int? at, Object? value) {
+    if (at == null || at <= 0) return false;
+    for (var i = 0; i < versions.length; i++) {
+      final json = versions[i].json;
+      if (field == '(deleted)') {
+        if (json == null && historyTimes[i].deletedAt == at) return true;
+        continue;
+      }
+      if (json == null || historyTimes[i].fields[field] != at) continue;
+      if (sameJson(syncFields(json)[field], value)) return true;
+    }
+    return false;
+  }
+
+  final listed = <(String, bool, int?, int?)>{};
   for (final up in ups) {
-    final d = decide(held, up.distrustingAfter(now));
+    final u = up.distrustingAfter(now);
+    final d = decide(held, u);
     writes.addAll(d.writes);
-    clashes.addAll(d.clashes);
+    for (final c in d.clashes) {
+      if (!c.keptFromBelow) {
+        final newer = newerSent(c.field);
+        if (newer != null && c.belowAt != null && c.belowAt! < newer) {
+          continue;
+        }
+        if (heldAlready(c.field, c.belowAt, c.below)) continue;
+      }
+      if (!listed.add((c.field, c.keptFromBelow, c.belowAt, c.aboveAt))) {
+        continue;
+      }
+      clashes.add(
+        c.savedBy(below: caller, above: savedHere(c.field, c.aboveAt)),
+      );
+    }
+    for (final MapEntry(key: f, value: at) in u.changed.entries) {
+      if (d.after.times.fields[f] == at) byCaller[f] = at;
+    }
+    if (u.deletedAt case final at? when d.after.times.deletedAt == at) {
+      byCaller['(deleted)'] = at;
+    }
     held = d.after;
   }
   final current = versions.isEmpty ? null : versions.last;
@@ -384,7 +570,7 @@ Future<({String? refusal, int status})> _write(
   for (final p in plans) {
     FhirantLogging().logInfo(
       '\$sync-up ${p.key}: wrote ${p.writes.length} version(s)'
-      '${p.clashes.isEmpty ? '' : ', ${p.clashes.join('; ')}'}',
+      '${[for (final c in p.clashes) ', ${c.wire}'].join()}',
     );
   }
   return (refusal: null, status: 200);

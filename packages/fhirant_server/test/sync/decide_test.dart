@@ -87,7 +87,18 @@ void main() {
         ),
       );
       expect(d.after.json!['birthDate'], '1991-01-01');
-      expect(d.clashes, ['birthDate: kept from below']);
+      expect(
+        [for (final c in d.clashes) c.wire],
+        ['birthDate: kept from below'],
+      );
+      // What the review list shows: both values and when each was saved.
+      final c = d.clashes.single;
+      expect(c.field, 'birthDate');
+      expect(c.keptFromBelow, isTrue);
+      expect(c.below, '1991-01-01');
+      expect(c.above, '1992-02-02');
+      expect(c.belowAt, 20);
+      expect(c.aboveAt, 15);
     });
 
     test(
@@ -107,7 +118,13 @@ void main() {
         '1991-01-01',
         '1992-02-02',
       ]);
-      expect(d.clashes, ['birthDate: kept here']);
+      expect([for (final c in d.clashes) c.wire], ['birthDate: kept here']);
+      final c = d.clashes.single;
+      expect(c.keptFromBelow, isFalse);
+      expect(c.below, '1991-01-01');
+      expect(c.above, '1992-02-02');
+      expect(c.belowAt, 20);
+      expect(c.aboveAt, 25);
     });
 
     test('an equal time keeps the value above', () {
@@ -192,7 +209,50 @@ void main() {
       expect(d.writes, hasLength(2));
       expect(d.writes.first.json!['dosageInstruction'], twice);
       expect(d.writes.last.json, above);
+      // The dose below lost: the review list shows both doses.
+      final c = d.clashes.single;
+      expect(c.wire, 'dosageInstruction: kept here');
+      expect(c.below, twice);
+      expect(c.above, once);
+      expect(c.belowAt, 20);
+      expect(c.aboveAt, 10);
     });
+  });
+
+  test(
+      'whole, below later: a field changed above that below never saw is '
+      'lost, and listed', () {
+    // B changed the note above (20); A, on a copy from before it, changed
+    // only the status (30). A's whole record wins: B's note is lost.
+    Map<String, dynamic> cond(String status, String note) => {
+          'resourceType': 'Condition',
+          'id': 'c1',
+          'clinicalStatus': {'text': status},
+          'note': [
+            {'text': note},
+          ],
+        };
+    final d = decide(
+      held(cond('active', 'B: allergic to penicillin'), {
+        'clinicalStatus': 10,
+        'note': 20,
+      }),
+      UpVersion(
+        json: cond('remission', 'first note'),
+        changed: {'clinicalStatus': 30},
+        replaced: {'clinicalStatus': 10},
+      ),
+    );
+    expect(d.after.json!['clinicalStatus'], {'text': 'remission'});
+    final c = d.clashes.single;
+    expect(c.wire, 'note: kept from below');
+    expect(c.lost, [
+      {'text': 'B: allergic to penicillin'},
+    ]);
+    expect(c.kept, [
+      {'text': 'first note'},
+    ]);
+    expect((c.belowAt, c.aboveAt), (null, 20));
   });
 
   group('deletes', () {
@@ -208,6 +268,45 @@ void main() {
       expect(d.after.times.deletedAt, 20);
     });
 
+    test(
+        'a delete below that wins over an edit above it never saw lists the '
+        'values it removes', () {
+      // Both had gender female (10). Above, B set birthDate (30); below,
+      // D deleted the record at 40 never having seen it.
+      final d = decide(
+        held(
+          patient({'gender': 'female', 'birthDate': '1995-05-05'}),
+          {'gender': 10, 'birthDate': 30},
+        ),
+        const UpVersion(
+          json: null,
+          changed: {},
+          deletedAt: 40,
+          replaced: {'gender': 10},
+        ),
+      );
+      expect(d.after.present, isFalse);
+      final c = d.clashes.single;
+      expect(c.wire, '(deleted): kept from below');
+      expect(c.below, 'deleted');
+      expect(c.above, {'birthDate': '1995-05-05'});
+      expect((c.belowAt, c.aboveAt), (40, 30));
+    });
+
+    test('a delete below of what it had seen lists nothing', () {
+      final d = decide(
+        held(p, {'gender': 10}),
+        const UpVersion(
+          json: null,
+          changed: {},
+          deletedAt: 20,
+          replaced: {'gender': 10},
+        ),
+      );
+      expect(d.after.present, isFalse);
+      expect(d.clashes, isEmpty);
+    });
+
     test('an edit above later than the delete below keeps the record', () {
       final d = decide(
         held(p, {'gender': 30}),
@@ -215,6 +314,10 @@ void main() {
       );
       expect(d.after.json, p);
       expect([for (final w in d.writes) w.json], [null, p]);
+      final c = d.clashes.single;
+      expect(c.wire, '(deleted): kept here');
+      expect((c.below, c.above), ('deleted', 'edited'));
+      expect((c.belowAt, c.aboveAt), (20, 30));
     });
 
     test('an edit below later than the delete above brings it back', () {
@@ -223,6 +326,10 @@ void main() {
         UpVersion(json: patient({'gender': 'male'}), changed: {'gender': 20}),
       );
       expect(d.after.json!['gender'], 'male');
+      final c = d.clashes.single;
+      expect(c.wire, '(deleted): kept from below');
+      expect((c.below, c.above), ('edited', 'deleted'));
+      expect((c.belowAt, c.aboveAt), (20, 15));
     });
 
     test(
@@ -234,6 +341,10 @@ void main() {
       );
       expect(d.after.present, isFalse);
       expect([for (final w in d.writes) w.json?['gender']], ['male', null]);
+      final c = d.clashes.single;
+      expect(c.wire, '(deleted): kept here');
+      expect((c.below, c.above), ('edited', 'deleted'));
+      expect((c.belowAt, c.aboveAt), (20, 25));
     });
 
     test('a delete of what is not held writes nothing', () {

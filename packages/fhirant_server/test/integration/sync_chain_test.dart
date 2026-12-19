@@ -364,6 +364,9 @@ void main() {
       ]);
       expect(p['birthDate'], '1990-01-01');
     }
+    // Nothing was lost, so nothing waits for review.
+    expect(await groundDb.syncClashes(), isEmpty);
+    expect(await cloudDb.syncClashes(), isEmpty);
   });
 
   for (final cloudLater in [true, false]) {
@@ -394,6 +397,26 @@ void main() {
       }
       expect(await historyOf(cloudDb, 'birthDate'), contains('1991-01-01'));
       expect(await historyOf(cloudDb, 'birthDate'), contains('1992-02-02'));
+      // The cloud settled it: the cloud keeps it for review, and so does
+      // the ground, from the cloud's answer, with the person who saved the
+      // value it sent.
+      final atCloud = (await cloudDb.syncClashes()).single;
+      expect(atCloud.key, 'Patient/p1');
+      expect(atCloud.field, 'birthDate');
+      expect(atCloud.keptFromBelow, !cloudLater);
+      expect((atCloud.below, atCloud.above), ('"1991-01-01"', '"1992-02-02"'));
+      expect(atCloud.settledAt, isNull);
+      expect(atCloud.sentBy, isNotNull);
+      final atGround = (await groundDb.syncClashes()).single;
+      expect(atGround.settledAt, cloudBase);
+      expect(atGround.keptFromBelow, !cloudLater);
+      expect(
+        (atGround.below, atGround.above),
+        ('"1991-01-01"', '"1992-02-02"'),
+      );
+      expect(atGround.belowBy, 'Person on A');
+      expect(atGround.belowAt, isNotNull);
+      expect(atGround.aboveAt, isNotNull);
     });
   }
 
@@ -420,6 +443,17 @@ void main() {
     // The value that lost is in the history above each phone.
     expect(await historyOf(groundDb, 'birthDate'), contains('1991-01-01'));
     expect(await historyOf(cloudDb, 'birthDate'), contains('1991-01-01'));
+    // The ground settled it and keeps it for review: A's value lost to B's.
+    final c = (await groundDb.syncClashes()).single;
+    expect(c.field, 'birthDate');
+    expect(c.keptFromBelow, isFalse);
+    expect((c.below, c.above), ('"1991-01-01"', '"1992-02-02"'));
+    expect((c.belowBy, c.aboveBy), ('Person on A', 'Person on B'));
+    expect(c.settledAt, isNull);
+    expect(c.sentBy, isNotNull);
+    expect(c.belowAt! < c.aboveAt!, isTrue);
+    // The cloud took the ground's versions in order: no clash there.
+    expect(await cloudDb.syncClashes(), isEmpty);
   });
 
   test(
@@ -490,6 +524,174 @@ void main() {
       );
       expect(await statuses(db), contains(contains('saved on A')));
     }
+    // Decided whole: each field A changed that differs is listed. A's note
+    // was the same in both its saves: A did not change it, so it is not.
+    final status = (await groundDb.syncClashes()).single;
+    expect(status.field, 'clinicalStatus');
+    expect(status.keptFromBelow, isFalse);
+    expect(status.below, contains('remission'));
+    expect(status.above, contains('resolved'));
+  });
+
+  test(
+      'two phones lose in turn, the ground then the cloud: each lost value '
+      'listed once, with the person who saved it', () async {
+    final a = await newPhone('A');
+    final b = await newPhone('B');
+    await savePatient(a.db, {'birthDate': '1990-01-01'});
+    await syncPhone(a);
+    await syncPhone(b);
+    expect(await syncGround(), isNull);
+    await savePatient(a.db, {'birthDate': '1991-01-01'});
+    await savePatient(b.db, {'birthDate': '1992-02-02'});
+    await savePatient(cloudDb, {'birthDate': '1993-03-03'});
+    await syncPhone(b);
+    await syncPhone(a);
+    expect(await syncGround(), isNull);
+    // The ground: A's value lost to B's there; B's lost to the cloud's.
+    final ground = await groundDb.syncClashes();
+    expect(
+      {
+        for (final c in ground)
+          (c.below, c.above, c.belowBy, c.aboveBy, c.settledAt),
+      },
+      {
+        ('"1991-01-01"', '"1992-02-02"', 'Person on A', 'Person on B', null),
+        ('"1992-02-02"', '"1993-03-03"', 'Person on B', null, cloudBase),
+      },
+    );
+    expect(ground, hasLength(2));
+    // The cloud: B's value, once. A's lost at the ground already.
+    final cloud = (await cloudDb.syncClashes()).single;
+    expect((cloud.below, cloud.above), ('"1992-02-02"', '"1993-03-03"'));
+    // The cloud knows only that the ground server sent it.
+    expect(cloud.belowBy, isNull);
+    // Phones keep none: the ground server lists them.
+    for (final p in phones) {
+      expect(await p.db.syncClashes(), isEmpty);
+    }
+  });
+
+  test(
+      'a value the cloud had and a consultant replaced is no clash; the '
+      "ground's own settled loser is not listed again", () async {
+    final a = await newPhone('A');
+    final b = await newPhone('B');
+    await savePatient(a.db, {'birthDate': '1990-01-01'});
+    await syncPhone(a);
+    await syncPhone(b);
+    expect(await syncGround(), isNull);
+    await savePatient(a.db, {'birthDate': '1991-01-01'});
+    await savePatient(b.db, {'birthDate': '1992-02-02'});
+    await syncPhone(b);
+    expect(await syncGround(), isNull);
+    // The consultant sees B's 1992 on the cloud and corrects it.
+    await savePatient(cloudDb, {'birthDate': '1993-03-03'});
+    await syncPhone(a);
+    expect(await syncGround(), isNull);
+    expect((await patient(groundDb))!['birthDate'], '1993-03-03');
+    expect(await cloudDb.syncClashes(), isEmpty);
+    final row = (await groundDb.syncClashes()).single;
+    expect((row.below, row.above), ('"1991-01-01"', '"1992-02-02"'));
+    expect((row.belowBy, row.aboveBy), ('Person on A', 'Person on B'));
+    expect(row.settledAt, isNull);
+  });
+
+  test(
+      'a delete on one phone that removes a correction it never saw keeps '
+      'the correction for review', () async {
+    final a = await newPhone('A');
+    final d = await newPhone('D');
+    await savePatient(a.db, {'birthDate': '1990-01-01'});
+    await syncPhone(a);
+    await syncPhone(d);
+    await savePatient(a.db, {'birthDate': '1995-05-05'});
+    await syncPhone(a);
+    await runZoned(
+      () => d.db.deleteResource(fhir.R4ResourceType.Patient, 'p1'),
+      zoneValues: {savedByZoneKey: d.person.id},
+    );
+    await syncPhone(d);
+    expect(await patient(groundDb), isNull);
+    final row = (await groundDb.syncClashes()).single;
+    expect(row.field, '(deleted)');
+    expect(row.keptFromBelow, isTrue);
+    expect(row.above, contains('1995-05-05'));
+    expect((row.belowBy, row.aboveBy), ('Person on D', 'Person on A'));
+  });
+
+  test('a phone that deletes what it had seen leaves no row', () async {
+    final a = await newPhone('A');
+    final d = await newPhone('D');
+    await savePatient(a.db, {'birthDate': '1990-01-01'});
+    await syncPhone(a);
+    await syncPhone(d);
+    await runZoned(
+      () => d.db.deleteResource(fhir.R4ResourceType.Patient, 'p1'),
+      zoneValues: {savedByZoneKey: d.person.id},
+    );
+    await syncPhone(d);
+    expect(await patient(groundDb), isNull);
+    expect(await groundDb.syncClashes(), isEmpty);
+  });
+
+  test('who saved the value that won, not who saved the record last', () async {
+    final a = await newPhone('A');
+    final b = await newPhone('B');
+    final c = await newPhone('C');
+    await savePatient(a.db, {'gender': 'female', 'birthDate': '1990-01-01'});
+    await syncPhone(a);
+    await syncPhone(b);
+    await syncPhone(c);
+    await savePatient(b.db, {'gender': 'female', 'birthDate': '1991-01-01'});
+    await savePatient(a.db, {'gender': 'female', 'birthDate': '1992-02-02'});
+    await syncPhone(a);
+    await syncPhone(c);
+    await savePatient(c.db, {'gender': 'male', 'birthDate': '1992-02-02'});
+    await syncPhone(c);
+    await syncPhone(b);
+    final row = (await groundDb.syncClashes()).single;
+    expect(row.field, 'birthDate');
+    expect((row.below, row.above), ('"1991-01-01"', '"1992-02-02"'));
+    expect((row.belowBy, row.aboveBy), ('Person on B', 'Person on A'));
+  });
+
+  test(
+      'a record decided whole: a note changed on one phone, lost to a later '
+      'status change on another, is listed', () async {
+    final a = await newPhone('A');
+    final b = await newPhone('B');
+    Future<void> saveCondition(FhirAntDb db, String status, String note) =>
+        save(db, {
+          'resourceType': 'Condition',
+          'id': 'c1',
+          'subject': {'reference': 'Patient/p1'},
+          'clinicalStatus': {
+            'coding': [
+              {
+                'system':
+                    'http://terminology.hl7.org/CodeSystem/condition-clinical',
+                'code': status,
+              },
+            ],
+          },
+          'note': [
+            {'text': note},
+          ],
+        });
+    await saveCondition(a.db, 'active', 'first note');
+    await syncPhone(a);
+    await syncPhone(b);
+    await saveCondition(b.db, 'active', 'B: allergic to penicillin');
+    await saveCondition(a.db, 'remission', 'first note');
+    await syncPhone(b);
+    await syncPhone(a);
+    final row = (await groundDb.syncClashes()).single;
+    expect(row.field, 'note');
+    expect(row.keptFromBelow, isTrue);
+    expect(row.above, contains('allergic to penicillin'));
+    expect(row.below, contains('first note'));
+    expect((row.belowBy, row.aboveBy), ('Person on A', 'Person on B'));
   });
 
   test(

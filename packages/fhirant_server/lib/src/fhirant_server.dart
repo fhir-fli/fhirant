@@ -540,6 +540,16 @@ class FhirAntServer {
         '/admin/phone-people/refuse',
         (Request req) => refusePhonePersonHandler(req, dbInterface),
       )
+      // The values that lost in a sync, for review (Grey 2026-12-18).
+      ..get(
+        '/admin/sync-clashes',
+        (Request req) => listSyncClashesHandler(req, dbInterface),
+      )
+      ..post(
+        '/admin/sync-clashes/<clashId>/reviewed',
+        (Request req, String clashId) =>
+            reviewSyncClashHandler(req, dbInterface, clashId),
+      )
       ..delete('/admin/clients/<clientId>', (Request req, String clientId) {
         final id = _decodedSegment(clientId);
         if (id == null) {

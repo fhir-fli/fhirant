@@ -60,6 +60,8 @@ const _expected = <String, StorageNeed>{
   'GET /admin/phone-people': StorageNeed.none,
   'POST /admin/phone-people/approve': StorageNeed.none,
   'POST /admin/phone-people/refuse': StorageNeed.none,
+  'GET /admin/sync-clashes': StorageNeed.none,
+  'POST /admin/sync-clashes/<clashId>/reviewed': StorageNeed.none,
   // Where the access log goes, and a send: a row of the server's own
   // state, as the app registrations are.
   'GET /admin/audit-forwarding': StorageNeed.none,
@@ -192,8 +194,9 @@ void main() {
       // (2026-12-06); 103 with `POST /auth/register-device` and
       // `POST /admin/device-invitations` (2026-12-07); 105 with
       // `POST /$sync-up` and `POST /$sync-down` (2026-12-15); 108 with
-      // the three `/admin/phone-people` routes (2026-12-16).
-      expect(registered.length, 108);
+      // the three `/admin/phone-people` routes (2026-12-16); 110 with the
+      // two `/admin/sync-clashes` routes (2026-12-18).
+      expect(registered.length, 110);
       expect(
         registered.difference(_expected.keys.toSet()),
         isEmpty,

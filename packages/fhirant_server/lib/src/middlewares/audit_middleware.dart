@@ -353,6 +353,17 @@ final _Coding _restType = _coding(
   String method,
   List<String> segments,
 ) {
+  // The sync clash list holds values from patients' records: 110110
+  // "Patient Record has been created, read, updated, or deleted" (R4B
+  // valuesets.json, read 2026-12-18); listing reads them, marking one
+  // reviewed updates its review.
+  if (segments.length >= 2 && segments[1] == 'sync-clashes') {
+    return (
+      type: _coding(_dcm, '110110', 'Patient Record'),
+      subtype: null,
+      action: method == 'GET' ? 'R' : 'U',
+    );
+  }
   if (method == 'GET') return _query;
   if (segments.length >= 2 && segments[1] == 'clients') {
     return (

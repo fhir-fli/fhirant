@@ -93,8 +93,96 @@ void main() {
     test('the sync tables are server state, not part of the FHIR record', () {
       expect(
         FhirAntDb.serverStateTables,
-        containsAll(<String>['sync_peers', 'sync_pairs', 'sync_refused']),
+        containsAll(<String>[
+          'sync_peers',
+          'sync_pairs',
+          'sync_refused',
+          'sync_clashes',
+        ]),
       );
+    });
+
+    test(
+        'a clash is kept until reviewed, once; reviewed ones are listed '
+        'apart, newest first', () async {
+      final t1 = DateTime.utc(2026, 12, 18, 10);
+      final t2 = DateTime.utc(2026, 12, 18, 11);
+      final ids = await db.addSyncClashes([
+        (
+          key: 'Patient/p1',
+          field: 'birthDate',
+          keptFromBelow: false,
+          below: '"1991-01-01"',
+          above: '"1992-02-02"',
+          belowAt: 20,
+          aboveAt: 25,
+          belowBy: 'Amina Okello',
+          aboveBy: null,
+          settledAt: null,
+          sentBy: 'Ward 3 phone',
+        ),
+        (
+          key: 'Condition/c1',
+          field: '(deleted)',
+          keptFromBelow: true,
+          below: '"edited"',
+          above: '"deleted"',
+          belowAt: null,
+          aboveAt: 5,
+          belowBy: null,
+          aboveBy: 'Dr Okot',
+          settledAt: 'https://cloud.example',
+          sentBy: null,
+        ),
+      ], at: t1);
+      expect(ids, hasLength(2));
+      var open = await db.syncClashes();
+      expect([for (final c in open) c.key], ['Condition/c1', 'Patient/p1']);
+      final p = open.last;
+      expect(p.id, ids.first);
+      expect(p.field, 'birthDate');
+      expect(p.keptFromBelow, isFalse);
+      expect((p.below, p.above), ('"1991-01-01"', '"1992-02-02"'));
+      expect((p.belowAt, p.aboveAt), (20, 25));
+      expect((p.belowBy, p.aboveBy), ('Amina Okello', null));
+      expect((p.settledAt, p.sentBy), (null, 'Ward 3 phone'));
+      expect(p.recorded, t1);
+      expect((p.reviewedBy, p.reviewedAt), (null, null));
+      expect(open.first.settledAt, 'https://cloud.example');
+
+      expect(await db.markSyncClashReviewed(ids.first, by: 'admin', at: t2),
+          isTrue);
+      // Once only, and never one that is not there.
+      expect(await db.markSyncClashReviewed(ids.first, by: 'other', at: t2),
+          isFalse);
+      expect(
+          await db.markSyncClashReviewed(9999, by: 'admin', at: t2), isFalse);
+      open = await db.syncClashes();
+      expect([for (final c in open) c.key], ['Condition/c1']);
+      final done = await db.syncClashes(reviewed: true);
+      expect(done.single.key, 'Patient/p1');
+      expect((done.single.reviewedBy, done.single.reviewedAt), ('admin', t2));
+      expect(await db.countSyncClashes(), 1);
+
+      // The same clash again (an answer lost and the call made again, or
+      // told again from above): kept once, the same id.
+      final again = await db.addSyncClashes([
+        (
+          key: 'Condition/c1',
+          field: '(deleted)',
+          keptFromBelow: true,
+          below: '"edited"',
+          above: '"deleted"',
+          belowAt: null,
+          aboveAt: 5,
+          belowBy: 'someone else',
+          aboveBy: null,
+          settledAt: 'https://cloud.example',
+          sentBy: null,
+        ),
+      ], at: t2);
+      expect(again, [ids.last]);
+      expect(await db.countSyncClashes(), 1);
     });
 
     test(

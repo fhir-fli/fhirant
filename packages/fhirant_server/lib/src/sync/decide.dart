@@ -65,7 +65,8 @@ class UpVersion {
   /// For each field in [changed], the time of the value it replaced on the
   /// lower side, when that side had one: a field whose time above is still
   /// that one was not changed above meanwhile, so taking [changed]'s value
-  /// is no clash.
+  /// is no clash. For a delete, the time of each value the record had on
+  /// the lower side when it was deleted.
   final Map<String, int> replaced;
 
   /// Whether [name] was changed above since the lower side last had it:
@@ -120,6 +121,76 @@ class Held {
   bool get present => json != null;
 }
 
+/// A value one side saved that lost to the other's later save, as a
+/// person reviews it (Grey 2026-12-18: the main server lists each lost
+/// value for review, as ODK Central flags a parallel update "Conflict"
+/// for a project manager to review and mark resolved, central-entities.rst
+/// read 2026-12-18). [field] is the field, or `(deleted)` for a delete
+/// against an edit; [below] and [above] are each side's value (for
+/// `(deleted)`, `deleted` or `edited`; null for a field one side does not
+/// have); [belowAt] and [aboveAt] when each was saved, milliseconds since
+/// 1970 (null: no time known); [belowBy] and [aboveBy] who saved each, set
+/// where it is known (upper_side.dart), null when not recorded.
+class Clash {
+  /// Creates one.
+  const Clash(
+    this.field, {
+    required this.keptFromBelow,
+    required this.below,
+    required this.above,
+    required this.belowAt,
+    required this.aboveAt,
+    this.belowBy,
+    this.aboveBy,
+  });
+
+  /// The field, or `(deleted)`.
+  final String field;
+
+  /// Whether the value from below was kept (the value above lost).
+  final bool keptFromBelow;
+
+  /// The value below sent.
+  final Object? below;
+
+  /// The value above held.
+  final Object? above;
+
+  /// When the value below was saved.
+  final int? belowAt;
+
+  /// When the value above was saved.
+  final int? aboveAt;
+
+  /// Who saved the value below, when known.
+  final String? belowBy;
+
+  /// Who saved the value above, when known.
+  final String? aboveBy;
+
+  /// The value kept.
+  Object? get kept => keptFromBelow ? below : above;
+
+  /// The value that lost.
+  Object? get lost => keptFromBelow ? above : below;
+
+  /// `field: kept here|kept from below`, as the sync report says it.
+  String get wire =>
+      '$field: ${keptFromBelow ? 'kept from below' : 'kept here'}';
+
+  /// This clash with who saved each side.
+  Clash savedBy({String? below, String? above}) => Clash(
+        field,
+        keptFromBelow: keptFromBelow,
+        below: this.below,
+        above: this.above,
+        belowAt: belowAt,
+        aboveAt: aboveAt,
+        belowBy: below ?? belowBy,
+        aboveBy: above ?? aboveBy,
+      );
+}
+
 /// One version the level above writes: the record ([json], null for a
 /// delete) and its times, the row `sync_times` gets.
 typedef Write = ({Map<String, dynamic>? json, RecordTimes times});
@@ -139,8 +210,8 @@ class Decision {
   /// What the level above holds once they are written.
   final Held after;
 
-  /// The clashes, each `field: kept here|kept from below`.
-  final List<String> clashes;
+  /// The values that lost, each with the value that won.
+  final List<Clash> clashes;
 }
 
 /// Settles [up] against what the level above holds ([held]).
@@ -177,21 +248,39 @@ Decision decide(Held held, UpVersion up) {
     if (held.exists && up.latest <= (held.times.deletedAt ?? -1)) {
       // Deleted here after the change below: the delete stands, and the
       // change goes into the history first.
-      final deleted =
-          RecordTimes(held.times.fields, deletedAt: held.times.deletedAt);
+      final deleted = RecordTimes(
+        held.times.fields,
+        deletedAt: held.times.deletedAt,
+      );
       return Decision(
-        [
-          (json: up.json, times: upTimes),
-          (json: null, times: deleted),
-        ],
+        [(json: up.json, times: upTimes), (json: null, times: deleted)],
         Held(null, deleted, exists: true),
-        clashes: const ['(deleted): kept here'],
+        clashes: [
+          Clash(
+            '(deleted)',
+            keptFromBelow: false,
+            below: 'edited',
+            above: 'deleted',
+            belowAt: up.latest,
+            aboveAt: held.times.deletedAt,
+          ),
+        ],
       );
     }
     return Decision(
       [(json: up.json, times: upTimes)],
       Held(up.json, upTimes, exists: true),
-      clashes: held.exists ? const ['(deleted): kept from below'] : const [],
+      clashes: [
+        if (held.exists)
+          Clash(
+            '(deleted)',
+            keptFromBelow: true,
+            below: 'edited',
+            above: 'deleted',
+            belowAt: up.latest,
+            aboveAt: held.times.deletedAt,
+          ),
+      ],
     );
   }
 
@@ -200,9 +289,32 @@ Decision decide(Held held, UpVersion up) {
     final deletedAt = up.deletedAt ?? -1;
     if (deletedAt > held.times.latest) {
       final times = RecordTimes(held.times.fields, deletedAt: deletedAt);
+      // The values it removes that were changed above since the lower side
+      // had the record: whoever deleted it never saw them (measured
+      // 2026-12-18: a correction made above was removed by a delete made
+      // below without it, and no row was kept).
+      final fields = syncFields(current);
+      final unseen = {
+        for (final MapEntry(key: name, :value) in fields.entries)
+          if (up.clashesWith(name, held.times.fields[name])) name: value,
+      };
+      final newest = [
+        for (final name in unseen.keys) held.times.fields[name] ?? 0,
+      ].fold<int?>(null, (a, b) => a == null || b > a ? b : a);
       return Decision(
         [(json: null, times: times)],
         Held(null, times, exists: true),
+        clashes: [
+          if (unseen.isNotEmpty)
+            Clash(
+              '(deleted)',
+              keptFromBelow: true,
+              below: 'deleted',
+              above: unseen,
+              belowAt: deletedAt,
+              aboveAt: newest,
+            ),
+        ],
       );
     }
     // Changed here after the delete below: the record stands, and the
@@ -211,12 +323,21 @@ Decision decide(Held held, UpVersion up) {
       [
         (
           json: null,
-          times: RecordTimes(held.times.fields, deletedAt: deletedAt)
+          times: RecordTimes(held.times.fields, deletedAt: deletedAt),
         ),
         (json: current, times: held.times),
       ],
       held,
-      clashes: const ['(deleted): kept here'],
+      clashes: [
+        Clash(
+          '(deleted)',
+          keptFromBelow: false,
+          below: 'deleted',
+          above: 'edited',
+          belowAt: up.deletedAt,
+          aboveAt: held.times.latest,
+        ),
+      ],
     );
   }
 
@@ -231,14 +352,14 @@ Decision decide(Held held, UpVersion up) {
       return Decision(
         [(json: upJson, times: times)],
         Held(upJson, times, exists: true),
-        clashes: _differing(current, upJson, 'kept from below', up, held.times),
+        clashes: _differing(current, upJson, true, up, held.times),
       );
     }
     return _lost(
       held,
       up,
       upJson,
-      _differing(current, upJson, 'kept here', up, held.times),
+      _differing(current, upJson, false, up, held.times),
     );
   }
 
@@ -247,8 +368,16 @@ Decision decide(Held held, UpVersion up) {
   final upFields = syncFields(upJson);
   final result = Map<String, Object?>.of(heldFields);
   final times = Map<String, int>.of(held.times.fields);
-  final clashes = <String>[];
+  final clashes = <Clash>[];
   var lostAny = false;
+  Clash clash(String name, {required bool keptFromBelow}) => Clash(
+        name,
+        keptFromBelow: keptFromBelow,
+        below: upFields[name],
+        above: heldFields[name],
+        belowAt: up.changed[name],
+        aboveAt: held.times.fields[name],
+      );
   for (final entry in up.changed.entries) {
     final name = entry.key;
     final at = entry.value;
@@ -258,11 +387,11 @@ Decision decide(Held held, UpVersion up) {
       result[name] = upFields[name];
       times[name] = at;
       if (differs && up.clashesWith(name, heldAt)) {
-        clashes.add('$name: kept from below');
+        clashes.add(clash(name, keptFromBelow: true));
       }
     } else if (differs) {
       lostAny = true;
-      clashes.add('$name: kept here');
+      clashes.add(clash(name, keptFromBelow: false));
     }
   }
   final merged = assemble(current, result);
@@ -296,7 +425,7 @@ Decision _lost(
   Held held,
   UpVersion up,
   Map<String, dynamic> upJson,
-  List<String> clashes,
+  List<Clash> clashes,
 ) {
   if (sameContent(upJson, held.json)) return Decision(const [], held);
   return Decision(
@@ -325,23 +454,46 @@ RecordTimes _overlay(
   return RecordTimes(out);
 }
 
-/// The fields [up] changed whose value differs between [a] and [b] and
-/// that clash ([UpVersion.clashesWith]; every one, when [up] lost), each
-/// `field: [how]`.
-List<String> _differing(
-  Map<String, dynamic> a,
-  Map<String, dynamic> b,
-  String how,
+/// The values one side of a whole-record decision loses, each with both
+/// values ([above] the held record, [below] [up]'s).
+///
+/// When [up] lost ([keptFromBelow] false): each field it changed whose
+/// value differs. When [up] won: each field whose held value it replaces
+/// and that was changed above since below had it: a field [up] changed
+/// that clashes ([UpVersion.clashesWith]), and every field [up] did not
+/// change that differs, since its value below is an older one than the
+/// held value it replaces (measured 2026-12-18: a note changed on one
+/// phone was replaced by another phone's later status change, with no
+/// row).
+List<Clash> _differing(
+  Map<String, dynamic> above,
+  Map<String, dynamic> below,
+  bool keptFromBelow,
   UpVersion up,
   RecordTimes heldTimes,
 ) {
-  final fa = syncFields(a);
-  final fb = syncFields(b);
+  final fa = syncFields(above);
+  final fb = syncFields(below);
   final names = [
-    for (final name in up.changed.keys)
-      if (!sameJson(fa[name], fb[name]) &&
-          (how == 'kept here' || up.clashesWith(name, heldTimes.fields[name])))
-        name,
+    if (!keptFromBelow)
+      for (final name in up.changed.keys)
+        if (!sameJson(fa[name], fb[name])) name,
+    if (keptFromBelow)
+      for (final name in {...fa.keys, ...fb.keys})
+        if (!sameJson(fa[name], fb[name]) &&
+            (!up.changed.containsKey(name) ||
+                up.clashesWith(name, heldTimes.fields[name])))
+          name,
   ]..sort();
-  return [for (final n in names) '$n: $how'];
+  return [
+    for (final n in names)
+      Clash(
+        n,
+        keptFromBelow: keptFromBelow,
+        below: fb[n],
+        above: fa[n],
+        belowAt: up.changed[n],
+        aboveAt: heldTimes.fields[n],
+      ),
+  ];
 }

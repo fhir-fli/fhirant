@@ -290,6 +290,24 @@ void main() {
     );
   });
 
+  test(
+      'the sync clash list shows patient values: DCM Patient Record, read '
+      'then update', () async {
+    // 110110 "Patient Record has been created, read, updated, or deleted"
+    // (R4B valuesets.json, read 2026-12-18): the list holds values from
+    // patients' records; marking one reviewed updates that review.
+    expect(await recorded('GET', '/admin/sync-clashes'), ['$dcm|110110 - R']);
+    expect(
+      await recorded(
+        'POST',
+        '/admin/sync-clashes/1/reviewed',
+        body: '{}',
+        contentType: 'application/json',
+      ),
+      ['$dcm|110110 - U'],
+    );
+  });
+
   test('reading account routes is DCM Query, no subtype, action E', () async {
     for (final path in ['/admin/users', '/auth/status', '/auth/authorize']) {
       expect(

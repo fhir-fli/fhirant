@@ -216,6 +216,36 @@ class DeviceConsole {
         ),
       );
 
+  /// The values that lost to a later save in a sync, for review: those not
+  /// yet reviewed and how many (`GET /admin/sync-clashes`).
+  Future<ConsoleResult<List<SyncClashRow>>> syncClashes(
+    DeviceSession session,
+  ) async {
+    final r = await send('GET', '/admin/sync-clashes', token: session.token);
+    if (r.status != 200) return ConsoleResult.failed(r);
+    return ConsoleResult.ok(
+      (r.json['clashes'] as List? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(SyncClashRow.fromJson)
+          .toList(),
+    );
+  }
+
+  /// Marks the clash [id] reviewed
+  /// (`POST /admin/sync-clashes/<clashId>/reviewed`).
+  Future<ConsoleResult<void>> markSyncClashReviewed(
+    DeviceSession session,
+    int id,
+  ) =>
+      _done(
+        send(
+          'POST',
+          '/admin/sync-clashes/$id/reviewed',
+          token: session.token,
+          body: const <String, dynamic>{},
+        ),
+      );
+
   /// Creates an account that waits for its owner (`POST /auth/register`).
   /// [patient] is a Patient id or `Patient/<id>`, for a patient's own
   /// account; [scopes] null takes the role's defaults.
@@ -406,10 +436,12 @@ class DeviceConsole {
       body: {'name': name},
     );
     if (r.status != 201) return ConsoleResult.failed(r);
-    return ConsoleResult.ok((
-      code: r.json['code'] as String,
-      expires: DateTime.parse(r.json['expires'] as String),
-    ));
+    return ConsoleResult.ok(
+      (
+        code: r.json['code'] as String,
+        expires: DateTime.parse(r.json['expires'] as String),
+      ),
+    );
   }
 
   // ── Access log sent to a receiving server ───────────────────────────────
@@ -799,6 +831,65 @@ class Account {
 
 /// One row of `GET /admin/clients`: an app allowed to sign people in, or
 /// a device that signs in as itself.
+/// One value that lost to a later save in a sync
+/// (`GET /admin/sync-clashes`): the record, the field, each side's value,
+/// who saved it and when (null: not recorded), where it was settled
+/// (`here` or the server above's address) and what sent it up.
+class SyncClashRow {
+  const SyncClashRow({
+    required this.id,
+    required this.key,
+    required this.field,
+    required this.keptValue,
+    required this.lostValue,
+    required this.settledAt,
+    this.keptBy,
+    this.lostBy,
+    this.keptAt,
+    this.lostAt,
+    this.sentBy,
+  });
+
+  factory SyncClashRow.fromJson(Map<String, dynamic> json) => SyncClashRow(
+        id: json['id'] as int? ?? 0,
+        key: json['key'] as String? ?? '',
+        field: json['field'] as String? ?? '',
+        keptValue: json['keptValue'],
+        lostValue: json['lostValue'],
+        settledAt: json['settledAt'] as String? ?? 'here',
+        keptBy: json['keptBy'] as String?,
+        lostBy: json['lostBy'] as String?,
+        keptAt: DateTime.tryParse(json['keptAt'] as String? ?? ''),
+        lostAt: DateTime.tryParse(json['lostAt'] as String? ?? ''),
+        sentBy: json['sentBy'] as String?,
+      );
+
+  final int id;
+
+  /// The record, `Type/id`.
+  final String key;
+
+  /// The field, or `(deleted)` for a delete against an edit.
+  final String field;
+
+  /// The value kept, as JSON; null when that side had none.
+  final Object? keptValue;
+
+  /// The value that lost, as JSON; null when that side had none.
+  final Object? lostValue;
+
+  /// `here`, or the address of the server above that settled it.
+  final String settledAt;
+
+  final String? keptBy;
+  final String? lostBy;
+  final DateTime? keptAt;
+  final DateTime? lostAt;
+
+  /// The phone or server that sent it up, when known.
+  final String? sentBy;
+}
+
 /// One phone's ask to sync as one person on it (`GET /admin/phone-people`).
 class PhonePersonAsk {
   const PhonePersonAsk({
