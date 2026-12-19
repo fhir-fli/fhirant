@@ -675,10 +675,25 @@ void main() {
     await expectLater(
       startSync(a),
       throwsA(
-        isA<PersonSignInFailure>().having(
-          (e) => e.message,
-          'message',
-          allOf(contains('Amina Okello'), contains('Okot Ojok')),
+        isA<PersonSignInFailure>()
+            .having(
+              (e) => e.message,
+              'message',
+              allOf(contains('Amina Okello'), contains('Okot Ojok')),
+            )
+            // Why, for a phone to act on without reading the words: each
+            // person's, and the whole sync's when they all agree.
+            .having((e) => e.reason, 'reason', PersonSignInReason.waiting)
+            .having(
+          (e) => {
+            for (final MapEntry(:key, :value) in e.people.entries)
+              key: (value.reason, value.status),
+          },
+          'people',
+          {
+            _amina.id: (PersonSignInReason.waiting, 400),
+            _okot.id: (PersonSignInReason.waiting, 400),
+          },
         ),
       ),
     );
@@ -982,7 +997,16 @@ void main() {
 
   test('a phone the main server has not registered cannot sync', () async {
     final a = await newPhone();
-    await expectLater(startSync(a), throwsA(isA<PersonSignInFailure>()));
+    await expectLater(
+      startSync(a),
+      throwsA(
+        isA<PersonSignInFailure>().having(
+          (e) => e.reason,
+          'reason',
+          PersonSignInReason.unknownPhone,
+        ),
+      ),
+    );
     expect(await mainServerDb.personPhones(), isEmpty);
   });
 

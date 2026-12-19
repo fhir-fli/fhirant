@@ -281,6 +281,8 @@ class MainServerSync {
     final signedIn = <String, RemoteEndpoint>{};
     final readsAll = <String>{};
     final refused = <String, String>{};
+    // Each person's failure, kept whole so the reason travels with it.
+    final failures = <String, PersonSignInFailure>{};
     // Whose endpoint this run took from a kept sign-in, not a new one.
     final fromKept = <String>{};
     SyncReport? report;
@@ -305,7 +307,9 @@ class MainServerSync {
       }
     }
 
-    void refuse(PhonePerson person, String why) {
+    void refuse(PhonePerson person, PersonSignInFailure failure) {
+      final why = failure.message;
+      failures[person.id] = failure;
       refused[person.id] = why;
       report?.people[person.id] =
           (name: person.name, signedIn: false, why: why);
@@ -317,7 +321,12 @@ class MainServerSync {
     String? signedOut(PhonePerson person) {
       if (!_forgottenSince(mark, person.id)) return null;
       final why = '${person.name} signed out of this phone';
-      if (refused[person.id] != why) refuse(person, why);
+      if (refused[person.id] != why) {
+        refuse(
+          person,
+          PersonSignInFailure(why, reason: PersonSignInReason.signedOut),
+        );
+      }
       return why;
     }
 
@@ -351,13 +360,13 @@ class MainServerSync {
             try {
               return (await signIn(person)).token;
             } on PersonSignInFailure catch (e) {
-              refuse(person, e.message);
+              refuse(person, e);
               return null;
             }
           },
         );
       } on PersonSignInFailure catch (e) {
-        refuse(person, e.message);
+        refuse(person, e);
         return null;
       }
     }
@@ -391,12 +400,20 @@ class MainServerSync {
         first = await firstReader();
       }
       if (first == null) {
+        // The reason of the whole: everyone's, when they all agree.
+        final reasons = {for (final f in failures.values) f.reason};
         throw PersonSignInFailure(
           signedIn.isEmpty
               ? 'Nobody on this phone can sync with $peer yet: '
                   '${[for (final p in people) refused[p.id]].join('; ')}.'
               : 'Nobody on this phone who can sync with $peer may read all '
                   'of its records, so none can be taken down.',
+          reason: signedIn.isNotEmpty
+              ? PersonSignInReason.cannotReadAll
+              : reasons.length == 1
+                  ? reasons.single
+                  : PersonSignInReason.other,
+          people: Map.unmodifiable(failures),
         );
       }
       down = first;
@@ -593,13 +610,66 @@ class PhonePerson {
 /// administrator's approval, refused, the phone not registered).
 class PersonSignInFailure implements Exception {
   /// A failure.
-  PersonSignInFailure(this.message);
+  PersonSignInFailure(
+    this.message, {
+    this.reason = PersonSignInReason.other,
+    this.status,
+    this.people = const {},
+  });
 
-  /// Why.
+  /// Why, in words.
   final String message;
+
+  /// Why, for a phone to act on without reading [message].
+  final PersonSignInReason reason;
+
+  /// The main server's HTTP status, when it answered with one.
+  final int? status;
+
+  /// For a sync no one on the phone could start: each person's failure,
+  /// by person id.
+  final Map<String, PersonSignInFailure> people;
 
   @override
   String toString() => message;
+}
+
+/// Why a person could not be signed in at the main server.
+enum PersonSignInReason {
+  /// The main server waits for an administrator to approve them on this
+  /// phone.
+  waiting,
+
+  /// An administrator refused them on this phone.
+  refused,
+
+  /// Their account there is deactivated, or there is none.
+  deactivated,
+
+  /// The main server does not know this phone (RFC 6749 §5.2
+  /// `invalid_client`): it is not joined, or was removed.
+  unknownPhone,
+
+  /// They signed out of this phone while the sync ran.
+  signedOut,
+
+  /// Some could sign in, but none may read every record, so none can be
+  /// taken down.
+  cannotReadAll,
+
+  /// Anything else: the main server unreachable, or an answer not
+  /// understood.
+  other;
+
+  /// The `reason` the main server's token endpoint gives (person_grant.dart,
+  /// client_credentials.dart).
+  static PersonSignInReason? fromWire(Object? value) => switch (value) {
+        'waiting' => waiting,
+        'refused' => refused,
+        'deactivated' => deactivated,
+        'unknownPhone' => unknownPhone,
+        _ => null,
+      };
 }
 
 /// Signs [person] in at the main server at [base], the phone vouching for
@@ -661,6 +731,11 @@ Future<({String token, List<String> scopes, Duration lifetime})> personGrantAt(
           : error == 'invalid_client'
               ? 'the main server does not know this phone: is it joined?'
               : '${person.name} was refused (${reply.statusCode})',
+      reason: PersonSignInReason.fromWire(body?['reason']) ??
+          (error == 'invalid_client'
+              ? PersonSignInReason.unknownPhone
+              : PersonSignInReason.other),
+      status: reply.statusCode,
     );
   }
   final token = body?['access_token'];

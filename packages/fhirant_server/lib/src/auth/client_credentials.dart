@@ -147,6 +147,7 @@ Future<Object> checkAssertion(
       forPerson
           ? 'no phone is registered as this client_id'
           : 'no app that signs in as itself is registered as this client_id',
+      reason: forPerson ? 'unknownPhone' : null,
     );
   }
 
@@ -271,13 +272,19 @@ class CheckedAssertion {
   final Map<String, dynamic> claims;
 }
 
-Response _error(String error, String description) => Response(
+/// [reason], when given, says why in a word a phone can act on (RFC 6749
+/// §5.2 lets an error answer carry more parameters; person_grant.dart).
+Response _error(String error, String description, {String? reason}) => Response(
       // RFC 6749 §5.2: "The authorization server responds with an HTTP 400
       // (Bad Request) status code (unless specified otherwise)". The app
       // authenticates in the body, not the Authorization header, so the
       // 401 that §5.2 requires for header authentication does not apply.
       400,
-      body: jsonEncode({'error': error, 'error_description': description}),
+      body: jsonEncode({
+        'error': error,
+        'error_description': description,
+        if (reason != null) 'reason': reason,
+      }),
       headers: jsonNoStoreHeaders,
     );
 
