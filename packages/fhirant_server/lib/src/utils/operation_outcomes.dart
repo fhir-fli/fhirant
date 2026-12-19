@@ -107,6 +107,27 @@ Response exceptionOutcome(
       context: context,
     );
 
+/// The issue code for a refusal answered with HTTP [status], when the
+/// status is all that is known of its cause (a Bundle entry's
+/// `BundleEntryException`). R4B codesystem-issue-type.html (read
+/// 2026-12-19): `forbidden` "The user does not have the rights to perform
+/// this action"; `not-found` "In a pure RESTful environment, this would be
+/// an HTTP 404 error"; `conflict` "(In a pure RESTful environment, this
+/// would be an HTTP 409 error"; `deleted` "The reference pointed to
+/// content (usually a resource) that has been deleted"; `processing`
+/// "Processing issues. These are expected to be final"; `exception` "An
+/// unexpected internal error has occurred", so only for 5xx. Every Bundle
+/// entry refusal was `exception`, so a refused sync change carried it
+/// (measured 2026-12-19: a 403 for a person who may not write).
+fhir.IssueType issueTypeForStatus(int status) => switch (status) {
+      403 => fhir.IssueType.forbidden,
+      404 => fhir.IssueType.notFound,
+      409 => fhir.IssueType.conflict,
+      410 => fhir.IssueType.deleted,
+      >= 400 && < 500 => fhir.IssueType.processing,
+      _ => fhir.IssueType.exception,
+    };
+
 /// [outcome] for a request the server refuses as malformed: 400, issue code
 /// `processing`.
 Response validationOutcome(String message) =>

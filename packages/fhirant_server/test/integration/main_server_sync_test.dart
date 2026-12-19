@@ -584,7 +584,14 @@ void main() {
       expect(r.versionId, '1');
       expect(r.savedBy, _amina.id);
       expect(r.status, 403);
-      expect(r.answer, isNotEmpty);
+      // The main server's own answer, as it sent it: its OperationOutcome,
+      // not this phone's account of the call (Scarab security 2026-12-19:
+      // it read "POST history of 1 answered 403: {...}").
+      final answer = jsonDecode(r.answer) as Map<String, dynamic>;
+      expect(answer['resourceType'], 'OperationOutcome');
+      expect(r.code, 'forbidden');
+      expect(r.diagnostics, isNotEmpty);
+      expect(r.answer, isNot(contains('answered')));
       expect(r.since.isAfter(before), isTrue);
       final since = r.since;
 

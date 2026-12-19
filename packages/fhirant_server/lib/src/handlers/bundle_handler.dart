@@ -289,10 +289,11 @@ Future<Response> _processTransaction(
     final statusCode = cause is BundleEntryException ? cause.statusCode : 400;
     // Rolled back: no entry changed anything, and every one is recorded as
     // attempted and failed, the failing entry's status on all of them.
-    return exceptionOutcome(
-      'Transaction failed at entry $index',
-      cause is BundleEntryException ? cause.message : 'Internal error',
-      statusCode: statusCode,
+    return outcome(
+      statusCode,
+      issueTypeForStatus(statusCode),
+      'Transaction failed at entry $index: '
+      '${cause is BundleEntryException ? cause.message : 'Internal error'}',
       context: {
         'audit_subtype': 'transaction',
         'audit_entries': _auditEntries(
@@ -524,7 +525,7 @@ Future<Response> _processBatch(
               issue: [
                 fhir.OperationOutcomeIssue(
                   severity: fhir.IssueSeverity.error,
-                  code: fhir.IssueType.exception,
+                  code: issueTypeForStatus(statusCode),
                   diagnostics: diagnostic.toFhirString,
                 ),
               ],
