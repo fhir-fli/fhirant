@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
+import 'package:fhirant_server/src/utils/jwt_service.dart';
 import 'package:shelf/shelf.dart';
 import 'package:test/test.dart';
 
@@ -93,6 +94,7 @@ void main() {
     String method,
     String path, {
     Object? body,
+    Map<String, String> headers = const {},
   }) async {
     final r = await handler(
       testRequest(
@@ -101,6 +103,7 @@ void main() {
         authToken: token,
         headers: {
           if (body != null) 'content-type': 'application/fhir+json',
+          ...headers,
         },
         body: body == null ? null : jsonEncode(body),
       ),
@@ -168,31 +171,40 @@ void main() {
     });
 
     test('gets no access log in a batch entry', () async {
-      final (status, body) = await send(clinician, 'POST', '/', body: {
-        'resourceType': 'Bundle',
-        'type': 'batch',
-        'entry': [
-          {
-            'request': {'method': 'GET', 'url': 'AuditEvent/a1'},
-          },
-          {
-            'request': {'method': 'GET', 'url': 'AuditEvent'},
-          },
-        ],
-      });
+      final (status, body) = await send(
+        clinician,
+        'POST',
+        '/',
+        body: {
+          'resourceType': 'Bundle',
+          'type': 'batch',
+          'entry': [
+            {
+              'request': {'method': 'GET', 'url': 'AuditEvent/a1'},
+            },
+            {
+              'request': {'method': 'GET', 'url': 'AuditEvent'},
+            },
+          ],
+        },
+      );
       expect(status, 200, reason: body);
       expect(carriesAuditEvent(body), isFalse, reason: body);
     });
 
     test('may not watch the access log', () async {
-      final (status, body) =
-          await send(clinician, 'POST', '/Subscription', body: {
-        'resourceType': 'Subscription',
-        'status': 'requested',
-        'reason': 'watch',
-        'criteria': 'AuditEvent?type=rest',
-        'channel': {'type': 'websocket'},
-      });
+      final (status, body) = await send(
+        clinician,
+        'POST',
+        '/Subscription',
+        body: {
+          'resourceType': 'Subscription',
+          'status': 'requested',
+          'reason': 'watch',
+          'criteria': 'AuditEvent?type=rest',
+          'channel': {'type': 'websocket'},
+        },
+      );
       // Refused, or kept in error: either way it never runs.
       if (status == 201) {
         final saved = jsonDecode(body) as Map<String, dynamic>;
@@ -203,7 +215,7 @@ void main() {
     });
   });
 
-  test(r'a document that references the log is refused, not sent with it',
+  test('a document that references the log is refused, not sent with it',
       () async {
     // $document refuses a reader who may not read every type the
     // document carries, rather than hand back a document with holes
@@ -298,10 +310,160 @@ void main() {
     expect(carriesAuditEvent(body), isFalse);
   });
 
+  /// A phone's session: a nurse (`user/*.cruds`) signed in through the
+  /// registered app the phone is, which may add its own log entries
+  /// (auth/audit_feed.dart) and not read the server's.
+  Future<String> phoneSession() async {
+    const clientId = 'urn:uuid:7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+    await registerTestApp(db, clientId: clientId);
+    await issueTestToken(db, username: 'nurse', scopes: ['user/*.cruds']);
+    final account = (await db.getUserByUsername('nurse'))!;
+    return JwtService(testJwtSecret).generateToken(
+      subject: account.accountKey,
+      scopes: ['user/*.cruds'],
+      generation: account.tokenGeneration,
+      clientId: clientId,
+    );
+  }
+
+  // Found by the review of 2026-12-19, each reproduced before the fix.
+  group('no other route hands it over', () {
+    test(r'$fhirpath on a stored log entry', () async {
+      const path =
+          r'/$fhirpath?resourceType=AuditEvent&resourceId=a1&expression=$this';
+      for (final token in [clinician, await phoneSession()]) {
+        final (status, body) = await send(token, 'GET', path);
+        expect(status, 403, reason: body);
+        expect(body, isNot(contains('main server')));
+      }
+      final (status, body) = await send(admin, 'GET', path);
+      expect(status, 200, reason: body);
+      expect(body, contains('main server'));
+    });
+
+    test('a conditional create whose search finds a log entry', () async {
+      final phone = await phoneSession();
+      final (status, body) = await send(
+        phone,
+        'POST',
+        '/AuditEvent',
+        body: auditEvent('zz'),
+        headers: {'if-none-exist': '_id=a1'},
+      );
+      expect(status, 403, reason: body);
+      expect(carriesAuditEvent(body), isFalse);
+      // Nor does a match count come back: two entries matched gave 412.
+      await db.saveResource(fhir.AuditEvent.fromJson(auditEvent('a2')));
+      final (many, _) = await send(
+        phone,
+        'POST',
+        '/AuditEvent',
+        body: auditEvent('zz'),
+        headers: {'if-none-exist': 'entity=Patient/p1'},
+      );
+      expect(many, 403);
+    });
+
+    test("a batch entry's ifNoneExist that finds a log entry", () async {
+      final (status, body) = await send(
+        await phoneSession(),
+        'POST',
+        '/',
+        body: {
+          'resourceType': 'Bundle',
+          'type': 'batch',
+          'entry': [
+            {
+              'resource': auditEvent('zz'),
+              'request': {
+                'method': 'POST',
+                'url': 'AuditEvent',
+                'ifNoneExist': '_id=a1',
+              },
+            },
+          ],
+        },
+      );
+      expect(status, 200, reason: body);
+      expect(carriesAuditEvent(body), isFalse);
+      expect(body, contains('403'));
+    });
+
+    test(r'a system $export that names the log', () async {
+      final app = await issueTestToken(
+        db,
+        username: 'system-app',
+        scopes: ['system/*.rs'],
+      );
+      final (status, body) = await send(
+        app,
+        'GET',
+        r'/$export?_type=AuditEvent',
+        headers: {'prefer': 'respond-async'},
+      );
+      expect(status, 403, reason: body);
+      expect(await exported(admin, r'/$export?_type=AuditEvent'), {
+        'AuditEvent',
+      });
+    });
+
+    test(r'a Group $export naming only types outside the compartment',
+        () async {
+      await db.saveResource(
+        fhir.FhirGroup.fromJson({
+          'resourceType': 'Group',
+          'id': 'g1',
+          'type': 'person',
+          'actual': true,
+          'member': [
+            {
+              'entity': {'reference': 'Patient/p1'},
+            },
+          ],
+        }),
+      );
+      // It exported every type, the log included: an empty type filter
+      // reads as "all".
+      expect(
+        await exported(clinician, r'/Group/g1/$export?_type=Medication'),
+        isEmpty,
+      );
+    });
+
+    test('a log entry written after the export was asked for', () async {
+      // The store held no log when the export was asked for; the worker
+      // reads the store's types when it runs.
+      await db.deleteResource(fhir.R4ResourceType.AuditEvent, 'a1');
+      final app = await issueTestToken(
+        db,
+        username: 'system-app',
+        scopes: ['system/*.rs'],
+      );
+      final kick = await handler(
+        testRequest(
+          'GET',
+          r'/$export',
+          authToken: app,
+          headers: {'prefer': 'respond-async'},
+        ),
+      );
+      expect(kick.statusCode, 202, reason: await kick.readAsString());
+      await db.saveResource(fhir.AuditEvent.fromJson(auditEvent('late')));
+      final jobId = kick.headers['content-location']!.split('/').last;
+      final done = await pollExport(handler, jobId, authToken: app);
+      final manifest =
+          jsonDecode(await done.readAsString()) as Map<String, dynamic>;
+      expect(
+        [for (final o in manifest['output'] as List) (o as Map)['type']],
+        isNot(contains('AuditEvent')),
+      );
+    });
+  });
+
   group('whoever may read the log', () {
     for (final (who, token) in [
       ('admin', () => admin),
-      ('named', () => named)
+      ('named', () => named),
     ]) {
       test('reads it: $who', () async {
         final (status, body) = await send(token(), 'GET', '/AuditEvent/a1');

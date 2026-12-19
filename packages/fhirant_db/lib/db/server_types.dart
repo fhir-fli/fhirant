@@ -122,6 +122,7 @@ class ExportJob {
     this.typeFilters,
     this.requestedBy,
     required this.fileKey,
+    this.withoutTypes,
   });
 
   factory ExportJob.fromRow(QueryRow row) {
@@ -142,6 +143,7 @@ class ExportJob {
       typeFilters: row.readNullable<String>('type_filters'),
       requestedBy: row.readNullable<String>('requested_by'),
       fileKey: row.read<String>('file_key'),
+      withoutTypes: row.readNullable<String>('without_types'),
     );
   }
   final String jobId;
@@ -159,6 +161,13 @@ class ExportJob {
   final String? groupId;
   final String? typeFilters;
   final String? requestedBy;
+
+  /// Resource types the job writes nothing of, comma-separated (schema
+  /// 45): the types its requester may not read whatever `_type` says, the
+  /// server's access log for anyone but its administrators. Kept with the
+  /// job because the worker reads the store's types when it runs, after
+  /// the request was authorized.
+  final String? withoutTypes;
 
   /// The key the job's files on disk are encrypted under, base64, held
   /// here inside the encrypted store and nowhere else (fhirant

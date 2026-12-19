@@ -31,7 +31,7 @@ class FhirAntDb extends FhirDb {
   }
 
   @override
-  int get schemaVersion => 44;
+  int get schemaVersion => 45;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -883,7 +883,8 @@ class FhirAntDb extends FhirDb {
         group_id TEXT,
         type_filters TEXT,
         requested_by TEXT,
-        file_key TEXT NOT NULL
+        file_key TEXT NOT NULL,
+        without_types TEXT
       )
     ''');
   }
@@ -3457,6 +3458,7 @@ class FhirAntDb extends FhirDb {
     String? typeFilters,
     String? requestedBy,
     required String fileKey,
+    String? withoutTypes,
   }) async {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final txTime = transactionTime.millisecondsSinceEpoch ~/ 1000;
@@ -3465,8 +3467,8 @@ class FhirAntDb extends FhirDb {
     await customStatement(
       'INSERT INTO export_jobs (job_id, status, request_url, transaction_time, '
       'created_at, resource_types, since, export_level, patient_id, group_id, '
-      'type_filters, requested_by, file_key) '
-      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'type_filters, requested_by, file_key, without_types) '
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [
         jobId,
         status,
@@ -3481,6 +3483,7 @@ class FhirAntDb extends FhirDb {
         typeFilters,
         requestedBy,
         fileKey,
+        withoutTypes,
       ],
     );
   }
