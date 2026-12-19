@@ -272,8 +272,8 @@ class CheckedAssertion {
   final Map<String, dynamic> claims;
 }
 
-/// [reason], when given, says why in a word a phone can act on (RFC 6749
-/// §5.2 lets an error answer carry more parameters; person_grant.dart).
+/// [reason], when given, says why in a word a phone can act on, as
+/// `fhirant_reason` (person_grant.dart says why the prefix).
 Response _error(String error, String description, {String? reason}) => Response(
       // RFC 6749 §5.2: "The authorization server responds with an HTTP 400
       // (Bad Request) status code (unless specified otherwise)". The app
@@ -283,7 +283,7 @@ Response _error(String error, String description, {String? reason}) => Response(
       body: jsonEncode({
         'error': error,
         'error_description': description,
-        if (reason != null) 'reason': reason,
+        if (reason != null) 'fhirant_reason': reason,
       }),
       headers: jsonNoStoreHeaders,
     );

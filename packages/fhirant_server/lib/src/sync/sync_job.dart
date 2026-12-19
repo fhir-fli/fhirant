@@ -7,6 +7,7 @@ import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/services/storage_floor.dart';
 import 'package:fhirant_server/src/sync/clash_rows.dart';
 import 'package:fhirant_server/src/sync/decide.dart';
+import 'package:fhirant_server/src/sync/person_sign_in_reason.dart';
 import 'package:fhirant_server/src/sync/record_times.dart';
 import 'package:fhirant_server/src/sync/sync_endpoint.dart';
 import 'package:fhirant_server/src/sync/sync_version.dart';
@@ -99,7 +100,13 @@ class SyncReport {
 }
 
 /// One person's sign-in at a phone's sync ([SyncReport.people]).
-typedef PersonOutcome = ({String name, bool signedIn, String? why});
+/// [reason] is [why] in a word a phone can act on, when known.
+typedef PersonOutcome = ({
+  String name,
+  bool signedIn,
+  String? why,
+  PersonSignInReason? reason,
+});
 
 /// Who sends up the versions one person saved below: the client signed in
 /// as them, or why there is none ([why]); [who] names them for people.

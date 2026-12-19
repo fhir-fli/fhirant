@@ -41,11 +41,14 @@ import 'package:fhirant_server/src/middlewares/auth_middleware.dart'
     show appRole;
 import 'package:fhirant_server/src/services/storage_floor.dart';
 import 'package:fhirant_server/src/sync/audit_forwarder.dart';
+import 'package:fhirant_server/src/sync/person_sign_in_reason.dart';
 import 'package:fhirant_server/src/sync/sync_endpoint.dart';
 import 'package:fhirant_server/src/sync/sync_job.dart';
 import 'package:fhirant_server/src/utils/smart_scopes.dart';
 import 'package:http/http.dart' as http;
 import 'package:shelf/shelf.dart';
+
+export 'package:fhirant_server/src/sync/person_sign_in_reason.dart';
 
 /// Starts this phone's syncs with its main server.
 class MainServerSync {
@@ -311,8 +314,12 @@ class MainServerSync {
       final why = failure.message;
       failures[person.id] = failure;
       refused[person.id] = why;
-      report?.people[person.id] =
-          (name: person.name, signedIn: false, why: why);
+      report?.people[person.id] = (
+        name: person.name,
+        signedIn: false,
+        why: why,
+        reason: failure.reason,
+      );
     }
 
     /// Why [person] may not be synced as any more in this run: they signed
@@ -471,6 +478,7 @@ class MainServerSync {
         name: p.name,
         signedIn: signedIn.containsKey(p.id) && !refused.containsKey(p.id),
         why: refused[p.id],
+        reason: failures[p.id]?.reason,
       );
     }
     return job;
@@ -634,44 +642,6 @@ class PersonSignInFailure implements Exception {
   String toString() => message;
 }
 
-/// Why a person could not be signed in at the main server.
-enum PersonSignInReason {
-  /// The main server waits for an administrator to approve them on this
-  /// phone.
-  waiting,
-
-  /// An administrator refused them on this phone.
-  refused,
-
-  /// Their account there is deactivated, or there is none.
-  deactivated,
-
-  /// The main server does not know this phone (RFC 6749 §5.2
-  /// `invalid_client`): it is not joined, or was removed.
-  unknownPhone,
-
-  /// They signed out of this phone while the sync ran.
-  signedOut,
-
-  /// Some could sign in, but none may read every record, so none can be
-  /// taken down.
-  cannotReadAll,
-
-  /// Anything else: the main server unreachable, or an answer not
-  /// understood.
-  other;
-
-  /// The `reason` the main server's token endpoint gives (person_grant.dart,
-  /// client_credentials.dart).
-  static PersonSignInReason? fromWire(Object? value) => switch (value) {
-        'waiting' => waiting,
-        'refused' => refused,
-        'deactivated' => deactivated,
-        'unknownPhone' => unknownPhone,
-        _ => null,
-      };
-}
-
 /// Signs [person] in at the main server at [base], the phone vouching for
 /// them with an assertion signed by its own key (auth/person_grant.dart on
 /// the main server; RFC 7523 §2.1). Returns the access token. The first
@@ -731,7 +701,7 @@ Future<({String token, List<String> scopes, Duration lifetime})> personGrantAt(
           : error == 'invalid_client'
               ? 'the main server does not know this phone: is it joined?'
               : '${person.name} was refused (${reply.statusCode})',
-      reason: PersonSignInReason.fromWire(body?['reason']) ??
+      reason: PersonSignInReason.fromWire(body?['fhirant_reason']) ??
           (error == 'invalid_client'
               ? PersonSignInReason.unknownPhone
               : PersonSignInReason.other),

@@ -130,9 +130,9 @@ void main() {
     final body = await json(r);
     expect(body['error'], 'invalid_grant');
     expect(body['error_description'], contains('waiting'));
-    // RFC 6749 §5.2 lets an error answer carry more parameters: the
-    // reason, for a phone to act on without reading the words.
-    expect(body['reason'], 'waiting');
+    // The reason, for a phone to act on without reading the words: an
+    // extension parameter, with a vendor prefix (RFC 6749 §8.2).
+    expect(body['fhirant_reason'], 'waiting');
     final listed = await json(await adminSend('GET', '/admin/phone-people'));
     final people = listed['people'] as List;
     expect(people, hasLength(1));
@@ -242,7 +242,7 @@ void main() {
     expect(again.statusCode, 400);
     final body = await json(again);
     expect(body['error_description'], contains('refused'));
-    expect(body['reason'], 'refused');
+    expect(body['fhirant_reason'], 'refused');
   });
 
   test('a deactivated account gets no token', () async {
@@ -254,7 +254,7 @@ void main() {
     expect(r.statusCode, 400);
     final body = await json(r);
     expect(body['error'], 'invalid_grant');
-    expect(body['reason'], 'deactivated');
+    expect(body['fhirant_reason'], 'deactivated');
   });
 
   test("removing the phone ends the person's token from it", () async {

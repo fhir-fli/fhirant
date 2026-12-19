@@ -49,16 +49,21 @@ final _personId = RegExp(
 const _maxName = 200;
 
 /// A refusal; [reason], when given, says why in a word a phone can act on
-/// without reading [description] (RFC 6749 §5.2 lets an error answer carry
-/// more parameters; Scarab's sign-in shows "not approved yet" apart from
-/// other refusals): `waiting`, `refused` or `deactivated`.
+/// without reading [description] (Scarab's sign-in shows "not approved
+/// yet" apart from other refusals): `waiting`, `refused` or `deactivated`,
+/// as `fhirant_reason`. RFC 6749 §8.2 (rfc-editor.org rfc6749.txt, read
+/// 2026-12-18):
+/// "Unregistered vendor-specific parameter extensions ... SHOULD utilize
+/// a vendor-specific prefix ... (e.g., begin with 'companyname_')". IANA's
+/// OAuth Parameters registry (oauth-parameters.xml, read 2026-12-18: 87
+/// names, error_description among them) has no `reason`.
 Response _refuse(String error, String description, {String? reason}) =>
     Response(
       400,
       body: jsonEncode({
         'error': error,
         'error_description': description,
-        if (reason != null) 'reason': reason,
+        if (reason != null) 'fhirant_reason': reason,
       }),
       headers: jsonNoStoreHeaders,
     );
