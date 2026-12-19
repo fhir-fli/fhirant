@@ -675,10 +675,25 @@ void main() {
     await expectLater(
       startSync(a),
       throwsA(
-        isA<PersonSignInFailure>().having(
-          (e) => e.message,
-          'message',
-          allOf(contains('Amina Okello'), contains('Okot Ojok')),
+        isA<PersonSignInFailure>()
+            .having(
+              (e) => e.message,
+              'message',
+              allOf(contains('Amina Okello'), contains('Okot Ojok')),
+            )
+            // Why, for a phone to act on without reading the words: each
+            // person's, and the whole sync's when they all agree.
+            .having((e) => e.reason, 'reason', PersonSignInReason.waiting)
+            .having(
+          (e) => {
+            for (final MapEntry(:key, :value) in e.people.entries)
+              key: (value.reason, value.status),
+          },
+          'people',
+          {
+            _amina.id: (PersonSignInReason.waiting, 400),
+            _okot.id: (PersonSignInReason.waiting, 400),
+          },
         ),
       ),
     );
@@ -735,8 +750,84 @@ void main() {
       startSync(a),
       throwsA(
         isA<PersonSignInFailure>()
-            .having((e) => e.message, 'message', contains('read all')),
+            .having((e) => e.message, 'message', contains('read all'))
+            .having(
+              (e) => e.reason,
+              'reason',
+              PersonSignInReason.cannotReadAll,
+            ),
       ),
+    );
+  });
+
+  test(
+      "a person who may not sync yet is reported with why, while another's "
+      'sync goes on', () async {
+    final a = await newPhone([_amina, _okot]);
+    await enrol(a, approved: [_amina]);
+    final job = await syncNow(a);
+    expect(job.error, isNull);
+    final okot = job.report.people[_okot.id]!;
+    expect(okot.signedIn, isFalse);
+    expect(okot.reason, PersonSignInReason.waiting);
+    expect(job.report.people[_amina.id]!.reason, isNull);
+  });
+
+  test(
+      'people refused for different reasons: the whole sync says other, '
+      'each keeps their own', () async {
+    final a = await newPhone([_amina, _okot]);
+    await register(a);
+    await expectLater(startSync(a), throwsA(isA<PersonSignInFailure>()));
+    final identity = await DeviceIdentity.load(a.db);
+    final r = await toMainServer.post(
+      Uri.parse('$mainServerBase/admin/phone-people/refuse'),
+      headers: {
+        'Authorization': 'Bearer $mainServerAdmin',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({'person_id': _okot.id, 'client_id': identity.clientId}),
+    );
+    expect(r.statusCode, 200, reason: r.body);
+    await expectLater(
+      startSync(a),
+      throwsA(
+        isA<PersonSignInFailure>()
+            .having((e) => e.reason, 'reason', PersonSignInReason.other)
+            .having(
+          (e) => {
+            for (final MapEntry(:key, :value) in e.people.entries)
+              key: value.reason,
+          },
+          'people',
+          {
+            _amina.id: PersonSignInReason.waiting,
+            _okot.id: PersonSignInReason.refused,
+          },
+        ),
+      ),
+    );
+  });
+
+  test(
+      'a phone removed between syncs: the person is reported as on an '
+      'unknown phone', () async {
+    final a = await newPhone([_amina]);
+    await enrol(a);
+    await syncNow(a);
+    final identity = await DeviceIdentity.load(a.db);
+    await toMainServer.delete(
+      Uri.parse(
+        '$mainServerBase/admin/clients/'
+        '${Uri.encodeComponent(identity.clientId)}',
+      ),
+      headers: {'Authorization': 'Bearer $mainServerAdmin'},
+    );
+    await save(a.db, {'id': 'p1'});
+    final job = await syncNow(a);
+    expect(
+      job.report.people[_amina.id]!.reason,
+      PersonSignInReason.unknownPhone,
     );
   });
 
@@ -982,7 +1073,16 @@ void main() {
 
   test('a phone the main server has not registered cannot sync', () async {
     final a = await newPhone();
-    await expectLater(startSync(a), throwsA(isA<PersonSignInFailure>()));
+    await expectLater(
+      startSync(a),
+      throwsA(
+        isA<PersonSignInFailure>().having(
+          (e) => e.reason,
+          'reason',
+          PersonSignInReason.unknownPhone,
+        ),
+      ),
+    );
     expect(await mainServerDb.personPhones(), isEmpty);
   });
 

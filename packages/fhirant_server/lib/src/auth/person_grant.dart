@@ -48,9 +48,23 @@ final _personId = RegExp(
 /// The longest name a phone may give; the shortest is one character.
 const _maxName = 200;
 
-Response _refuse(String error, String description) => Response(
+/// A refusal; [reason], when given, says why in a word a phone can act on
+/// without reading [description] (Scarab's sign-in shows "not approved
+/// yet" apart from other refusals): `waiting`, `refused` or `deactivated`,
+/// as `fhirant_reason`. RFC 6749 §8.2 (rfc-editor.org rfc6749.txt, read
+/// 2026-12-18):
+/// "Unregistered vendor-specific parameter extensions ... SHOULD utilize
+/// a vendor-specific prefix ... (e.g., begin with 'companyname_')". IANA's
+/// OAuth Parameters registry (oauth-parameters.xml, read 2026-12-18: 87
+/// names, error_description among them) has no `reason`.
+Response _refuse(String error, String description, {String? reason}) =>
+    Response(
       400,
-      body: jsonEncode({'error': error, 'error_description': description}),
+      body: jsonEncode({
+        'error': error,
+        'error_description': description,
+        if (reason != null) 'fhirant_reason': reason,
+      }),
       headers: jsonNoStoreHeaders,
     );
 
@@ -110,19 +124,25 @@ Future<Response> personGrant(
         'invalid_grant',
         '${name.trim()} is waiting for an administrator of this server to '
             'approve them on ${client.name}',
+        reason: 'waiting',
       );
     case PersonPhoneStatus.refused:
       return _refuse(
         'invalid_grant',
         'an administrator of this server refused ${name.trim()} on '
             '${client.name}',
+        reason: 'refused',
       );
     case PersonPhoneStatus.approved:
       break;
   }
   final account = await db.getUserByPersonId(person);
   if (account == null || !account.active) {
-    return _refuse('invalid_grant', "the person's account is deactivated");
+    return _refuse(
+      'invalid_grant',
+      "the person's account is deactivated",
+      reason: 'deactivated',
+    );
   }
 
   // The scopes asked for (RFC 6749 §3.3: optional), narrowed to what the
