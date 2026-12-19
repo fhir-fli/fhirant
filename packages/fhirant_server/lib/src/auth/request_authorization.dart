@@ -88,9 +88,37 @@ class Principal {
   final List<SmartScope> _parsed;
 
   /// Whether a scope grants [permission] (one of c r u d s) on
-  /// [resourceType].
-  bool may(String resourceType, String permission) =>
-      SmartScopeEnforcer.isAuthorized(scopes, resourceType, permission);
+  /// [resourceType], and this server's own rule lets it: the access log
+  /// is read only by those [mayReadAuditLog] names.
+  bool may(String resourceType, String permission) {
+    if (resourceType == 'AuditEvent' &&
+        (permission == 'r' || permission == 's') &&
+        !mayReadAuditLog) {
+      return false;
+    }
+    return SmartScopeEnforcer.isAuthorized(scopes, resourceType, permission);
+  }
+
+  /// Whether this caller may read the access log (AuditEvent): an
+  /// administrator, or a client granted a scope that names AuditEvent
+  /// with `r` or `s`. A scope on every type (`*`) is not enough: a
+  /// clinician's `user/*.*` and a phone's `system/*.cruds` cover the
+  /// record, not the log of who looked at it. Scarab ACCESS-ROLES gives
+  /// reading the log to the person who can add people, not to clinicians,
+  /// and HIPAA 164.312(b) asks for "audit controls" that "record and
+  /// examine activity". SMART App Launch 2.2.0
+  /// scopes-and-launch-context.html (read 2026-12-19): scopes are "always
+  /// limited by underlying system policies and permissions". Measured
+  /// 2026-12-19: each phone sync downloaded the main server's new log in
+  /// its whole-server history (Grey: "We shouldn't be downloading the
+  /// servers logs onto other phones").
+  bool get mayReadAuditLog =>
+      role == 'admin' ||
+      _parsed.any(
+        (s) =>
+            s.resourceType == 'AuditEvent' &&
+            (s.permissions.contains('r') || s.permissions.contains('s')),
+      );
 
   /// The compartment that confines [permission] on [resourceType], or null
   /// when nothing confines it.

@@ -1181,6 +1181,40 @@ void main() {
       );
     }
 
+    test("the main server's access log never comes down to a phone", () async {
+      // Measured 2026-12-19 before the fix: an idle run's whole-server
+      // history carried 104 of the main server's AuditEvents, written by
+      // the run before (111 of 112 KB). Grey 2026-12-19: "We shouldn't be
+      // downloading the servers logs onto other phones".
+      var logEntries = 0;
+      var histories = 0;
+      final a = await newPhone(
+        [_amina],
+        (c) => _Watching(c, (request, body) {
+          if (!request.url.path.endsWith('_history')) return;
+          histories++;
+          logEntries +=
+              RegExp('"resourceType":"AuditEvent"').allMatches(body).length;
+        }),
+      );
+      await enrol(a);
+      for (var i = 0; i < 20; i++) {
+        await save(mainServerDb, {'id': 's$i'});
+      }
+      await save(a.db, {'id': 'mine'});
+      for (var run = 0; run < 3; run++) {
+        final job = await syncNow(a);
+        expect(job.error, isNull);
+      }
+      expect(histories, greaterThanOrEqualTo(3));
+      expect(logEntries, 0);
+      // The main server did keep its log: the runs were audited.
+      final kept = await mainServerDb.search(
+        resourceType: fhir.R4ResourceType.AuditEvent,
+      );
+      expect(kept, isNotEmpty);
+    });
+
     test('six syncs in a row sign each person in once', () async {
       final a = await countedPhone([_amina, _okot]);
       await enrol(a);
@@ -1568,6 +1602,28 @@ class _Counting extends http.BaseClient {
     return http.StreamedResponse(
       Stream.value(utf8.encode(jsonEncode(body))),
       200,
+      headers: reply.headers,
+    );
+  }
+
+  @override
+  void close() => inner.close();
+}
+
+/// Hands each reply's body to [onReply], then passes the reply on.
+class _Watching extends http.BaseClient {
+  _Watching(this.inner, this.onReply);
+  final http.Client inner;
+  final void Function(http.BaseRequest request, String body) onReply;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final reply = await inner.send(request);
+    final body = await reply.stream.toBytes();
+    onReply(request, utf8.decode(body, allowMalformed: true));
+    return http.StreamedResponse(
+      Stream.value(body),
+      reply.statusCode,
       headers: reply.headers,
     );
   }

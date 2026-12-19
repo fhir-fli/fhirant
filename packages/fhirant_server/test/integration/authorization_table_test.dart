@@ -223,9 +223,14 @@ void main() {
       });
     }
 
-    test('reading it stays as it was', () async {
-      expect(await status('GET', '/AuditEvent/ae1', token: clinician), 200);
-      expect(await status('GET', '/AuditEvent', token: clinician), 200);
+    test('reading it stays as it was, for whoever may read the log', () async {
+      expect(await status('GET', '/AuditEvent/ae1', token: admin), 200);
+      expect(await status('GET', '/AuditEvent', token: admin), 200);
+      // A clinician may not read the log at all since 2026-12-19 (Grey:
+      // "We shouldn't be downloading the servers logs onto other phones";
+      // Principal.mayReadAuditLog, audit_log_readers_test.dart).
+      expect(await status('GET', '/AuditEvent/ae1', token: clinician), 403);
+      expect(await status('GET', '/AuditEvent', token: clinician), 403);
     });
   });
 

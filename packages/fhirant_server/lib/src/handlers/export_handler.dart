@@ -265,7 +265,45 @@ Future<Response> exportKickoffHandler(
         );
       }
     }
-    final typeParam = kickoff.types.isEmpty ? null : kickoff.types.join(',');
+    // With no `_type`, the export leaves out the access log for a caller
+    // who may not read it ([Principal.mayReadAuditLog]): a `*` scope does
+    // not cover it, so it could never be narrowed away. Bulk Data STU2
+    // export.html (hl7.org/fhir/uv/bulkdata/STU2, read 2026-12-19): with
+    // `_type` omitted, "the server SHALL return all supported resources
+    // within the scope of the client authorization", and "The FHIR server
+    // SHALL limit the data returned to only those FHIR resources for
+    // which the client is authorized". A system-scoped app's export used
+    // to write the log to disk. Any other type the caller may not read is
+    // still refused below, naming it.
+    final principal = Principal.of(request);
+    final compartmentTypes = <String>{
+      'Patient',
+      ...compartmentDefinitions['Patient']!.keys,
+    };
+    var typeParam = kickoff.types.isEmpty ? null : kickoff.types.join(',');
+    var defaultTypes = compartmentTypes;
+    if (principal != null &&
+        kickoff.types.isEmpty &&
+        !principal.may('AuditEvent', 'r')) {
+      // A system export writes the types the store holds (the worker's
+      // getResourceTypes when no `_type` is given).
+      final every = exportLevel == 'system'
+          ? {
+              for (final t in await dbInterface.getResourceTypes())
+                t.toString(),
+            }
+          : compartmentTypes;
+      defaultTypes = {...every}..remove('AuditEvent');
+      if (defaultTypes.length < every.length) {
+        // An empty list would read as "every type" to the worker.
+        if (defaultTypes.isEmpty) {
+          return forbidden(
+            'Nothing this server holds is readable with these scopes.',
+          );
+        }
+        typeParam = (defaultTypes.toList()..sort()).join(',');
+      }
+    }
     final since = kickoff.since;
     final typeFilterParams = [
       for (final filter in kickoff.typeFilters) filter.toString(),
@@ -278,14 +316,9 @@ Future<Response> exportKickoffHandler(
     // system-level export is admin/system-scoped in the middleware. A
     // caller with a patient compartment on any of the types is refused:
     // the export is not confined to a compartment.
-    final principal = Principal.of(request);
     if (principal != null && exportLevel != 'system') {
-      final compartmentTypes = <String>{
-        'Patient',
-        ...compartmentDefinitions['Patient']!.keys,
-      };
       final wanted = kickoff.types.isEmpty
-          ? compartmentTypes
+          ? defaultTypes
           : compartmentTypes.intersection(kickoff.types.toSet());
       final unreadable = principal.unauthorizedTypes(wanted, 'r');
       if (unreadable.isNotEmpty) {

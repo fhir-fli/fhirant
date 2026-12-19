@@ -1962,6 +1962,11 @@ class FhirAntDb extends FhirDb {
 
   /// Every version of every resource, newest first, one page; with
   /// [compartment] as for [getTypeHistory].
+  ///
+  /// [without] leaves out every version of those resource types: the
+  /// types the caller may not read (the server's access log for anyone
+  /// but its administrators), so the page and the total hold what the
+  /// caller may see.
   Future<List<HistoryEntry>> getSystemHistory({
     DateTime? since,
     DateTime? at,
@@ -1969,6 +1974,7 @@ class FhirAntDb extends FhirDb {
     int? offset,
     HistoryPosition? after,
     CompartmentScope? compartment,
+    Set<String> without = const {},
   }) =>
       _historyPage(
         since: since,
@@ -1977,6 +1983,7 @@ class FhirAntDb extends FhirDb {
         offset: offset,
         after: after,
         compartment: compartment,
+        without: without,
       );
 
   /// The total [getSystemHistory] pages over.
@@ -1984,8 +1991,28 @@ class FhirAntDb extends FhirDb {
     DateTime? since,
     DateTime? at,
     CompartmentScope? compartment,
+    Set<String> without = const {},
   }) =>
-      _historyCount(since: since, at: at, compartment: compartment);
+      _historyCount(
+        since: since,
+        at: at,
+        compartment: compartment,
+        without: without,
+      );
+
+  /// The SQL condition that leaves out the resource types [without], or
+  /// null for none. Each name is a resource type's (letters alone, checked)
+  /// and goes into the SQL as a literal, as the compartment's types do.
+  static String? _withoutTypesSql(Set<String> without) {
+    if (without.isEmpty) return null;
+    for (final t in without) {
+      if (!RegExp(r'^[A-Za-z]+$').hasMatch(t)) {
+        throw ArgumentError.value(t, 'without', 'not a resource type name');
+      }
+    }
+    final names = (without.toList()..sort()).map((t) => "'$t'").join(', ');
+    return 'resource_type NOT IN ($names)';
+  }
 
   /// The SQL that keeps a history row whose resource is a current member of
   /// [scope]: the focal resource itself, or a resource one of whose
@@ -2035,14 +2062,19 @@ class FhirAntDb extends FhirDb {
     required DateTime? since,
     required DateTime? at,
     CompartmentScope? compartment,
+    Set<String> without = const {},
   }) {
     final member =
         compartment == null ? null : _historyCompartmentSql(compartment);
-    final typeCond = resourceType == null ? null : 'resource_type = ?';
+    final notTypes = _withoutTypesSql(without);
+    final typeCond = [
+      if (resourceType != null) 'resource_type = ?',
+      if (notTypes != null) notTypes,
+    ].join(' AND ');
     if (at != null) {
-      final inner = [if (typeCond != null) typeCond, 'last_updated <= ?'];
+      final inner = [if (typeCond.isNotEmpty) typeCond, 'last_updated <= ?'];
       final sub = _versionsSql(' WHERE ${inner.join(' AND ')}');
-      final rh = _versionsSql(typeCond == null ? '' : ' WHERE $typeCond');
+      final rh = _versionsSql(typeCond.isEmpty ? '' : ' WHERE $typeCond');
       return 'SELECT $select FROM $rh rh INNER JOIN ( '
           'SELECT resource_type, id, MAX(last_updated) AS max_lu '
           'FROM $sub GROUP BY resource_type, id) sub '
@@ -2051,7 +2083,7 @@ class FhirAntDb extends FhirDb {
           '${member == null ? '' : ' WHERE $member'}';
     }
     final inner = [
-      if (typeCond != null) typeCond,
+      if (typeCond.isNotEmpty) typeCond,
       // R4B http.html §3.1.0.12 (read 2026-11-19): "created at or after
       // the given instant". It was `>`, so a version saved in the
       // millisecond a `_since` cursor names was never returned.
@@ -2122,9 +2154,12 @@ class FhirAntDb extends FhirDb {
     required DateTime? since,
     required HistoryPosition? after,
     required String limit,
+    Set<String> without = const {},
   }) {
+    final notTypes = _withoutTypesSql(without);
     final where = [
       if (resourceType != null) 'resource_type = ?',
+      if (notTypes != null) notTypes,
       if (since != null) 'last_updated >= ?',
       if (after != null)
         '(last_updated, version_id, resource_type, id) < (?, ?, ?, ?)',
@@ -2157,6 +2192,7 @@ class FhirAntDb extends FhirDb {
     int? offset,
     HistoryPosition? after,
     CompartmentScope? compartment,
+    Set<String> without = const {},
   }) async {
     final keyed = compartment == null && at == null;
     if (after != null && (!keyed || (offset ?? 0) != 0)) {
@@ -2175,6 +2211,7 @@ class FhirAntDb extends FhirDb {
         since: since,
         after: after,
         limit: limit,
+        without: without,
       );
     } else {
       sql = '${_historySql(
@@ -2183,6 +2220,7 @@ class FhirAntDb extends FhirDb {
         since: since,
         at: at,
         compartment: compartment,
+        without: without,
       )} ORDER BY $_historyOrder$limit';
     }
     final rows = await customSelect(
@@ -2207,6 +2245,7 @@ class FhirAntDb extends FhirDb {
     DateTime? since,
     DateTime? at,
     CompartmentScope? compartment,
+    Set<String> without = const {},
   }) async {
     final row = await customSelect(
       _historySql(
@@ -2215,6 +2254,7 @@ class FhirAntDb extends FhirDb {
         since: since,
         at: at,
         compartment: compartment,
+        without: without,
       ),
       variables: _historyVariables(
         resourceType: resourceType,
