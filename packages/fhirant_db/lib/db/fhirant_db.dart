@@ -1084,6 +1084,19 @@ class FhirAntDb extends FhirDb {
     ];
   }
 
+  /// When a `$sync` with [peer] last completed ([setSyncCursor]), UTC, to
+  /// the second; null when none has.
+  Future<DateTime?> syncLastRun(String peer) async {
+    final row = await customSelect(
+      'SELECT last_run FROM sync_peers WHERE peer = ?',
+      variables: [Variable.withString(peer)],
+    ).getSingleOrNull();
+    final seconds = row?.read<int?>('last_run');
+    return seconds == null
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(seconds * 1000, isUtc: true);
+  }
+
   /// Where the last completed `$sync` with [peer] left each side's history
   /// cursor, or null when none has completed.
   Future<({String? remoteSince, String? localSince})?> syncCursor(

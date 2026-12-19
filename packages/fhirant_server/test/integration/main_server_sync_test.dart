@@ -296,6 +296,36 @@ void main() {
     ]);
   });
 
+  test('when a sync with the main server last completed, read offline',
+      () async {
+    final a = await newPhone();
+    await enrol(a);
+    expect(await a.sync.lastCompleted(mainServer: mainServerBase), isNull);
+    // Whole seconds: the store keeps the time to the second.
+    final before = DateTime.now().subtract(const Duration(seconds: 1));
+    await save(a.db, {'id': 'p1'});
+    final job = await syncNow(a);
+    expect(job.error, isNull);
+    final first = await a.sync.lastCompleted(mainServer: mainServerBase);
+    expect(first, isNotNull);
+    expect(first!.isAfter(before), isTrue);
+    expect(first.isAfter(DateTime.now()), isFalse);
+    // A run with nothing to send or fetch completes too: an idle phone is
+    // not shown as stale (Scarab security 2026-12-19). A second apart, so
+    // the whole-second time can move.
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    final idle = await syncNow(a);
+    expect(idle.error, isNull);
+    expect(idle.report.writtenToPeer, 0);
+    final second = await a.sync.lastCompleted(mainServer: mainServerBase);
+    expect(second!.isAfter(first), isTrue);
+    // Kept for that main server alone.
+    expect(
+      await a.sync.lastCompleted(mainServer: 'https://nowhere.invalid'),
+      isNull,
+    );
+  });
+
   test('each version goes up as the person who saved it on the phone',
       () async {
     final a = await newPhone([_amina, _okot]);
