@@ -326,6 +326,51 @@ void main() {
     );
   });
 
+  test('a change the main server refuses does not stop the others syncing',
+      () async {
+    // Review 2026-12-19: any refusal but a person's 403 was a failure, so
+    // the cursor and "last synced" stayed where they were for good while
+    // the change was refused again every run. Kept as refused and held by
+    // name, as a person's 403 is, it is tried every run and the cursor
+    // passes it.
+    final a = await newPhone();
+    await enrol(a);
+    await syncNow(a);
+    // A code the bound value set does not define: the main server answers
+    // 400 (R4B http.html 3.1.0.8; utils/unknown_codes.dart).
+    await save(a.db, {'id': 'bad', 'gender': 'not-a-gender'});
+    await save(a.db, {'id': 'good'});
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    final job = await syncNow(a);
+    expect(job.error, isNull);
+    expect(job.report.failures, isEmpty);
+    expect(await read(mainServerDb, 'good'), isNotNull);
+    expect(await read(mainServerDb, 'bad'), isNull);
+    final refused = await a.sync.refusedChanges(mainServer: mainServerBase);
+    expect(
+      [for (final r in refused) (r.key, r.status)],
+      [('Patient/bad', 400)],
+    );
+    final first = await a.sync.lastCompleted(mainServer: mainServerBase);
+    // Tried again next run, and refused again; the time still moves.
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    final again = await syncNow(a);
+    expect(again.report.failures, isEmpty);
+    expect(
+      [
+        for (final r in await a.sync.refusedChanges(mainServer: mainServerBase))
+          r.key,
+      ],
+      ['Patient/bad'],
+    );
+    expect(
+      (await a.sync.lastCompleted(mainServer: mainServerBase))!.isAfter(first!),
+      isTrue,
+    );
+    // Put right on the phone, it still does not go up: the refused
+    // version goes up again with the new one (issue filed 2026-12-19).
+  });
+
   test('each version goes up as the person who saved it on the phone',
       () async {
     final a = await newPhone([_amina, _okot]);
