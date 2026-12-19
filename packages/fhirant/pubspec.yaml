@@ -9,7 +9,7 @@ environment:
 dependencies:
   crypto: ^3.0.3
   drift: ^2.29.0
-  fhir_r4: ^0.16.0
+  fhir_r4: ^0.17.0
   fhirant_crypto:
     path: ../fhirant_crypto
   fhirant_db:
