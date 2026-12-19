@@ -3691,11 +3691,15 @@ class HistoryPosition {
 ///
 /// [code] and [diagnostics] are the first issue's `code` and
 /// `diagnostics` in [answer], null when it is not an OperationOutcome or
-/// the issue has none: R4B operationoutcome-definitions.html, `issue.code` (1..1, from
-/// the required IssueType value set) "Describes the type of the issue",
-/// `issue.diagnostics` (0..1) is "Additional diagnostic information about
-/// the issue" (read 2026-12-19). A screen shows [diagnostics], or a
-/// sentence of its own for [code], rather than parse [answer].
+/// the issue has none: R4B operationoutcome-definitions.html,
+/// `issue.code` (1..1, from the required IssueType value set) "Describes
+/// the type of the issue", `issue.diagnostics` (0..1) is "Additional
+/// diagnostic information about the issue" (read 2026-12-19). A screen
+/// shows a sentence of its own for [code] rather than parse [answer]. The
+/// diagnostics are the main server's own words, written for its log: a
+/// refusal inside the Bundle it applied names that Bundle's entry ("Bundle
+/// entry 0: not authorized for PUT Patient/p1"), which the phone never
+/// sent; a person reads the sentence chosen by [code].
 typedef SyncRefusal = ({
   String key,
   String versionId,

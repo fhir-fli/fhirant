@@ -378,7 +378,7 @@ Future<Response> systemSearchHandler(
     // `:in` / `:not-in` against a ValueSet this store cannot evaluate, or
     // does not hold (REVIEW-2026-09-06 finding 24, REVIEW-2026-09-17 T1):
     // refused, not answered from the parts it can.
-    return _searchRefusal(e.message, _valueSetIssue(e));
+    return _searchRefusal(e.message, valueSetIssue(e));
   } on UnsupportedSearchModifier catch (e) {
     return _searchRefusal(e.message, fhir.IssueType.notSupported);
   } on InvalidSearchValue catch (e) {
@@ -438,7 +438,7 @@ Future<Response> _searchResources(
     // `:in` / `:not-in` against a ValueSet this store cannot evaluate, or
     // does not hold (REVIEW-2026-09-06 finding 24, REVIEW-2026-09-17 T1):
     // refused, not answered from the parts it can.
-    return _searchRefusal(e.message, _valueSetIssue(e));
+    return _searchRefusal(e.message, valueSetIssue(e));
   } on UnsupportedSearchModifier catch (e) {
     // R4 3.1.1.4.4 is a SHALL: reject, with a 400 and an OperationOutcome
     // carrying a clear message. Ignoring it would silently change what the
@@ -1271,7 +1271,7 @@ Future<Response> postResourceHandler(
               // `:in` / `:not-in` against a ValueSet this store cannot
               // evaluate or does not hold: refused, not answered from the
               // parts it can.
-              return _searchRefusal(e.message, _valueSetIssue(e));
+              return _searchRefusal(e.message, valueSetIssue(e));
             } on UnsupportedSearchModifier catch (e) {
               return _searchRefusal(
                 'If-None-Exist: ${e.message}',
@@ -1301,7 +1301,13 @@ Future<Response> postResourceHandler(
                   issue: [
                     fhir.OperationOutcomeIssue(
                       severity: fhir.IssueSeverity.error,
-                      code: fhir.IssueType.duplicate,
+                      // Not `duplicate`, "An attempt was made to create a
+                      // duplicate record": nothing was created. R4B
+                      // codesystem-issue-type.html (read 2026-12-19):
+                      // `multiple-matches`, "Multiple matching records were
+                      // found when the operation required only one match",
+                      // as a conditional update answers.
+                      code: fhir.IssueType.multipleMatches,
                       diagnostics:
                           'Multiple matches found for If-None-Exist criteria'
                               .toFhirString,
@@ -1970,7 +1976,7 @@ Future<Response> _resolveAndPut(
       e.message,
     );
   } on ValueSetRefusal catch (e) {
-    return _searchRefusal(e.message, _valueSetIssue(e));
+    return _searchRefusal(e.message, valueSetIssue(e));
   } on UnsupportedSearchModifier catch (e) {
     return _searchRefusal(e.message, fhir.IssueType.notSupported);
   } on InvalidSearchValue catch (e) {
@@ -2143,7 +2149,7 @@ Future<Response> conditionalDeleteHandler(
 /// message already says what was asked for and what was allowed.
 /// The issue type of a [ValueSetRefusal]: what the store does not hold is
 /// `not-found`, what it does not implement is `not-supported`.
-fhir.IssueType _valueSetIssue(ValueSetRefusal refusal) =>
+fhir.IssueType valueSetIssue(ValueSetRefusal refusal) =>
     refusal.issueCode == 'not-found'
         ? fhir.IssueType.notFound
         : fhir.IssueType.notSupported;
