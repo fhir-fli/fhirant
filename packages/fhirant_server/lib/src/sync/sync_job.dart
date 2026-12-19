@@ -901,14 +901,21 @@ class Synchronizer {
           report.retryLater.add('${b.key} (changed above during the sync)');
           continue;
         }
-        // A person whose role may not write it: held back with what they
-        // saved, not tried as a failure every run.
+        // Refused (a person whose role may not write it, or a change the
+        // level above will not take as it is): kept with its answer
+        // ([FhirAntDb.refuseSync]) and held back by name, so it is tried
+        // every run and the cursor passes it. As a failure it held the
+        // cursor, and "last synced" ([MainServerSync.lastCompleted]), for
+        // as long as it was refused, which is until someone changes it
+        // (review 2026-12-19, reproduced: a 400 froze it three runs).
         if (_isRefusal(r.status)) {
           await _refused(b, saver, r.status, r.detail ?? '');
-        }
-        if (r.status == 403 && upAs != null) {
-          final who = (await _senderFor(saver)).who;
-          _hold(b.key, '$who may not write it there: ${r.detail}');
+          if (r.status == 403 && upAs != null) {
+            final who = (await _senderFor(saver)).who;
+            _hold(b.key, '$who may not write it there: ${r.detail}');
+          } else {
+            _hold(b.key, 'the level above refused it (${r.status})');
+          }
           continue;
         }
         if (r.status != 200) {

@@ -515,6 +515,18 @@ class MainServerSync {
   }) async =>
       db.syncRefused('${_peerOf(mainServer)}');
 
+  /// When a sync with [mainServer] last completed, or null when none has:
+  /// a run that left nothing failed and nothing put off for next time
+  /// (its cursor moved, [FhirAntDb.setSyncCursor]), a run with nothing to
+  /// send or fetch included. Changes the main server refused
+  /// ([refusedChanges]) and changes held for a person not signed in
+  /// ([waitingToSend]) do not stop a run completing: a screen says synced
+  /// only when both are empty too. Whole seconds, UTC. Read here alone, so
+  /// it answers offline. Fails with [ArgumentError] for an address that is
+  /// not a main server's.
+  Future<DateTime?> lastCompleted({required String mainServer}) =>
+      db.syncLastRun('${_peerOf(mainServer)}');
+
   /// Signs in at [mainServer] (https; [certificate] is its SHA-256
   /// fingerprint when no authority signed it) as this server and starts a
   /// sync with it: the ground server with the cloud server
