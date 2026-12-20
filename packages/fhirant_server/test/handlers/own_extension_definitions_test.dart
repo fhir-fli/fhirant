@@ -13,6 +13,8 @@ import 'package:test/test.dart';
 /// fhirant writes two extensions of its own onto a Subscription
 /// (services/subscription_service.dart): the count of failed deliveries in a
 /// row, and the patient compartment the creator's searches were confined to.
+/// Its servers write two more onto the meta of each version a sync stores
+/// (fhirant_db local_save.dart): when, and by whom, it was first saved.
 /// An extension with no definition is an error to the validator, as to HL7's
 /// ("The extension ... could not be found so is not allowed here", measured
 /// 2026-12-16 in tool/own_extensions_2026-12-16/results.txt). The
@@ -128,6 +130,8 @@ void main() {
       {
         SubscriptionService.failureCountExtensionUrl,
         SubscriptionService.compartmentExtensionUrl,
+        localSavedAtUrl,
+        localSavedByUrl,
       },
     );
     for (final d in definitions) {
@@ -135,7 +139,12 @@ void main() {
       expect(d['type'], 'Extension');
       expect(d['fhirVersion'], '4.3.0');
       expect(d['context'], [
-        {'type': 'element', 'expression': 'Subscription'},
+        {
+          'type': 'element',
+          'expression': '${d['url']}'.startsWith(localSaveExtensionBase)
+              ? 'Meta'
+              : 'Subscription',
+        },
       ]);
     }
   });
@@ -233,5 +242,59 @@ void main() {
       }),
       contains(contains('is not allowed to be used at this point')),
     );
+  });
+
+  group('when and by whom a version was first saved', () {
+    Map<String, dynamic> patient(List<Map<String, dynamic>> ext) => {
+          'resourceType': 'Patient',
+          'meta': {'extension': ext},
+        };
+    final at = {
+      'url': localSavedAtUrl,
+      'valueInstant': '2026-12-19T10:05:00.000Z',
+    };
+    final by = {
+      'url': localSavedByUrl,
+      'valueUri': 'urn:uuid:6f1c2c1e-0f0a-4c3b-9d0e-111111111111',
+    };
+
+    test('both on a version\'s meta validate clean', () async {
+      expect(await errors(patient([at, by])), isEmpty);
+    });
+
+    test('as the server writes them validate clean', () async {
+      expect(
+        await errors(
+          withLocalSave(
+            {'resourceType': 'Patient'},
+            '2026-12-19T10:05:00.000Z',
+            savedBy: 'urn:uuid:6f1c2c1e-0f0a-4c3b-9d0e-111111111111',
+          ),
+        ),
+        isEmpty,
+      );
+    });
+
+    test('a time that is not an instant is an error', () async {
+      expect(
+        await errors(
+          patient([
+            {'url': localSavedAtUrl, 'valueString': 'yesterday'},
+          ]),
+        ),
+        isNotEmpty,
+      );
+    });
+
+    test('on the resource, not its meta, is an error: its context is Meta',
+        () async {
+      expect(
+        await errors({
+          'resourceType': 'Patient',
+          'extension': [at],
+        }),
+        contains(contains('is not allowed to be used at this point')),
+      );
+    });
   });
 }

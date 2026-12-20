@@ -1,3 +1,6 @@
+import 'package:fhir_r4/fhir_r4.dart' show R4ResourceType;
+import 'package:fhirant_db/fhirant_db.dart';
+
 /// One version of a resource as a server's history gives it: its version
 /// id, when that server saved it (its own clock: the history entry's
 /// `lastModified`), and its JSON, or null for a delete.
@@ -38,3 +41,32 @@ typedef SyncWrittenHook = Future<void> Function(List<WrittenVersion> written);
 
 /// The request context key of a [SyncWrittenHook].
 const syncWrittenHookKey = 'fhirant.sync.written';
+
+/// The request context key of the meta a sync's DELETE entries leave in
+/// their tombstones (`Map<int, Map<String, dynamic>>`, by entry index): the
+/// local-save extensions (fhirant_db local_save.dart). Like
+/// [syncWrittenHookKey], only a request made in process carries it.
+const syncTombstoneMetaKey = 'fhirant.sync.tombstones';
+
+/// For each delete in this server's history of [key], by version id, who
+/// deleted it where it was first deleted: its tombstone's local-save
+/// extensions (fhirant_db local_save.dart), else the person who deleted it
+/// here ([savers], `FhirAntDb.versionSavers`). Only a server reads this, to
+/// send its deletes on with their deleter.
+Future<Map<String, String?>> deletersOf(
+  FhirAntDb db,
+  String key,
+  Map<String, String>? savers,
+) async {
+  final slash = key.indexOf('/');
+  final type = R4ResourceType.fromString(key.substring(0, slash));
+  if (type == null) return const {};
+  final out = <String, String?>{};
+  for (final e in await db.getHistory(type, key.substring(slash + 1))) {
+    if (!e.deleted) continue;
+    final own = localSaveOf({'meta': e.meta});
+    out[e.versionId] =
+        own == null ? (savers ?? const {})[e.versionId] : own.savedBy;
+  }
+  return out;
+}

@@ -45,6 +45,7 @@ class UpVersion {
     this.deletedAt,
     this.createdAt,
     this.replaced = const {},
+    this.deletedBy,
   });
 
   /// The record, or null for a delete.
@@ -55,6 +56,11 @@ class UpVersion {
 
   /// When it was deleted; set only for a delete.
   final int? deletedAt;
+
+  /// Who deleted it where it was first deleted (a person id), as a server
+  /// sending up its own tombstone knows it (fhirant_db local_save.dart);
+  /// set only for a delete, and only from a server.
+  final String? deletedBy;
 
   /// When this version made the record, on the lower side: set for its
   /// first version and for one that makes it again after a delete. A
@@ -96,6 +102,7 @@ class UpVersion {
         deletedAt: deletedAt == null ? null : distrusted(deletedAt!, now),
         createdAt: createdAt == null ? null : distrusted(createdAt!, now),
         replaced: replaced,
+        deletedBy: deletedBy,
       );
 }
 

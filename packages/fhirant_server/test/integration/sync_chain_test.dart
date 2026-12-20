@@ -325,6 +325,122 @@ void main() {
     }
   });
 
+  // Grey 2026-12-19: both servers keep, on their history, when and by
+  // whom each version was saved on the phone; the phones never carry it.
+  test('the cloud keeps when and by whom a phone saved each version', () async {
+    final a = await newPhone('A');
+    await savePatient(a.db, {'gender': 'female'});
+    final savedAt = ((await patient(a.db))!['meta'] as Map)['lastUpdated'];
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    await syncPhone(a);
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    expect(await syncGround(), isNull);
+    for (final db in [groundDb, cloudDb]) {
+      final meta = (await patient(db))!['meta'] as Map<String, dynamic>;
+      final ext = {
+        for (final e in meta['extension'] as List? ?? const [])
+          (e as Map)['url']: e['valueInstant'] ?? e['valueUri'],
+      };
+      expect(ext['${localSaveExtensionBase}saved-at'], savedAt);
+      expect(ext['${localSaveExtensionBase}saved-by'], a.person.id);
+      expect(meta['lastUpdated'], isNot(savedAt));
+    }
+  });
+
+  group('who saved it, across both servers', () {
+    const here = 'urn:uuid:00000000-0000-4000-8000-0000000000aa';
+    Future<HistoryEntry> tombstone(FhirAntDb db) async =>
+        (await db.getHistory(fhir.R4ResourceType.Patient, 'p1')).first;
+
+    test('a phone\'s delete reaches the cloud with who deleted it', () async {
+      final a = await newPhone('A');
+      await savePatient(a.db, {'gender': 'female'});
+      await syncPhone(a);
+      await runZoned(
+        () => a.db.deleteResource(fhir.R4ResourceType.Patient, 'p1'),
+        zoneValues: {savedByZoneKey: a.person.id},
+      );
+      final deletedAt = (await tombstone(a.db)).lastUpdated;
+      await syncPhone(a);
+      expect(await syncGround(), isNull);
+      for (final db in [groundDb, cloudDb]) {
+        final t = await tombstone(db);
+        expect(t.deleted, isTrue);
+        final s = localSaveOf({'meta': t.meta})!;
+        expect(DateTime.parse(s.savedAt), deletedAt);
+        expect(s.savedBy, a.person.id);
+      }
+    });
+
+    test('a save made on the main server reaches the cloud with its saver',
+        () async {
+      await runZoned(
+        () => savePatient(groundDb, {'gender': 'female'}),
+        zoneValues: {savedByZoneKey: here},
+      );
+      final savedAt =
+          ((await patient(groundDb))!['meta'] as Map)['lastUpdated'];
+      await Future<void>.delayed(const Duration(milliseconds: 1100));
+      expect(await syncGround(), isNull);
+      expect(
+        localSaveOf(await patient(cloudDb)),
+        (savedAt: savedAt, savedBy: here),
+      );
+    });
+
+    test(
+        'a delete made on the cloud reaches the main server with who '
+        'deleted it', () async {
+      await savePatient(cloudDb, {'gender': 'female'});
+      expect(await syncGround(), isNull);
+      await runZoned(
+        () => cloudDb.deleteResource(fhir.R4ResourceType.Patient, 'p1'),
+        zoneValues: {savedByZoneKey: here},
+      );
+      expect(await syncGround(), isNull);
+      final t = await tombstone(groundDb);
+      expect(t.deleted, isTrue);
+      expect(localSaveOf({'meta': t.meta})?.savedBy, here);
+    });
+  });
+
+  test('the ground keeps when the cloud saved what comes down from it',
+      () async {
+    final a = await newPhone('A');
+    await savePatient(a.db, {'gender': 'female'});
+    await syncPhone(a);
+    expect(await syncGround(), isNull);
+    // Saved on the cloud itself, then deleted there.
+    await savePatient(cloudDb, {'gender': 'male'});
+    final savedAt = ((await patient(cloudDb))!['meta'] as Map)['lastUpdated'];
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    expect(await syncGround(), isNull);
+    final onGround = (await patient(groundDb))!;
+    expect(onGround['gender'], 'male');
+    expect(
+      localSaveOf(onGround)?.savedAt,
+      savedAt,
+    );
+    expect((onGround['meta'] as Map)['lastUpdated'], isNot(savedAt));
+    await cloudDb.deleteResource(fhir.R4ResourceType.Patient, 'p1');
+    final deletedAt =
+        (await cloudDb.getHistory(fhir.R4ResourceType.Patient, 'p1'))
+            .first
+            .lastUpdated;
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    expect(await syncGround(), isNull);
+    final tomb =
+        (await groundDb.getHistory(fhir.R4ResourceType.Patient, 'p1')).first;
+    expect(tomb.deleted, isTrue);
+    expect(
+      DateTime.parse(localSaveOf({'meta': tomb.meta})!.savedAt),
+      deletedAt,
+    );
+    // The phone takes the delete down with no extension.
+    await syncPhone(a);
+    expect(await patient(a.db), isNull);
+  });
+
   test(
       'different fields changed on two phones and the cloud: all kept '
       'everywhere', () async {
@@ -912,10 +1028,24 @@ void main() {
     await syncPhone(b);
     expect(await syncGround(), isNull);
     await syncPhone(a);
-    for (final db in everyStore()) {
-      final p = (await patient(db))!;
-      expect((p['meta'] as Map?)?['extension'], isNull);
-      expect(p.keys.toSet(), {'resourceType', 'id', 'meta', 'gender'});
+    // Grey 2026-12-19: the servers keep, on what they store, when and by
+    // whom it was saved on the phone, in the local-save extensions and
+    // nothing else; a phone carries none.
+    for (final p in phones) {
+      final r = (await patient(p.db))!;
+      expect((r['meta'] as Map?)?['extension'], isNull, reason: p.name);
+      expect(r.keys.toSet(), {'resourceType', 'id', 'meta', 'gender'});
+    }
+    for (final db in [groundDb, cloudDb]) {
+      final r = (await patient(db))!;
+      expect(
+        [
+          for (final e in (r['meta'] as Map)['extension'] as List)
+            (e as Map)['url'],
+        ],
+        [localSavedAtUrl, localSavedByUrl],
+      );
+      expect(r.keys.toSet(), {'resourceType', 'id', 'meta', 'gender'});
     }
   });
 }

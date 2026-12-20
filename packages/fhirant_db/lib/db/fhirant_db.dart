@@ -8,6 +8,7 @@ import 'package:drift/isolate.dart' show DriftRemoteException;
 import 'package:drift/native.dart';
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhir_r4_db/fhir_r4_db.dart';
+import 'package:fhirant_db/db/local_save.dart';
 import 'package:fhirant_db/db/server_types.dart';
 import 'package:fhirant_db/db/spec_tag.dart';
 import 'package:fhirant_db/db/store_cipher.dart';
@@ -1756,6 +1757,9 @@ class FhirAntDb extends FhirDb {
   /// Inside a zone that carries [savedByZoneKey], the person it names is
   /// recorded as the saver of the new version, in the same transaction
   /// ([versionSavers]).
+  ///
+  /// Outside a zone that carries [keepLocalSaveZoneKey] (a sync's own
+  /// writes), the local-save extensions are dropped (local_save.dart).
   Future<fhir.Resource> saveResource(
     fhir.Resource resource, {
     String? ifMatchVersion,
@@ -1763,7 +1767,7 @@ class FhirAntDb extends FhirDb {
     bool asServer = false,
   }) {
     Future<fhir.Resource> save() => fhirDao.saveResource(
-          resource,
+          _localSaveChecked(resource),
           ifMatchVersion: ifMatchVersion,
           mergeTags: mergeTags,
           asServer: asServer,
@@ -1786,7 +1790,27 @@ class FhirAntDb extends FhirDb {
     List<fhir.Resource> resourcesList, {
     bool asServer = false,
   }) =>
-      fhirDao.saveResources(resourcesList, asServer: asServer);
+      fhirDao.saveResources(
+        [for (final r in resourcesList) _localSaveChecked(r)],
+        asServer: asServer,
+      );
+
+  /// [resource] without the local-save extensions, unless a sync is
+  /// writing it ([keepLocalSaveZoneKey]): no other client sets them.
+  static fhir.Resource _localSaveChecked(fhir.Resource resource) {
+    if (Zone.current[keepLocalSaveZoneKey] == true) return resource;
+    // The typed meta, so a save with none (nearly every one) costs no
+    // toJson.
+    final ext = resource.meta?.extension_;
+    if (ext == null ||
+        !ext.any(
+          (e) =>
+              e.url.valueString?.startsWith(localSaveExtensionBase) ?? false,
+        )) {
+      return resource;
+    }
+    return fhir.Resource.fromJson(withoutLocalSave(resource.toJson()));
+  }
 
   /// Saves [resourcesList] in one transaction and returns each as stored
   /// (version, lastUpdated), in the order given; a failure is thrown and
@@ -1796,8 +1820,9 @@ class FhirAntDb extends FhirDb {
   /// Inside a zone that carries [savedByZoneKey], records its person as
   /// the saver of each, in the same transaction.
   Future<List<fhir.Resource>> saveResourceList(
-    List<fhir.Resource> resourcesList,
+    List<fhir.Resource> input,
   ) {
+    final resourcesList = [for (final r in input) _localSaveChecked(r)];
     final person = _saver;
     if (person == null) return fhirDao.saveResourceList(resourcesList);
     return transaction(() async {
@@ -1845,15 +1870,23 @@ class FhirAntDb extends FhirDb {
 
   /// Inside a zone that carries [savedByZoneKey], records its person as
   /// the saver of the delete's version, in the same transaction.
+  ///
+  /// [tombstoneMeta] goes into the delete's tombstone (fhir_db 0.16.7) when
+  /// a sync is writing it ([keepLocalSaveZoneKey]): its local-save
+  /// extensions.
   Future<bool> deleteResource(
     fhir.R4ResourceType resourceType,
     String id, {
     String? ifMatchVersion,
+    Map<String, dynamic>? tombstoneMeta,
   }) {
     Future<bool> delete() => fhirDao.deleteResource(
           resourceType,
           id,
           ifMatchVersion: ifMatchVersion,
+          tombstoneMeta: Zone.current[keepLocalSaveZoneKey] == true
+              ? tombstoneMeta
+              : null,
         );
     final person = _saver;
     if (person == null) return delete();

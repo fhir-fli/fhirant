@@ -20,6 +20,7 @@ library;
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart' show sha256;
+import 'package:fhirant_db/fhirant_db.dart' show isLocalSaveExtension;
 import 'package:fhirant_server/src/sync/sync_version.dart';
 
 /// The parts of `meta` each server writes for itself. R4B http.html
@@ -46,6 +47,17 @@ Map<String, Object?> syncFields(Map<String, dynamic> json) {
   if (meta is Map) {
     for (final part in meta.keys) {
       if (part is! String || serverMetaFields.contains(part)) continue;
+      // The local-save extensions are each server's own record of where a
+      // version was first saved (fhirant_db local_save.dart), never
+      // content.
+      if (part == 'extension' && meta[part] is List) {
+        final own = [
+          for (final e in meta[part] as List)
+            if (!isLocalSaveExtension(e)) e,
+        ];
+        if (own.isNotEmpty) fields['meta.extension'] = own;
+        continue;
+      }
       fields['meta.$part'] = meta[part];
     }
   }
