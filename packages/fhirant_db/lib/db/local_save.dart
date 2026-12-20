@@ -35,6 +35,16 @@ const localSavedByUrl = '${localSaveExtensionBase}saved-by';
 /// with this mark, and the record kept after it.
 const localSentCopyUrl = '${localSaveExtensionBase}sent-copy';
 
+/// Marks a [localSavedAtUrl] time that was more than five minutes ahead of
+/// the clock of the server that stored it (valueBoolean true). The time is
+/// kept as it was sent, so every server can tell the version is the same
+/// save; a marked time counts as 0 when edits clash, so a clock running
+/// fast wins nothing (Grey 2026-12-20; OpenEvidence 2026-12-07: accept the
+/// data with a mark of its time's quality and deny that device clash
+/// wins). Replaces keeping such a time as 0 (1970): the server whose clock
+/// was ahead kept the real time, and the two no longer matched.
+const localClockAheadUrl = '${localSaveExtensionBase}clock-ahead';
+
 /// The zone value under which a save keeps the local-save extensions it
 /// carries: a sync's own writes. Every other save drops them.
 const Symbol keepLocalSaveZoneKey = #fhirant.keepLocalSave;
@@ -75,15 +85,19 @@ Map<String, dynamic> withoutLocalSave(Map<String, dynamic> json) {
   return out;
 }
 
-/// The local-save extensions for a save at [savedAt] by [savedBy].
+/// The local-save extensions for a save at [savedAt] by [savedBy];
+/// [clockAhead] marks [savedAt] as ahead of the storing server's clock
+/// ([localClockAheadUrl]).
 List<Map<String, dynamic>> localSaveExtensions(
   String savedAt, {
   String? savedBy,
   bool sentCopy = false,
+  bool clockAhead = false,
 }) =>
     [
       {'url': localSavedAtUrl, 'valueInstant': savedAt},
       if (savedBy != null) {'url': localSavedByUrl, 'valueUri': savedBy},
+      if (clockAhead) {'url': localClockAheadUrl, 'valueBoolean': true},
       if (sentCopy) {'url': localSentCopyUrl, 'valueBoolean': true},
     ];
 
@@ -94,6 +108,7 @@ Map<String, dynamic> withLocalSave(
   String savedAt, {
   String? savedBy,
   bool sentCopy = false,
+  bool clockAhead = false,
 }) {
   final bare = withoutLocalSave(json);
   final meta = Map<String, dynamic>.of(
@@ -101,24 +116,37 @@ Map<String, dynamic> withLocalSave(
   );
   meta['extension'] = [
     ...?(meta['extension'] as List?),
-    ...localSaveExtensions(savedAt, savedBy: savedBy, sentCopy: sentCopy),
+    ...localSaveExtensions(
+      savedAt,
+      savedBy: savedBy,
+      sentCopy: sentCopy,
+      clockAhead: clockAhead,
+    ),
   ];
   return {...bare, 'meta': meta};
 }
 
-/// When, and by whom, [json] says it was saved where it was first saved:
-/// its local-save extensions; null when it has none.
-({String savedAt, String? savedBy})? localSaveOf(Map<String, dynamic>? json) {
+/// When, and by whom, [json] says it was saved where it was first saved,
+/// and whether that time was ahead of the storing server's clock
+/// ([localClockAheadUrl]): its local-save extensions; null when it has
+/// none.
+({String savedAt, String? savedBy, bool clockAhead})? localSaveOf(
+  Map<String, dynamic>? json,
+) {
   final meta = json?['meta'];
   if (meta is! Map) return null;
   String? at;
   String? by;
+  var ahead = false;
   for (final e in (meta['extension'] as List?) ?? const []) {
     if (e is! Map) continue;
     if (e['url'] == localSavedAtUrl) at = e['valueInstant'] as String?;
     if (e['url'] == localSavedByUrl) by = e['valueUri'] as String?;
+    if (e['url'] == localClockAheadUrl && e['valueBoolean'] == true) {
+      ahead = true;
+    }
   }
-  return at == null ? null : (savedAt: at, savedBy: by);
+  return at == null ? null : (savedAt: at, savedBy: by, clockAhead: ahead);
 }
 
 /// Whether [meta] (a version's, or a tombstone's) marks a version kept as

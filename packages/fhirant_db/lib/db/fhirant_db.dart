@@ -32,7 +32,7 @@ class FhirAntDb extends FhirDb {
   }
 
   @override
-  int get schemaVersion => 45;
+  int get schemaVersion => 46;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -48,7 +48,6 @@ class FhirAntDb extends FhirDb {
           await _createSyncLeaseTable();
           await _createBackendServiceTables();
           await _createAuditForwardingTables();
-          await _createSyncTimesTable();
           await _createPeopleTables();
           await _createDeviceInvitationsTable();
           await _createDefinitionGenerationTable();
@@ -68,55 +67,6 @@ class FhirAntDb extends FhirDb {
         beforeOpen: prepareStore,
       );
 
-  /// When each field of each synced version got its value (schema 41):
-  /// one row per version a sync wrote, or decided, keyed by `resource_key`
-  /// (`Patient/123`) and `version_id`, with `content_hash`, a digest of the
-  /// version's content, and `times`, a JSON object of field name to save
-  /// time (milliseconds since 1970). The times live here, never inside the
-  /// record (Grey 2026-12-15: the level above decides a clash and keeps the
-  /// field times in its own table, as PowerSync's per-field columns do). A
-  /// row whose digest no longer matches its version's content (a restore
-  /// renumbers versions) is not believed; the reader checks it.
-  /// One `resource_key` column, not `resource_type` + `id`:
-  /// [restoreEncrypted] treats a table with those two columns as part of
-  /// the FHIR record.
-  Future<void> _createSyncTimesTable() async {
-    await customStatement('''
-      CREATE TABLE IF NOT EXISTS sync_times (
-        resource_key TEXT NOT NULL,
-        version_id TEXT NOT NULL,
-        content_hash TEXT NOT NULL,
-        times TEXT NOT NULL,
-        PRIMARY KEY (resource_key, version_id)
-      )
-    ''');
-  }
-
-  /// The `sync_times` rows of each of [resourceKeys]: by key, then by
-  /// version id, the row's content digest and times (JSON). A key with no
-  /// rows is absent. Any number of keys, read 400 at a time.
-  Future<Map<String, Map<String, ({String hash, String times})>>> syncTimes(
-    List<String> resourceKeys,
-  ) async {
-    final out = <String, Map<String, ({String hash, String times})>>{};
-    for (var i = 0; i < resourceKeys.length; i += 400) {
-      final chunk = resourceKeys.sublist(i, min(i + 400, resourceKeys.length));
-      final rows = await customSelect(
-        'SELECT resource_key, version_id, content_hash, times FROM sync_times '
-        'WHERE resource_key IN (${List.filled(chunk.length, '?').join(', ')})',
-        variables: [for (final k in chunk) Variable.withString(k)],
-      ).get();
-      for (final row in rows) {
-        (out[row.read<String>('resource_key')] ??=
-            {})[row.read<String>('version_id')] = (
-          hash: row.read<String>('content_hash'),
-          times: row.read<String>('times'),
-        );
-      }
-    }
-    return out;
-  }
-
   /// The newest version id the store holds of [resourceType]/[id], a
   /// delete's tombstone included, or null when it never held it. Version
   /// ids here count up from 1 (`versionIdAsTime` is false).
@@ -133,22 +83,6 @@ class FhirAntDb extends FhirDb {
       ],
     ).getSingleOrNull();
     return row?.read<String>('version_id');
-  }
-
-  /// Records the field times of version [versionId] of [resourceKey], whose
-  /// content digests to [contentHash]; replaces a row already there.
-  Future<void> setSyncTimes(
-    String resourceKey,
-    String versionId, {
-    required String contentHash,
-    required String times,
-  }) async {
-    await customStatement(
-      'INSERT INTO sync_times (resource_key, version_id, content_hash, times) '
-      'VALUES (?, ?, ?, ?) ON CONFLICT(resource_key, version_id) DO UPDATE '
-      'SET content_hash = excluded.content_hash, times = excluded.times',
-      [resourceKey, versionId, contentHash, times],
-    );
   }
 
   /// The people phones ask this server to let them sync as, who saved
@@ -963,6 +897,7 @@ class FhirAntDb extends FhirDb {
         resource_key TEXT NOT NULL,
         local_version TEXT,
         remote_version TEXT,
+        took_version TEXT,
         PRIMARY KEY (peer, resource_key)
       )
     ''');
@@ -1130,27 +1065,25 @@ class FhirAntDb extends FhirDb {
   }
 
   /// The versions the last `$sync` with [peer] left [resourceKey]
-  /// (`Type/id`) at on each side, or null when it has never been synced.
-  Future<({String? local, String? remote})?> syncPair(
+  /// (`Type/id`) at on each side, or null when it has never been synced
+  /// ([SyncPair]).
+  Future<SyncPair?> syncPair(
     String peer,
     String resourceKey,
   ) async {
     final row = await customSelect(
-      'SELECT local_version, remote_version FROM sync_pairs '
+      'SELECT local_version, remote_version, took_version FROM sync_pairs '
       'WHERE peer = ? AND resource_key = ?',
       variables: [Variable.withString(peer), Variable.withString(resourceKey)],
     ).getSingleOrNull();
     if (row == null) return null;
-    return (
-      local: row.read<String?>('local_version'),
-      remote: row.read<String?>('remote_version'),
-    );
+    return _pairOf(row);
   }
 
   /// [syncPair] for each of [resourceKeys] in one query: the keys that
   /// were synced before, with their pairs; a key never synced is absent.
   /// At most 500 keys, the size of a sync's page.
-  Future<Map<String, ({String? local, String? remote})>> syncPairs(
+  Future<Map<String, SyncPair>> syncPairs(
     String peer,
     List<String> resourceKeys,
   ) async {
@@ -1163,7 +1096,8 @@ class FhirAntDb extends FhirDb {
       );
     }
     final rows = await customSelect(
-      'SELECT resource_key, local_version, remote_version FROM sync_pairs '
+      'SELECT resource_key, local_version, remote_version, took_version '
+      'FROM sync_pairs '
       'WHERE peer = ? AND resource_key IN '
       '(${List.filled(resourceKeys.length, '?').join(', ')})',
       variables: [
@@ -1172,28 +1106,33 @@ class FhirAntDb extends FhirDb {
       ],
     ).get();
     return {
-      for (final row in rows)
-        row.read<String>('resource_key'): (
-          local: row.read<String?>('local_version'),
-          remote: row.read<String?>('remote_version'),
-        ),
+      for (final row in rows) row.read<String>('resource_key'): _pairOf(row),
     };
   }
 
-  /// Records the versions a `$sync` with [peer] left [resourceKey] at.
+  static SyncPair _pairOf(QueryRow row) => (
+        local: row.read<String?>('local_version'),
+        remote: row.read<String?>('remote_version'),
+        took: row.read<String?>('took_version'),
+      );
+
+  /// Records the versions a `$sync` with [peer] left [resourceKey] at
+  /// ([SyncPair]). Without [took], the version taken stays as it was.
   Future<void> setSyncPair(
     String peer,
     String resourceKey, {
     required String? local,
     required String? remote,
+    String? took,
   }) async {
     await customStatement(
       'INSERT INTO sync_pairs (peer, resource_key, local_version, '
-      'remote_version) VALUES (?, ?, ?, ?) '
+      'remote_version, took_version) VALUES (?, ?, ?, ?, ?) '
       'ON CONFLICT(peer, resource_key) DO UPDATE SET '
       'local_version = excluded.local_version, '
-      'remote_version = excluded.remote_version',
-      [peer, resourceKey, local, remote],
+      'remote_version = excluded.remote_version'
+      '${took == null ? '' : ', took_version = excluded.took_version'}',
+      [peer, resourceKey, local, remote, took],
     );
   }
 
@@ -1866,6 +1805,77 @@ class FhirAntDb extends FhirDb {
   /// nothing, so the wrapper stays, like every other method on this class.
   Future<String?> subjectOfCare(String resourceType, String id) =>
       fhirDao.subjectOfCare(resourceType, id);
+
+  /// Writes a delete's tombstone over [resourceType]/[id] when the record
+  /// stands deleted here already, as the next version, with
+  /// [tombstoneMeta] (its local-save extensions) when a sync writes it
+  /// ([keepLocalSaveZoneKey]); its version id, or null when the record is
+  /// not deleted here (never held, or present).
+  ///
+  /// Only a sync between our servers writes one: the level above keeps a
+  /// delete it was sent of a record it had deleted itself, as each server
+  /// keeps every version (Grey 2026-12-19), so both have both deletes and
+  /// date the record's delete alike (review 2026-12-20: each kept its own
+  /// and the two disagreed). A REST DELETE of a deleted record writes
+  /// nothing (R4B http.html, delete, read 2026-12-20: "Performing this
+  /// interaction on a resource that is already deleted has no effect").
+  Future<String?> addTombstoneOverDelete(
+    fhir.R4ResourceType resourceType,
+    String id, {
+    Map<String, dynamic>? tombstoneMeta,
+  }) =>
+      transaction(() async {
+        final type = resourceType.name;
+        final present = await customSelect(
+          'SELECT 1 FROM resources WHERE resource_type = ? AND id = ?',
+          variables: [Variable.withString(type), Variable.withString(id)],
+        ).getSingleOrNull();
+        if (present != null) return null;
+        final latest = await latestVersionId(type, id);
+        if (latest == null) return null;
+        final last = await customSelect(
+          'SELECT deleted FROM resources_history WHERE resource_type = ? '
+          'AND id = ? AND version_id = ?',
+          variables: [
+            Variable.withString(type),
+            Variable.withString(id),
+            Variable.withString(latest),
+          ],
+        ).getSingleOrNull();
+        if (last == null || last.read<bool>('deleted') != true) return null;
+        // The tombstone as fhir_db 0.16.7 deleteResource writes it
+        // (fhir_dao.dart): the next version, meta with the DELETED tag.
+        final next = '${BigInt.parse(latest) + BigInt.one}';
+        final now = await versionStamp();
+        final meta =
+            Zone.current[keepLocalSaveZoneKey] == true ? tombstoneMeta : null;
+        await customStatement(
+          'INSERT INTO resources_history (resource_type, id, version_id, '
+          'resource, last_updated, deleted) VALUES (?, ?, ?, ?, ?, 1)',
+          [
+            type,
+            id,
+            next,
+            jsonEncode({
+              'resourceType': type,
+              'id': id,
+              'meta': {
+                ...?meta,
+                'versionId': next,
+                'lastUpdated': now.toIso8601String(),
+                'tag': [
+                  ...?(meta?['tag'] as List?),
+                  {'system': HistoryEntry.deletedTagSystem, 'code': 'DELETED'},
+                ],
+              },
+            }),
+            now.millisecondsSinceEpoch,
+          ],
+        );
+        final person = _saver;
+        if (person != null) await setVersionSaver('$type/$id', next, person);
+        return next;
+      });
 
   /// Inside a zone that carries [savedByZoneKey], records its person as
   /// the saver of the delete's version, in the same transaction.

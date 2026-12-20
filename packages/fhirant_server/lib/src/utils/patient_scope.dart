@@ -96,6 +96,30 @@ Response patientScopeForbiddenResponse(
   );
 }
 
+/// The patient [resource] is about, as `FhirAntDb.subjectOfCare` answers
+/// for a stored one (fhir_db 0.16.7 fhir_dao.dart): a Patient is its own;
+/// otherwise the first Patient its `patient` or `subject` search
+/// parameter points at, from the same extractor that indexes it. For a
+/// record no longer indexed (deleted).
+String? subjectOfCareOf(fhir.Resource resource) {
+  if (resource is fhir.Patient) return resource.id?.valueString;
+  final indexed = updateSearchParameters(
+    r4Model.indexer,
+    resource.meta?.lastUpdated == null
+        ? resource.updateVersion(oldMeta: resource.meta)
+        : resource,
+  );
+  for (final row in indexed.referenceParams) {
+    if (row.referenceResourceType.value != 'Patient') continue;
+    if (!const ['patient', 'subject'].contains(row.searchName.value)) {
+      continue;
+    }
+    final id = row.referenceIdPart.value;
+    if (id != null && id.isNotEmpty) return id;
+  }
+  return null;
+}
+
 /// Whether a resource about to be created would be in [patientId]'s
 /// compartment.
 ///

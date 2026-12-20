@@ -47,6 +47,7 @@ class UpVersion {
     this.replaced = const {},
     this.deletedBy,
     this.deletedSavedAt,
+    this.deletedClockAhead = false,
     this.base,
     this.sentCopy = false,
   });
@@ -80,9 +81,14 @@ class UpVersion {
 
   /// When it was deleted where it was first deleted, as that server's
   /// tombstone records it: [deletedAt] as sent, not as times here may
-  /// hold it (a time past the clock drift is kept as 0, [distrusted]).
+  /// hold it (a time past the clock drift counts as 0, [distrusted]).
   /// Set only for a delete, and only from a server.
   final String? deletedSavedAt;
+
+  /// Whether [deletedSavedAt] is marked ahead of the clock of the server
+  /// that stored it (fhirant_db `localClockAheadUrl`): it counts as 0 in a
+  /// clash. Set only for a delete, and only from a server.
+  final bool deletedClockAhead;
 
   /// When this version made the record, on the lower side: set for its
   /// first version and for one that makes it again after a delete. A
@@ -126,6 +132,7 @@ class UpVersion {
         replaced: replaced,
         deletedBy: deletedBy,
         deletedSavedAt: deletedSavedAt,
+        deletedClockAhead: deletedClockAhead,
         base: base,
         sentCopy: sentCopy,
       );
@@ -224,7 +231,7 @@ class Clash {
 }
 
 /// One version the level above writes: the record ([json], null for a
-/// delete) and its times, the row `sync_times` gets.
+/// delete) and its times as the decision left them.
 typedef Write = ({Map<String, dynamic>? json, RecordTimes times});
 
 /// What the level above does with one version sent up: the versions it

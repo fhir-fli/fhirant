@@ -57,7 +57,10 @@ void main() {
 
   test('a sync keeps them', () async {
     await asSync(() => db.saveResource(patient('d')));
-    expect(localSaveOf(await stored('d')), (savedAt: at, savedBy: by));
+    expect(
+      localSaveOf(await stored('d')),
+      (savedAt: at, savedBy: by, clockAhead: false),
+    );
   });
 
   test('a delete keeps tombstone meta only from a sync', () async {
@@ -79,7 +82,10 @@ void main() {
     final e = (await db.getHistory(fhir.R4ResourceType.Patient, 'e')).first;
     final f = (await db.getHistory(fhir.R4ResourceType.Patient, 'f')).first;
     expect(localSaveOf({'meta': e.meta}), isNull);
-    expect(localSaveOf({'meta': f.meta}), (savedAt: at, savedBy: by));
+    expect(
+      localSaveOf({'meta': f.meta}),
+      (savedAt: at, savedBy: by, clockAhead: false),
+    );
   });
 
   test('withoutLocalSave drops an emptied meta, keeps the rest', () {
@@ -102,7 +108,7 @@ void main() {
       sentCopy: true,
     );
     expect(isSentCopy(copy), isTrue);
-    expect(localSaveOf(copy), (savedAt: at, savedBy: by));
+    expect(localSaveOf(copy), (savedAt: at, savedBy: by, clockAhead: false));
     expect(isSentCopy(withLocalSave({'resourceType': 'Patient'}, at)), isFalse);
     // Stamping again replaces the mark with the new one.
     expect(isSentCopy(withLocalSave(copy, at)), isFalse);
@@ -118,5 +124,26 @@ void main() {
     );
     expect(isSentCopyMeta({'extension': localSaveExtensions(at)}), isFalse);
     expect(isSentCopyMeta(null), isFalse);
+  });
+
+  test('a save time ahead of the storing clock keeps its time, marked', () {
+    final json = withLocalSave(
+      {'resourceType': 'Patient'},
+      at,
+      savedBy: by,
+      clockAhead: true,
+    );
+    expect(localSaveOf(json), (savedAt: at, savedBy: by, clockAhead: true));
+    // Stamping again without it drops the mark; the copy mark is apart.
+    expect(localSaveOf(withLocalSave(json, at))?.clockAhead, isFalse);
+    expect(isSentCopy(json), isFalse);
+    // A phone never carries it: removed with the rest.
+    expect(withoutLocalSave(json), {'resourceType': 'Patient'});
+    expect(
+      localSaveOf({
+        'meta': {'extension': localSaveExtensions(at, clockAhead: true)},
+      })?.clockAhead,
+      isTrue,
+    );
   });
 }

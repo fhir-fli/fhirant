@@ -88,6 +88,7 @@ class FhirAntServer {
     this.passwordWatch,
     TrustedProxies? trustedProxies,
     this.syncPeerClient,
+    this.syncClock = DateTime.now,
   })  : trustedProxies = trustedProxies ?? TrustedProxies.none,
         exportDir = exportDir ?? 'data/export',
         syncJobs = syncJobs ?? SyncJobs(),
@@ -121,6 +122,10 @@ class FhirAntServer {
   }
   final FhirAntDb dbInterface;
   final String exportDir;
+
+  /// The clock `$sync-up` settles by (upper_side.dart): a test sets one
+  /// behind another server's.
+  final DateTime Function() syncClock;
 
   /// How long a finished `$export`'s files stay (`Expires` on the manifest;
   /// the hourly sweep deletes them after it).
@@ -751,6 +756,7 @@ class FhirAntServer {
           req,
           db: dbInterface,
           router: syncLocalHandler(_router.call),
+          clock: syncClock,
         ),
       )
       ..post(

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -62,6 +64,7 @@ void main() {
         (
           local: '2',
           remote: '5',
+          took: null,
         ),
       );
       expect(
@@ -69,7 +72,36 @@ void main() {
         (
           local: '9',
           remote: null,
+          took: null,
         ),
+      );
+    });
+
+    test(
+        'the version taken down is kept until one is given: an upload moves '
+        'only what the next version builds on', () async {
+      await db.setSyncPair(
+        'http://a',
+        'Patient/x',
+        local: '1',
+        remote: '4',
+        took: '4',
+      );
+      await db.setSyncPair('http://a', 'Patient/x', local: '2', remote: '6');
+      expect(
+        await db.syncPair('http://a', 'Patient/x'),
+        (local: '2', remote: '6', took: '4'),
+      );
+      await db.setSyncPair(
+        'http://a',
+        'Patient/x',
+        local: '3',
+        remote: '7',
+        took: '7',
+      );
+      expect(
+        (await db.syncPairs('http://a', ['Patient/x']))['Patient/x'],
+        (local: '3', remote: '7', took: '7'),
       );
     });
 
@@ -80,8 +112,8 @@ void main() {
       expect(
         await db.syncPairs('http://a', ['Patient/x', 'Patient/y', 'Patient/z']),
         {
-          'Patient/x': (local: '1', remote: '2'),
-          'Patient/y': (local: null, remote: '3'),
+          'Patient/x': (local: '1', remote: '2', took: null),
+          'Patient/y': (local: null, remote: '3', took: null),
         },
       );
       expect(await db.syncPairs('http://a', const []), isEmpty);
@@ -284,57 +316,6 @@ void main() {
       expect(q.answer, 'not JSON');
     });
 
-    test('field times are kept per version, read by key, replaced on write',
-        () async {
-      await db.setSyncTimes(
-        'Patient/x',
-        '1',
-        contentHash: 'h1',
-        times: '{"f":{"gender":1}}',
-      );
-      await db.setSyncTimes(
-        'Patient/x',
-        '2',
-        contentHash: 'h2',
-        times: '{"f":{"gender":2}}',
-      );
-      await db.setSyncTimes(
-        'Patient/x',
-        '2',
-        contentHash: 'h2b',
-        times: '{"f":{"gender":3}}',
-      );
-      await db.setSyncTimes(
-        'Patient/y',
-        '1',
-        contentHash: 'h',
-        times: '{}',
-      );
-      final rows = await db.syncTimes(['Patient/x', 'Patient/z']);
-      expect(rows.keys, ['Patient/x']);
-      expect(
-        rows['Patient/x']!['1'],
-        (hash: 'h1', times: '{"f":{"gender":1}}'),
-      );
-      expect(
-        rows['Patient/x']!['2'],
-        (hash: 'h2b', times: '{"f":{"gender":3}}'),
-      );
-      // More keys than one query's 400.
-      final many = await db.syncTimes([
-        for (var i = 0; i < 900; i++) 'Patient/n$i',
-        'Patient/y',
-      ]);
-      expect(many.keys, ['Patient/y']);
-    });
-
-    test(
-        'field times travel with a backup: neither device-only nor '
-        'server state', () {
-      expect(FhirAntDb.deviceOnlyTables, isNot(contains('sync_times')));
-      expect(FhirAntDb.serverStateTables, isNot(contains('sync_times')));
-    });
-
     test('the newest version id counts a delete', () async {
       expect(await db.latestVersionId('Patient', 'v'), isNull);
       await db.saveResource(
@@ -348,6 +329,46 @@ void main() {
       expect(await db.latestVersionId('Patient', 'v'), '2');
       await db.deleteResource(R4ResourceType.Patient, 'v');
       expect(await db.latestVersionId('Patient', 'v'), '3');
+    });
+
+    test(
+        "a sync's delete of a record deleted already is kept as the next "
+        'version, with its meta; nothing for one held or never held', () async {
+      expect(
+        await db.addTombstoneOverDelete(R4ResourceType.Patient, 't'),
+        isNull,
+      );
+      await db.saveResource(
+        Patient.fromJson({'resourceType': 'Patient', 'id': 't'}),
+      );
+      expect(
+        await db.addTombstoneOverDelete(R4ResourceType.Patient, 't'),
+        isNull,
+      );
+      await db.deleteResource(R4ResourceType.Patient, 't');
+      final meta = {
+        'extension': localSaveExtensions('2026-12-20T10:00:00.000Z'),
+      };
+      final id = await runZoned(
+        () => db.addTombstoneOverDelete(
+          R4ResourceType.Patient,
+          't',
+          tombstoneMeta: meta,
+        ),
+        zoneValues: {keepLocalSaveZoneKey: true},
+      );
+      expect(id, '3');
+      final history = await db.getHistory(R4ResourceType.Patient, 't');
+      expect([
+        for (final e in history) (e.versionId, e.deleted)
+      ], [
+        ('3', true),
+        ('2', true),
+        ('1', false),
+      ]);
+      expect(localSaveOf({'meta': history.first.meta})?.savedAt,
+          '2026-12-20T10:00:00.000Z');
+      expect(await db.getResource(R4ResourceType.Patient, 't'), isNull);
     });
   });
 }

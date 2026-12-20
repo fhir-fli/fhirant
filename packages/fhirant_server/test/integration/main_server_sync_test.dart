@@ -1102,7 +1102,7 @@ void main() {
         final reply = await inner(request.change(body: body));
         if (stopAfterWrite &&
             request.method == 'POST' &&
-            body.contains('"type":"transaction"')) {
+            body.contains('"type":"history"')) {
           // The write committed; the sync never hears so (a 400 is not
           // tried again, as a stop would not be).
           stopAfterWrite = false;

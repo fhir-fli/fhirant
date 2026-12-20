@@ -1682,6 +1682,40 @@ Future<_BundleOperation?> _processBundleEntry(
       status = '200';
 
     case fhir.HTTPVerb.dELETE:
+      // A sync between our servers keeps a delete of a record deleted
+      // here already as a second tombstone (syncTombstoneOverDeleteKey).
+      if (resourceId != null &&
+          context[syncWrittenHookKey] is SyncWrittenHook &&
+          context[syncTombstoneOverDeleteKey] is Set<int> &&
+          (context[syncTombstoneOverDeleteKey]! as Set<int>)
+              .contains(entryIndex)) {
+        final over = await dbInterface.addTombstoneOverDelete(
+          resourceTypeEnum,
+          resourceId,
+          tombstoneMeta: switch (context[syncTombstoneMetaKey]) {
+            final Map<int, Map<String, dynamic>> metas => metas[entryIndex],
+            _ => null,
+          },
+        );
+        if (over != null) {
+          subjectBeforeDelete = await _subjectOfDeleted(
+            dbInterface,
+            resourceTypeEnum,
+            resourceId,
+          );
+          tombstoneVersionId = over;
+          resultResource = null;
+          status = '204';
+          break;
+        }
+        // Made again since the sync read it deleted: the sync reads again.
+        throw BundleEntryException(
+          412,
+          'Bundle entry $entryIndex: $resourceType/$resourceId is no longer '
+          'deleted',
+          code: fhir.IssueType.conflict,
+        );
+      }
       if (resourceId == null) {
         // A type-level DELETE with a query is the conditional delete,
         // bounded as `DELETE /[type]?…` is.
@@ -2234,4 +2268,22 @@ Future<BundleEntryException> _refusalOf(
     'Bundle entry $entryIndex: $diagnostics',
     code: code,
   );
+}
+
+/// The patient a record deleted here was about, for the access log of a
+/// second tombstone (`FhirAntDb.addTombstoneOverDelete`): its index rows,
+/// which `subjectOfCare` reads, went with the first delete, so its last
+/// version before the delete is indexed again ([subjectOfCareOf]).
+Future<String?> _subjectOfDeleted(
+  FhirAntDb db,
+  fhir.R4ResourceType type,
+  String id,
+) async {
+  if (type == fhir.R4ResourceType.Patient) return id;
+  for (final e in await db.getHistory(type, id)) {
+    if (e.deleted) continue;
+    final resource = e.resource;
+    return resource == null ? null : subjectOfCareOf(resource);
+  }
+  return null;
 }

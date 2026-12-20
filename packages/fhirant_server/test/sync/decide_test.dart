@@ -453,30 +453,12 @@ void main() {
           v('3', 30, null),
           v('4', 40, patient({'gender': 'male'})),
         ],
-        const {},
       );
       expect(times[0].fields, {'gender': 10, 'birthDate': 10});
       expect(times[1].fields, {'gender': 20, 'birthDate': 10});
       expect(times[2].deletedAt, 30);
       expect(times[3].fields, {'gender': 40, 'birthDate': 10});
       expect(changedTimes(times[0], times[1]), {'gender': 20});
-    });
-
-    test('a row is believed only for the content it was written for', () {
-      final p = patient({'gender': 'female'});
-      final row = (
-        hash: contentHash(p),
-        times: const RecordTimes({'gender': 5}).toJson(),
-      );
-      expect(
-        timesThrough([v('1', 10, p)], {'1': row}).single.fields,
-        {'gender': 5},
-      );
-      final other = patient({'gender': 'male'});
-      expect(
-        timesThrough([v('1', 10, other)], {'1': row}).single.fields,
-        {'gender': 10},
-      );
     });
   });
 }

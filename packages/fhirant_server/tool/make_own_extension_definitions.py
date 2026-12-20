@@ -119,6 +119,25 @@ OURS = [
         'type': [{'code': 'boolean'}],
         'context': 'Meta',
     },
+    # Grey 2026-12-20: a save time more than five minutes ahead of the
+    # storing server's clock is kept as it was, with this mark, in place of
+    # 0 (1970): it counts as 0 in a clash, and every server can still tell
+    # the version is the same save. fhirant_db lib/db/local_save.dart.
+    {
+        'id': 'local-clock-ahead',
+        'name': 'LocalClockAhead',
+        'title': 'Save time ahead of the server clock',
+        'short': 'local-saved-at was ahead of the storing clock',
+        'description': (
+            'Marks a local-saved-at time that was more than five minutes '
+            'ahead of the clock of the server that stored the version. The '
+            'time is kept as sent; it counts as no time when two edits '
+            'clash, so a clock running fast wins no clash. Written by the '
+            'server, from a sync only, with local-saved-at; always true.'
+        ),
+        'type': [{'code': 'boolean'}],
+        'context': 'Meta',
+    },
 ]
 
 
