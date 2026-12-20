@@ -11,8 +11,9 @@ void main() {
       {'resourceType': 'Patient', 'id': 'p1', 'birthDate': birthDate};
 
   test(
-      "a person's later save that loses to their own earlier one (the "
-      'phone clock set back between them) is listed', () {
+      "a person's later save built on their own earlier one is taken "
+      'whatever its time, and nothing is listed; with no base known, one '
+      'that loses is listed (Grey 2026-12-20)', () {
     // Save 1 at +3 minutes (inside the drift allowed, so trusted); the
     // clock is then put right and save 2 is stamped a minute earlier.
     final clashes = planClashes(
@@ -43,6 +44,35 @@ void main() {
     final c = clashes.single;
     expect((c.lost, c.kept), ('1992-02-02', '1991-01-01'));
     expect((c.belowBy, c.aboveBy), ('Person on A', 'Person on A'));
+    expect(
+      planClashes(
+        'Patient/p1',
+        [
+          UpVersion(
+            json: pt('1991-01-01'),
+            changed: {'birthDate': t + 180000},
+            replaced: {'birthDate': t - 600000},
+          ),
+          UpVersion(
+            json: pt('1992-02-02'),
+            changed: {'birthDate': t + 60000},
+            replaced: {'birthDate': t + 180000},
+          ),
+        ],
+        [
+          SyncVersion(
+            '1',
+            DateTime.fromMillisecondsSinceEpoch(t - 600000),
+            pt('1990-01-01'),
+          ),
+        ],
+        now,
+        caller: 'Person on A',
+        callerIsServer: false,
+        base: '1',
+      ),
+      isEmpty,
+    );
   });
 
   test(

@@ -253,7 +253,9 @@ class Decision {
   final List<Clash> clashes;
 }
 
-/// Settles [up] against what the level above holds ([held]).
+/// Settles [up] against what the level above holds ([held]). What follows
+/// is for a real clash; a change to what nothing above changed since the
+/// lower side had it is taken whatever its time ([changedAbove]).
 ///
 /// - Field-by-field types, both present: each field [up] changed takes
 ///   [up]'s value when its save time is later than the held field's, and
@@ -269,7 +271,23 @@ class Decision {
 /// risk R18): when [up] loses any of what it changed, [up] itself is
 /// written first, then the result, so the level above's history holds the
 /// value that lost.
-Decision decide(Held held, UpVersion up) {
+///
+/// [changedAbove]: the fields (`(deleted)` for a delete) changed above
+/// since the version the lower side built on (upper_side.dart
+/// [changedAboveSince]); null when that is not known. A change to a field
+/// not in it is no clash: the lower side had the value held, so its change
+/// is taken whatever its time, and a delete or a whole record is taken
+/// when nothing changed above (Grey 2026-12-20). The time decides only a
+/// real clash. Measured 2026-12-20: with the clocks more than 5 minutes
+/// apart every later save counted 0, tied with the earlier one at 0, and
+/// lost. Actual Budget's clock gives a device's new change a time later
+/// than every one it has seen (packages/crdt timestamp.ts `send`), so its
+/// own change never loses to what it built on.
+Decision decide(Held held, UpVersion up, {Set<String>? changedAbove}) {
+  // Whether [name] was left as the lower side had it, above.
+  bool unchangedAbove(String name) =>
+      changedAbove != null && !changedAbove.contains(name);
+  final nothingAbove = changedAbove != null && changedAbove.isEmpty;
   // A version that made the record is news only where it is not held now:
   // above, a record held already keeps its own fields.
   final hasNews = up.deleted ||
@@ -284,7 +302,9 @@ Decision decide(Held held, UpVersion up) {
       return Decision(const [], held);
     }
     final upTimes = _overlay(held.times, up, up.json!);
-    if (held.exists && up.latest <= (held.times.deletedAt ?? -1)) {
+    if (held.exists &&
+        !unchangedAbove('(deleted)') &&
+        up.latest <= (held.times.deletedAt ?? -1)) {
       // Deleted here after the change below: the delete stands, and the
       // change goes into the history first.
       final deleted = RecordTimes(
@@ -310,7 +330,7 @@ Decision decide(Held held, UpVersion up) {
       [(json: up.json, times: upTimes)],
       Held(up.json, upTimes, exists: true),
       clashes: [
-        if (held.exists)
+        if (held.exists && !unchangedAbove('(deleted)'))
           Clash(
             '(deleted)',
             keptFromBelow: true,
@@ -326,7 +346,7 @@ Decision decide(Held held, UpVersion up) {
   final current = held.json!;
   if (up.deleted) {
     final deletedAt = up.deletedAt ?? -1;
-    if (deletedAt > held.times.latest) {
+    if (deletedAt > held.times.latest || nothingAbove) {
       final times = RecordTimes(held.times.fields, deletedAt: deletedAt);
       // The values it removes that were changed above since the lower side
       // had the record: whoever deleted it never saw them (measured
@@ -335,7 +355,9 @@ Decision decide(Held held, UpVersion up) {
       final fields = syncFields(current);
       final unseen = {
         for (final MapEntry(key: name, :value) in fields.entries)
-          if (up.clashesWith(name, held.times.fields[name])) name: value,
+          if (!unchangedAbove(name) &&
+              up.clashesWith(name, held.times.fields[name]))
+            name: value,
       };
       final newest = [
         for (final name in unseen.keys) held.times.fields[name] ?? 0,
@@ -383,7 +405,7 @@ Decision decide(Held held, UpVersion up) {
   final upJson = up.json!;
   final type = upJson['resourceType'];
   if (!fieldByFieldTypes.contains(type)) {
-    if (up.latest > held.times.latest) {
+    if (up.latest > held.times.latest || nothingAbove) {
       final times = _overlay(held.times, up, upJson);
       if (sameContent(upJson, current)) {
         return Decision(const [], Held(current, times, exists: true));
@@ -391,7 +413,9 @@ Decision decide(Held held, UpVersion up) {
       return Decision(
         [(json: upJson, times: times)],
         Held(upJson, times, exists: true),
-        clashes: _differing(current, upJson, true, up, held.times),
+        clashes: nothingAbove
+            ? const []
+            : _differing(current, upJson, true, up, held.times),
       );
     }
     return _lost(
@@ -422,10 +446,10 @@ Decision decide(Held held, UpVersion up) {
     final at = entry.value;
     final heldAt = held.times.fields[name];
     final differs = !sameJson(heldFields[name], upFields[name]);
-    if (heldAt == null || at > heldAt) {
+    if (heldAt == null || at > heldAt || unchangedAbove(name)) {
       result[name] = upFields[name];
       times[name] = at;
-      if (differs && up.clashesWith(name, heldAt)) {
+      if (differs && !unchangedAbove(name) && up.clashesWith(name, heldAt)) {
         clashes.add(clash(name, keptFromBelow: true));
       }
     } else if (differs) {
