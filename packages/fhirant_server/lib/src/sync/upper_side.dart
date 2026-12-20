@@ -365,14 +365,17 @@ Future<Response> syncUpHandler(
       if (plans[key]!.result == null) plans[key]!,
   ];
   final written = toWrite.length > 1 &&
-      (await _write(db, client, toWrite, now)).refusal == null;
+      (await _write(db, client, toWrite, now, overDeletes: stampsTrusted))
+              .refusal ==
+          null;
   final results = <UpResult>[];
   for (final key in keys) {
     var plan = plans[key]!;
     if (plan.result == null && !written) {
       var history = histories[key]!;
       var at = now;
-      var outcome = await _write(db, client, [plan], now);
+      var outcome =
+          await _write(db, client, [plan], now, overDeletes: stampsTrusted);
       if (outcome.status == 412) {
         // Changed here meanwhile: read it again and settle once more.
         history = (await _histories(client, [key]))[key]!;
@@ -387,7 +390,8 @@ Future<Response> syncUpHandler(
         at = clock();
         plan = settle(key, history, at);
         if (plan.result == null) {
-          outcome = await _write(db, client, [plan], now);
+          outcome =
+              await _write(db, client, [plan], now, overDeletes: stampsTrusted);
         }
       }
       // A version this server cannot store (fhirant#194; Grey 2026-12-19:
@@ -422,7 +426,8 @@ Future<Response> syncUpHandler(
         // the second's clashes listed a value as kept that was not).
         plan = settle(key, history, at, leaveOut: leftOut);
         if (plan.result != null) break;
-        outcome = await _write(db, client, [plan], now);
+        outcome =
+            await _write(db, client, [plan], now, overDeletes: stampsTrusted);
       }
       if (plan.result == null && outcome.refusal != null) {
         plan = plan.refused(outcome.status, outcome.refusal!);
@@ -751,10 +756,10 @@ _Plan _plan(
       // A server's copy of a version as sent to it: settled there (its
       // values lost or were merged there, and are listed there), so kept
       // here as history only (Grey 2026-12-19: both servers keep every
-      // version). A delete of a record not here now has no tombstone to
-      // be: a DELETE of it is refused (404, review 2026-12-20), and the
-      // record already stands deleted.
-      if (up.deleted && !held.present) continue;
+      // version). A delete of a record deleted here already is kept as a
+      // second tombstone (FhirAntDb.addTombstoneOverDelete), so both
+      // servers hold both deletes and date the delete alike (review
+      // 2026-12-20).
       writes.add((json: u.json, times: RecordTimes.none));
       upOf.add(sentIndex?[i] ?? i);
       copied.add(true);
@@ -964,8 +969,9 @@ Future<({String? refusal, int status, int? entry})> _write(
   FhirAntDb db,
   SyncClient client,
   List<_Plan> plans,
-  DateTime now,
-) async {
+  DateTime now, {
+  bool overDeletes = false,
+}) async {
   final byKey = {for (final p in plans) p.key: p};
   for (final p in plans) {
     p.writtenIds.clear();
@@ -1048,6 +1054,7 @@ Future<({String? refusal, int status, int? entry})> _write(
       context: {
         syncWrittenHookKey: keepTimes,
         syncTombstoneMetaKey: tombstones,
+        if (overDeletes) syncTombstoneOverDeleteKey: true,
       },
     );
   } on SyncFailure catch (e) {

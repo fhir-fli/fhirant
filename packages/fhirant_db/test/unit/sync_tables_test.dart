@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -327,6 +329,46 @@ void main() {
       expect(await db.latestVersionId('Patient', 'v'), '2');
       await db.deleteResource(R4ResourceType.Patient, 'v');
       expect(await db.latestVersionId('Patient', 'v'), '3');
+    });
+
+    test(
+        "a sync's delete of a record deleted already is kept as the next "
+        'version, with its meta; nothing for one held or never held', () async {
+      expect(
+        await db.addTombstoneOverDelete(R4ResourceType.Patient, 't'),
+        isNull,
+      );
+      await db.saveResource(
+        Patient.fromJson({'resourceType': 'Patient', 'id': 't'}),
+      );
+      expect(
+        await db.addTombstoneOverDelete(R4ResourceType.Patient, 't'),
+        isNull,
+      );
+      await db.deleteResource(R4ResourceType.Patient, 't');
+      final meta = {
+        'extension': localSaveExtensions('2026-12-20T10:00:00.000Z'),
+      };
+      final id = await runZoned(
+        () => db.addTombstoneOverDelete(
+          R4ResourceType.Patient,
+          't',
+          tombstoneMeta: meta,
+        ),
+        zoneValues: {keepLocalSaveZoneKey: true},
+      );
+      expect(id, '3');
+      final history = await db.getHistory(R4ResourceType.Patient, 't');
+      expect([
+        for (final e in history) (e.versionId, e.deleted)
+      ], [
+        ('3', true),
+        ('2', true),
+        ('1', false),
+      ]);
+      expect(localSaveOf({'meta': history.first.meta})?.savedAt,
+          '2026-12-20T10:00:00.000Z');
+      expect(await db.getResource(R4ResourceType.Patient, 't'), isNull);
     });
   });
 }

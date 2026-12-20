@@ -49,6 +49,14 @@ const syncWrittenHookKey = 'fhirant.sync.written';
 /// [syncWrittenHookKey], only a request made in process carries it.
 const syncTombstoneMetaKey = 'fhirant.sync.tombstones';
 
+/// The request context key that lets a sync between our servers keep a
+/// DELETE of a record that stands deleted already as a second tombstone
+/// (`FhirAntDb.addTombstoneOverDelete`), set to true: the cloud server
+/// writing what a ground server it trusts sent, and a ground server
+/// writing what it took down. Only a request made in process carries it;
+/// a phone's sync never sets it.
+const syncTombstoneOverDeleteKey = 'fhirant.sync.tombstoneOverDelete';
+
 /// When, and by whom, a version was first saved (fhirant_db
 /// local_save.dart).
 typedef LocalStamp = ({String savedAt, String? savedBy});

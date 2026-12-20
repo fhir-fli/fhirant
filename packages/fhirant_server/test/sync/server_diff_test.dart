@@ -152,6 +152,61 @@ void main() {
     });
 
     test(
+        'a held record written again after each of two copies stays the '
+        'version before: the copies keep their times (review 2026-12-20)', () {
+      final held = patient({'gender': 'male', 'birthDate': '1990'}, savedAt: 2);
+      Map<String, dynamic> lost(int savedAt) => patient(
+            {'gender': 'female', 'birthDate': '1990'},
+            savedAt: savedAt,
+            copy: true,
+          );
+      final one = timesThrough([
+        SyncVersion('1', at(10), patient({'gender': 'male'}, savedAt: 1)),
+        SyncVersion('2', at(10), held),
+        SyncVersion('3', at(11), lost(3)),
+        SyncVersion('4', at(11), held),
+      ]);
+      final two = timesThrough([
+        SyncVersion('1', at(10), patient({'gender': 'male'}, savedAt: 1)),
+        SyncVersion('2', at(10), held),
+        SyncVersion('3', at(11), lost(3)),
+        SyncVersion('4', at(11), held),
+        SyncVersion('5', at(12), lost(4)),
+        SyncVersion('6', at(12), held),
+      ]);
+      expect(two[2].fields, one[2].fields);
+      expect(two.last.fields, {'gender': ms(1), 'birthDate': ms(2)});
+    });
+
+    test(
+        "a ground server's own version the cloud kept at 0 (the ground's "
+        'clock ahead) is dated 0 on the ground too (review 2026-12-20)', () {
+      final v0 = patient({'gender': 'male'}, savedAt: 1);
+      final mine = SyncVersion('2', at(30), patient({'gender': 'female'}));
+      final cloud = timesThrough([
+        SyncVersion('1', at(10), v0),
+        SyncVersion(
+          '2',
+          at(11),
+          withLocalSave(
+              patient({'gender': 'female'}), '1970-01-01T00:00:00.000Z'),
+        ),
+      ]);
+      final ground = timesThrough([
+        SyncVersion('1', at(10), v0),
+        mine,
+        SyncVersion(
+          '3',
+          at(31),
+          withLocalSave(
+              patient({'gender': 'female'}), '1970-01-01T00:00:00.000Z'),
+        ),
+      ]);
+      expect(cloud.last.fields, {'gender': 0});
+      expect(ground.last.fields, cloud.last.fields);
+    });
+
+    test(
         'a value set again by a later save is not the same version: its '
         'time is the later one', () {
       final times = timesThrough([
@@ -404,14 +459,16 @@ void main() {
       );
     });
 
-    test('a delete of a record deleted here by then is not written', () {
+    test(
+        'a delete of a record deleted here by then is written: a second '
+        'tombstone', () {
       expect(
         notHeldHere(
           [above('7', null), above('8', null), above('9', theirs)],
           [SyncVersion('1', at(2), mine)],
           const {},
         ).map((v) => v.versionId),
-        ['7', '9'],
+        ['7', '8', '9'],
       );
     });
   });

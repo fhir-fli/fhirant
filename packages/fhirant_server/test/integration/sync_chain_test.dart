@@ -1184,6 +1184,41 @@ void main() {
     });
   });
 
+  group(
+      'a record deleted on both servers: each keeps both deletes and dates '
+      'the delete alike (review 2026-12-20)', () {
+    Future<void> deleteOn(FhirAntDb db) async {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await db.deleteResource(fhir.R4ResourceType.Patient, 'p1');
+    }
+
+    for (final cloudFirst in [true, false]) {
+      test(cloudFirst ? 'the cloud first' : 'the ground first', () async {
+        await savePatient(groundDb, {'gender': 'male'});
+        expect(await syncGround(), isNull);
+        if (cloudFirst) {
+          await deleteOn(cloudDb);
+          await deleteOn(groundDb);
+        } else {
+          await deleteOn(groundDb);
+          await deleteOn(cloudDb);
+        }
+        expect(await syncGround(), isNull);
+        expect(await syncGround(), isNull);
+        expect(await groundDb.syncRefused(cloudBase), isEmpty);
+        final ground = await timesOf(groundDb);
+        final cloud = await timesOf(cloudDb);
+        expect(ground.deletedAt, isNotNull);
+        expect(ground.deletedAt, cloud.deletedAt);
+        for (final id in await idsOf(cloudDb)) {
+          expect(await idsOf(groundDb), contains(id));
+        }
+        expect(await patient(groundDb), isNull);
+        expect(await patient(cloudDb), isNull);
+      });
+    }
+  });
+
   group('a phone delete that loses to a later edit (review 2026-12-20)', () {
     Future<void> deleteOn(_Phone p) => runZoned(
           () => p.db.deleteResource(fhir.R4ResourceType.Patient, 'p1'),

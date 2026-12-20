@@ -1806,6 +1806,75 @@ class FhirAntDb extends FhirDb {
   Future<String?> subjectOfCare(String resourceType, String id) =>
       fhirDao.subjectOfCare(resourceType, id);
 
+  /// Writes a delete's tombstone over [resourceType]/[id] when the record
+  /// stands deleted here already, as the next version, with
+  /// [tombstoneMeta] (its local-save extensions) when a sync writes it
+  /// ([keepLocalSaveZoneKey]); its version id, or null when the record is
+  /// not deleted here (never held, or present).
+  ///
+  /// Only a sync between our servers writes one: the level above keeps a
+  /// delete it was sent of a record it had deleted itself, as each server
+  /// keeps every version (Grey 2026-12-19), so both have both deletes and
+  /// date the record's delete alike (review 2026-12-20: each kept its own
+  /// and the two disagreed). A REST DELETE of a deleted record writes
+  /// nothing (R4B http.html, delete, read 2026-12-20: "Performing this
+  /// interaction on a resource that is already deleted has no effect").
+  Future<String?> addTombstoneOverDelete(
+    fhir.R4ResourceType resourceType,
+    String id, {
+    Map<String, dynamic>? tombstoneMeta,
+  }) =>
+      transaction(() async {
+        final type = resourceType.name;
+        final present = await customSelect(
+          'SELECT 1 FROM resources WHERE resource_type = ? AND id = ?',
+          variables: [Variable.withString(type), Variable.withString(id)],
+        ).getSingleOrNull();
+        if (present != null) return null;
+        final latest = await latestVersionId(type, id);
+        if (latest == null) return null;
+        final last = await customSelect(
+          'SELECT deleted FROM resources_history WHERE resource_type = ? '
+          'AND id = ? AND version_id = ?',
+          variables: [
+            Variable.withString(type),
+            Variable.withString(id),
+            Variable.withString(latest),
+          ],
+        ).getSingleOrNull();
+        if (last == null || last.read<bool>('deleted') != true) return null;
+        final next = '${BigInt.parse(latest) + BigInt.one}';
+        final now = await versionStamp();
+        final meta =
+            Zone.current[keepLocalSaveZoneKey] == true ? tombstoneMeta : null;
+        await customStatement(
+          'INSERT INTO resources_history (resource_type, id, version_id, '
+          'resource, last_updated, deleted) VALUES (?, ?, ?, ?, ?, 1)',
+          [
+            type,
+            id,
+            next,
+            jsonEncode({
+              'resourceType': type,
+              'id': id,
+              'meta': {
+                ...?meta,
+                'versionId': next,
+                'lastUpdated': now.toIso8601String(),
+                'tag': [
+                  ...?(meta?['tag'] as List?),
+                  {'system': HistoryEntry.deletedTagSystem, 'code': 'DELETED'},
+                ],
+              },
+            }),
+            now.millisecondsSinceEpoch,
+          ],
+        );
+        final person = _saver;
+        if (person != null) await setVersionSaver('$type/$id', next, person);
+        return next;
+      });
+
   /// Inside a zone that carries [savedByZoneKey], records its person as
   /// the saver of the delete's version, in the same transaction.
   ///

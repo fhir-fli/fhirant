@@ -1682,6 +1682,26 @@ Future<_BundleOperation?> _processBundleEntry(
       status = '200';
 
     case fhir.HTTPVerb.dELETE:
+      // A sync between our servers keeps a delete of a record deleted
+      // here already as a second tombstone (syncTombstoneOverDeleteKey).
+      if (resourceId != null &&
+          context[syncWrittenHookKey] is SyncWrittenHook &&
+          context[syncTombstoneOverDeleteKey] == true) {
+        final over = await dbInterface.addTombstoneOverDelete(
+          resourceTypeEnum,
+          resourceId,
+          tombstoneMeta: switch (context[syncTombstoneMetaKey]) {
+            final Map<int, Map<String, dynamic>> metas => metas[entryIndex],
+            _ => null,
+          },
+        );
+        if (over != null) {
+          tombstoneVersionId = over;
+          resultResource = null;
+          status = '204';
+          break;
+        }
+      }
       if (resourceId == null) {
         // A type-level DELETE with a query is the conditional delete,
         // bounded as `DELETE /[type]?…` is.

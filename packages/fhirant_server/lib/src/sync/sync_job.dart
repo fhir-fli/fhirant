@@ -376,10 +376,12 @@ _Here _hereOf(SyncVersion v) => (
 /// Of [above], the versions above a server took down (oldest first), the
 /// ones to write here: not the leading ones it holds already (its own,
 /// sent up and kept as they were: the same content saved at the same
-/// time, [timesThrough]), not the specification's own, and not a delete
-/// of a record that stands deleted here by then (there is no record to
-/// delete; it stays deleted). When that leaves none, and the record here
-/// ([current]) is not the newest above, the newest is written again: the
+/// time, [timesThrough]), and not one of the conformance resources each
+/// server loads at set-up (spec_tag.dart). A delete of a record deleted
+/// here by then is written as a second tombstone
+/// (`FhirAntDb.addTombstoneOverDelete`). When that leaves none, and the
+/// record here (the newest version in [here]) is not the newest above,
+/// the newest is written again: the
 /// record here moved on after the version it holds. [here]: this
 /// server's history of the record; [tombstones]: its tombstone metas.
 @visibleForTesting
@@ -401,7 +403,6 @@ List<DownVersion> notHeldHere(
       ),
   };
   final out = <DownVersion>[];
-  var present = presentHere;
   var leading = true;
   for (final v in above) {
     if (leading &&
@@ -410,9 +411,7 @@ List<DownVersion> notHeldHere(
     }
     leading = false;
     if (v.json != null && isSpecVersion(v.json)) continue;
-    if (v.json == null && !present) continue;
     out.add(v);
-    present = v.json != null;
   }
   if (out.isEmpty && above.isNotEmpty) {
     final newest = above.last;
@@ -1357,6 +1356,7 @@ class Synchronizer {
         context: {
           syncWrittenHookKey: keepPairs,
           syncTombstoneMetaKey: tombstones,
+          if (upAs == null) syncTombstoneOverDeleteKey: true,
         },
       );
       final failed = answers.where((a) => a.status < 200 || a.status >= 300);
