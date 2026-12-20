@@ -55,6 +55,12 @@ void main() {
         'code': {'text': 'same'},
       };
 
+  const badPatient = {
+    'resourceType': 'Patient',
+    'id': 'p1',
+    'gender': 'not-a-gender',
+  };
+
   /// The status and first issue code REST answers for [method] [path].
   Future<(int, String?)> rest(
     String method,
@@ -163,6 +169,15 @@ void main() {
       status: 400,
       code: 'invalid',
     ),
+    'a code outside the required value set': (
+      rest: () => rest('PUT', '/Patient/p1', body: badPatient),
+      entry: {
+        'resource': badPatient,
+        'request': {'method': 'PUT', 'url': 'Patient/p1'},
+      },
+      status: 400,
+      code: 'code-invalid',
+    ),
   };
 
   for (final MapEntry(key: what, value: c) in cases.entries) {
@@ -179,6 +194,40 @@ void main() {
       }
     });
   }
+
+  // R4B operationoutcome-definitions.html (read 2026-12-19),
+  // issue.expression: "A simple subset of FHIRPath ... that identifies one
+  // of the elements in the resource that caused this issue to be raised".
+  // A sync reads it to leave out the one version it cannot store
+  // (sync/upper_side.dart, fhirant#194).
+  test('a refused transaction names the entry that failed', () async {
+    final r = await handler(
+      testRequest(
+        'POST',
+        '/',
+        authToken: admin,
+        headers: {'content-type': 'application/fhir+json'},
+        body: jsonEncode({
+          'resourceType': 'Bundle',
+          'type': 'transaction',
+          'entry': [
+            {
+              'resource': observation('o3'),
+              'request': {'method': 'PUT', 'url': 'Observation/o3'},
+            },
+            {
+              'resource': badPatient,
+              'request': {'method': 'PUT', 'url': 'Patient/p1'},
+            },
+          ],
+        }),
+      ),
+    );
+    expect(r.statusCode, 400);
+    final issue = ((jsonDecode(await r.readAsString()) as Map)['issue'] as List)
+        .first as Map;
+    expect(issue['expression'], ['Bundle.entry[1]']);
+  });
 
   test('an entry its token may not write is forbidden', () async {
     final reader = await issueTestToken(

@@ -72,6 +72,7 @@ Response outcome(
   fhir.IssueType code,
   String diagnostics, {
   Map<String, Object>? context,
+  List<String>? expression,
 }) {
   if (status >= 500) {
     FhirantLogging().logError('$status ${code.valueString}: $diagnostics');
@@ -84,6 +85,9 @@ Response outcome(
           severity: fhir.IssueSeverity.error,
           code: code,
           diagnostics: diagnostics.toFhirString,
+          expression: expression == null
+              ? null
+              : [for (final e in expression) e.toFhirString],
         ),
       ],
     ).toJsonString(),

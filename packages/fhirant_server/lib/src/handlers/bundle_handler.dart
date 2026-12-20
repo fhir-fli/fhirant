@@ -291,7 +291,13 @@ Future<Response> _processTransaction(
     final statusCode = cause is BundleEntryException ? cause.statusCode : 400;
     // Rolled back: no entry changed anything, and every one is recorded as
     // attempted and failed, the failing entry's status on all of them.
-    // An entry's refusal names its entry already ("Bundle entry N: ...").
+    // An entry's refusal names its entry already ("Bundle entry N: ..."),
+    // and the issue's location names it for a program: R4B
+    // operationoutcome-definitions.html (read 2026-12-19),
+    // issue.expression: "A simple subset of FHIRPath ... that identifies
+    // one of the elements in the resource that caused this issue to be
+    // raised". A sync sending a record's versions up reads it to leave out
+    // the one version the server cannot store (sync/upper_side.dart).
     return outcome(
       statusCode,
       (cause is BundleEntryException ? cause.code : null) ??
@@ -299,6 +305,12 @@ Future<Response> _processTransaction(
       cause is BundleEntryException
           ? cause.message
           : 'Transaction failed at entry $index: Internal error',
+      // Only a refusal of the entry: a fault while storing it (a
+      // database error) says nothing against what it holds (review
+      // 2026-12-19: a sync left out a good version on such a fault).
+      expression: index == null || cause is! BundleEntryException
+          ? null
+          : ['Bundle.entry[$index]'],
       context: {
         'audit_subtype': 'transaction',
         'audit_entries': _auditEntries(
@@ -1938,9 +1950,11 @@ Future<fhir.Resource> _activated(
   // REVIEW-2026-10-17 finding 8 (utils/unknown_codes.dart).
   final unknown = unknownRequiredCodes(resource);
   if (unknown.isNotEmpty) {
+    // The REST routes' code for the same refusal (resource_handler.dart).
     throw BundleEntryException(
       400,
       'Bundle entry $entryIndex: ${unknownCodesMessage(unknown)}',
+      code: fhir.IssueType.codeInvalid,
     );
   }
   return resource is fhir.Subscription
