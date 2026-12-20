@@ -1248,10 +1248,6 @@ void main() {
       await agree();
     });
 
-    // Only that both servers agree: the delete itself loses on both, as
-    // every later save at 0 ties with the earlier one at 0 and the tie
-    // keeps the record held (decide.dart). That is the open question put
-    // to Grey 2026-12-20, not this change.
     test('a delete on the ground', () async {
       await savePatient(groundDb, {'gender': 'male'});
       expect(await syncGround(), isNull);
@@ -1263,7 +1259,46 @@ void main() {
       final cloud = await timesOf(cloudDb);
       expect(ground.deletedAt, cloud.deletedAt);
       expect(ground.fields, cloud.fields);
-      expect(values(await patient(groundDb)), values(await patient(cloudDb)));
+      // Grey 2026-12-20: no clash, so the delete at 0 applies.
+      expect(await patient(cloudDb), isNull);
+      expect(await patient(groundDb), isNull);
+    });
+
+    test("a phone's two quick edits through the ground, both taken", () async {
+      final a = await newPhone('A');
+      await savePatient(a.db, {'gender': 'male'});
+      await syncPhone(a);
+      expect(await syncGround(), isNull);
+      await savePatient(a.db, {'gender': 'female'});
+      await syncPhone(a);
+      expect(await syncGround(), isNull);
+      expect(await syncGround(), isNull);
+      await agree();
+      expect((await patient(cloudDb))?['gender'], 'female');
+    });
+
+    test('a real clash: the ground edit at 0 loses to the cloud edit',
+        () async {
+      await savePatient(groundDb, {'gender': 'male'});
+      expect(await syncGround(), isNull);
+      await savePatient(cloudDb, {'gender': 'other'});
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await savePatient(groundDb, {'gender': 'female'});
+      final report = await syncGround();
+      expect(report, isNull);
+      expect(await syncGround(), isNull);
+      await agree();
+      expect((await patient(cloudDb))?['gender'], 'other');
+    });
+
+    test('a second ground edit of the same field, taken', () async {
+      await savePatient(groundDb, {'gender': 'male'});
+      expect(await syncGround(), isNull);
+      await savePatient(groundDb, {'gender': 'female'});
+      expect(await syncGround(), isNull);
+      expect(await syncGround(), isNull);
+      await agree();
+      expect((await patient(cloudDb))?['gender'], 'female');
     });
 
     test('a cloud edit, then a ground edit, then a sync', () async {
@@ -1275,6 +1310,9 @@ void main() {
       expect(await syncGround(), isNull);
       expect(await syncGround(), isNull);
       await agree();
+      // Each side changed a different field: both kept (Grey 2026-12-20).
+      expect((await patient(cloudDb))?['gender'], 'female');
+      expect((await patient(cloudDb))?['birthDate'], '1991');
     });
   });
 

@@ -403,6 +403,103 @@ void main() {
     });
   });
 
+  // Grey 2026-12-20: a change built on what is held, with nothing changed
+  // above since the lower side's base ([changedAbove] lacks it), is no
+  // clash, and applies whatever its time; a time of 0 (a clock ahead)
+  // decides only a real clash. Measured: a later save at 0 tied with the
+  // earlier one at 0 and lost.
+  group('no clash applies whatever its time', () {
+    test('field by field: a tie at 0 is taken when nothing changed above', () {
+      final h = held(patient({'gender': 'male'}), {'gender': 0});
+      final up = UpVersion(
+        json: patient({'gender': 'female'}),
+        changed: {'gender': 0},
+        replaced: {'gender': 0},
+      );
+      final d = decide(h, up, changedAbove: const {});
+      expect(d.after.json!['gender'], 'female');
+      expect(d.after.times.fields['gender'], 0);
+      expect(d.clashes, isEmpty);
+      // Changed above since: a real clash, the time decides (held stays).
+      final c = decide(h, up, changedAbove: const {'gender'});
+      expect(c.after.json!['gender'], 'male');
+      expect(c.clashes.single.field, 'gender');
+      // Not known (no base): the time decides, as before.
+      expect(decide(h, up).after.json!['gender'], 'male');
+    });
+
+    test('field by field: an earlier time is taken when nothing changed above',
+        () {
+      // A phone clock set back: its new value at 5 over the held one at 10
+      // it had itself.
+      final d = decide(
+        held(patient({'gender': 'male'}), {'gender': 10}),
+        UpVersion(
+          json: patient({'gender': 'female'}),
+          changed: {'gender': 5},
+          replaced: {'gender': 10},
+        ),
+        changedAbove: const {'birthDate'},
+      );
+      expect(d.after.json!['gender'], 'female');
+      expect(d.clashes, isEmpty);
+    });
+
+    test('whole: a tie at 0 is taken when nothing changed above', () {
+      final h = held(order({'priority': 'routine'}), {'priority': 0});
+      final up = UpVersion(
+        json: order({'priority': 'urgent'}),
+        changed: {'priority': 0},
+        replaced: {'priority': 0},
+      );
+      final d = decide(h, up, changedAbove: const {});
+      expect(d.after.json!['priority'], 'urgent');
+      expect(d.clashes, isEmpty);
+      expect(
+        decide(h, up, changedAbove: const {'status'}).after.json!['priority'],
+        'routine',
+      );
+    });
+
+    test('a delete at 0 deletes when nothing changed above', () {
+      final h = held(patient({'gender': 'male'}), {'gender': 0});
+      const up = UpVersion(
+        json: null,
+        changed: {},
+        deletedAt: 0,
+        replaced: {'gender': 0},
+      );
+      final d = decide(h, up, changedAbove: const {});
+      expect(d.after.json, isNull);
+      expect(d.after.times.deletedAt, 0);
+      expect(d.clashes, isEmpty);
+      expect(
+        decide(h, up, changedAbove: const {'gender'}).after.json,
+        isNotNull,
+      );
+    });
+
+    test('made again after a delete it had seen, at 0', () {
+      final h = Held(
+        null,
+        const RecordTimes({'gender': 0}, deletedAt: 0),
+        exists: true,
+      );
+      final up = UpVersion(
+        json: patient({'gender': 'female'}),
+        changed: {'gender': 0},
+        createdAt: 0,
+      );
+      final d = decide(h, up, changedAbove: const {});
+      expect(d.after.json!['gender'], 'female');
+      expect(d.clashes, isEmpty);
+      expect(
+        decide(h, up, changedAbove: const {'(deleted)'}).after.json,
+        isNull,
+      );
+    });
+  });
+
   group('a clock more than 5 minutes ahead', () {
     final now = DateTime.utc(2026, 12, 15, 12);
     final ahead = now.add(const Duration(minutes: 6)).millisecondsSinceEpoch;

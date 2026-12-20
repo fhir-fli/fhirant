@@ -655,6 +655,13 @@ _Plan _plan(
     );
   }
   var held = heldOf(versions, tombstones: tombstones);
+  // What changed here since the version the lower side built on: a change
+  // to anything else is no clash (decide.dart, Grey 2026-12-20).
+  final changedAbove = changedAboveSince(
+    versions,
+    base,
+    tombstones: tombstones,
+  );
   final writes = <Write>[];
   final clashes = <Clash>[];
   // Who saved each held value: the version here that gave the field the
@@ -771,7 +778,7 @@ _Plan _plan(
       );
       continue;
     }
-    final d = decide(held, u);
+    final d = decide(held, u, changedAbove: changedAbove);
     // Every version sent is kept (Grey 2026-12-19: "Version B and Version
     // C are both saved as historical versions"). When what this server
     // keeps from it is not the version itself, the version as sent goes
@@ -1268,4 +1275,49 @@ Future<Response> syncDownHandler(
     jsonEncode(downResponse(records)),
     headers: {'Content-Type': 'application/fhir+json'},
   );
+}
+
+/// The fields changed in [versions] (this server's history of a record,
+/// oldest first) after [base], the version the lower side built on, and
+/// `(deleted)` when it was deleted or made again since: what the lower side
+/// did not have. A version kept as sent (fhirant_db `localSentCopyUrl`;
+/// a delete's in [tombstones]) changed nothing: the record went on from
+/// the one before it. Null when not known: no [base] while a version is
+/// held, or a [base] not held here.
+///
+/// Read from the values, not their times: a time of 0 (a save whose clock
+/// was ahead) does not tell one save from another (Grey 2026-12-20).
+@visibleForTesting
+Set<String>? changedAboveSince(
+  List<SyncVersion> versions,
+  String? base, {
+  Map<String, Map<String, dynamic>?> tombstones = const {},
+}) {
+  if (base == null) return versions.isEmpty ? <String>{} : null;
+  final at = versions.lastIndexWhere((v) => v.versionId == base);
+  if (at < 0) return null;
+  final out = <String>{};
+  var before = versions[at].json;
+  for (final v in versions.skip(at + 1)) {
+    final copy = v.json == null
+        ? isSentCopyMeta(tombstones[v.versionId])
+        : isSentCopy(v.json);
+    if (copy) continue;
+    final json = v.json;
+    if (json == null || before == null) {
+      if (json == null && before == null) continue;
+      out
+        ..add('(deleted)')
+        ..addAll(syncFields((json ?? before)!).keys);
+      before = json;
+      continue;
+    }
+    final was = syncFields(before);
+    final now = syncFields(json);
+    for (final name in {...was.keys, ...now.keys}) {
+      if (!sameJson(was[name], now[name])) out.add(name);
+    }
+    before = json;
+  }
+  return out;
 }
