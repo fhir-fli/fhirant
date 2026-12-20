@@ -222,10 +222,10 @@ packages:
     dependency: transitive
     description:
       name: fhir_db
-      sha256: "119f9dbcb37182e788cf5dc02ed3b1d7087426aa3b20c0ee924c088566b3fbb1"
+      sha256: "7d51ec649eba090b02385b47e2fc458101c0e777840b765b8b186b96948691d2"
       url: "https://pub.dev"
     source: hosted
-    version: "0.16.6"
+    version: "0.16.7"
   fhir_mapping:
     dependency: transitive
     description:

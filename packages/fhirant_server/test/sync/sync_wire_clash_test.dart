@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_server/src/sync/decide.dart';
+import 'package:fhirant_server/src/sync/record_times.dart';
 import 'package:fhirant_server/src/sync/sync_wire.dart';
 import 'package:test/test.dart';
 
@@ -169,5 +170,76 @@ void main() {
     ).single.clashes.single;
     expect(back.below, isNull);
     expect(back.above, clash.above);
+  });
+
+  // fhirant_db local_save.dart: a server sends who deleted a record with
+  // the delete, up and down.
+  group('who deleted it', () {
+    test('goes up with a delete', () {
+      final sent = upRequest([
+        (
+          key: 'Patient/p1',
+          version: const UpVersion(
+            json: null,
+            changed: {},
+            deletedAt: 20,
+            deletedBy: 'urn:uuid:00000000-0000-4000-8000-0000000000aa',
+          ),
+        ),
+      ]);
+      final read = readUpRequest(
+        jsonDecode(jsonEncode(sent)) as Map<String, dynamic>,
+      );
+      expect(read.problem, isNull);
+      expect(
+        read.versions.single.version.deletedBy,
+        'urn:uuid:00000000-0000-4000-8000-0000000000aa',
+      );
+    });
+
+    test('with a resource is refused', () {
+      final read = readUpRequest({
+        'resourceType': 'Parameters',
+        'parameter': [
+          {
+            'name': 'version',
+            'part': [
+              {'name': 'key', 'valueString': 'Patient/p1'},
+              {
+                'name': 'resource',
+                'resource': {'resourceType': 'Patient', 'id': 'p1'},
+              },
+              {'name': 'deletedBy', 'valueUri': 'urn:uuid:x'},
+            ],
+          },
+        ],
+      });
+      expect(read.problem, contains('deletedBy'));
+    });
+
+    test('goes down with a deleted record', () {
+      final back = readDownResponse(
+        jsonDecode(
+          jsonEncode(
+            downResponse([
+              (
+                key: 'Patient/p1',
+                status: 200,
+                versionId: '3',
+                json: null,
+                times: RecordTimes.none,
+                deletedBy: 'urn:uuid:00000000-0000-4000-8000-0000000000aa',
+                deletedSavedAt: '2026-12-19T10:05:00.123Z',
+              ),
+            ]),
+          ),
+        ) as Map<String, dynamic>,
+      );
+      expect(
+        back.single.deletedBy,
+        'urn:uuid:00000000-0000-4000-8000-0000000000aa',
+      );
+      expect(back.single.deletedSavedAt, '2026-12-19T10:05:00.123Z');
+    });
   });
 }

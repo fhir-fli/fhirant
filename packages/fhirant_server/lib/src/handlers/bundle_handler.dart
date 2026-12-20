@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
@@ -49,13 +50,22 @@ Future<Response> bundleHandler(
       if (asTransaction.refusal != null) {
         return validationOutcome(asTransaction.refusal!);
       }
-      return await _processTransaction(
-        asTransaction.bundle!,
-        dbInterface,
-        request,
-        subs,
-        fileScanner,
-        history: true,
+      // A sync's own writes keep the local-save extensions they carry
+      // (fhirant_db local_save.dart); a request from the network cannot
+      // carry the hook, so no other client keeps them.
+      return await runZoned(
+        () => _processTransaction(
+          asTransaction.bundle!,
+          dbInterface,
+          request,
+          subs,
+          fileScanner,
+          history: true,
+        ),
+        zoneValues: {
+          if (request.context[syncWrittenHookKey] is SyncWrittenHook)
+            keepLocalSaveZoneKey: true,
+        },
       );
     }
     if (parsed.type != fhir.BundleType.transaction &&
@@ -72,12 +82,19 @@ Future<Response> bundleHandler(
         parsed.entry == null ? parsed.copyWith(entry: const []) : parsed;
 
     if (bundle.type == fhir.BundleType.transaction) {
-      return await _processTransaction(
-        bundle,
-        dbInterface,
-        request,
-        subs,
-        fileScanner,
+      // A sync's down write, as its history Bundle above.
+      return await runZoned(
+        () => _processTransaction(
+          bundle,
+          dbInterface,
+          request,
+          subs,
+          fileScanner,
+        ),
+        zoneValues: {
+          if (request.context[syncWrittenHookKey] is SyncWrittenHook)
+            keepLocalSaveZoneKey: true,
+        },
       );
     } else {
       return await _processBatch(
@@ -1705,6 +1722,10 @@ Future<_BundleOperation?> _processBundleEntry(
           resourceTypeEnum,
           resourceId,
           ifMatchVersion: FhirHttpHeaders.parseETag(req.ifMatch?.valueString),
+          tombstoneMeta: switch (context[syncTombstoneMetaKey]) {
+            final Map<int, Map<String, dynamic>> metas => metas[entryIndex],
+            _ => null,
+          },
         );
       } on VersionConflict {
         throw BundleEntryException(

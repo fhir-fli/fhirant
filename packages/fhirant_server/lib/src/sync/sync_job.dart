@@ -576,7 +576,17 @@ class Synchronizer {
         if (versions.isEmpty) continue;
         active.add(key);
         _readHere[key] = _hereOf(versions.last);
-        final up = _versionsUp(versions, rows[key] ?? const {}, pairs[key]);
+        final up = _versionsUp(
+          versions,
+          rows[key] ?? const {},
+          pairs[key],
+          // A server sends each version with when, and by whom, it was
+          // first saved (fhirant_db local_save.dart); a phone sends none.
+          savers: upAs == null ? savers[key] ?? const {} : null,
+          deleters: upAs == null && versions.any((v) => v.deleted)
+              ? await deletersOf(db, key, savers[key])
+              : null,
+        );
         if (up.isEmpty) {
           // Saved again with nothing changed, or the specification's own.
           // (A refused change is never here: its pair stays before it, so
@@ -753,11 +763,17 @@ class Synchronizer {
   /// last sync left it at ([pair]'s `local`; all of them when there is
   /// none, or it is not in the history), less the specification's own,
   /// each with the fields it changed over the version before it.
+  ///
+  /// With [savers] (a server sending up), each version goes with when, and
+  /// by whom, it was first saved: its local-save extensions, else its save
+  /// here by its saver here; a delete with [deleters]' person.
   static List<({String versionId, UpVersion version})> _versionsUp(
     List<SyncVersion> versions,
     Map<String, ({String hash, String times})> rows,
-    ({String? local, String? remote})? pair,
-  ) {
+    ({String? local, String? remote})? pair, {
+    Map<String, String>? savers,
+    Map<String, LocalStamp>? deleters,
+  }) {
     final times = timesThrough(versions, rows);
     final from = pair?.local == null
         ? 0
@@ -777,6 +793,8 @@ class Synchronizer {
               changed: const {},
               deletedAt: times[i].deletedAt,
               replaced: before.fields,
+              deletedBy: deleters?[v.versionId]?.savedBy,
+              deletedSavedAt: deleters?[v.versionId]?.savedAt,
             ),
           ),
         );
@@ -791,7 +809,16 @@ class Synchronizer {
         (
           versionId: v.versionId,
           version: UpVersion(
-            json: v.json,
+            json: savers == null || hasLocalSave(v.json)
+                ? v.json
+                : withLocalSave(
+                    v.json!,
+                    switch (v.json!['meta']) {
+                      {'lastUpdated': final String at} => at,
+                      _ => v.lastUpdated.toUtc().toIso8601String(),
+                    },
+                    savedBy: savers[v.versionId],
+                  ),
             changed: changed,
             createdAt: made ? v.lastUpdated.millisecondsSinceEpoch : null,
             replaced: {
@@ -1133,6 +1160,23 @@ class Synchronizer {
           },
         },
     ];
+    // A server keeps when a delete was first saved in its tombstone
+    // (fhirant_db local_save.dart); a phone carries none.
+    final tombstones = <int, Map<String, dynamic>>{
+      if (upAs == null)
+        for (final (i, w) in writes.indexed)
+          if (w.record.json == null && w.record.times.deletedAt != null)
+            i: {
+              'extension': localSaveExtensions(
+                w.record.deletedSavedAt ??
+                    DateTime.fromMillisecondsSinceEpoch(
+                      w.record.times.deletedAt!,
+                      isUtc: true,
+                    ).toIso8601String(),
+                savedBy: w.record.deletedBy,
+              ),
+            },
+    };
     final versionIds = <String, String>{};
     Future<void> keepTimes(List<WrittenVersion> written) async {
       final byKey = {for (final w in writes) w.record.key: w.record};
@@ -1171,7 +1215,10 @@ class Synchronizer {
       final answers = await local.bundle(
         'transaction',
         entries,
-        context: {syncWrittenHookKey: keepTimes},
+        context: {
+          syncWrittenHookKey: keepTimes,
+          syncTombstoneMetaKey: tombstones,
+        },
       );
       final failed = answers.where((a) => a.status < 200 || a.status >= 300);
       if (failed.isNotEmpty) {

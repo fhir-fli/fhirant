@@ -10,8 +10,10 @@ import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/device_identity.dart';
 import 'package:fhirant_server/src/fhirant_server.dart';
 import 'package:fhirant_server/src/sync/audit_forwarder.dart';
+import 'package:fhirant_server/src/sync/decide.dart';
 import 'package:fhirant_server/src/sync/main_server_sync.dart';
 import 'package:fhirant_server/src/sync/sync_job.dart';
+import 'package:fhirant_server/src/sync/sync_wire.dart';
 import 'package:http/http.dart' as http;
 import 'package:shelf/shelf.dart';
 import 'package:test/test.dart';
@@ -513,6 +515,176 @@ void main() {
     );
     // The phone keeps every version it saved.
     expect((await read(a.db, 'p'))!['gender'], 'not-a-gender');
+  });
+
+  /// The local-save extensions (sync/local_save.dart) on [meta], by url.
+  Map<String, Object?> localSave(Map<String, dynamic>? meta) => {
+        for (final e in (meta?['extension'] as List?) ?? const [])
+          if ((e as Map)['url'] case final String url
+              when url.startsWith(localSaveExtensionBase))
+            url.substring(localSaveExtensionBase.length):
+                e['valueInstant'] ?? e['valueUri'] ?? e['valueBoolean'],
+      };
+
+  // Grey 2026-12-19: the main server keeps, on each version it stores, when
+  // and by whom it was saved where it was first saved (the phone); the
+  // version's own lastUpdated is the main server's, as R4B
+  // resource-definitions.html Meta.lastUpdated (read 2026-12-19) has it:
+  // "The server / resource manager sets this value; what a client provides
+  // is irrelevant."
+  group('when and by whom a version was saved on the phone', () {
+    test('kept on each version the main server stores', () async {
+      final a = await newPhone();
+      await enrol(a);
+      await save(a.db, {'id': 'ls', 'gender': 'female'});
+      await save(a.db, {'id': 'ls', 'gender': 'male'});
+      final onPhone = [
+        for (final v in await a.db.getResourceHistory(
+          fhir.R4ResourceType.Patient,
+          'ls',
+        ))
+          (v.toJson()['meta'] as Map)['lastUpdated'],
+      ].reversed.toList();
+      await Future<void>.delayed(const Duration(milliseconds: 1100));
+      await syncNow(a);
+      final above = [
+        for (final v in await mainServerDb.getResourceHistory(
+          fhir.R4ResourceType.Patient,
+          'ls',
+        ))
+          v.toJson()['meta'] as Map<String, dynamic>,
+      ].reversed.toList();
+      expect(above, hasLength(2));
+      for (var i = 0; i < 2; i++) {
+        expect(localSave(above[i]), {
+          'saved-at': onPhone[i],
+          'saved-by': _amina.id,
+        });
+        expect(above[i]['lastUpdated'], isNot(onPhone[i]));
+      }
+    });
+
+    test('kept on a delete', () async {
+      final a = await newPhone();
+      await enrol(a);
+      await save(a.db, {'id': 'ld'});
+      await syncNow(a);
+      await runZoned(
+        () => a.db.deleteResource(fhir.R4ResourceType.Patient, 'ld'),
+        zoneValues: {savedByZoneKey: _amina.id},
+      );
+      final deletedAt = (await a.db.getHistory(
+        fhir.R4ResourceType.Patient,
+        'ld',
+      ))
+          .first
+          .lastUpdated;
+      await Future<void>.delayed(const Duration(milliseconds: 1100));
+      await syncNow(a);
+      final tomb =
+          (await mainServerDb.getHistory(fhir.R4ResourceType.Patient, 'ld'))
+              .first;
+      expect(tomb.deleted, isTrue);
+      expect(
+        DateTime.parse(localSave(tomb.meta)['saved-at']! as String),
+        deletedAt,
+      );
+      expect(localSave(tomb.meta)['saved-by'], _amina.id);
+    });
+
+    test('never on a phone', () async {
+      final a = await newPhone();
+      final b = await newPhone();
+      await enrol(a);
+      await enrol(b);
+      await save(a.db, {'id': 'lp', 'gender': 'female'});
+      await syncNow(a);
+      await syncNow(b);
+      expect((await read(b.db, 'lp'))?['gender'], 'female');
+      // Changed on B, so A takes a new version down too.
+      await save(b.db, {'id': 'lp', 'gender': 'male'});
+      await syncNow(b);
+      await syncNow(a);
+      expect((await read(a.db, 'lp'))?['gender'], 'male');
+      for (final db in [a.db, b.db]) {
+        for (final v in await db.getResourceHistory(
+          fhir.R4ResourceType.Patient,
+          'lp',
+        )) {
+          expect(
+              localSave(v.toJson()['meta'] as Map<String, dynamic>?), isEmpty);
+        }
+      }
+    });
+
+    test('not taken from an account that is no relaying server', () async {
+      // The administrator's token names no person and no server.
+      final at = DateTime.now().toUtc().millisecondsSinceEpoch;
+      final forged = withLocalSave(
+        {
+          'resourceType': 'Patient',
+          'id': 'lf',
+          'meta': {
+            'lastUpdated': DateTime.fromMillisecondsSinceEpoch(at, isUtc: true)
+                .toIso8601String(),
+          },
+          'gender': 'female',
+        },
+        '2001-01-01T00:00:00.000Z',
+        savedBy: _amina.id,
+      );
+      final r = await toMainServer.post(
+        Uri.parse('$mainServerBase/\$sync-up'),
+        headers: {
+          'Authorization': 'Bearer $mainServerAdmin',
+          'Content-Type': 'application/fhir+json',
+        },
+        body: jsonEncode(
+          upRequest([
+            (
+              key: 'Patient/lf',
+              version: UpVersion(
+                json: forged,
+                changed: {'gender': at},
+                createdAt: at,
+              ),
+            ),
+          ]),
+        ),
+      );
+      expect(r.statusCode, 200, reason: r.body);
+      final stored = localSave(
+        (await read(mainServerDb, 'lf'))!['meta'] as Map<String, dynamic>,
+      );
+      expect(stored['saved-at'], isNot('2001-01-01T00:00:00.000Z'));
+      expect(stored['saved-by'], isNull);
+    });
+
+    test('not taken from any other client', () async {
+      final ext = {
+        'resourceType': 'Patient',
+        'id': 'lc',
+        'meta': {
+          'extension': [
+            {
+              'url': '${localSaveExtensionBase}saved-at',
+              'valueInstant': '2000-01-01T00:00:00Z',
+            },
+          ],
+        },
+      };
+      final r = await toMainServer.put(
+        Uri.parse('$mainServerBase/Patient/lc'),
+        headers: {
+          'Authorization': 'Bearer $mainServerAdmin',
+          'Content-Type': 'application/fhir+json',
+        },
+        body: jsonEncode(ext),
+      );
+      expect(r.statusCode, anyOf(200, 201), reason: r.body);
+      final stored = await read(mainServerDb, 'lc');
+      expect(localSave(stored!['meta'] as Map<String, dynamic>?), isEmpty);
+    });
   });
 
   test('each version goes up as the person who saved it on the phone',

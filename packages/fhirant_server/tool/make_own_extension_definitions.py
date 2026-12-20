@@ -25,7 +25,7 @@ OUT = 'assets/fhir_spec/fhirant-extensions.ndjson'
 MODEL = 'http://hl7.org/fhir/StructureDefinition/familymemberhistory-patient-record'
 BASE = 'http://fhirfli.dev/fhirant/StructureDefinition/'
 VERSION = '1.0.0'
-DATE = '2026-12-16'
+DATE = '2026-12-19'
 
 OURS = [
     {
@@ -44,6 +44,7 @@ OURS = [
             'error, as text.'
         ),
         'type': [{'code': 'integer'}],
+        'context': 'Subscription',
     },
     {
         'id': 'subscription-compartment',
@@ -67,6 +68,42 @@ OURS = [
                 'targetProfile': ['http://hl7.org/fhir/StructureDefinition/Patient'],
             }
         ],
+        'context': 'Subscription',
+    },
+    # Grey 2026-12-19: each server keeps, on the versions it stores, when
+    # and by whom a version was saved where it was first saved (a phone);
+    # meta.lastUpdated is the storing server's own (R4B
+    # resource-definitions.html, Meta.lastUpdated, read 2026-12-19: "The
+    # server / resource manager sets this value; what a client provides is
+    # irrelevant."). fhirant_db lib/db/local_save.dart.
+    {
+        'id': 'local-saved-at',
+        'name': 'LocalSavedAt',
+        'title': 'When this version was first saved',
+        'short': 'When saved where it was first saved',
+        'description': (
+            'When this version was saved on the device or server where it '
+            'was first saved (a phone, before it reached this server). '
+            'meta.lastUpdated is when this server stored it. Written by the '
+            'server, from a sync only; one any other client sends is '
+            'removed when the resource is saved. Absent: saved on this '
+            'server, at meta.lastUpdated. A phone never carries it.'
+        ),
+        'type': [{'code': 'instant'}],
+        'context': 'Meta',
+    },
+    {
+        'id': 'local-saved-by',
+        'name': 'LocalSavedBy',
+        'title': 'Who first saved this version',
+        'short': 'Person who saved it where it was first saved',
+        'description': (
+            'The person who saved this version where it was first saved, '
+            'by their person id. Written by the server, from a sync only, '
+            'with local-saved-at; absent when not known.'
+        ),
+        'type': [{'code': 'uri'}],
+        'context': 'Meta',
     },
 ]
 
@@ -98,7 +135,7 @@ def build(m, ours):
         'fhirVersion': m['fhirVersion'],
         'kind': m['kind'],
         'abstract': m['abstract'],
-        'context': [{'type': 'element', 'expression': 'Subscription'}],
+        'context': [{'type': 'element', 'expression': ours['context']}],
         'type': m['type'],
         'baseDefinition': m['baseDefinition'],
         'derivation': m['derivation'],

@@ -71,6 +71,13 @@ Map<String, dynamic> upRequest(List<KeyedUp> versions) => {
                   'name': 'createdAt',
                   'valueInstant': instantOf(v.version.createdAt!),
                 },
+              if (v.version.deletedBy != null)
+                {'name': 'deletedBy', 'valueUri': v.version.deletedBy},
+              if (v.version.deletedSavedAt != null)
+                {
+                  'name': 'deletedSavedAt',
+                  'valueInstant': v.version.deletedSavedAt,
+                },
               // A delete: the time of each value the record had below.
               if (v.version.deleted)
                 for (final name in v.version.replaced.keys.toList()..sort())
@@ -118,6 +125,8 @@ Map<String, dynamic> upRequest(List<KeyedUp> versions) => {
     Map<String, dynamic>? json;
     int? deletedAt;
     int? createdAt;
+    String? deletedBy;
+    String? deletedSavedAt;
     final changed = <String, int>{};
     final replaced = <String, int>{};
     for (final part in _parts(p)) {
@@ -135,6 +144,19 @@ Map<String, dynamic> upRequest(List<KeyedUp> versions) => {
           createdAt = msOf(part['valueInstant']);
           if (createdAt == null) {
             return (versions: out, problem: 'createdAt must be an instant');
+          }
+        case 'deletedBy':
+          deletedBy = part['valueUri'] as String?;
+          if (deletedBy == null) {
+            return (versions: out, problem: 'deletedBy must be a uri');
+          }
+        case 'deletedSavedAt':
+          deletedSavedAt = part['valueInstant'] as String?;
+          if (deletedSavedAt == null || msOf(deletedSavedAt) == null) {
+            return (
+              versions: out,
+              problem: 'deletedSavedAt must be an instant',
+            );
           }
         case 'had':
           String? name;
@@ -188,10 +210,14 @@ Map<String, dynamic> upRequest(List<KeyedUp> versions) => {
       );
     }
     if (json != null &&
-        ('${json['resourceType']}/${json['id']}' != key || deletedAt != null)) {
+        ('${json['resourceType']}/${json['id']}' != key ||
+            deletedAt != null ||
+            deletedBy != null ||
+            deletedSavedAt != null)) {
       return (
         versions: out,
-        problem: '$key: the resource is not $key, or carries a deletedAt too',
+        problem: '$key: the resource is not $key, or carries a deletedAt '
+            'deletedBy or deletedSavedAt too',
       );
     }
     out.add(
@@ -203,6 +229,8 @@ Map<String, dynamic> upRequest(List<KeyedUp> versions) => {
           deletedAt: deletedAt,
           createdAt: createdAt,
           replaced: replaced,
+          deletedBy: deletedBy,
+          deletedSavedAt: deletedSavedAt,
         ),
       ),
     );
@@ -374,12 +402,18 @@ List<UpResult> readUpResponse(Map<String, dynamic> parameters) => [
 /// (null when deleted) and that version's times; [status] is 200 for a
 /// record held (deleted included), and the level above's refusal
 /// otherwise (404: it never had it).
+///
+/// [deletedBy], [deletedSavedAt]: for a deleted record going down to a
+/// server, who deleted it where it was first deleted, and when (fhirant_db
+/// local_save.dart).
 typedef DownRecord = ({
   String key,
   int status,
   String? versionId,
   Map<String, dynamic>? json,
   RecordTimes times,
+  String? deletedBy,
+  String? deletedSavedAt,
 });
 
 /// `$sync-down`'s input.
@@ -422,6 +456,10 @@ Map<String, dynamic> downResponse(List<DownRecord> records) => {
                 {'name': 'versionId', 'valueString': r.versionId},
               if (r.json != null) {'name': 'resource', 'resource': r.json},
               {'name': 'times', 'valueString': r.times.toJson()},
+              if (r.deletedBy != null)
+                {'name': 'deletedBy', 'valueUri': r.deletedBy},
+              if (r.deletedSavedAt != null)
+                {'name': 'deletedSavedAt', 'valueInstant': r.deletedSavedAt},
             ],
           },
       ],
@@ -439,6 +477,8 @@ List<DownRecord> readDownResponse(Map<String, dynamic> parameters) {
     String? versionId;
     Map<String, dynamic>? json;
     var times = RecordTimes.none;
+    String? deletedBy;
+    String? deletedSavedAt;
     for (final part in _parts(p)) {
       switch (part['name']) {
         case 'key':
@@ -453,6 +493,11 @@ List<DownRecord> readDownResponse(Map<String, dynamic> parameters) {
           final t = part['valueString'];
           times = (t is String ? RecordTimes.tryParse(t) : null) ??
               RecordTimes.none;
+        case 'deletedBy':
+          deletedBy = part['valueUri'] as String?;
+        case 'deletedSavedAt':
+          final at = part['valueInstant'];
+          deletedSavedAt = at is String && msOf(at) != null ? at : null;
       }
     }
     if (!isResourceKey(key)) {
@@ -468,6 +513,8 @@ List<DownRecord> readDownResponse(Map<String, dynamic> parameters) {
         versionId: versionId,
         json: json,
         times: times,
+        deletedBy: json == null ? deletedBy : null,
+        deletedSavedAt: json == null ? deletedSavedAt : null,
       ),
     );
   }
