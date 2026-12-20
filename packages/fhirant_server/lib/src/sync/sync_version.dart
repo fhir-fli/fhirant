@@ -49,12 +49,14 @@ const syncWrittenHookKey = 'fhirant.sync.written';
 /// [syncWrittenHookKey], only a request made in process carries it.
 const syncTombstoneMetaKey = 'fhirant.sync.tombstones';
 
-/// The request context key that lets a sync between our servers keep a
-/// DELETE of a record that stands deleted already as a second tombstone
-/// (`FhirAntDb.addTombstoneOverDelete`), set to true: the cloud server
-/// writing what a ground server it trusts sent, and a ground server
-/// writing what it took down. Only a request made in process carries it;
-/// a phone's sync never sets it.
+/// The request context key of the DELETE entries (`Set<int>`, by entry
+/// index) a sync between our servers writes over a record it read as
+/// deleted: each is kept as a second tombstone
+/// (`FhirAntDb.addTombstoneOverDelete`), and refused (412) when the record
+/// was made again since the sync read it. Set by the cloud server writing
+/// what a ground server it trusts sent, and by a ground server writing
+/// what it took down. Only a request made in process carries it; a
+/// phone's sync never sets it.
 const syncTombstoneOverDeleteKey = 'fhirant.sync.tombstoneOverDelete';
 
 /// When, and by whom, a version was first saved (fhirant_db

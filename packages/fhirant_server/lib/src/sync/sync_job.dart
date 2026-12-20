@@ -1285,9 +1285,17 @@ class Synchronizer {
     // tombstone, and whether it is a copy as sent above (fhirant_db
     // local_save.dart); a phone carries none.
     final tombstones = <int, Map<String, dynamic>>{};
+    // The deletes written over a record read as deleted
+    // (syncTombstoneOverDeleteKey).
+    final overDeleted = <int>{};
     for (final w in writes) {
       final at = entries.length;
       final vs = w.versions;
+      var present = w.replaces != null && !w.replaces!.deleted;
+      for (final (i, v) in vs.indexed) {
+        if (v.json == null && !present) overDeleted.add(at + vs.length - 1 - i);
+        present = v.json != null;
+      }
       entries.addAll(
         SyncClient.historyEntries(
           w.record.key,
@@ -1356,7 +1364,7 @@ class Synchronizer {
         context: {
           syncWrittenHookKey: keepPairs,
           syncTombstoneMetaKey: tombstones,
-          if (upAs == null) syncTombstoneOverDeleteKey: true,
+          if (upAs == null) syncTombstoneOverDeleteKey: overDeleted,
         },
       );
       final failed = answers.where((a) => a.status < 200 || a.status >= 300);

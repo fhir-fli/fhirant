@@ -1843,6 +1843,8 @@ class FhirAntDb extends FhirDb {
           ],
         ).getSingleOrNull();
         if (last == null || last.read<bool>('deleted') != true) return null;
+        // The tombstone as fhir_db 0.16.7 deleteResource writes it
+        // (fhir_dao.dart): the next version, meta with the DELETED tag.
         final next = '${BigInt.parse(latest) + BigInt.one}';
         final now = await versionStamp();
         final meta =

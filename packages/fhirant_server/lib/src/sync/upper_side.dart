@@ -779,13 +779,21 @@ _Plan _plan(
         a == null ? u.json == null : u.json != null && sameContent(a, u.json);
     final dWrites = [...d.writes];
     var own = dWrites.indexWhere((w) => same(w.json));
-    if (own < 0 && !(dWrites.isEmpty && same(before.json))) {
+    // A server's delete of a record deleted here already is its own
+    // version: kept as sent, then the delete held written again, each as
+    // a tombstone (FhirAntDb.addTombstoneOverDelete; review 2026-12-20:
+    // the cloud kept no trace of the ground's delete).
+    final deleteOverDelete = stampsTrusted && up.deleted && !before.present;
+    Write? heldAgain;
+    if (own < 0 &&
+        (deleteOverDelete || !(dWrites.isEmpty && same(before.json)))) {
       own = 0;
       dWrites.insert(0, (json: u.json, times: RecordTimes.none));
       // Nothing written by the decision: what is held is written again
       // after the copy, so the record stands as it was.
       if (dWrites.length == 1) {
-        dWrites.add((json: before.json, times: before.times));
+        heldAgain = (json: before.json, times: before.times);
+        dWrites.add(heldAgain);
       }
     }
     sentAt = own < 0 ? heldAt : writes.length + own;
@@ -806,7 +814,8 @@ _Plan _plan(
           w.json != null &&
           !identical(w.json, u.json) &&
           sameContent(w.json, before.json);
-      final redeletes = w.json == null && !up.deleted;
+      final redeletes =
+          w.json == null && (!up.deleted || identical(w, heldAgain));
       stamps.add(
         restoresHeld
             ? heldNow ?? heldStamp(before.json!, saverIdOf)
@@ -1009,8 +1018,18 @@ Future<({String? refusal, int status, int? entry})> _write(
   // local_save.dart); a delete's go in its tombstone, by entry index.
   final entries = <Map<String, dynamic>>[];
   final tombstones = <int, Map<String, dynamic>>{};
+  // The deletes written over a record read as deleted
+  // (syncTombstoneOverDeleteKey).
+  final overDeleted = <int>{};
   for (final p in plans) {
     final at = entries.length;
+    var present = p.current != null && !p.current!.deleted;
+    for (final (i, w) in p.writes.indexed) {
+      if (w.json == null && !present) {
+        overDeleted.add(at + p.writes.length - 1 - i);
+      }
+      present = w.json != null;
+    }
     entries.addAll(
       SyncClient.historyEntries(
         p.key,
@@ -1054,7 +1073,7 @@ Future<({String? refusal, int status, int? entry})> _write(
       context: {
         syncWrittenHookKey: keepTimes,
         syncTombstoneMetaKey: tombstones,
-        if (overDeletes) syncTombstoneOverDeleteKey: true,
+        if (overDeletes) syncTombstoneOverDeleteKey: overDeleted,
       },
     );
   } on SyncFailure catch (e) {

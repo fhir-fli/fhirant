@@ -1210,6 +1210,14 @@ void main() {
         final cloud = await timesOf(cloudDb);
         expect(ground.deletedAt, isNotNull);
         expect(ground.deletedAt, cloud.deletedAt);
+        // Each server holds both deletes: a tombstone saved at each
+        // delete's time.
+        Future<Set<int>> deletes(FhirAntDb db) async => {
+              for (final (hash, at) in await idsOf(db))
+                if (hash == contentHash(null)) at,
+            };
+        expect((await deletes(groundDb)).length, 2);
+        expect(await deletes(cloudDb), await deletes(groundDb));
         for (final id in await idsOf(cloudDb)) {
           expect(await idsOf(groundDb), contains(id));
         }

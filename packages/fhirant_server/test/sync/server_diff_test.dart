@@ -179,34 +179,6 @@ void main() {
     });
 
     test(
-        "a ground server's own version the cloud kept at 0 (the ground's "
-        'clock ahead) is dated 0 on the ground too (review 2026-12-20)', () {
-      final v0 = patient({'gender': 'male'}, savedAt: 1);
-      final mine = SyncVersion('2', at(30), patient({'gender': 'female'}));
-      final cloud = timesThrough([
-        SyncVersion('1', at(10), v0),
-        SyncVersion(
-          '2',
-          at(11),
-          withLocalSave(
-              patient({'gender': 'female'}), '1970-01-01T00:00:00.000Z'),
-        ),
-      ]);
-      final ground = timesThrough([
-        SyncVersion('1', at(10), v0),
-        mine,
-        SyncVersion(
-          '3',
-          at(31),
-          withLocalSave(
-              patient({'gender': 'female'}), '1970-01-01T00:00:00.000Z'),
-        ),
-      ]);
-      expect(cloud.last.fields, {'gender': 0});
-      expect(ground.last.fields, cloud.last.fields);
-    });
-
-    test(
         'a value set again by a later save is not the same version: its '
         'time is the later one', () {
       final times = timesThrough([
