@@ -52,6 +52,27 @@ const syncTombstoneMetaKey = 'fhirant.sync.tombstones';
 /// local_save.dart).
 typedef LocalStamp = ({String savedAt, String? savedBy});
 
+/// Each delete's tombstone meta in this server's history of each of
+/// [keys], by key and version id: what a delete was first saved as
+/// (fhirant_db local_save.dart), which a history Bundle does not carry.
+Future<Map<String, Map<String, Map<String, dynamic>?>>> tombstoneMetas(
+  FhirAntDb db,
+  Iterable<String> keys,
+) async {
+  final out = <String, Map<String, Map<String, dynamic>?>>{};
+  for (final key in keys) {
+    final slash = key.indexOf('/');
+    if (slash < 1) continue;
+    final type = R4ResourceType.fromString(key.substring(0, slash));
+    if (type == null) continue;
+    for (final e in await db.getHistory(type, key.substring(slash + 1))) {
+      if (!e.deleted) continue;
+      (out[key] ??= {})[e.versionId] = e.meta;
+    }
+  }
+  return out;
+}
+
 /// For each delete in this server's history of [key], by version id, when
 /// and by whom it was first deleted: its tombstone's local-save extensions
 /// (fhirant_db local_save.dart), else its delete here (the tombstone's

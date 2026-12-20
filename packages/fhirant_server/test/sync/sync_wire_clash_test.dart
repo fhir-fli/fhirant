@@ -38,6 +38,7 @@ void main() {
         key: 'MedicationRequest/m1',
         status: 200,
         versionId: '3',
+        sentAs: null,
         wrote: 2,
         deleted: false,
         clashes: const [clash, deleted],
@@ -96,6 +97,7 @@ void main() {
         key: 'Patient/p1',
         status: 200,
         versionId: '3',
+        sentAs: null,
         wrote: 1,
         deleted: false,
         clashes: [clash],
@@ -124,24 +126,49 @@ void main() {
     expect(back.above, isNull);
   });
 
-  test('a delete goes up with the times of the values it removed', () {
+  test('a version goes up with what it builds on, and no field times', () {
+    // Grey 2026-12-19: the level above works out what each version changed
+    // from its own history; the lower side sends only the version and the
+    // version above it builds on.
     final json = upRequest([
       (
         key: 'Patient/p1',
         version: const UpVersion(
           json: null,
-          changed: {},
+          changed: {'gender': 10},
           deletedAt: 40,
           replaced: {'gender': 10, 'birthDate': 20},
+          base: '7',
         ),
       ),
     ]);
+    final names = {
+      for (final p in (json['parameter'] as List).single['part'] as List)
+        (p as Map)['name'],
+    };
+    expect(names, {'key', 'deletedAt', 'base'});
     final back = readUpRequest(json);
     expect(back.problem, isNull);
-    expect(back.versions.single.version.replaced, {
-      'gender': 10,
-      'birthDate': 20,
+    expect(back.versions.single.version.base, '7');
+    expect(back.versions.single.version.deletedAt, 40);
+  });
+
+  test('a version part it does not know is refused', () {
+    // The field times a lower side once sent: no longer read, so never
+    // taken silently.
+    final json = upRequest([
+      (
+        key: 'Patient/p1',
+        version: const UpVersion(json: null, changed: {}, deletedAt: 40),
+      ),
+    ]);
+    (((json['parameter'] as List).single as Map)['part'] as List).add({
+      'name': 'field',
+      'part': [
+        {'name': 'name', 'valueString': 'gender'},
+      ],
     });
+    expect(readUpRequest(json).problem, contains('unknown part field'));
   });
 
   test('a field one side does not have goes down as absent', () {
@@ -161,6 +188,7 @@ void main() {
           key: 'Patient/p1',
           status: 200,
           versionId: '2',
+          sentAs: null,
           wrote: 1,
           deleted: false,
           clashes: const [clash],

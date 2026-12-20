@@ -25,7 +25,7 @@ OUT = 'assets/fhir_spec/fhirant-extensions.ndjson'
 MODEL = 'http://hl7.org/fhir/StructureDefinition/familymemberhistory-patient-record'
 BASE = 'http://fhirfli.dev/fhirant/StructureDefinition/'
 VERSION = '1.0.0'
-DATE = '2026-12-19'
+DATE = '2026-12-20'
 
 OURS = [
     {
@@ -103,6 +103,20 @@ OURS = [
             'with local-saved-at; absent when not known.'
         ),
         'type': [{'code': 'uri'}],
+        'context': 'Meta',
+    },
+    {
+        'id': 'local-sent-copy',
+        'name': 'LocalSentCopy',
+        'title': 'A version kept as it was sent',
+        'short': 'A version kept as sent, not the record as it stood',
+        'description': (
+            'Marks a version a server kept as a phone or server below sent '
+            'it, when the record it kept from it differs (a merge, or a '
+            'later save that won): history, not the record as it stood. '
+            'Written by the server, from a sync only; always true.'
+        ),
+        'type': [{'code': 'boolean'}],
         'context': 'Meta',
     },
 ]

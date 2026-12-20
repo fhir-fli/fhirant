@@ -3,24 +3,24 @@
 /// sync chain, the ground server the parent of the phones, and the level
 /// above decides; newest save wins).
 ///
-/// The times live in the store's own `sync_times` table, never inside the
-/// record (fhirant_db `FhirAntDb.syncTimes`): PowerSync keeps its
-/// per-field state in columns of its own, and a record that carried them
-/// would need an extension FHIR validators refuse (fhir_validation 0.13.19
-/// refused fhirant's undefined field-stamps extension on every forwarded
-/// AuditEvent, measured 2026-12-15).
+/// A server works the times out from its own history (Grey 2026-12-19):
+/// each version's fields that differ from the version before it got their
+/// value when that version was first saved, which its local-save
+/// extensions record (fhirant_db local_save.dart), or else when this store
+/// saved it. Nothing is kept per field. A phone sends its versions as they
+/// are; the level above compares them (upper_side.dart `upChain`).
 ///
-/// A version a sync wrote or decided has a row. Any other version (saved
-/// here by a client) has none, and its times are the version before it's,
-/// with each field it changed at its own save time (`meta.lastUpdated`, as
-/// the store that saved it wrote it). The times travel in the `$sync-up`
-/// and `$sync-down` operations' parameters.
+/// Until servers copy each other's whole history (fhirant PR 2b), a ground
+/// server keeps, in its `sync_times` table, the times the cloud server
+/// sends down with a record: the cloud sends only its newest version, so
+/// comparing would date every change since to the newest save.
 library;
 
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart' show sha256;
-import 'package:fhirant_db/fhirant_db.dart' show isLocalSaveExtension;
+import 'package:fhirant_db/fhirant_db.dart'
+    show isLocalSaveExtension, isSentCopyMeta, localSaveOf;
 import 'package:fhirant_server/src/sync/sync_version.dart';
 
 /// The parts of `meta` each server writes for itself. R4B http.html
@@ -219,11 +219,19 @@ int distrusted(int at, DateTime now) =>
 /// in the same order: a version's row in [rows] (`sync_times`, by version
 /// id) when its digest matches the version's content, otherwise the times
 /// of the version before it, with each field it changed, and its delete,
-/// at its own save time.
+/// at its save time ([savedAtOf]).
+///
+/// A version kept as the level below sent it (fhirant_db
+/// `localSentCopyUrl`) has its own times, but is never "the version
+/// before": the record as it stood went on from the version before the
+/// copy, and the record kept after the copy changed only what it changed
+/// over that one. [tombstones] holds each delete's tombstone meta, by
+/// version id (`tombstoneMetas`).
 List<RecordTimes> timesThrough(
   List<SyncVersion> versions,
-  Map<String, ({String hash, String times})> rows,
-) {
+  Map<String, ({String hash, String times})> rows, {
+  Map<String, Map<String, dynamic>?> tombstones = const {},
+}) {
   final out = <RecordTimes>[];
   RecordTimes? before;
   Map<String, dynamic>? beforeJson;
@@ -233,20 +241,37 @@ List<RecordTimes> timesThrough(
     if (row != null && row.hash == contentHash(v.json)) {
       times = RecordTimes.tryParse(row.times);
     }
-    times ??= _changedAt(before, beforeJson, v);
+    final meta = v.json == null ? tombstones[v.versionId] : v.json!['meta'];
+    times ??= _changedAt(before, beforeJson, v, savedAtOf(v, meta));
     out.add(times);
+    if (isSentCopyMeta(meta)) continue;
     before = times;
     beforeJson = v.json;
   }
   return out;
 }
 
+/// When [v] was first saved, in milliseconds since 1970: its local-save
+/// time ([meta], the version's or its tombstone's, fhirant_db
+/// local_save.dart), else when this server saved it. A local-save time
+/// more than [maxClockDrift] past this server's own save of it is kept as
+/// 0 ([distrusted]): the clock that wrote it was ahead.
+int savedAtOf(SyncVersion v, Object? meta) {
+  final here = v.lastUpdated.millisecondsSinceEpoch;
+  final stamp = meta is Map ? localSaveOf({'meta': meta}) : null;
+  final at = stamp == null
+      ? null
+      : DateTime.tryParse(stamp.savedAt)?.millisecondsSinceEpoch;
+  if (at == null) return here;
+  return distrusted(at, v.lastUpdated);
+}
+
 RecordTimes _changedAt(
   RecordTimes? before,
   Map<String, dynamic>? beforeJson,
   SyncVersion v,
+  int at,
 ) {
-  final at = v.lastUpdated.millisecondsSinceEpoch;
   final kept = Map<String, int>.of(before?.fields ?? const {});
   if (v.json == null) return RecordTimes(kept, deletedAt: at);
   final now = syncFields(v.json!);

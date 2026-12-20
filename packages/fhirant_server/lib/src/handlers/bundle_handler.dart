@@ -289,7 +289,9 @@ Future<Response> _processTransaction(
                     op.method != fhir.HTTPVerb.hEAD)
               (
                 key: '${op.resourceType.name}/${op.resourceId}',
-                versionId: op.notifiableResource?.meta?.versionId?.valueString,
+                versionId:
+                    op.notifiableResource?.meta?.versionId?.valueString ??
+                        op.tombstoneVersionId,
                 json: op.method == fhir.HTTPVerb.dELETE
                     ? null
                     : op.notifiableResource?.toJson(),
@@ -1179,6 +1181,7 @@ Future<_BundleOperation?> _processBundleEntry(
   fhir.Resource? createdResource;
   fhir.Resource? deletedResource;
   String? subjectBeforeDelete;
+  String? tombstoneVersionId;
   String status;
   String? location;
 
@@ -1741,6 +1744,16 @@ Future<_BundleOperation?> _processBundleEntry(
           'Bundle entry $entryIndex: Failed to delete resource',
         );
       }
+      // A sync names each version it wrote (sync_version.dart
+      // WrittenVersion): the tombstone's, read now, before a later entry
+      // of the same Bundle writes over it (review 2026-12-20: read after
+      // the Bundle, it named the record's newest version).
+      if (context[syncWrittenHookKey] is SyncWrittenHook) {
+        tombstoneVersionId = await dbInterface.latestVersionId(
+          resourceType,
+          resourceId,
+        );
+      }
 
       resultResource = null;
       status = '204';
@@ -1765,6 +1778,7 @@ Future<_BundleOperation?> _processBundleEntry(
     createdResource: createdResource,
     deletedResource: deletedResource,
     subjectBeforeDelete: subjectBeforeDelete,
+    tombstoneVersionId: tombstoneVersionId,
   );
 }
 
@@ -1784,6 +1798,7 @@ _BundleOperation _operationOf({
   fhir.Resource? createdResource,
   fhir.Resource? deletedResource,
   String? subjectBeforeDelete,
+  String? tombstoneVersionId,
 }) {
   // Build response with etag/lastModified for mutating operations
   fhir.FhirString? etag;
@@ -1824,6 +1839,7 @@ _BundleOperation _operationOf({
       _ => resultResource,
     },
     subjectBeforeDelete: subjectBeforeDelete,
+    tombstoneVersionId: tombstoneVersionId,
   );
 }
 
@@ -2147,6 +2163,7 @@ class _BundleOperation {
     this.deletedResource,
     this.notifiableResource,
     this.subjectBeforeDelete,
+    this.tombstoneVersionId,
   });
   final fhir.HTTPVerb method;
   final fhir.R4ResourceType resourceType;
@@ -2165,6 +2182,10 @@ class _BundleOperation {
   /// For a delete, the Patient id the deleted resource belonged to, read
   /// before the delete so the audit record can still name the subject.
   final String? subjectBeforeDelete;
+
+  /// For a delete a sync made, its tombstone's version id
+  /// ([SyncWrittenHook]); null otherwise.
+  final String? tombstoneVersionId;
 }
 
 /// Exception for bundle entry processing that carries an HTTP status code.

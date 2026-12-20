@@ -132,6 +132,7 @@ void main() {
         SubscriptionService.compartmentExtensionUrl,
         localSavedAtUrl,
         localSavedByUrl,
+        localSentCopyUrl,
       },
     );
     for (final d in definitions) {
@@ -272,6 +273,32 @@ void main() {
           ),
         ),
         isEmpty,
+      );
+    });
+
+    test('a copy as the server writes it validates clean', () async {
+      expect(
+        await errors(
+          withLocalSave(
+            {'resourceType': 'Patient'},
+            '2026-12-19T10:05:00.000Z',
+            savedBy: 'urn:uuid:6f1c2c1e-0f0a-4c3b-9d0e-111111111111',
+            sentCopy: true,
+          ),
+        ),
+        isEmpty,
+      );
+    });
+
+    test('a copy mark that is not a boolean is an error', () async {
+      expect(
+        await errors(
+          patient([
+            at,
+            {'url': localSentCopyUrl, 'valueString': 'yes'},
+          ]),
+        ),
+        isNotEmpty,
       );
     });
 

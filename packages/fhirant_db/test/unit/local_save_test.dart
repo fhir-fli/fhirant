@@ -93,4 +93,30 @@ void main() {
     };
     expect(withoutLocalSave(json), same(json));
   });
+
+  test('a version kept as sent carries the copy mark; no other does', () {
+    final copy = withLocalSave(
+      {'resourceType': 'Patient'},
+      at,
+      savedBy: by,
+      sentCopy: true,
+    );
+    expect(isSentCopy(copy), isTrue);
+    expect(localSaveOf(copy), (savedAt: at, savedBy: by));
+    expect(isSentCopy(withLocalSave({'resourceType': 'Patient'}, at)), isFalse);
+    // Stamping again replaces the mark with the new one.
+    expect(isSentCopy(withLocalSave(copy, at)), isFalse);
+    expect(isSentCopy(withoutLocalSave(copy)), isFalse);
+  });
+
+  test('a tombstone kept as sent carries the copy mark in its meta', () {
+    expect(
+      isSentCopyMeta({
+        'extension': localSaveExtensions(at, sentCopy: true),
+      }),
+      isTrue,
+    );
+    expect(isSentCopyMeta({'extension': localSaveExtensions(at)}), isFalse);
+    expect(isSentCopyMeta(null), isFalse);
+  });
 }
