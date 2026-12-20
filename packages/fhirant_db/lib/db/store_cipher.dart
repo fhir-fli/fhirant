@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show QueryExecutor;
 import 'package:drift/native.dart';
@@ -76,11 +77,50 @@ void applyStoreCipher(Database raw, String key) {
   if (key.isEmpty) {
     throw ArgumentError.value(key, 'key', 'must not be empty');
   }
+  _applyStoreKeyLiteral(raw, "'${key.replaceAll("'", "''")}'");
+}
+
+/// The length of a raw store key: 32 bytes, 256 bits, the only raw form
+/// SQLCipher reads as key data alone ("Example 2: Raw Key Data (Without Key
+/// Derivation)", zetetic.net/sqlcipher/sqlcipher-api: 64 hex characters
+/// "will be converted directly to 32 bytes (256 bits) of key data").
+const storeRawKeyLength = 32;
+
+/// [applyStoreCipher] for a key that is already [storeRawKeyLength] random
+/// bytes, such as a phone's store key from `Random.secure`: the key goes
+/// in as SQLCipher raw key data, `PRAGMA key = "x'<64 hex>'"`, and skips
+/// the key derivation (PBKDF2, 256,000 rounds under SQLCipher 4) that a
+/// passphrase gets. The derivation is there to slow the guessing of a
+/// passphrase a person chose; 256 random bits leave nothing to guess.
+/// Scarab measured 2026-12-20, five opens each on a laptop: 112-113 ms
+/// under the passphrase, 4 ms under the same bytes raw.
+///
+/// A key of any other length is refused: sqlite3mc's pragma page
+/// (utelle.github.io/SQLite3MultipleCiphers, config_sql_pragmas): "any
+/// value that does not exactly match the raw key format is treated as an
+/// ordinary passphrase", so a wrong length would not fail, it would quietly
+/// become a passphrase. A store written under a raw key opens only under
+/// the same raw key: the same bytes given as a passphrase are another key.
+void applyStoreCipherRawKey(Database raw, Uint8List key) {
+  if (key.length != storeRawKeyLength) {
+    throw ArgumentError.value(
+      key.length,
+      'key.length',
+      'must be $storeRawKeyLength bytes',
+    );
+  }
+  _applyStoreKeyLiteral(raw, _rawKeyLiteral(key));
+}
+
+String _rawKeyLiteral(Uint8List key) =>
+    '"x\'${key.map((b) => b.toRadixString(16).padLeft(2, '0')).join()}\'"';
+
+void _applyStoreKeyLiteral(Database raw, String keyLiteral) {
   waitForWriters(raw);
   raw
     ..execute("PRAGMA cipher = '$storeCipherScheme';")
     ..execute('PRAGMA legacy = $storeCipherLegacy;')
-    ..execute("PRAGMA key = '${key.replaceAll("'", "''")}';")
+    ..execute('PRAGMA key = $keyLiteral;')
     ..execute('PRAGMA main.journal_mode = $storeJournalMode;')
     ..execute('PRAGMA main.synchronous = $storeSynchronous;');
   raw.config.doubleQuotedStringLiterals = false;
@@ -110,3 +150,22 @@ QueryExecutor openStoreFile(File file, String key) =>
       file,
       setup: (raw) => applyStoreCipher(raw, key),
     );
+
+/// [openStoreFile] under a raw [key] of [storeRawKeyLength] bytes
+/// ([applyStoreCipherRawKey]). The length is checked here, before the
+/// isolate starts, and the setup closure captures a copy of the bytes, never
+/// the caller's list or scope.
+QueryExecutor openStoreFileRawKey(File file, Uint8List key) {
+  if (key.length != storeRawKeyLength) {
+    throw ArgumentError.value(
+      key.length,
+      'key.length',
+      'must be $storeRawKeyLength bytes',
+    );
+  }
+  final bytes = Uint8List.fromList(key);
+  return NativeDatabase.createInBackground(
+    file,
+    setup: (raw) => applyStoreCipherRawKey(raw, bytes),
+  );
+}
