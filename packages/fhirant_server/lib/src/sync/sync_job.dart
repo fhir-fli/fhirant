@@ -12,6 +12,7 @@ import 'package:fhirant_server/src/sync/record_times.dart';
 import 'package:fhirant_server/src/sync/sync_endpoint.dart';
 import 'package:fhirant_server/src/sync/sync_version.dart';
 import 'package:fhirant_server/src/sync/sync_wire.dart';
+import 'package:meta/meta.dart' show visibleForTesting;
 
 /// Resource types a sync leaves alone, each with why.
 ///
@@ -372,9 +373,68 @@ _Here _hereOf(SyncVersion v) => (
       hash: contentHash(v.json),
     );
 
-/// One record on its way down: the level above's record ([DownRecord]) and
-/// the version here it replaces (null when this side does not hold it).
-typedef _Down = ({DownRecord record, _Here? replaces});
+/// Of [above], the versions above a server took down (oldest first), the
+/// ones to write here: not the leading ones it holds already (its own,
+/// sent up and kept as they were: the same content saved at the same
+/// time, [timesThrough]), not the specification's own, and not a delete
+/// of a record that stands deleted here by then (there is no record to
+/// delete; it stays deleted). When that leaves none, and the record here
+/// ([current]) is not the newest above, the newest is written again: the
+/// record here moved on after the version it holds. [here]: this
+/// server's history of the record; [tombstones]: its tombstone metas.
+@visibleForTesting
+List<DownVersion> notHeldHere(
+  List<DownVersion> above,
+  List<SyncVersion> here,
+  Map<String, Map<String, dynamic>?> tombstones,
+) {
+  final current = here.isEmpty ? null : _hereOf(here.last);
+  final presentHere = current != null && !current.deleted;
+  final held = {
+    for (final v in here)
+      (
+        contentHash(v.json),
+        savedAtOf(
+          v,
+          v.json == null ? tombstones[v.versionId] : v.json!['meta'],
+        ),
+      ),
+  };
+  final out = <DownVersion>[];
+  var present = presentHere;
+  var leading = true;
+  for (final v in above) {
+    if (leading &&
+        held.contains((contentHash(v.json), Synchronizer._savedAtAbove(v)))) {
+      continue;
+    }
+    leading = false;
+    if (v.json != null && isSpecVersion(v.json)) continue;
+    if (v.json == null && !present) continue;
+    out.add(v);
+    present = v.json != null;
+  }
+  if (out.isEmpty && above.isNotEmpty) {
+    final newest = above.last;
+    final same = newest.json == null
+        ? !presentHere
+        : presentHere && current.hash == contentHash(newest.json);
+    if (!same && !(newest.json != null && isSpecVersion(newest.json))) {
+      out.add(newest);
+    }
+  }
+  return out;
+}
+
+/// One record on its way down: the level above's record ([DownRecord]),
+/// the version here it replaces (null when this side does not hold it),
+/// and the versions to write here, oldest first: on a phone the newest
+/// alone; on a server each version above it does not hold yet.
+typedef _Down = ({
+  DownRecord record,
+  _Here? replaces,
+  List<DownVersion> versions,
+});
 
 /// One sync of this server, the lower side, with the level above it, the
 /// peer (Grey 2026-12-15: the cloud server is the top of the chain, the
@@ -383,18 +443,20 @@ typedef _Down = ({DownRecord record, _Here? replaces});
 ///
 /// Up: every version saved here since the version the last sync left each
 /// record at (`sync_pairs`), oldest first, goes to the level above with
-/// `$sync-up` (upper_side.dart), each with the fields it changed and when
-/// (record_times.dart). The level above settles any clash and keeps the
-/// result. Versions go up (Grey 2026-12-08, HIPAA R18): the level above's
-/// history holds every version saved below.
+/// `$sync-up` (upper_side.dart) with the version above it builds on; the
+/// level above works out what each changed and when (record_times.dart),
+/// settles any clash and keeps the result. Versions go up (Grey
+/// 2026-12-08, HIPAA R18): the level above's history holds every version
+/// saved below.
 ///
-/// Down: the current record of everything the level above changed since
-/// the last sync (its `_history?_since`, R4B http.html §3.1.0.12), and of
-/// everything just sent up, comes back with `$sync-down` and replaces the
-/// copy here, with its field times; no merge here. A record saved here
-/// after the up step is left as it is and goes up next time (Simple.org:
-/// the phone never overwrites a record waiting to upload). Current records
-/// come down: this side does not get the level above's history.
+/// Down: the record of everything the level above changed since the last
+/// sync (its `_history?_since`, R4B http.html §3.1.0.12), and of everything
+/// just sent up, comes back with `$sync-down` and replaces the copy here;
+/// no merge here. A server takes every version above it does not hold yet
+/// (Grey 2026-12-19: both servers keep every version), so it works out the
+/// same field times; a phone takes the current record only. A record saved
+/// here after the up step is left as it is and goes up next time
+/// (Simple.org: the phone never overwrites a record waiting to upload).
 ///
 /// The cursors move only when every record went through: a refused one is
 /// tried again next time rather than skipped for good.
@@ -412,7 +474,7 @@ class Synchronizer {
     this.upAs,
   });
 
-  /// This server's store, for the sync bookkeeping and the field times.
+  /// This server's store, for the sync bookkeeping.
   final FhirAntDb db;
 
   /// The level above's base URL, the key of the bookkeeping.
@@ -683,7 +745,7 @@ class Synchronizer {
   /// matched that (review 2026-12-16).
   static List<String> _toRead(
     List<String> chunk,
-    Map<String, ({String? local, String? remote})> pairs,
+    Map<String, SyncPair> pairs,
     Map<String, _Seen> seen,
     Set<String> waitingBefore,
   ) =>
@@ -770,7 +832,7 @@ class Synchronizer {
   /// copy when its tombstone meta ([tombstones]) says so.
   static List<({String versionId, UpVersion version})> _versionsUp(
     List<SyncVersion> versions,
-    ({String? local, String? remote})? pair, {
+    SyncPair? pair, {
     Map<String, String>? savers,
     Map<String, LocalStamp>? deleters,
     Map<String, Map<String, dynamic>?>? tombstones,
@@ -855,7 +917,7 @@ class Synchronizer {
   /// record went through.
   Future<bool Function(String key)> _sendUp(
     List<_Up> batch,
-    Map<String, ({String? local, String? remote})> pairs,
+    Map<String, SyncPair> pairs,
     SyncClient client,
     String? saver,
   ) async {
@@ -988,7 +1050,8 @@ class Synchronizer {
         // settled record never came).
         final remote = r.sentAs ?? pairs[b.key]?.remote;
         await db.setSyncPair(peer, b.key, local: b.last, remote: remote);
-        pairs[b.key] = (local: b.last, remote: remote);
+        pairs[b.key] =
+            (local: b.last, remote: remote, took: pairs[b.key]?.took);
         through.add(b.key);
       }
       await db.clearSyncRefused(peer, through.toList());
@@ -1043,20 +1106,39 @@ class Synchronizer {
       final chunk =
           keys.sublist(at, (at + syncWireMaxKeys).clamp(0, keys.length));
       final pairs = await db.syncPairs(peer, chunk);
+      // The version above this side holds through: on a server, the newest
+      // whose history it took ([SyncPair.took]); on a phone, which takes
+      // only the newest, the one it builds on.
+      String? held(String k) =>
+          upAs == null ? pairs[k]?.took : pairs[k]?.remote;
       // A record whose newest version above is the one this side last took,
       // and that was not saved here since, is not asked for.
       final todo = [
         for (final k in chunk)
           if (activeHere.contains(k) ||
               pairs[k] == null ||
-              pairs[k]!.remote != seen[k]?.versionId ||
+              held(k) != seen[k]?.versionId ||
               (wholeHere != null && pairs[k]!.local != wholeHere[k]?.versionId))
             k,
       ];
       if (todo.isEmpty) continue;
       final List<DownRecord> records;
       try {
-        records = await remote.syncDown(todo);
+        // A server takes every version above it does not hold (Grey
+        // 2026-12-19: both servers keep every version), so it works out
+        // the same field times (record_times.dart); a phone the newest.
+        // A record this store lost (restored from before the last sync)
+        // takes its whole history again.
+        bool lost(String k) =>
+            wholeHere != null &&
+            !activeHere.contains(k) &&
+            pairs[k]?.local != wholeHere[k]?.versionId;
+        records = upAs == null
+            ? await remote.syncDown(
+                const [],
+                history: {for (final k in todo) k: lost(k) ? null : held(k)},
+              )
+            : await remote.syncDown(todo);
       } on SyncFailure catch (e) {
         for (final k in todo) {
           report.failures.add('$k: take down: $e');
@@ -1064,10 +1146,14 @@ class Synchronizer {
         _touched.addAll(todo);
         continue;
       }
+      // A server compares what came down with its own history.
       final mine = await local.histories([
         for (final r in records)
-          if (!_readHere.containsKey(r.key)) r.key,
+          if (upAs == null || !_readHere.containsKey(r.key)) r.key,
       ]);
+      final tombstonesHere = upAs == null
+          ? await tombstoneMetas(db, [for (final r in records) r.key])
+          : const <String, Map<String, Map<String, dynamic>?>>{};
       final writes = <_Down>[];
       final already = <({String key, _Here? current, DownRecord rec})>[];
       for (final rec in records) {
@@ -1080,16 +1166,16 @@ class Synchronizer {
         }
         if (rec.json != null && isSpecVersion(rec.json)) continue;
         var current = _readHere[key];
-        if (current == null) {
-          final List<SyncVersion> versions;
+        var versionsHere = const <SyncVersion>[];
+        if (current == null || upAs == null) {
           try {
-            versions = mine[key] ?? await local.history(key);
+            versionsHere = mine[key] ?? await local.history(key);
           } on SyncFailure catch (e) {
             report.failures.add('$key: read here: $e');
             _touched.add(key);
             continue;
           }
-          current = versions.isEmpty ? null : _hereOf(versions.last);
+          current ??= versionsHere.isEmpty ? null : _hereOf(versionsHere.last);
         }
         final pair = pairs[key];
         // Saved here after this record last went up: it stays, and goes up
@@ -1103,9 +1189,25 @@ class Synchronizer {
           continue;
         }
         final heldHere = current != null && !current.deleted;
-        if (rec.json == null
-            ? !heldHere
-            : heldHere && current.hash == contentHash(rec.json)) {
+        final toWrite = rec.history == null
+            ? <DownVersion>[
+                if (rec.json == null
+                    ? heldHere
+                    : !heldHere || current.hash != contentHash(rec.json))
+                  (
+                    versionId: rec.versionId ?? '',
+                    json: rec.json,
+                    deletedBy: rec.deletedBy,
+                    deletedSavedAt: rec.deletedSavedAt,
+                    sentCopy: false,
+                  ),
+              ]
+            : notHeldHere(
+                rec.history!,
+                versionsHere,
+                tombstonesHere[key] ?? const {},
+              );
+        if (toWrite.isEmpty) {
           // Already as above: its times and the pair only. A version read
           // by the up step may have been saved over since; then that save
           // stays, and goes up next time.
@@ -1119,27 +1221,18 @@ class Synchronizer {
           already.add((key: key, current: current, rec: rec));
           continue;
         }
-        writes.add((record: rec, replaces: current));
+        writes.add((record: rec, replaces: current, versions: toWrite));
       }
       // One commit for them all (measured 2026-12-15: two writes each,
       // outside a transaction, for 501 records).
       await db.transaction<void>(() async {
         for (final a in already) {
-          // A server keeps the times the level above sends down
-          // (record_times.dart); a phone settles nothing, and keeps none.
-          if (a.current != null && upAs == null) {
-            await db.setSyncTimes(
-              a.key,
-              a.current!.versionId,
-              contentHash: a.current!.hash,
-              times: a.rec.times.toJson(),
-            );
-          }
           await db.setSyncPair(
             peer,
             a.key,
             local: a.current?.versionId,
             remote: a.rec.versionId,
+            took: upAs == null ? a.rec.versionId : null,
           );
         }
       });
@@ -1160,10 +1253,22 @@ class Synchronizer {
     return newest != versionId;
   }
 
-  /// Writes [writes] here in one transaction, each with its field times in
-  /// the same commit; when the transaction is refused (a record changed
-  /// here meanwhile, 412, or one refused), one transaction each, so a
-  /// refusal holds back only its own record.
+  /// When [v], a version above, was first saved, as [savedAtOf] reads it.
+  static int _savedAtAbove(DownVersion v) {
+    if (v.json == null) return msOf(v.deletedSavedAt) ?? 0;
+    final stamp = localSaveOf(v.json);
+    final meta = v.json!['meta'];
+    return msOf(stamp?.savedAt) ??
+        msOf(meta is Map ? meta['lastUpdated'] : null) ??
+        0;
+  }
+
+  /// Writes [writes] here in one history Bundle (R4B http.html
+  /// §3.1.0.11.4, applied as a transaction): each record's versions in the
+  /// order they were saved above, the oldest over the version here it
+  /// replaces. When the Bundle is refused (a record changed here
+  /// meanwhile, 412, or one refused), one Bundle each, so a refusal holds
+  /// back only its own record.
   Future<void> _writeHere(List<_Down> writes) async {
     if (writes.isEmpty) return;
     stillHeld?.call();
@@ -1173,44 +1278,46 @@ class Synchronizer {
     }
   }
 
-  /// One transaction of [writes]; whether it was written. A lone write's
-  /// refusal is recorded.
+  /// One history Bundle of [writes]; whether it was written. A lone
+  /// write's refusal is recorded.
   Future<bool> _writeTogether(List<_Down> writes) async {
-    final entries = [
-      for (final w in writes)
-        {
-          if (w.record.json != null) 'resource': w.record.json,
-          'request': {
-            'method': w.record.json == null ? 'DELETE' : 'PUT',
-            'url': w.record.key,
-            if (w.replaces != null && !w.replaces!.deleted)
-              'ifMatch': 'W/"${w.replaces!.versionId}"',
-          },
-        },
-    ];
-    // A server keeps when a delete was first saved in its tombstone
-    // (fhirant_db local_save.dart); a phone carries none.
-    final tombstones = <int, Map<String, dynamic>>{
-      if (upAs == null)
-        for (final (i, w) in writes.indexed)
-          if (w.record.json == null && w.record.times.deletedAt != null)
-            i: {
-              'extension': localSaveExtensions(
-                w.record.deletedSavedAt ??
-                    DateTime.fromMillisecondsSinceEpoch(
-                      w.record.times.deletedAt!,
-                      isUtc: true,
-                    ).toIso8601String(),
-                savedBy: w.record.deletedBy,
-              ),
-            },
-    };
+    final entries = <Map<String, dynamic>>[];
+    // A server keeps when, and by whom, a delete was first saved in its
+    // tombstone, and whether it is a copy as sent above (fhirant_db
+    // local_save.dart); a phone carries none.
+    final tombstones = <int, Map<String, dynamic>>{};
+    for (final w in writes) {
+      final at = entries.length;
+      final vs = w.versions;
+      entries.addAll(
+        SyncClient.historyEntries(
+          w.record.key,
+          [for (final v in vs) SyncVersion(v.versionId, DateTime(0), v.json)],
+          ifMatch: w.replaces != null && !w.replaces!.deleted
+              ? w.replaces!.versionId
+              : null,
+        ),
+      );
+      if (upAs != null) continue;
+      for (final (i, v) in vs.indexed) {
+        if (v.json != null || v.deletedSavedAt == null) continue;
+        // historyEntries lists them newest first.
+        tombstones[at + vs.length - 1 - i] = {
+          'extension': localSaveExtensions(
+            v.deletedSavedAt!,
+            savedBy: v.deletedBy,
+            sentCopy: v.sentCopy,
+          ),
+        };
+      }
+    }
     final versionIds = <String, String>{};
-    Future<void> keepTimes(List<WrittenVersion> written) async {
-      final byKey = {for (final w in writes) w.record.key: w.record};
+    Future<void> keepPairs(List<WrittenVersion> written) async {
+      final byKey = {for (final w in writes) w.record.key: w};
+      final count = <String, int>{};
       for (final v in written) {
-        final rec = byKey[v.key];
-        if (rec == null) throw StateError('${v.key}: not one sent');
+        if (!byKey.containsKey(v.key)) throw StateError('${v.key}: not sent');
+        count[v.key] = (count[v.key] ?? 0) + 1;
         final slash = v.key.indexOf('/');
         final versionId = v.versionId ??
             await db.latestVersionId(
@@ -1218,12 +1325,14 @@ class Synchronizer {
               v.key.substring(slash + 1),
             );
         if (versionId == null) throw StateError('${v.key}: no version');
-        if (upAs == null) {
-          await db.setSyncTimes(
-            v.key,
-            versionId,
-            contentHash: contentHash(v.json),
-            times: rec.times.toJson(),
+        versionIds[v.key] = versionId;
+      }
+      for (final w in writes) {
+        final key = w.record.key;
+        if (count[key] != w.versions.length) {
+          throw StateError(
+            '$key: the Bundle wrote ${count[key] ?? 0} versions, '
+            'not ${w.versions.length}',
           );
         }
         // The pair in the same commit as the record: written after it, a
@@ -1231,11 +1340,11 @@ class Synchronizer {
         // nobody, held back for good (review 2026-12-16).
         await db.setSyncPair(
           peer,
-          v.key,
-          local: versionId,
-          remote: rec.versionId,
+          key,
+          local: versionIds[key],
+          remote: w.record.versionId,
+          took: upAs == null ? w.record.versionId : null,
         );
-        versionIds[v.key] = versionId;
       }
     }
 
@@ -1243,10 +1352,10 @@ class Synchronizer {
     int? refusedStatus;
     try {
       final answers = await local.bundle(
-        'transaction',
+        'history',
         entries,
         context: {
-          syncWrittenHookKey: keepTimes,
+          syncWrittenHookKey: keepPairs,
           syncTombstoneMetaKey: tombstones,
         },
       );

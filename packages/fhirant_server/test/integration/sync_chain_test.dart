@@ -14,7 +14,9 @@ import 'package:fhirant_server/src/auth/device_identity.dart';
 import 'package:fhirant_server/src/fhirant_server.dart';
 import 'package:fhirant_server/src/sync/audit_forwarder.dart';
 import 'package:fhirant_server/src/sync/main_server_sync.dart';
+import 'package:fhirant_server/src/sync/record_times.dart';
 import 'package:fhirant_server/src/sync/sync_job.dart';
+import 'package:fhirant_server/src/sync/sync_version.dart';
 import 'package:http/http.dart' as http;
 import 'package:test/test.dart';
 
@@ -317,6 +319,48 @@ void main() {
   /// Every store: the cloud, the ground and each phone.
   List<FhirAntDb> everyStore() =>
       [cloudDb, groundDb, for (final p in phones) p.db];
+
+  /// [db]'s history of Patient/p1, oldest first, with its tombstone metas.
+  Future<(List<SyncVersion>, Map<String, Map<String, dynamic>?>)> versionsOf(
+    FhirAntDb db,
+  ) async {
+    final h = (await db.getHistory(fhir.R4ResourceType.Patient, 'p1'))
+        .toList()
+        .reversed;
+    return (
+      [
+        for (final e in h)
+          SyncVersion(
+            e.versionId,
+            e.lastUpdated,
+            e.deleted ? null : e.resource!.toJson(),
+          ),
+      ],
+      {
+        for (final e in h)
+          if (e.deleted) e.versionId: e.meta,
+      },
+    );
+  }
+
+  /// Each version of [db]'s Patient/p1 as one version is told from another
+  /// across servers: its content and when it was first saved.
+  Future<List<(String, int)>> idsOf(FhirAntDb db) async {
+    final (vs, tombs) = await versionsOf(db);
+    return [
+      for (final v in vs)
+        (
+          contentHash(v.json),
+          savedAtOf(v, v.json == null ? tombs[v.versionId] : v.json!['meta']),
+        ),
+    ];
+  }
+
+  /// The field times [db] works out for Patient/p1 from its own history.
+  Future<RecordTimes> timesOf(FhirAntDb db) async {
+    final (vs, tombs) = await versionsOf(db);
+    return timesThrough(vs, tombstones: tombs).last;
+  }
 
   test(
       'a record saved on a phone reaches the ground, the cloud and the '
@@ -1072,6 +1116,72 @@ void main() {
       );
       expect(r.keys.toSet(), {'resourceType', 'id', 'meta', 'gender'});
     }
+  });
+
+  group('the cloud server sends the ground every version (PR 2b)', () {
+    test(
+        'a cloud save made before the ground sent its own reaches the '
+        "ground's history, and both work out the same field times", () async {
+      await savePatient(groundDb, {'gender': 'male'});
+      expect(await syncGround(), isNull);
+      // Both set gender female: the cloud first, with a phone number, then
+      // the ground, before it sends. The cloud keeps the ground's version
+      // as sent, then its own again (gender was the cloud's first).
+      await savePatient(cloudDb, {
+        'gender': 'female',
+        'telecom': [
+          {'system': 'phone', 'value': '0772 000 111'},
+        ],
+      });
+      await savePatient(groundDb, {'gender': 'female'});
+      expect(await syncGround(), isNull);
+      final cloudIds = await idsOf(cloudDb);
+      final groundIds = await idsOf(groundDb);
+      for (final id in cloudIds) {
+        expect(groundIds, contains(id));
+      }
+      expect((await patient(groundDb))?['telecom'], isNotNull);
+      expect((await timesOf(groundDb)).fields, (await timesOf(cloudDb)).fields);
+      expect(
+        (await timesOf(groundDb)).deletedAt,
+        (await timesOf(cloudDb)).deletedAt,
+      );
+    });
+
+    test(
+        "the ground's own versions, kept above as they were, are not written "
+        'here again', () async {
+      await savePatient(groundDb, {'gender': 'male'});
+      await savePatient(groundDb, {'gender': 'male', 'birthDate': '1990'});
+      expect(await syncGround(), isNull);
+      expect(await syncGround(), isNull);
+      expect(await historyOf(groundDb, 'birthDate'), ['1990', null]);
+      expect(await idsOf(cloudDb), await idsOf(groundDb));
+    });
+
+    test(
+        "a ground server that sends a phone delete up holds the cloud's "
+        'later edit after it, with the same times', () async {
+      final d = await newPhone('D');
+      await savePatient(groundDb, {'birthDate': '1990-01-01'});
+      expect(await syncGround(), isNull);
+      await syncPhone(d);
+      await runZoned(
+        () => d.db.deleteResource(fhir.R4ResourceType.Patient, 'p1'),
+        zoneValues: {savedByZoneKey: d.person.id},
+      );
+      await syncPhone(d);
+      await savePatient(cloudDb, {'birthDate': '1995-05-05'});
+      expect(await syncGround(), isNull);
+      for (final id in await idsOf(cloudDb)) {
+        expect(await idsOf(groundDb), contains(id));
+      }
+      expect((await timesOf(groundDb)).fields, (await timesOf(cloudDb)).fields);
+      expect(
+        (await timesOf(groundDb)).deletedAt,
+        (await timesOf(cloudDb)).deletedAt,
+      );
+    });
   });
 
   group('a phone delete that loses to a later edit (review 2026-12-20)', () {

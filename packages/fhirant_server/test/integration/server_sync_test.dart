@@ -890,8 +890,13 @@ void main() {
             ),
             (method, path) => null,
             refuseBody: (body) =>
-                body.contains('"type":"transaction"') &&
-                ((jsonDecode(body) as Map)['entry'] as List).length > 1,
+                body.contains('"type":"history"') &&
+                {
+                      for (final e
+                          in (jsonDecode(body) as Map)['entry'] as List)
+                        ((e as Map)['request'] as Map)['url'],
+                    }.length >
+                    1,
           ),
         ),
       );
@@ -987,7 +992,7 @@ void main() {
             null,
           ),
           (method, path) => null,
-          refuseBody: (body) => body.contains('"type":"transaction"'),
+          refuseBody: (body) => body.contains('"type":"history"'),
         ),
       );
       final first = await run(local: failing);
@@ -1068,17 +1073,21 @@ void main() {
     }
 
     // This side syncs with the peer as its level above now. Its own
-    // versions since go up once more (birthDate 1981 lost to the peer's
-    // later 1982 and goes into the peer's history first, HIPAA R18); the
-    // record stays as agreed, and the sync after that writes nothing.
+    // versions since go up once more, the peer's among them as this side
+    // holds them; the two agree, and the sync after that writes nothing.
     // Two servers each the level above of the other is not a deployment
-    // shape (Grey 2026-12-09); only the agreement is asserted here.
+    // shape (Grey 2026-12-09); only the agreement is asserted here. Which
+    // value they agree on is not: neither is registered with the other to
+    // say when what it passes on was saved (`audit_forwarder`), so each
+    // version it passes back is dated by its own write of it, and the
+    // order of those writes decides (measured 2026-12-20: 1982 or 1981 by
+    // run, on main as on this change).
     await sync();
-    for (final db in [here.db, there.db]) {
-      final p = (await read(db, 'p1'))!;
-      expect(p['gender'], 'male');
-      expect(p['birthDate'], '1982');
-    }
+    final agreed = (await read(here.db, 'p1'))!;
+    expect(agreed['gender'], 'male');
+    expect(agreed['birthDate'], anyOf('1982', '1981-01-01'));
+    expect((await read(there.db, 'p1'))!['birthDate'], agreed['birthDate']);
+    expect((await read(there.db, 'p1'))!['gender'], 'male');
     final r = await sync();
     expect(count(r, 'writtenToPeer'), 0);
     expect(count(r, 'writtenHere'), 0);

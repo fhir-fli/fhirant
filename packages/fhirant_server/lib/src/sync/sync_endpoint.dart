@@ -519,19 +519,26 @@ class SyncClient {
     return readUpResponse(_parameters(reply, r'$sync-up'));
   }
 
-  /// The level above's current record and field times of each of [keys]
-  /// (at most [syncWireMaxKeys]), with `$sync-down` (sync_wire.dart). A
-  /// refusal of the whole call, or an answer naming something that is not
-  /// a record, is a [SyncFailure].
-  Future<List<DownRecord>> syncDown(List<String> keys) async {
+  /// The level above's current record of each of [keys], and of each key
+  /// of [history] with every version after the one it names (null: every
+  /// version), at most [syncWireMaxKeys] in all, with `$sync-down`
+  /// (sync_wire.dart). A refusal of the whole call, or an answer naming
+  /// something that is not a record, is a [SyncFailure].
+  Future<List<DownRecord>> syncDown(
+    List<String> keys, {
+    Map<String, String?> history = const {},
+  }) async {
     final reply = await endpoint.send(
       'POST',
       r'$sync-down',
       headers: {'content-type': 'application/fhir+json'},
-      body: jsonEncode(downRequest(keys)),
+      body: jsonEncode(downRequest(keys, history: history)),
     );
     try {
-      return readDownResponse(_parameters(reply, r'$sync-down'));
+      return readDownResponse(
+        _parameters(reply, r'$sync-down'),
+        withHistory: history.keys.toSet(),
+      );
     } on FormatException catch (e) {
       throw SyncFailure(r'$sync-down: ' '${e.message}');
     }

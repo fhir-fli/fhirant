@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_server/src/sync/decide.dart';
-import 'package:fhirant_server/src/sync/record_times.dart';
 import 'package:fhirant_server/src/sync/sync_wire.dart';
 import 'package:test/test.dart';
 
@@ -255,9 +254,9 @@ void main() {
                 status: 200,
                 versionId: '3',
                 json: null,
-                times: RecordTimes.none,
                 deletedBy: 'urn:uuid:00000000-0000-4000-8000-0000000000aa',
                 deletedSavedAt: '2026-12-19T10:05:00.123Z',
+                history: null,
               ),
             ]),
           ),
@@ -268,6 +267,130 @@ void main() {
         'urn:uuid:00000000-0000-4000-8000-0000000000aa',
       );
       expect(back.single.deletedSavedAt, '2026-12-19T10:05:00.123Z');
+    });
+
+    test(
+        'a server asks for a history since a version, and gets each version '
+        'with its delete and copy marks', () {
+      final asked = readDownRequest(
+        jsonDecode(
+          jsonEncode(
+            downRequest(
+              ['Patient/a'],
+              history: {'Patient/b': '4', 'Patient/c': null},
+            ),
+          ),
+        ) as Map<String, dynamic>,
+      );
+      expect(asked.problem, isNull);
+      expect(asked.keys, ['Patient/a', 'Patient/b', 'Patient/c']);
+      expect(asked.history, {'Patient/b': '4', 'Patient/c': null});
+      final p = {'resourceType': 'Patient', 'id': 'b'};
+      final back = readDownResponse(
+        jsonDecode(
+          jsonEncode(
+            downResponse([
+              (
+                key: 'Patient/b',
+                status: 200,
+                versionId: '7',
+                json: p,
+                deletedBy: null,
+                deletedSavedAt: null,
+                history: [
+                  (
+                    versionId: '5',
+                    json: null,
+                    deletedBy: 'urn:uuid:00000000-0000-4000-8000-0000000000aa',
+                    deletedSavedAt: '2026-12-19T10:05:00.123Z',
+                    sentCopy: true,
+                  ),
+                  (
+                    versionId: '7',
+                    json: p,
+                    deletedBy: null,
+                    deletedSavedAt: null,
+                    sentCopy: false,
+                  ),
+                ],
+              ),
+            ]),
+          ),
+        ) as Map<String, dynamic>,
+        withHistory: {'Patient/b'},
+      );
+      expect(back.single.history, hasLength(2));
+      expect(back.single.history!.first.sentCopy, isTrue);
+      expect(
+        back.single.history!.first.deletedSavedAt,
+        '2026-12-19T10:05:00.123Z',
+      );
+      expect(back.single.history!.last.json, p);
+    });
+
+    test('a version of another record in a history is refused', () {
+      expect(
+        () => readDownResponse(
+          {
+            'resourceType': 'Parameters',
+            'parameter': [
+              {
+                'name': 'record',
+                'part': [
+                  {'name': 'key', 'valueString': 'Patient/b'},
+                  {'name': 'status', 'valueInteger': 200},
+                  {
+                    'name': 'version',
+                    'part': [
+                      {'name': 'versionId', 'valueString': '1'},
+                      {
+                        'name': 'resource',
+                        'resource': {'resourceType': 'Patient', 'id': 'x'},
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+          withHistory: {'Patient/b'},
+        ),
+        throwsFormatException,
+      );
+    });
+
+    test('a history part it does not know, or a key asked twice, is refused',
+        () {
+      Map<String, dynamic> req(List<Map<String, dynamic>> ps) =>
+          {'resourceType': 'Parameters', 'parameter': ps};
+      expect(
+        readDownRequest(
+          req([
+            {
+              'name': 'history',
+              'part': [
+                {'name': 'key', 'valueString': 'Patient/b'},
+                {'name': 'until', 'valueString': '3'},
+              ],
+            },
+          ]),
+        ).problem,
+        contains('until'),
+      );
+      expect(
+        readDownRequest(
+          req([
+            {'name': 'key', 'valueString': 'Patient/b'},
+            {
+              'name': 'history',
+              'part': [
+                {'name': 'key', 'valueString': 'Patient/b'},
+              ],
+            },
+          ]),
+        ).problem,
+        contains('twice'),
+      );
     });
   });
 }

@@ -224,7 +224,7 @@ class Clash {
 }
 
 /// One version the level above writes: the record ([json], null for a
-/// delete) and its times, the row `sync_times` gets.
+/// delete) and its times as the decision left them.
 typedef Write = ({Map<String, dynamic>? json, RecordTimes times});
 
 /// What the level above does with one version sent up: the versions it

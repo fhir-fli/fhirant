@@ -32,10 +32,11 @@ typedef WrittenVersion = ({
 
 /// Work a sync runs inside the store's transaction of a transaction or
 /// history Bundle it sends to this server in process, with what the Bundle
-/// wrote, oldest first: it records each version's field times
-/// (record_times.dart) in the same commit, so a version and its times are
-/// kept together or not at all. A throw rolls the whole Bundle back. Put on
-/// the request's context under [syncWrittenHookKey]; a request from the
+/// wrote, oldest first: it records what the sync keeps of each version
+/// (the version ids written, the sync's pair) in the same commit, so a
+/// version and that record are kept together or not at all. A throw rolls
+/// the whole Bundle back. Put on the request's context under
+/// [syncWrittenHookKey]; a request from the
 /// network cannot carry it.
 typedef SyncWrittenHook = Future<void> Function(List<WrittenVersion> written);
 

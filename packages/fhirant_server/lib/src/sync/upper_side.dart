@@ -111,14 +111,13 @@ Future<
 }
 
 /// What this server holds of a record, from its [versions] here (oldest
-/// first) and their `sync_times` [rows].
+/// first).
 ///
 /// The specification's own copy (spec_tag.dart) has no times: each server
 /// loads it at set-up, so its time says when that server was set up, not
 /// when anyone changed it, and any change from below is newer.
 Held heldOf(
-  List<SyncVersion> versions,
-  Map<String, ({String hash, String times})> rows, {
+  List<SyncVersion> versions, {
   Map<String, Map<String, dynamic>?> tombstones = const {},
 }) {
   if (versions.isEmpty) return Held.nothing;
@@ -128,7 +127,7 @@ Held heldOf(
   }
   return Held(
     current.json,
-    timesThrough(versions, rows, tombstones: tombstones).last,
+    timesThrough(versions, tombstones: tombstones).last,
     exists: true,
   );
 }
@@ -248,8 +247,8 @@ List<ChainedUp> upChain(
 /// (sync_wire.dart [readUpRequest]) record by record, oldest first, and
 /// keeps the result here. Every record's writes go in one history Bundle
 /// (R4B http.html §3.1.0.11.4, applied as a transaction), each record's
-/// oldest entry with `If-Match` on the version read, and the field times
-/// are kept in the same commit ([SyncWrittenHook]). When that Bundle is
+/// oldest entry with `If-Match` on the version read, and the version ids
+/// written are kept in the same commit ([SyncWrittenHook]). When that Bundle is
 /// refused, each record's writes go in a Bundle of their own; a record
 /// changed here between the read and the write (412) is read and settled
 /// once more. Answers what it did with
@@ -281,10 +280,6 @@ Future<Response> syncUpHandler(
   final client = _asCaller(request, router);
   final keys = byKey.keys.toList();
   final histories = await _histories(client, keys);
-  // The times the cloud server sent down with a record, kept by a ground
-  // server (record_times.dart); none on the cloud server, or for a record
-  // no take-down wrote.
-  final rows = await db.syncTimes(keys);
   final tombstones = await tombstoneMetas(db, keys);
   final now = clock();
   // Who saved what, by name, for the clashes kept for review.
@@ -318,7 +313,6 @@ Future<Response> syncUpHandler(
   _Plan settle(
     String key,
     ({List<SyncVersion>? versions, String? refusal, int status}) history,
-    Map<String, ({String hash, String times})>? row,
     DateTime at, {
     Set<int> leaveOut = const {},
   }) {
@@ -331,11 +325,7 @@ Future<Response> syncUpHandler(
     final versions = history.versions ?? const <SyncVersion>[];
     final chain = upChain(
       versions,
-      timesThrough(
-        versions,
-        row ?? const {},
-        tombstones: tombstones[key] ?? const {},
-      ),
+      timesThrough(versions, tombstones: tombstones[key] ?? const {}),
       sent,
       base: byKey[key]!.first.base,
       trusted: stampsTrusted,
@@ -345,7 +335,6 @@ Future<Response> syncUpHandler(
       key,
       [for (final c in chain) c.up],
       history,
-      row,
       at,
       tombstones: tombstones[key] ?? const {},
       sentIndex: [for (final c in chain) kept[c.index]],
@@ -366,7 +355,7 @@ Future<Response> syncUpHandler(
 
   final plans = <String, _Plan>{};
   for (final key in keys) {
-    plans[key] = settle(key, histories[key]!, rows[key], now);
+    plans[key] = settle(key, histories[key]!, now);
   }
   // Every record's writes in one Bundle, applied whole, rather than a
   // Bundle each. When it is refused, each record goes on its own, so a
@@ -382,13 +371,11 @@ Future<Response> syncUpHandler(
     var plan = plans[key]!;
     if (plan.result == null && !written) {
       var history = histories[key]!;
-      var row = rows[key];
       var at = now;
       var outcome = await _write(db, client, [plan], now);
       if (outcome.status == 412) {
         // Changed here meanwhile: read it again and settle once more.
         history = (await _histories(client, [key]))[key]!;
-        row = (await db.syncTimes([key]))[key];
         tombstones[key] = (await tombstoneMetas(db, [key]))[key] ?? {};
         // Who saved and deleted what here, as read again: a save or delete
         // made here meanwhile is among it.
@@ -398,7 +385,7 @@ Future<Response> syncUpHandler(
           deleters[key] = await deletersOf(db, key, savers[key]);
         }
         at = clock();
-        plan = settle(key, history, row, at);
+        plan = settle(key, history, at);
         if (plan.result == null) {
           outcome = await _write(db, client, [plan], now);
         }
@@ -433,7 +420,7 @@ Future<Response> syncUpHandler(
         // other changes, and what is written and what is listed as lost
         // agree (review 2026-12-20: the writes of the first settling with
         // the second's clashes listed a value as kept that was not).
-        plan = settle(key, history, row, at, leaveOut: leftOut);
+        plan = settle(key, history, at, leaveOut: leftOut);
         if (plan.result != null) break;
         outcome = await _write(db, client, [plan], now);
       }
@@ -593,7 +580,6 @@ List<Clash> planClashes(
       key,
       ups,
       (versions: versions, refusal: null, status: 200),
-      null,
       now,
       caller: caller,
       callerIsServer: callerIsServer,
@@ -617,7 +603,6 @@ List<LocalStamp> planStamps(
       key,
       ups,
       (versions: versions, refusal: null, status: 200),
-      null,
       now,
       caller: callerId,
       callerIsServer: callerId == null,
@@ -632,7 +617,6 @@ _Plan _plan(
   String key,
   List<UpVersion> ups,
   ({List<SyncVersion>? versions, String? refusal, int status}) history,
-  Map<String, ({String hash, String times})>? rows,
   DateTime now, {
   required String? caller,
   required bool callerIsServer,
@@ -662,7 +646,7 @@ _Plan _plan(
       ),
     );
   }
-  var held = heldOf(versions, rows ?? const {}, tombstones: tombstones);
+  var held = heldOf(versions, tombstones: tombstones);
   final writes = <Write>[];
   final clashes = <Clash>[];
   // Who saved each held value: the version here that gave the field the
@@ -670,7 +654,7 @@ _Plan _plan(
   // in this call gave it that time.
   final historyTimes = versions.isEmpty
       ? const <RecordTimes>[]
-      : timesThrough(versions, rows ?? const {}, tombstones: tombstones);
+      : timesThrough(versions, tombstones: tombstones);
   final byCaller = <String, int>{};
   String? savedHere(String field, int? at) {
     if (at == null) return null;
@@ -973,8 +957,8 @@ String _instant(int? ms) => DateTime.fromMillisecondsSinceEpoch(
 
 /// Writes [plans]' versions in one history Bundle (R4B http.html
 /// §3.1.0.11.4, applied as a transaction), each record's oldest entry
-/// carrying `If-Match` on the version read, and their field times in the
-/// same commit ([SyncWrittenHook]). Sets each plan's newest version; the
+/// carrying `If-Match` on the version read, and the version ids written in
+/// the same commit ([SyncWrittenHook]). Sets each plan's newest version; the
 /// refusal and its status when the Bundle was refused.
 Future<({String? refusal, int status, int? entry})> _write(
   FhirAntDb db,
@@ -1120,10 +1104,11 @@ int? _entryOf(String? answer) {
   }
 }
 
-/// `POST [base]/$sync-down`: the current record and field times of each
-/// key asked for ([readDownRequest], at most [syncWireMaxKeys]), as the
-/// caller may read them; a key never held here is its 404, one the caller
-/// may not read its refusal.
+/// `POST [base]/$sync-down`: the current record of each key asked for
+/// ([readDownRequest], at most [syncWireMaxKeys]), as the caller may read
+/// them, and to a server that asked, the versions of its history after the
+/// one it names; a key never held here is its 404, one the caller may not
+/// read its refusal.
 Future<Response> syncDownHandler(
   Request request, {
   required FhirAntDb db,
@@ -1135,15 +1120,22 @@ Future<Response> syncDownHandler(
   if (parsed.problem != null) {
     return outcomeResponse(400, 'invalid', parsed.problem!);
   }
-  final client = _asCaller(request, router);
-  final histories = await _histories(client, parsed.keys);
-  final rows = await db.syncTimes(parsed.keys);
-  final tombstones = await tombstoneMetas(db, parsed.keys);
   // A person's phone never carries the local-save extensions (Grey
-  // 2026-12-19); a server below keeps them on its own history, so a
-  // version saved here goes down with its save here.
+  // 2026-12-19), nor this server's history: it takes the newest version.
   final claims = request.context['auth_user'];
   final toPhone = claims is Map && claims['person_id'] != null;
+  if (toPhone && parsed.history.isNotEmpty) {
+    return outcomeResponse(
+      400,
+      'invalid',
+      "a phone takes each record's newest version, not its history",
+    );
+  }
+  final client = _asCaller(request, router);
+  final histories = await _histories(client, parsed.keys);
+  final tombstones = await tombstoneMetas(db, parsed.keys);
+  // A server below keeps the local-save extensions on its own history, so
+  // a version saved here goes down with its save here.
   final savers = toPhone
       ? const <String, Map<String, String>>{}
       : await db.versionSavers(parsed.keys);
@@ -1159,52 +1151,55 @@ Future<Response> syncDownHandler(
   for (final key in parsed.keys) {
     final h = histories[key]!;
     final versions = h.versions;
-    if (versions == null) {
+    if (versions == null || versions.isEmpty) {
       records.add(
         (
           key: key,
-          status: h.status,
+          status: versions == null ? h.status : 404,
           versionId: null,
           json: null,
-          times: RecordTimes.none,
           deletedBy: null,
           deletedSavedAt: null,
+          history: null,
         ),
       );
       continue;
     }
-    if (versions.isEmpty) {
-      records.add(
-        (
-          key: key,
-          status: 404,
-          versionId: null,
-          json: null,
-          times: RecordTimes.none,
-          deletedBy: null,
-          deletedSavedAt: null,
-        ),
-      );
-      continue;
+    // A delete going down to a server: when and by whom it was first
+    // deleted.
+    final deleters = toPhone || !versions.any((v) => v.deleted)
+        ? const <String, LocalStamp>{}
+        : await deletersOf(db, key, savers[key]);
+    List<DownVersion>? history;
+    if (parsed.history.containsKey(key)) {
+      // Every version after the one the server below names; all of them
+      // when it names none, or one this server does not hold.
+      final since = parsed.history[key];
+      final at = since == null
+          ? -1
+          : versions.lastIndexWhere((v) => v.versionId == since);
+      history = [
+        for (final v in versions.skip(at + 1))
+          (
+            versionId: v.versionId,
+            json: down(key, v.json),
+            deletedBy: deleters[v.versionId]?.savedBy,
+            deletedSavedAt: deleters[v.versionId]?.savedAt,
+            sentCopy:
+                v.deleted && isSentCopyMeta(tombstones[key]?[v.versionId]),
+          ),
+      ];
     }
-    // A deleted record going down to a server: when and by whom it was
-    // first deleted.
-    final deleted = toPhone || !versions.last.deleted
-        ? null
-        : (await deletersOf(db, key, savers[key]))[versions.last.versionId];
+    final last = versions.last;
     records.add(
       (
         key: key,
         status: 200,
-        versionId: versions.last.versionId,
-        json: down(key, versions.last.json),
-        times: timesThrough(
-          versions,
-          rows[key] ?? const {},
-          tombstones: tombstones[key] ?? const {},
-        ).last,
-        deletedBy: deleted?.savedBy,
-        deletedSavedAt: deleted?.savedAt,
+        versionId: last.versionId,
+        json: down(key, last.json),
+        deletedBy: deleters[last.versionId]?.savedBy,
+        deletedSavedAt: deleters[last.versionId]?.savedAt,
+        history: history,
       ),
     );
   }

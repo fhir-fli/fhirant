@@ -4,15 +4,14 @@
 /// same way by the lower side, which sends them, and the level above, which
 /// answers them.
 ///
-/// The field times travel here, as operation parameters, and not inside the
-/// records (Grey 2026-12-15): a record keeps only what a clinician saved.
+/// No field times travel: each level works them out from the versions it
+/// holds (record_times.dart; Grey 2026-12-19).
 library;
 
 import 'dart:convert';
 
 import 'package:fhir_r4/fhir_r4.dart' show R4ResourceType;
 import 'package:fhirant_server/src/sync/decide.dart';
-import 'package:fhirant_server/src/sync/record_times.dart';
 import 'package:fhirant_server/src/utils/fhir_id.dart';
 
 /// The most keys one `$sync-down` asks for, and one `$sync-up` sends: the
@@ -344,49 +343,121 @@ List<UpResult> readUpResponse(Map<String, dynamic> parameters) => [
           }(),
     ];
 
+/// One version of a record in `$sync-down`'s `history`, as the level above
+/// holds it: [versionId] there, [json] (null: a delete), and for a delete
+/// who deleted it where it was first deleted and when ([deletedBy],
+/// [deletedSavedAt]), and whether its tombstone is the level above's copy
+/// of a delete as sent to it ([sentCopy]). Any other version carries its
+/// local-save extensions in its own meta (fhirant_db local_save.dart).
+typedef DownVersion = ({
+  String versionId,
+  Map<String, dynamic>? json,
+  String? deletedBy,
+  String? deletedSavedAt,
+  bool sentCopy,
+});
+
 /// One record as `$sync-down` gives it: its current version id and record
-/// (null when deleted) and that version's times; [status] is 200 for a
-/// record held (deleted included), and the level above's refusal
-/// otherwise (404: it never had it).
+/// (null when deleted); [status] is 200 for a record held (deleted
+/// included), and the level above's refusal otherwise (404: it never had
+/// it).
 ///
 /// [deletedBy], [deletedSavedAt]: for a deleted record going down to a
 /// server, who deleted it where it was first deleted, and when (fhirant_db
 /// local_save.dart).
+///
+/// [history]: to a server that asked for it, every version above after the
+/// one it named (oldest first; the newest is the current version), so it
+/// holds every version as the level above does (Grey 2026-12-19). Null to
+/// a phone, which takes only the newest.
 typedef DownRecord = ({
   String key,
   int status,
   String? versionId,
   Map<String, dynamic>? json,
-  RecordTimes times,
   String? deletedBy,
   String? deletedSavedAt,
+  List<DownVersion>? history,
 });
 
-/// `$sync-down`'s input.
-Map<String, dynamic> downRequest(List<String> keys) => {
+/// `$sync-down`'s input: [keys], each record's newest version; or, from a
+/// server, the keys of [history] with every version after the one each
+/// names (null: every version).
+Map<String, dynamic> downRequest(
+  List<String> keys, {
+  Map<String, String?> history = const {},
+}) =>
+    {
       'resourceType': 'Parameters',
       'parameter': [
         for (final k in keys) {'name': 'key', 'valueString': k},
+        for (final MapEntry(key: k, value: since) in history.entries)
+          {
+            'name': 'history',
+            'part': [
+              {'name': 'key', 'valueString': k},
+              if (since != null) {'name': 'since', 'valueString': since},
+            ],
+          },
       ],
     };
 
-/// `$sync-down`'s input read, or why it cannot be.
-({List<String> keys, String? problem}) readDownRequest(
-  Map<String, dynamic> parameters,
-) {
+/// `$sync-down`'s input read, or why it cannot be: every key asked for, and
+/// of those asked with their history, the version each names.
+({List<String> keys, Map<String, String?> history, String? problem})
+    readDownRequest(Map<String, dynamic> parameters) {
   final keys = <String>[];
+  final history = <String, String?>{};
+  ({List<String> keys, Map<String, String?> history, String? problem}) bad(
+    String problem,
+  ) =>
+      (keys: keys, history: history, problem: problem);
   for (final p in _params(parameters)) {
-    final key = p['valueString'];
-    if (p['name'] != 'key' || !isResourceKey(key)) {
-      return (keys: keys, problem: 'each parameter is a key, Type/id');
+    switch (p['name']) {
+      case 'key':
+        final key = p['valueString'];
+        if (!isResourceKey(key)) return bad('a key is Type/id');
+        keys.add(key as String);
+      case 'history':
+        Object? key;
+        String? since;
+        for (final part in _parts(p)) {
+          switch (part['name']) {
+            case 'key':
+              key = part['valueString'];
+            case 'since':
+              final v = part['valueString'];
+              if (v is! String || !fhirIdGrammar.hasMatch(v)) {
+                return bad('since is a version id');
+              }
+              since = v;
+            default:
+              return bad('unknown part ${part['name']} of history');
+          }
+        }
+        if (!isResourceKey(key)) return bad('a key is Type/id');
+        keys.add(key! as String);
+        history[key as String] = since;
+      default:
+        return bad('each parameter is a key or a history');
     }
-    keys.add(key as String);
   }
   if (keys.length > syncWireMaxKeys) {
-    return (keys: keys, problem: 'at most $syncWireMaxKeys keys');
+    return bad('at most $syncWireMaxKeys keys');
   }
-  return (keys: keys, problem: null);
+  if (keys.toSet().length != keys.length) return bad('a key asked twice');
+  return (keys: keys, history: history, problem: null);
 }
+
+List<Map<String, dynamic>> _deleteParts(
+  String? deletedBy,
+  String? deletedSavedAt,
+) =>
+    [
+      if (deletedBy != null) {'name': 'deletedBy', 'valueUri': deletedBy},
+      if (deletedSavedAt != null)
+        {'name': 'deletedSavedAt', 'valueInstant': deletedSavedAt},
+    ];
 
 /// `$sync-down`'s output.
 Map<String, dynamic> downResponse(List<DownRecord> records) => {
@@ -401,20 +472,36 @@ Map<String, dynamic> downResponse(List<DownRecord> records) => {
               if (r.versionId != null)
                 {'name': 'versionId', 'valueString': r.versionId},
               if (r.json != null) {'name': 'resource', 'resource': r.json},
-              {'name': 'times', 'valueString': r.times.toJson()},
-              if (r.deletedBy != null)
-                {'name': 'deletedBy', 'valueUri': r.deletedBy},
-              if (r.deletedSavedAt != null)
-                {'name': 'deletedSavedAt', 'valueInstant': r.deletedSavedAt},
+              if (r.json == null)
+                ..._deleteParts(r.deletedBy, r.deletedSavedAt),
+              for (final v in r.history ?? const <DownVersion>[])
+                {
+                  'name': 'version',
+                  'part': [
+                    {'name': 'versionId', 'valueString': v.versionId},
+                    if (v.json != null)
+                      {'name': 'resource', 'resource': v.json}
+                    else ...[
+                      ..._deleteParts(v.deletedBy, v.deletedSavedAt),
+                      if (v.sentCopy)
+                        {'name': 'sentCopy', 'valueBoolean': true},
+                    ],
+                  ],
+                },
             ],
           },
       ],
     };
 
 /// `$sync-down`'s output read. A record whose key is not a type and id, or
-/// whose resource is not that record, is a [FormatException]: the key
-/// becomes a request path here.
-List<DownRecord> readDownResponse(Map<String, dynamic> parameters) {
+/// whose resource, or one of its versions, is not that record, is a
+/// [FormatException]: the key becomes a request path here. [withHistory]:
+/// the keys asked with their history, whose records carry a list, empty
+/// when nothing is newer.
+List<DownRecord> readDownResponse(
+  Map<String, dynamic> parameters, {
+  Set<String> withHistory = const {},
+}) {
   final out = <DownRecord>[];
   for (final p in _params(parameters)) {
     if (p['name'] != 'record') continue;
@@ -422,9 +509,9 @@ List<DownRecord> readDownResponse(Map<String, dynamic> parameters) {
     var status = 0;
     String? versionId;
     Map<String, dynamic>? json;
-    var times = RecordTimes.none;
     String? deletedBy;
     String? deletedSavedAt;
+    final history = <DownVersion>[];
     for (final part in _parts(p)) {
       switch (part['name']) {
         case 'key':
@@ -435,22 +522,22 @@ List<DownRecord> readDownResponse(Map<String, dynamic> parameters) {
           versionId = part['valueString'] as String?;
         case 'resource':
           json = part['resource'] as Map<String, dynamic>?;
-        case 'times':
-          final t = part['valueString'];
-          times = (t is String ? RecordTimes.tryParse(t) : null) ??
-              RecordTimes.none;
         case 'deletedBy':
           deletedBy = part['valueUri'] as String?;
         case 'deletedSavedAt':
           final at = part['valueInstant'];
           deletedSavedAt = at is String && msOf(at) != null ? at : null;
+        case 'version':
+          history.add(_downVersion(part));
       }
     }
     if (!isResourceKey(key)) {
       throw FormatException('a record names "$key", not a type and id');
     }
-    if (json != null && '${json['resourceType']}/${json['id']}' != key) {
-      throw FormatException('the record given for $key is not $key');
+    for (final r in [json, for (final v in history) v.json]) {
+      if (r != null && '${r['resourceType']}/${r['id']}' != key) {
+        throw FormatException('the record given for $key is not $key');
+      }
     }
     out.add(
       (
@@ -458,11 +545,44 @@ List<DownRecord> readDownResponse(Map<String, dynamic> parameters) {
         status: status,
         versionId: versionId,
         json: json,
-        times: times,
         deletedBy: json == null ? deletedBy : null,
         deletedSavedAt: json == null ? deletedSavedAt : null,
+        history: withHistory.contains(key) ? history : null,
       ),
     );
   }
   return out;
+}
+
+DownVersion _downVersion(Map<String, dynamic> p) {
+  String? versionId;
+  Map<String, dynamic>? json;
+  String? deletedBy;
+  String? deletedSavedAt;
+  var sentCopy = false;
+  for (final part in _parts(p)) {
+    switch (part['name']) {
+      case 'versionId':
+        versionId = part['valueString'] as String?;
+      case 'resource':
+        json = part['resource'] as Map<String, dynamic>?;
+      case 'deletedBy':
+        deletedBy = part['valueUri'] as String?;
+      case 'deletedSavedAt':
+        final at = part['valueInstant'];
+        deletedSavedAt = at is String && msOf(at) != null ? at : null;
+      case 'sentCopy':
+        sentCopy = part['valueBoolean'] == true;
+    }
+  }
+  if (versionId == null || !fhirIdGrammar.hasMatch(versionId)) {
+    throw FormatException('a version names "$versionId", not a version id');
+  }
+  return (
+    versionId: versionId,
+    json: json,
+    deletedBy: json == null ? deletedBy : null,
+    deletedSavedAt: json == null ? deletedSavedAt : null,
+    sentCopy: json == null && sentCopy,
+  );
 }

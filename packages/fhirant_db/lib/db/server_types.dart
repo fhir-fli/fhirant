@@ -439,3 +439,12 @@ class PersonPhone {
   /// The username of the person's account here, once there is one.
   final String? username;
 }
+
+/// Where the last `$sync` with a peer left one record (`sync_pairs`):
+/// [local], the version here it went through; [remote], the peer's
+/// version the next version sent builds on (`$sync-up` `base`: the peer's
+/// version of what this side sent); [took], on a server, the peer's newest
+/// version whose history this side holds through (`$sync-down` `since`).
+/// They differ when the peer kept what was sent as a copy, or had saved
+/// versions this side has not taken yet: those come down from [took].
+typedef SyncPair = ({String? local, String? remote, String? took});

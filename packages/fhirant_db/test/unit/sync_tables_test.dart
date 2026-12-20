@@ -62,6 +62,7 @@ void main() {
         (
           local: '2',
           remote: '5',
+          took: null,
         ),
       );
       expect(
@@ -69,7 +70,36 @@ void main() {
         (
           local: '9',
           remote: null,
+          took: null,
         ),
+      );
+    });
+
+    test(
+        'the version taken down is kept until one is given: an upload moves '
+        'only what the next version builds on', () async {
+      await db.setSyncPair(
+        'http://a',
+        'Patient/x',
+        local: '1',
+        remote: '4',
+        took: '4',
+      );
+      await db.setSyncPair('http://a', 'Patient/x', local: '2', remote: '6');
+      expect(
+        await db.syncPair('http://a', 'Patient/x'),
+        (local: '2', remote: '6', took: '4'),
+      );
+      await db.setSyncPair(
+        'http://a',
+        'Patient/x',
+        local: '3',
+        remote: '7',
+        took: '7',
+      );
+      expect(
+        (await db.syncPairs('http://a', ['Patient/x']))['Patient/x'],
+        (local: '3', remote: '7', took: '7'),
       );
     });
 
@@ -80,8 +110,8 @@ void main() {
       expect(
         await db.syncPairs('http://a', ['Patient/x', 'Patient/y', 'Patient/z']),
         {
-          'Patient/x': (local: '1', remote: '2'),
-          'Patient/y': (local: null, remote: '3'),
+          'Patient/x': (local: '1', remote: '2', took: null),
+          'Patient/y': (local: null, remote: '3', took: null),
         },
       );
       expect(await db.syncPairs('http://a', const []), isEmpty);
@@ -282,57 +312,6 @@ void main() {
       expect(q.code, isNull);
       expect(q.diagnostics, isNull);
       expect(q.answer, 'not JSON');
-    });
-
-    test('field times are kept per version, read by key, replaced on write',
-        () async {
-      await db.setSyncTimes(
-        'Patient/x',
-        '1',
-        contentHash: 'h1',
-        times: '{"f":{"gender":1}}',
-      );
-      await db.setSyncTimes(
-        'Patient/x',
-        '2',
-        contentHash: 'h2',
-        times: '{"f":{"gender":2}}',
-      );
-      await db.setSyncTimes(
-        'Patient/x',
-        '2',
-        contentHash: 'h2b',
-        times: '{"f":{"gender":3}}',
-      );
-      await db.setSyncTimes(
-        'Patient/y',
-        '1',
-        contentHash: 'h',
-        times: '{}',
-      );
-      final rows = await db.syncTimes(['Patient/x', 'Patient/z']);
-      expect(rows.keys, ['Patient/x']);
-      expect(
-        rows['Patient/x']!['1'],
-        (hash: 'h1', times: '{"f":{"gender":1}}'),
-      );
-      expect(
-        rows['Patient/x']!['2'],
-        (hash: 'h2b', times: '{"f":{"gender":3}}'),
-      );
-      // More keys than one query's 400.
-      final many = await db.syncTimes([
-        for (var i = 0; i < 900; i++) 'Patient/n$i',
-        'Patient/y',
-      ]);
-      expect(many.keys, ['Patient/y']);
-    });
-
-    test(
-        'field times travel with a backup: neither device-only nor '
-        'server state', () {
-      expect(FhirAntDb.deviceOnlyTables, isNot(contains('sync_times')));
-      expect(FhirAntDb.serverStateTables, isNot(contains('sync_times')));
     });
 
     test('the newest version id counts a delete', () async {

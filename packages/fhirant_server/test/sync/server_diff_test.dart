@@ -1,9 +1,15 @@
+import 'dart:convert';
+
+import 'package:drift/native.dart';
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/sync/decide.dart';
 import 'package:fhirant_server/src/sync/record_times.dart';
+import 'package:fhirant_server/src/sync/sync_job.dart';
 import 'package:fhirant_server/src/sync/sync_version.dart';
-import 'package:fhirant_server/src/sync/sync_wire.dart' show msOf;
+import 'package:fhirant_server/src/sync/sync_wire.dart'
+    show DownVersion, downRequest, msOf;
 import 'package:fhirant_server/src/sync/upper_side.dart';
+import 'package:shelf/shelf.dart';
 import 'package:test/test.dart';
 
 /// A server works out what each version changed from its own history
@@ -42,7 +48,6 @@ void main() {
             patient({'gender': 'male', 'birthDate': '1990'}, savedAt: 5),
           ),
         ],
-        const {},
       );
       expect(times.last.fields, {'gender': ms(1), 'birthDate': ms(5)});
     });
@@ -75,7 +80,6 @@ void main() {
             patient({'gender': 'male', 'birthDate': '1990'}, savedAt: 9),
           ),
         ],
-        const {},
       );
       expect(times[2].fields, {'gender': ms(3), 'birthDate': ms(9)});
       expect(times.last.fields, {'gender': ms(1), 'birthDate': ms(9)});
@@ -87,7 +91,6 @@ void main() {
           SyncVersion('1', at(10), patient({'gender': 'male'}, savedAt: 1)),
           SyncVersion('2', at(20), null),
         ],
-        const {},
         tombstones: {
           '2': {'extension': localSaveExtensions(instant(4))},
         },
@@ -95,14 +98,68 @@ void main() {
       expect(times.last.deletedAt, ms(4));
     });
 
-    test('a local save more than five minutes past its save here is 0', () {
+    test(
+        'a save time ahead of this server is kept as the server that settled '
+        'it kept it: this clock may run behind (PR 2b)', () {
+      // The server that settled a version keeps a time past its own clock
+      // as 0 (_trusting); judged again here, a ground server whose clock
+      // runs behind the cloud's would take the cloud's times as 0.
       final times = timesThrough(
         [
-          SyncVersion('1', at(10), patient({'gender': 'male'}, savedAt: 16))
+          SyncVersion('1', at(10), patient({'gender': 'male'}, savedAt: 16)),
         ],
-        const {},
       );
-      expect(times.last.fields, {'gender': 0});
+      expect(times.last.fields, {'gender': ms(16)});
+    });
+
+    test(
+        "a ground server's version the cloud kept after its own, and as a "
+        'copy, gives the times the cloud has (PR 2b)', () {
+      // Both set gender female: the ground at 5, the cloud at 3, before the
+      // ground's arrived. The cloud kept the ground's as a copy and its own
+      // again after it (gender at 3). The ground holds its own version,
+      // then the cloud's history since: the times are the cloud's.
+      final v0 = patient({'gender': 'male'}, savedAt: 1);
+      final mine = patient({'gender': 'female'}, savedAt: 5);
+      final theirs = patient(
+        {
+          'gender': 'female',
+          'telecom': [
+            {'system': 'phone', 'value': '1'},
+          ],
+        },
+        savedAt: 3,
+      );
+      final cloud = [
+        SyncVersion('1', at(10), v0),
+        SyncVersion('2', at(11), theirs),
+        SyncVersion(
+          '3',
+          at(12),
+          withLocalSave(mine, instant(5), sentCopy: true),
+        ),
+        SyncVersion('4', at(12), theirs),
+      ];
+      final ground = [
+        SyncVersion('1', at(10), v0),
+        SyncVersion('2', at(12), mine),
+        for (final v in cloud.skip(1))
+          SyncVersion('${int.parse(v.versionId) + 1}', at(13), v.json),
+      ];
+      final above = timesThrough(cloud).last.fields;
+      expect(above, {'gender': ms(3), 'telecom': ms(3)});
+      expect(timesThrough(ground).last.fields, above);
+    });
+
+    test(
+        'a value set again by a later save is not the same version: its '
+        'time is the later one', () {
+      final times = timesThrough([
+        SyncVersion('1', at(10), patient({'gender': 'male'}, savedAt: 1)),
+        SyncVersion('2', at(10), patient({'gender': 'female'}, savedAt: 2)),
+        SyncVersion('3', at(10), patient({'gender': 'male'}, savedAt: 3)),
+      ]);
+      expect(times.last.fields, {'gender': ms(3)});
     });
   });
 
@@ -114,7 +171,7 @@ void main() {
         patient({'gender': 'male', 'birthDate': '1990'}, savedAt: 2),
       ),
     ];
-    final times = timesThrough(history, const {});
+    final times = timesThrough(history);
     Map<String, dynamic> sent(Map<String, dynamic> fields, int minutes) =>
         patient({
           ...fields,
@@ -298,7 +355,7 @@ void main() {
     ];
     final chain = upChain(
       cloud,
-      timesThrough(cloud, const {}),
+      timesThrough(cloud),
       [UpVersion(json: groundVersion, changed: const {})],
       base: '1',
       trusted: true,
@@ -306,9 +363,80 @@ void main() {
     final up = chain.single.up.distrustingAfter(at(120));
     expect(up.changed, {'gender': 0});
     final d = decide(
-      Held(cloud.last.json, timesThrough(cloud, const {}).last, exists: true),
+      Held(cloud.last.json, timesThrough(cloud).last, exists: true),
       up,
     );
     expect(d.after.json?['gender'], 'female');
+  });
+
+  group('what a server writes of the history taken down (PR 2b)', () {
+    DownVersion above(String id, Map<String, dynamic>? json) => (
+          versionId: id,
+          json: json,
+          deletedBy: null,
+          deletedSavedAt: json == null ? instant(9) : null,
+          sentCopy: false,
+        );
+    final mine = patient({'gender': 'male'}, savedAt: 2);
+    final theirs = patient({'gender': 'female'}, savedAt: 3);
+
+    test('its own versions at the start are not written again', () {
+      expect(
+        notHeldHere(
+          [above('7', mine), above('8', theirs)],
+          [SyncVersion('1', at(2), mine)],
+          const {},
+        ).map((v) => v.versionId),
+        ['8'],
+      );
+    });
+
+    test(
+        'when it holds them all but the record here moved on, the newest '
+        'above is written again', () {
+      expect(
+        notHeldHere(
+          [above('7', mine)],
+          [SyncVersion('1', at(2), mine), SyncVersion('2', at(4), theirs)],
+          const {},
+        ).map((v) => v.versionId),
+        ['7'],
+      );
+    });
+
+    test('a delete of a record deleted here by then is not written', () {
+      expect(
+        notHeldHere(
+          [above('7', null), above('8', null), above('9', theirs)],
+          [SyncVersion('1', at(2), mine)],
+          const {},
+        ).map((v) => v.versionId),
+        ['7', '9'],
+      );
+    });
+  });
+
+  test("a person's phone may not take a record's history", () async {
+    final db = FhirAntDb(NativeDatabase.memory());
+    addTearDown(db.close);
+    final request = Request(
+      'POST',
+      Uri.parse(r'http://localhost/$sync-down'),
+      body: jsonEncode(
+        downRequest(const [], history: {'Patient/p1': null}),
+      ),
+      context: {
+        'auth_user': {
+          'person_id': 'urn:uuid:00000000-0000-4000-8000-000000000001',
+        },
+      },
+    );
+    final r = await syncDownHandler(
+      request,
+      db: db,
+      router: (_) => throw StateError('not reached'),
+    );
+    expect(r.statusCode, 400);
+    expect(await r.readAsString(), contains('newest version'));
   });
 }
