@@ -229,6 +229,7 @@ void main() {
                 json: null,
                 times: RecordTimes.none,
                 deletedBy: 'urn:uuid:00000000-0000-4000-8000-0000000000aa',
+                deletedSavedAt: '2026-12-19T10:05:00.123Z',
               ),
             ]),
           ),
@@ -238,6 +239,7 @@ void main() {
         back.single.deletedBy,
         'urn:uuid:00000000-0000-4000-8000-0000000000aa',
       );
+      expect(back.single.deletedSavedAt, '2026-12-19T10:05:00.123Z');
     });
   });
 }

@@ -772,7 +772,7 @@ class Synchronizer {
     Map<String, ({String hash, String times})> rows,
     ({String? local, String? remote})? pair, {
     Map<String, String>? savers,
-    Map<String, String?>? deleters,
+    Map<String, LocalStamp>? deleters,
   }) {
     final times = timesThrough(versions, rows);
     final from = pair?.local == null
@@ -793,7 +793,8 @@ class Synchronizer {
               changed: const {},
               deletedAt: times[i].deletedAt,
               replaced: before.fields,
-              deletedBy: deleters?[v.versionId],
+              deletedBy: deleters?[v.versionId]?.savedBy,
+              deletedSavedAt: deleters?[v.versionId]?.savedAt,
             ),
           ),
         );
@@ -1167,10 +1168,11 @@ class Synchronizer {
           if (w.record.json == null && w.record.times.deletedAt != null)
             i: {
               'extension': localSaveExtensions(
-                DateTime.fromMillisecondsSinceEpoch(
-                  w.record.times.deletedAt!,
-                  isUtc: true,
-                ).toIso8601String(),
+                w.record.deletedSavedAt ??
+                    DateTime.fromMillisecondsSinceEpoch(
+                      w.record.times.deletedAt!,
+                      isUtc: true,
+                    ).toIso8601String(),
                 savedBy: w.record.deletedBy,
               ),
             },

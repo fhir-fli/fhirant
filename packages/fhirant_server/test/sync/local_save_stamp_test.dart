@@ -49,7 +49,7 @@ void main() {
     expect(stamps, [(savedAt: instant(ago(10)), savedBy: 'nurse-b')]);
   });
 
-  test('a phone\'s delete: its time and the caller', () {
+  test("a phone's delete: its time and the caller", () {
     final stamps = planStamps(
       key,
       [
@@ -67,7 +67,7 @@ void main() {
     expect(stamps, [(savedAt: instant(ago(5)), savedBy: 'nurse-b')]);
   });
 
-  test('a server\'s are kept as it sends them, a delete\'s too', () {
+  test("a server's are kept as it sends them, a delete's too", () {
     final carried = withLocalSave(
       order('active', v: '7', at: ago(10)),
       instant(ago(30)),
@@ -82,6 +82,7 @@ void main() {
         held,
         now,
         callerId: null,
+        stampsTrusted: true,
       ),
       [(savedAt: instant(ago(30)), savedBy: 'person-a')],
     );
@@ -99,6 +100,7 @@ void main() {
         held,
         now,
         callerId: null,
+        stampsTrusted: true,
       ),
       [(savedAt: instant(ago(5)), savedBy: 'person-a')],
     );
@@ -135,7 +137,7 @@ void main() {
     ]);
   });
 
-  test('a delete written again after a losing edit keeps the delete\'s save',
+  test("a delete written again after a losing edit keeps the delete's save",
       () {
     final stamps = planStamps(
       key,
@@ -150,7 +152,7 @@ void main() {
       now,
       callerId: 'nurse-b',
       saverIdOf: (_) => 'doctor-here',
-      deleterOf: (_) => 'doctor-here',
+      deleterOf: (_) => (savedAt: instant(ago(40)), savedBy: 'doctor-here'),
     );
     final delete = (savedAt: instant(ago(10)), savedBy: 'nurse-b');
     expect(stamps, [
@@ -180,10 +182,104 @@ void main() {
       deletedHere,
       now,
       callerId: 'nurse-b',
-      deleterOf: (v) => v == '2' ? 'doctor-here' : null,
+      // The tombstone's own record of its delete, as first made.
+      deleterOf: (v) =>
+          v == '2' ? (savedAt: instant(ago(12)), savedBy: 'doctor-here') : null,
     );
     expect(stamps, [
       (savedAt: instant(ago(20)), savedBy: 'nurse-b'),
+      (savedAt: instant(ago(12)), savedBy: 'doctor-here'),
+    ]);
+  });
+
+  test('a caller that is no relaying server cannot set them either', () {
+    final forged = withLocalSave(
+      order('active', v: '2', at: ago(10)),
+      '2001-01-01T00:00:00.000Z',
+      savedBy: 'person-a',
+    );
+    expect(
+      planStamps(
+        key,
+        [
+          UpVersion(json: forged, changed: {'status': ago(10)}),
+          UpVersion(
+            json: null,
+            changed: const {},
+            deletedAt: ago(5),
+            deletedBy: 'person-a',
+            deletedSavedAt: '2001-01-01T00:00:00.000Z',
+          ),
+        ],
+        held,
+        now,
+        callerId: null,
+      ),
+      [
+        (savedAt: instant(ago(10)), savedBy: null),
+        (savedAt: instant(ago(5)), savedBy: null),
+      ],
+    );
+  });
+
+  test("a server's delete keeps its own time, past the clock drift too", () {
+    // A phone's clock ran ahead: the main server kept its delete's time
+    // as 0 among its times, and its own as the phone sent it in the
+    // tombstone, and sends both on.
+    final ahead = now.add(const Duration(hours: 1)).millisecondsSinceEpoch;
+    expect(
+      planStamps(
+        key,
+        [
+          UpVersion(
+            json: null,
+            changed: const {},
+            deletedAt: 0,
+            deletedBy: 'person-a',
+            deletedSavedAt: instant(ahead),
+          ),
+        ],
+        held,
+        now,
+        callerId: null,
+        stampsTrusted: true,
+        // A time of 0 loses: the delete is written first, then the
+        // record held.
+      ).first,
+      (savedAt: instant(ahead), savedBy: 'person-a'),
+    );
+  });
+
+  test(
+      'field by field: an edit that loses every field leaves the held '
+      "record's own save on it", () {
+    Map<String, dynamic> patient(String birthDate, String v, int at) => {
+          'resourceType': 'Patient',
+          'id': 'p1',
+          'meta': {'versionId': v, 'lastUpdated': instant(at)},
+          'birthDate': birthDate,
+        };
+    final stamps = planStamps(
+      'Patient/p1',
+      [
+        UpVersion(
+          json: patient('1980-01-01', '5', ago(30)),
+          changed: {'birthDate': ago(30)},
+        ),
+      ],
+      [
+        SyncVersion(
+          '1',
+          DateTime.fromMillisecondsSinceEpoch(ago(10), isUtc: true),
+          patient('1990-01-01', '1', ago(10)),
+        ),
+      ],
+      now,
+      callerId: 'nurse-b',
+      saverIdOf: (v) => v == '1' ? 'doctor-here' : null,
+    );
+    expect(stamps, [
+      (savedAt: instant(ago(30)), savedBy: 'nurse-b'),
       (savedAt: instant(ago(10)), savedBy: 'doctor-here'),
     ]);
   });

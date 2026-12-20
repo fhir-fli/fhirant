@@ -48,12 +48,16 @@ const syncWrittenHookKey = 'fhirant.sync.written';
 /// [syncWrittenHookKey], only a request made in process carries it.
 const syncTombstoneMetaKey = 'fhirant.sync.tombstones';
 
-/// For each delete in this server's history of [key], by version id, who
-/// deleted it where it was first deleted: its tombstone's local-save
-/// extensions (fhirant_db local_save.dart), else the person who deleted it
-/// here ([savers], `FhirAntDb.versionSavers`). Only a server reads this, to
-/// send its deletes on with their deleter.
-Future<Map<String, String?>> deletersOf(
+/// When, and by whom, a version was first saved (fhirant_db
+/// local_save.dart).
+typedef LocalStamp = ({String savedAt, String? savedBy});
+
+/// For each delete in this server's history of [key], by version id, when
+/// and by whom it was first deleted: its tombstone's local-save extensions
+/// (fhirant_db local_save.dart), else its delete here (the tombstone's
+/// lastUpdated, by its person here, [savers]: `FhirAntDb.versionSavers`).
+/// Only a server reads this, to send its deletes on as they were made.
+Future<Map<String, LocalStamp>> deletersOf(
   FhirAntDb db,
   String key,
   Map<String, String>? savers,
@@ -61,12 +65,14 @@ Future<Map<String, String?>> deletersOf(
   final slash = key.indexOf('/');
   final type = R4ResourceType.fromString(key.substring(0, slash));
   if (type == null) return const {};
-  final out = <String, String?>{};
+  final out = <String, LocalStamp>{};
   for (final e in await db.getHistory(type, key.substring(slash + 1))) {
     if (!e.deleted) continue;
-    final own = localSaveOf({'meta': e.meta});
-    out[e.versionId] =
-        own == null ? (savers ?? const {})[e.versionId] : own.savedBy;
+    out[e.versionId] = localSaveOf({'meta': e.meta}) ??
+        (
+          savedAt: e.lastUpdated.toUtc().toIso8601String(),
+          savedBy: (savers ?? const {})[e.versionId],
+        );
   }
   return out;
 }

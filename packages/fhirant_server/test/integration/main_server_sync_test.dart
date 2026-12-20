@@ -10,8 +10,10 @@ import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/device_identity.dart';
 import 'package:fhirant_server/src/fhirant_server.dart';
 import 'package:fhirant_server/src/sync/audit_forwarder.dart';
+import 'package:fhirant_server/src/sync/decide.dart';
 import 'package:fhirant_server/src/sync/main_server_sync.dart';
 import 'package:fhirant_server/src/sync/sync_job.dart';
+import 'package:fhirant_server/src/sync/sync_wire.dart';
 import 'package:http/http.dart' as http;
 import 'package:shelf/shelf.dart';
 import 'package:test/test.dart';
@@ -613,6 +615,49 @@ void main() {
               localSave(v.toJson()['meta'] as Map<String, dynamic>?), isEmpty);
         }
       }
+    });
+
+    test('not taken from an account that is no relaying server', () async {
+      // The administrator's token names no person and no server.
+      final at = DateTime.now().toUtc().millisecondsSinceEpoch;
+      final forged = withLocalSave(
+        {
+          'resourceType': 'Patient',
+          'id': 'lf',
+          'meta': {
+            'lastUpdated': DateTime.fromMillisecondsSinceEpoch(at, isUtc: true)
+                .toIso8601String(),
+          },
+          'gender': 'female',
+        },
+        '2001-01-01T00:00:00.000Z',
+        savedBy: _amina.id,
+      );
+      final r = await toMainServer.post(
+        Uri.parse('$mainServerBase/\$sync-up'),
+        headers: {
+          'Authorization': 'Bearer $mainServerAdmin',
+          'Content-Type': 'application/fhir+json',
+        },
+        body: jsonEncode(
+          upRequest([
+            (
+              key: 'Patient/lf',
+              version: UpVersion(
+                json: forged,
+                changed: {'gender': at},
+                createdAt: at,
+              ),
+            ),
+          ]),
+        ),
+      );
+      expect(r.statusCode, 200, reason: r.body);
+      final stored = localSave(
+        (await read(mainServerDb, 'lf'))!['meta'] as Map<String, dynamic>,
+      );
+      expect(stored['saved-at'], isNot('2001-01-01T00:00:00.000Z'));
+      expect(stored['saved-by'], isNull);
     });
 
     test('not taken from any other client', () async {
