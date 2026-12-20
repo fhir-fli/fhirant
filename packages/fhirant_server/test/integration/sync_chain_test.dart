@@ -1131,5 +1131,22 @@ void main() {
       // The cloud keeps the delete as the ground sent it, as a copy.
       expect(await history(cloudDb), contains((true, true)));
     });
+
+    test(
+        "the ground's copy of the delete reaching a cloud that deleted it "
+        'too: nothing refused, and the edit kept above', () async {
+      final d = await newPhone('D');
+      await savePatient(groundDb, {'birthDate': '1990-01-01'});
+      expect(await syncGround(), isNull);
+      await syncPhone(d);
+      await deleteOn(d);
+      await savePatient(groundDb, {'birthDate': '1995-05-05'});
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      await cloudDb.deleteResource(fhir.R4ResourceType.Patient, 'p1');
+      await syncPhone(d);
+      expect(await syncGround(), isNull);
+      expect(await groundDb.syncRefused(cloudBase), isEmpty);
+      expect(await historyOf(cloudDb, 'birthDate'), contains('1995-05-05'));
+    });
   });
 }

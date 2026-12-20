@@ -409,9 +409,9 @@ Future<Response> syncUpHandler(
       // Android SDK sends the corrected object. Not the newest: that is
       // the record as it stands, and the record is refused.
       //
-      // The versions kept are written as they were settled: each holds
-      // every change before it, so the record ends as the newest sent.
-      // The values that lost are those to the versions kept (review
+      // The rest is settled again without it: each version holds every
+      // change before it, so the record ends as the newest sent, and the
+      // values that lost are those to the versions kept (review
       // 2026-12-19: a value the left-out version replaced was listed as
       // lost to it, a value never stored).
       final leftOut = <int>{};
@@ -428,8 +428,13 @@ Future<Response> syncUpHandler(
         // builds on next (`sentAs`): without it the record is refused.
         if (plan.isSentAs(bad)) break;
         leftOut.add(plan.sentIndexOf(bad));
-        final kept = settle(key, history, row, at, leaveOut: leftOut);
-        plan = plan.without(bad, clashes: kept.clashes);
+        // Settled again without it: the next version is compared with the
+        // one before the left-out one, so it carries the left-out one's
+        // other changes, and what is written and what is listed as lost
+        // agree (review 2026-12-20: the writes of the first settling with
+        // the second's clashes listed a value as kept that was not).
+        plan = settle(key, history, row, at, leaveOut: leftOut);
+        if (plan.result != null) break;
         outcome = await _write(db, client, [plan], now);
       }
       if (plan.result == null && outcome.refusal != null) {
@@ -538,21 +543,6 @@ class _Plan {
       entry == null || entry < 0 || entry >= writes.length
           ? null
           : writes.length - 1 - entry;
-
-  /// This plan without its write at [index], the values that lost being
-  /// [clashes]; the record ends as it did.
-  _Plan without(int index, {required List<Clash> clashes}) => _Plan(
-        key,
-        [...writes]..removeAt(index),
-        current,
-        held,
-        clashes,
-        upOf: [...upOf]..removeAt(index),
-        stamps: [...stamps]..removeAt(index),
-        copies: [...copies]..removeAt(index),
-        sentAs: sentAs == null || sentAs! < index ? sentAs : sentAs! - 1,
-        sentAsBefore: sentAsBefore,
-      );
 
   _Plan refused(int status, String detail) => _Plan.answered(
         key,
@@ -777,7 +767,10 @@ _Plan _plan(
       // A server's copy of a version as sent to it: settled there (its
       // values lost or were merged there, and are listed there), so kept
       // here as history only (Grey 2026-12-19: both servers keep every
-      // version).
+      // version). A delete of a record not here now has no tombstone to
+      // be: a DELETE of it is refused (404, review 2026-12-20), and the
+      // record already stands deleted.
+      if (up.deleted && !held.present) continue;
       writes.add((json: u.json, times: RecordTimes.none));
       upOf.add(sentIndex?[i] ?? i);
       copied.add(true);

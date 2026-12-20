@@ -524,6 +524,42 @@ void main() {
   });
 
   test(
+      'a version left out: what is listed as lost is what was written '
+      '(review 2026-12-20)', () async {
+    await save(
+      mainServerDb,
+      {'id': 'r', 'gender': 'male', 'birthDate': '1990-01-01'},
+      by: null,
+    );
+    final a = await newPhone();
+    await enrol(a);
+    await syncNow(a);
+    await save(
+        a.db, {'id': 'r', 'gender': 'not-a-gender', 'birthDate': '1980-01-01'});
+    await save(
+      mainServerDb,
+      {'id': 'r', 'gender': 'male', 'birthDate': '1991-01-01'},
+      by: null,
+    );
+    await save(
+        a.db, {'id': 'r', 'gender': 'female', 'birthDate': '1980-01-01'});
+    final job = await syncNow(a);
+    expect(job.report.failures, isEmpty);
+    // The phone's 1980, saved after the main server's 1991, is kept, and
+    // the main server's 1991 is listed as lost to it.
+    final kept = (await read(mainServerDb, 'r'))!;
+    expect(kept['birthDate'], '1980-01-01');
+    expect(kept['gender'], 'female');
+    final rows = [
+      for (final c in await mainServerDb.syncClashes())
+        if (c.key == 'Patient/r' && c.field == 'birthDate')
+          (c.keptFromBelow, c.below, c.above),
+    ];
+    expect(rows, [(true, '"1980-01-01"', '"1991-01-01"')]);
+    expect((await read(a.db, 'r'))!['birthDate'], '1980-01-01');
+  });
+
+  test(
       'a record whose newest version is bad is refused even when its bad '
       'value loses: the phone builds on it next', () async {
     // The version as sent is what the phone's next version is compared
@@ -805,6 +841,65 @@ void main() {
       ]);
       expect(await mainServerDb.syncClashes(), isEmpty);
       expect((await read(a.db, 'n'))!['birthDate'], '1990-01-01');
+    });
+
+    test(
+        'several records merged in one upload: each next version builds on '
+        'its own record as sent', () async {
+      // One history Bundle carries every record's writes; each record's
+      // sentAs must name its own version as sent.
+      final a = await newPhone([_amina, _okot]);
+      await enrol(a);
+      for (final id in ['x', 'y', 'z']) {
+        await save(mainServerDb, {'id': id, 'gender': 'male'}, by: null);
+      }
+      await syncNow(a);
+      for (final id in ['x', 'y', 'z']) {
+        await save(
+          mainServerDb,
+          {'id': id, 'gender': 'male', 'birthDate': '1990-01-01'},
+          by: null,
+        );
+      }
+      final telecom = [
+        {'system': 'phone', 'value': '0772 000 111'},
+      ];
+      for (final id in ['x', 'y', 'z']) {
+        await save(a.db, {'id': id, 'gender': 'male', 'telecom': telecom});
+      }
+      for (final id in ['x', 'y', 'z']) {
+        await save(
+          a.db,
+          {
+            'id': id,
+            'gender': 'male',
+            // The second person takes the number off again.
+            'address': [
+              {'city': id},
+            ],
+          },
+          by: _okot,
+        );
+      }
+      final job = await syncNow(a);
+      expect(job.report.failures, isEmpty);
+      for (final id in ['x', 'y', 'z']) {
+        final above = (await read(mainServerDb, id))!;
+        expect(above['birthDate'], '1990-01-01', reason: id);
+        expect(above['telecom'], isNull, reason: id);
+        expect(
+            above['address'],
+            [
+              {'city': id},
+            ],
+            reason: id);
+        expect(
+          (await historyAbove(id)).where(isSentCopy),
+          hasLength(2),
+          reason: id,
+        );
+      }
+      expect(await mainServerDb.syncClashes(), isEmpty);
     });
 
     test(

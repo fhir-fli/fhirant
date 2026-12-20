@@ -222,10 +222,13 @@ void main() {
     );
   });
 
-  test("a server's delete keeps its own time, past the clock drift too", () {
-    // A phone's clock ran ahead: the main server kept its delete's time
-    // as 0 among its times, and its own as the phone sent it in the
-    // tombstone, and sends both on.
+  test(
+      "a server's delete past the clock drift is kept as 0, so it stays 0 "
+      'above', () {
+    // A phone's clock ran ahead. Kept as the phone sent it, the time stopped
+    // being past the drift by the time a server above settled it, and won
+    // there (review 2026-12-20); kept as 0 (1970), every level takes it as
+    // 0, as the old field-times table kept it. Who deleted it stays.
     final ahead = now.add(const Duration(hours: 1)).millisecondsSinceEpoch;
     expect(
       planStamps(
@@ -246,7 +249,7 @@ void main() {
         // A time of 0 loses: the delete is written first, then the
         // record held.
       ).first,
-      (savedAt: instant(ahead), savedBy: 'person-a'),
+      (savedAt: instant(0), savedBy: 'person-a'),
     );
   });
 
