@@ -191,11 +191,15 @@ Future<Response> syncUpHandler(
     String key,
     ({List<SyncVersion>? versions, String? refusal, int status}) history,
     Map<String, ({String hash, String times})>? row,
-    DateTime at,
-  ) =>
+    DateTime at, {
+    Set<int> leaveOut = const {},
+  }) =>
       _plan(
         key,
-        byKey[key]!,
+        [
+          for (final (i, up) in byKey[key]!.indexed)
+            if (!leaveOut.contains(i)) up,
+        ],
         history,
         row,
         at,
@@ -223,15 +227,45 @@ Future<Response> syncUpHandler(
   for (final key in keys) {
     var plan = plans[key]!;
     if (plan.result == null && !written) {
+      var history = histories[key]!;
+      var row = rows[key];
+      var at = now;
       var outcome = await _write(db, client, [plan], now);
       if (outcome.status == 412) {
         // Changed here meanwhile: read it again and settle once more.
-        final again = await _histories(client, [key]);
-        final againRows = await db.syncTimes([key]);
-        plan = settle(key, again[key]!, againRows[key], clock());
+        history = (await _histories(client, [key]))[key]!;
+        row = (await db.syncTimes([key]))[key];
+        at = clock();
+        plan = settle(key, history, row, at);
         if (plan.result == null) {
           outcome = await _write(db, client, [plan], now);
         }
+      }
+      // A version this server cannot store (fhirant#194; Grey 2026-12-19:
+      // "don't save invalid resources") is left out and the rest written,
+      // as CouchDB replication stores no intermediate body and DHIS2's
+      // Android SDK sends the corrected object. Not the newest: that is
+      // the record as it stands, and the record is refused.
+      //
+      // The versions kept are written as they were settled: each holds
+      // every change before it, so the record ends as the newest sent.
+      // The values that lost are those to the versions kept (review
+      // 2026-12-19: a value the left-out version replaced was listed as
+      // lost to it, a value never stored).
+      final leftOut = <int>{};
+      while (plan.result == null &&
+          outcome.refusal != null &&
+          _cannotStore(outcome.status)) {
+        final bad = plan.writeOfEntry(outcome.entry);
+        if (bad == null || bad == plan.writes.length - 1) break;
+        FhirantLogging().logInfo(
+          '\$sync-up $key: left out version ${bad + 1} of '
+          '${plan.writes.length} sent: ${outcome.refusal}',
+        );
+        leftOut.add(plan.upOf[bad]);
+        final kept = settle(key, history, row, at, leaveOut: leftOut);
+        plan = plan.without(bad, clashes: kept.clashes);
+        outcome = await _write(db, client, [plan], now);
       }
       if (plan.result == null && outcome.refusal != null) {
         plan = plan.refused(outcome.status, outcome.refusal!);
@@ -270,16 +304,27 @@ Future<Response> syncUpHandler(
 /// held now ([current]), or the answer already known ([result]: a record
 /// it could not read, or one with nothing to write).
 class _Plan {
-  _Plan(this.key, this.writes, this.current, this.held, this.clashes);
+  _Plan(
+    this.key,
+    this.writes,
+    this.current,
+    this.held,
+    this.clashes, {
+    required this.upOf,
+  });
 
   _Plan.answered(this.key, UpResult this.result)
       : writes = const [],
+        upOf = const [],
         current = null,
         held = Held.nothing,
         clashes = const [];
 
   final String key;
   final List<Write> writes;
+
+  /// The index, in the versions sent, of the one each of [writes] settles.
+  final List<int> upOf;
   final SyncVersion? current;
   final Held held;
   final List<Clash> clashes;
@@ -287,6 +332,25 @@ class _Plan {
 
   /// The newest version id this server wrote for it, once written.
   String? newest;
+
+  /// The index in [writes] of the Bundle's [entry], when this plan's
+  /// writes were the whole Bundle: [SyncClient.historyEntries] lists them
+  /// newest first.
+  int? writeOfEntry(int? entry) =>
+      entry == null || entry < 0 || entry >= writes.length
+          ? null
+          : writes.length - 1 - entry;
+
+  /// This plan without its write at [index], the values that lost being
+  /// [clashes]; the record ends as it did.
+  _Plan without(int index, {required List<Clash> clashes}) => _Plan(
+        key,
+        [...writes]..removeAt(index),
+        current,
+        held,
+        clashes,
+        upOf: [...upOf]..removeAt(index),
+      );
 
   _Plan refused(int status, String detail) => _Plan.answered(
         key,
@@ -448,10 +512,12 @@ _Plan _plan(
   }
 
   final listed = <(String, bool, int?, int?)>{};
-  for (final up in ups) {
+  final upOf = <int>[];
+  for (final (i, up) in ups.indexed) {
     final u = up.distrustingAfter(now);
     final d = decide(held, u);
     writes.addAll(d.writes);
+    upOf.addAll([for (final _ in d.writes) i]);
     for (final c in d.clashes) {
       if (!c.keptFromBelow) {
         final newer = newerSent(c.field);
@@ -490,7 +556,7 @@ _Plan _plan(
       ),
     );
   }
-  return _Plan(key, writes, current, held, clashes);
+  return _Plan(key, writes, current, held, clashes, upOf: upOf);
 }
 
 /// Writes [plans]' versions in one history Bundle (R4B http.html
@@ -498,7 +564,7 @@ _Plan _plan(
 /// carrying `If-Match` on the version read, and their field times in the
 /// same commit ([SyncWrittenHook]). Sets each plan's newest version; the
 /// refusal and its status when the Bundle was refused.
-Future<({String? refusal, int status})> _write(
+Future<({String? refusal, int status, int? entry})> _write(
   FhirAntDb db,
   SyncClient client,
   List<_Plan> plans,
@@ -560,7 +626,11 @@ Future<({String? refusal, int status})> _write(
     for (final p in plans) {
       p.newest = null;
     }
-    return (refusal: e.answer ?? e.message, status: e.status ?? 500);
+    return (
+      refusal: e.answer ?? e.message,
+      status: e.status ?? 500,
+      entry: _entryOf(e.answer),
+    );
   }
   final failed = answers.where((a) => a.status < 200 || a.status >= 300);
   if (failed.isNotEmpty) {
@@ -568,7 +638,7 @@ Future<({String? refusal, int status})> _write(
       p.newest = null;
     }
     final first = failed.first;
-    return (refusal: first.detail, status: first.status);
+    return (refusal: first.detail, status: first.status, entry: null);
   }
   for (final p in plans) {
     FhirantLogging().logInfo(
@@ -576,7 +646,32 @@ Future<({String? refusal, int status})> _write(
       '${[for (final c in p.clashes) ', ${c.wire}'].join()}',
     );
   }
-  return (refusal: null, status: 200);
+  return (refusal: null, status: 200, entry: null);
+}
+
+/// Whether [status], a refused history Bundle's, is about what a version
+/// holds, not who sent it or what is held here. R4B http.html, update
+/// (read 2026-12-19): "400 Bad Request - resource could not be parsed or
+/// failed basic FHIR validation rules"; "422 Unprocessable Entity - the
+/// proposed resource violated applicable FHIR profiles or server business
+/// rules".
+bool _cannotStore(int status) => status == 400 || status == 422;
+
+/// The entry a refused transaction's answer names ([answer], an
+/// OperationOutcome): its first issue's location, `Bundle.entry[N]`
+/// (bundle_handler.dart); null when it names none.
+int? _entryOf(String? answer) {
+  if (answer == null) return null;
+  try {
+    final issues = (jsonDecode(answer) as Map<String, dynamic>)['issue'];
+    if (issues is! List || issues.isEmpty) return null;
+    final where = (issues.first as Map<String, dynamic>)['expression'];
+    if (where is! List || where.isEmpty) return null;
+    final m = RegExp(r'^Bundle\.entry\[(\d+)\]$').firstMatch('${where.first}');
+    return m == null ? null : int.parse(m.group(1)!);
+  } on Object {
+    return null;
+  }
 }
 
 /// `POST [base]/$sync-down`: the current record and field times of each

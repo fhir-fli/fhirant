@@ -367,8 +367,152 @@ void main() {
       (await a.sync.lastCompleted(mainServer: mainServerBase))!.isAfter(first!),
       isTrue,
     );
-    // Put right on the phone, it still does not go up: the refused
-    // version goes up again with the new one (issue filed 2026-12-19).
+  });
+
+  /// Every version of Patient/[id] the main server holds, oldest first.
+  Future<List<Map<String, dynamic>>> historyAbove(String id) async => [
+        for (final r in (await mainServerDb.getResourceHistory(
+          fhir.R4ResourceType.Patient,
+          id,
+        ))
+            .reversed)
+          r.toJson(),
+      ];
+
+  // fhirant #194 (2026-12-19): every unsent version goes up in one
+  // history Bundle, applied whole, so a record whose earlier version the
+  // main server refused never went up again, even once put right. Grey
+  // 2026-12-19: "don't save invalid resources": the main server keeps the
+  // versions it can store and leaves out the ones it cannot, as CouchDB
+  // replication stores no intermediate body and DHIS2's Android SDK sends
+  // the corrected object (fhirant#194 comment).
+  test(
+      'a refused record put right on the phone goes up without the bad '
+      'version', () async {
+    final a = await newPhone();
+    await enrol(a);
+    await syncNow(a);
+    await save(a.db, {'id': 'bad', 'gender': 'not-a-gender'});
+    await syncNow(a);
+    expect(await read(mainServerDb, 'bad'), isNull);
+    await save(a.db, {'id': 'bad', 'gender': 'female'});
+    await save(
+      a.db,
+      {'id': 'bad', 'gender': 'female', 'birthDate': '1990-01-01'},
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    final job = await syncNow(a);
+    expect(job.error, isNull);
+    expect(job.report.failures, isEmpty);
+    expect(job.report.waiting, isEmpty);
+    expect(await a.sync.refusedChanges(mainServer: mainServerBase), isEmpty);
+    expect(
+      [for (final v in await historyAbove('bad')) v['gender']],
+      ['female', 'female'],
+    );
+    expect((await read(mainServerDb, 'bad'))!['birthDate'], '1990-01-01');
+  });
+
+  test('a bad version between good ones is left out, and the good kept',
+      () async {
+    final a = await newPhone();
+    await enrol(a);
+    await save(a.db, {'id': 'p', 'gender': 'male'});
+    await save(a.db, {'id': 'p', 'gender': 'not-a-gender'});
+    await save(a.db, {'id': 'p', 'gender': 'female'});
+    final job = await syncNow(a);
+    expect(job.error, isNull);
+    expect(job.report.failures, isEmpty);
+    expect(await a.sync.refusedChanges(mainServer: mainServerBase), isEmpty);
+    expect(
+      [for (final v in await historyAbove('p')) v['gender']],
+      ['male', 'female'],
+    );
+  });
+
+  test('the values that lost are those to the versions kept', () async {
+    // Review 2026-12-19: a value the left-out version replaced was listed
+    // for review as lost to it, a value never stored.
+    await save(mainServerDb, {'id': 'c', 'gender': 'male'}, by: null);
+    final a = await newPhone();
+    await enrol(a);
+    await syncNow(a);
+    await save(a.db, {'id': 'c', 'gender': 'not-a-gender'});
+    await save(a.db, {'id': 'c', 'gender': 'female'});
+    final job = await syncNow(a);
+    expect(job.report.failures, isEmpty);
+    expect((await read(mainServerDb, 'c'))!['gender'], 'female');
+    final lost = [
+      for (final c in await mainServerDb.syncClashes())
+        if (c.key == 'Patient/c') (c.field, c.above, c.below),
+    ];
+    expect(lost, isNotEmpty);
+    expect(lost.where((c) => '$c'.contains('not-a-gender')), isEmpty);
+  });
+
+  test('a fault while storing a version leaves none of the record out',
+      () async {
+    // Review 2026-12-19: a database fault on one version was answered as
+    // that version's refusal, and the sync left a good version out.
+    // A trigger stands in for the fault: it fails the store of a version
+    // whose name is "fault-me", as a full disk would.
+    for (final table in ['resources', 'resources_history']) {
+      await mainServerDb.customStatement(
+        'CREATE TRIGGER fault_$table BEFORE INSERT ON $table '
+        "WHEN NEW.resource LIKE '%fault-me%' "
+        "BEGIN SELECT RAISE(ABORT, 'simulated fault'); END",
+      );
+    }
+    final a = await newPhone();
+    await enrol(a);
+    await save(a.db, {
+      'id': 'f',
+      'name': [
+        {'text': 'fault-me'},
+      ],
+    });
+    await save(a.db, {
+      'id': 'f',
+      'name': [
+        {'text': 'Okello'},
+      ],
+    });
+    await save(a.db, {
+      'id': 'f',
+      'name': [
+        {'text': 'Okello'},
+      ],
+      'birthDate': '1990-01-01',
+    });
+    await syncNow(a);
+    expect(await historyAbove('f'), isEmpty);
+    for (final table in ['resources', 'resources_history']) {
+      await mainServerDb.customStatement('DROP TRIGGER fault_$table');
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    await syncNow(a);
+    expect(await historyAbove('f'), hasLength(3));
+  });
+
+  test(
+      'a record whose newest version is bad is refused, and none of it '
+      'kept', () async {
+    final a = await newPhone();
+    await enrol(a);
+    await save(a.db, {'id': 'p', 'gender': 'male'});
+    await save(a.db, {'id': 'p', 'gender': 'not-a-gender'});
+    final job = await syncNow(a);
+    expect(job.report.failures, isEmpty);
+    expect(await read(mainServerDb, 'p'), isNull);
+    expect(
+      [
+        for (final r in await a.sync.refusedChanges(mainServer: mainServerBase))
+          (r.key, r.status),
+      ],
+      [('Patient/p', 400)],
+    );
+    // The phone keeps every version it saved.
+    expect((await read(a.db, 'p'))!['gender'], 'not-a-gender');
   });
 
   test('each version goes up as the person who saved it on the phone',
