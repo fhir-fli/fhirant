@@ -46,7 +46,10 @@ void main() {
       now,
       callerId: 'nurse-b',
     );
-    expect(stamps, [(savedAt: instant(ago(10)), savedBy: 'nurse-b')]);
+    expect(
+      stamps,
+      [(savedAt: instant(ago(10)), savedBy: 'nurse-b', clockAhead: false)],
+    );
   });
 
   test("a phone's delete: its time and the caller", () {
@@ -64,7 +67,10 @@ void main() {
       now,
       callerId: 'nurse-b',
     );
-    expect(stamps, [(savedAt: instant(ago(5)), savedBy: 'nurse-b')]);
+    expect(
+      stamps,
+      [(savedAt: instant(ago(5)), savedBy: 'nurse-b', clockAhead: false)],
+    );
   });
 
   test("a server's are kept as it sends them, a delete's too", () {
@@ -84,7 +90,7 @@ void main() {
         callerId: null,
         stampsTrusted: true,
       ),
-      [(savedAt: instant(ago(30)), savedBy: 'person-a')],
+      [(savedAt: instant(ago(30)), savedBy: 'person-a', clockAhead: false)],
     );
     expect(
       planStamps(
@@ -102,7 +108,7 @@ void main() {
         callerId: null,
         stampsTrusted: true,
       ),
-      [(savedAt: instant(ago(5)), savedBy: 'person-a')],
+      [(savedAt: instant(ago(5)), savedBy: 'person-a', clockAhead: false)],
     );
   });
 
@@ -129,10 +135,11 @@ void main() {
       // Version 3 here was saved by someone else.
       saverIdOf: (v) => v == '3' ? 'doctor-here' : null,
     );
-    final mine = (savedAt: instant(ago(10)), savedBy: 'nurse-b');
+    final mine =
+        (savedAt: instant(ago(10)), savedBy: 'nurse-b', clockAhead: false);
     expect(stamps, [
       mine,
-      (savedAt: instant(ago(20)), savedBy: 'nurse-b'),
+      (savedAt: instant(ago(20)), savedBy: 'nurse-b', clockAhead: false),
       mine,
     ]);
   });
@@ -152,12 +159,17 @@ void main() {
       now,
       callerId: 'nurse-b',
       saverIdOf: (_) => 'doctor-here',
-      deleterOf: (_) => (savedAt: instant(ago(40)), savedBy: 'doctor-here'),
+      deleterOf: (_) => (
+        savedAt: instant(ago(40)),
+        savedBy: 'doctor-here',
+        clockAhead: false
+      ),
     );
-    final delete = (savedAt: instant(ago(10)), savedBy: 'nurse-b');
+    final delete =
+        (savedAt: instant(ago(10)), savedBy: 'nurse-b', clockAhead: false);
     expect(stamps, [
       delete,
-      (savedAt: instant(ago(20)), savedBy: 'nurse-b'),
+      (savedAt: instant(ago(20)), savedBy: 'nurse-b', clockAhead: false),
       delete,
     ]);
   });
@@ -183,12 +195,17 @@ void main() {
       now,
       callerId: 'nurse-b',
       // The tombstone's own record of its delete, as first made.
-      deleterOf: (v) =>
-          v == '2' ? (savedAt: instant(ago(12)), savedBy: 'doctor-here') : null,
+      deleterOf: (v) => v == '2'
+          ? (
+              savedAt: instant(ago(12)),
+              savedBy: 'doctor-here',
+              clockAhead: false
+            )
+          : null,
     );
     expect(stamps, [
-      (savedAt: instant(ago(20)), savedBy: 'nurse-b'),
-      (savedAt: instant(ago(12)), savedBy: 'doctor-here'),
+      (savedAt: instant(ago(20)), savedBy: 'nurse-b', clockAhead: false),
+      (savedAt: instant(ago(12)), savedBy: 'doctor-here', clockAhead: false),
     ]);
   });
 
@@ -216,19 +233,20 @@ void main() {
         callerId: null,
       ),
       [
-        (savedAt: instant(ago(10)), savedBy: null),
-        (savedAt: instant(ago(5)), savedBy: null),
+        (savedAt: instant(ago(10)), savedBy: null, clockAhead: false),
+        (savedAt: instant(ago(5)), savedBy: null, clockAhead: false),
       ],
     );
   });
 
   test(
-      "a server's delete past the clock drift is kept as 0, so it stays 0 "
-      'above', () {
-    // A phone's clock ran ahead. Kept as the phone sent it, the time stopped
-    // being past the drift by the time a server above settled it, and won
-    // there (review 2026-12-20); kept as 0 (1970), every level takes it as
-    // 0, as the old field-times table kept it. Who deleted it stays.
+      "a server's delete past the clock drift keeps its time, marked ahead, "
+      'so it counts as 0 at every level (Grey 2026-12-20)', () {
+    // A phone's clock ran ahead. Kept unmarked, the time stopped being past
+    // the drift by the time a server above settled it, and won there
+    // (review 2026-12-20). Kept as 0 (1970), the server whose clock was
+    // ahead kept the real time and the two no longer matched. Marked, it
+    // keeps its time and counts as 0. Who deleted it stays.
     final ahead = now.add(const Duration(hours: 1)).millisecondsSinceEpoch;
     expect(
       planStamps(
@@ -249,7 +267,28 @@ void main() {
         // A time of 0 loses: the delete is written first, then the
         // record held.
       ).first,
-      (savedAt: instant(0), savedBy: 'person-a'),
+      (savedAt: instant(ahead), savedBy: 'person-a', clockAhead: true),
+    );
+  });
+
+  test('a delete marked ahead below stays marked, and counts as 0', () {
+    final ahead = now.subtract(const Duration(hours: 1));
+    final up = UpVersion(
+      json: null,
+      changed: const {},
+      deletedAt: 0,
+      deletedBy: 'person-a',
+      deletedSavedAt: instant(ahead.millisecondsSinceEpoch),
+      deletedClockAhead: true,
+    );
+    final stamp = upStamp(up, null, fromServer: true);
+    expect(stamp.clockAhead, isTrue);
+    expect(clashTimeOf(stamp), 0);
+    expect(
+      planStamps(key, [up], held, now, callerId: null, stampsTrusted: true)
+          .first
+          .clockAhead,
+      isTrue,
     );
   });
 
@@ -282,8 +321,8 @@ void main() {
       saverIdOf: (v) => v == '1' ? 'doctor-here' : null,
     );
     expect(stamps, [
-      (savedAt: instant(ago(30)), savedBy: 'nurse-b'),
-      (savedAt: instant(ago(10)), savedBy: 'doctor-here'),
+      (savedAt: instant(ago(30)), savedBy: 'nurse-b', clockAhead: false),
+      (savedAt: instant(ago(10)), savedBy: 'doctor-here', clockAhead: false),
     ]);
   });
 }

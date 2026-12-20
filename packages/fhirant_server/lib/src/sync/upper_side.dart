@@ -186,9 +186,12 @@ List<ChainedUp> upChain(
     final copy = trusted && (v.deleted ? v.sentCopy : isSentCopy(v.json));
     if (v.deleted) {
       if (before == null && !unknown) continue;
-      // A server's delete is dated where it was first made.
-      final deletedAt =
-          (trusted ? msOf(v.deletedSavedAt) : null) ?? v.deletedAt!;
+      // A server's delete is dated where it was first made; 0 when that
+      // time is marked ahead of a server's clock ([clashTimeOf]).
+      final deletedAt = (trusted
+              ? (v.deletedClockAhead ? 0 : msOf(v.deletedSavedAt))
+              : null) ??
+          v.deletedAt!;
       out.add(
         (
           index: i,
@@ -199,6 +202,7 @@ List<ChainedUp> upChain(
             replaced: beforeTimes.fields,
             deletedBy: v.deletedBy,
             deletedSavedAt: v.deletedSavedAt,
+            deletedClockAhead: v.deletedClockAhead,
           ),
           copy: copy,
         ),
@@ -210,8 +214,7 @@ List<ChainedUp> upChain(
       continue;
     }
     final json = v.json!;
-    final savedAt =
-        msOf(upStamp(v, callerId, fromServer: trusted).savedAt) ?? 0;
+    final savedAt = clashTimeOf(upStamp(v, callerId, fromServer: trusted)) ?? 0;
     final made = before == null && !unknown;
     final now = syncFields(json);
     final was = before == null ? const <String, Object?>{} : syncFields(before);
@@ -824,7 +827,11 @@ _Plan _plan(
                     (versions.isEmpty
                         ? null
                         : deleterOf?.call(versions.last.versionId)) ??
-                    (savedAt: _instant(before.times.deletedAt), savedBy: null)
+                    (
+                      savedAt: _instant(before.times.deletedAt),
+                      savedBy: null,
+                      clockAhead: false,
+                    )
                 : _trusting(
                     upStamp(up, callerId, fromServer: stampsTrusted),
                     now,
@@ -873,7 +880,11 @@ _Plan _plan(
               : (versions.isEmpty
                       ? null
                       : deleterOf?.call(versions.last.versionId)) ??
-                  (savedAt: _instant(held.times.deletedAt), savedBy: null)),
+                  (
+                    savedAt: _instant(held.times.deletedAt),
+                    savedBy: null,
+                    clockAhead: false,
+                  )),
     );
   }
   final current = versions.isEmpty ? null : versions.last;
@@ -907,8 +918,8 @@ _Plan _plan(
 }
 
 /// [up]'s. From a server ([fromServer]): what it carries, as it holds it
-/// (its local-save extensions; a delete's [UpVersion.deletedSavedAt] and
-/// [UpVersion.deletedBy]). From a
+/// (its local-save extensions; a delete's [UpVersion.deletedSavedAt],
+/// [UpVersion.deletedClockAhead] and [UpVersion.deletedBy]). From a
 /// person's phone, never what it carries (only our servers set these): its
 /// save time on the phone (its `meta.lastUpdated`, as the phone's store
 /// wrote it; a delete's time) by [callerId].
@@ -921,26 +932,44 @@ LocalStamp upStamp(
   if (fromServer) {
     final own = localSaveOf(up.json);
     if (own != null) return own;
+    if (up.deleted && up.deletedSavedAt != null) {
+      return (
+        savedAt: up.deletedSavedAt!,
+        savedBy: up.deletedBy,
+        clockAhead: up.deletedClockAhead,
+      );
+    }
   }
   final at = switch (up.json?['meta']) {
     {'lastUpdated': final String at} => at,
-    _ when fromServer && up.deletedSavedAt != null => up.deletedSavedAt!,
     _ => _instant(up.deletedAt ?? up.createdAt ?? up.latest),
   };
   return (
     savedAt: at,
     savedBy: fromServer ? (up.deleted ? up.deletedBy : null) : callerId,
+    clockAhead: false,
   );
 }
 
+/// When [stamp] counts as saved in a clash, in milliseconds since 1970: 0
+/// when it is marked ahead of a server's clock (fhirant_db
+/// `localClockAheadUrl`), else its time; null when it is not an instant.
+int? clashTimeOf(LocalStamp stamp) =>
+    stamp.clockAhead ? 0 : msOf(stamp.savedAt);
+
 /// [stamp] as this server keeps it at [now]: a save time more than
-/// [maxClockDrift] past [now] is kept as 0 (1970), as [distrusted] takes it,
-/// so it wins no clash here or at any level above (review 2026-12-20: kept
-/// as sent, the cloud, later, took it as a true time).
+/// [maxClockDrift] past [now] is kept as it is, marked ahead of the clock
+/// (fhirant_db `localClockAheadUrl`), so it counts as 0 in a clash here and
+/// at every level above ([clashTimeOf], [distrusted]) while every server
+/// can still tell it is the same save (Grey 2026-12-20: kept as 0, the
+/// server whose clock was ahead kept the real time, and the two no longer
+/// matched).
 LocalStamp _trusting(LocalStamp stamp, DateTime now) {
   final at = msOf(stamp.savedAt);
-  if (at == null || distrusted(at, now) != 0 || at == 0) return stamp;
-  return (savedAt: _instant(0), savedBy: stamp.savedBy);
+  if (stamp.clockAhead || at == null || distrusted(at, now) != 0) {
+    return stamp;
+  }
+  return (savedAt: stamp.savedAt, savedBy: stamp.savedBy, clockAhead: true);
 }
 
 /// The held record's own, written again: its local-save extensions, else
@@ -959,6 +988,7 @@ LocalStamp heldStamp(
       final String v => saverIdOf?.call(v),
       _ => null,
     },
+    clockAhead: false,
   );
 }
 
@@ -1045,6 +1075,7 @@ Future<({String? refusal, int status, int? entry})> _write(
                       p.stamps[i].savedAt,
                       savedBy: p.stamps[i].savedBy,
                       sentCopy: p.copies[i],
+                      clockAhead: p.stamps[i].clockAhead,
                     ),
             ),
         ],
@@ -1061,6 +1092,7 @@ Future<({String? refusal, int status, int? entry})> _write(
           p.stamps[i].savedAt,
           savedBy: p.stamps[i].savedBy,
           sentCopy: p.copies[i],
+          clockAhead: p.stamps[i].clockAhead,
         ),
       };
     }
@@ -1186,6 +1218,7 @@ Future<Response> syncDownHandler(
           json: null,
           deletedBy: null,
           deletedSavedAt: null,
+          deletedClockAhead: false,
           history: null,
         ),
       );
@@ -1211,6 +1244,7 @@ Future<Response> syncDownHandler(
             json: down(key, v.json),
             deletedBy: deleters[v.versionId]?.savedBy,
             deletedSavedAt: deleters[v.versionId]?.savedAt,
+            deletedClockAhead: deleters[v.versionId]?.clockAhead ?? false,
             sentCopy:
                 v.deleted && isSentCopyMeta(tombstones[key]?[v.versionId]),
           ),
@@ -1225,6 +1259,7 @@ Future<Response> syncDownHandler(
         json: down(key, last.json),
         deletedBy: deleters[last.versionId]?.savedBy,
         deletedSavedAt: deleters[last.versionId]?.savedAt,
+        deletedClockAhead: deleters[last.versionId]?.clockAhead ?? false,
         history: history,
       ),
     );

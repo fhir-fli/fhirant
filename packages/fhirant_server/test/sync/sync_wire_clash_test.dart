@@ -199,6 +199,106 @@ void main() {
     expect(back.above, clash.above);
   });
 
+  // Grey 2026-12-20: a delete's save time marked ahead of a server's clock
+  // goes with the delete, up and down.
+  group("a delete's clock-ahead mark", () {
+    Map<String, dynamic> upWith(List<Map<String, dynamic>> parts) => {
+          'resourceType': 'Parameters',
+          'parameter': [
+            {
+              'name': 'version',
+              'part': [
+                {'name': 'key', 'valueString': 'Patient/p1'},
+                ...parts,
+              ],
+            },
+          ],
+        };
+
+    test('goes up with a delete, and is refused without its time', () {
+      final sent = upRequest([
+        (
+          key: 'Patient/p1',
+          version: const UpVersion(
+            json: null,
+            changed: {},
+            deletedAt: 20,
+            deletedSavedAt: '2026-12-20T10:00:00.000Z',
+            deletedClockAhead: true,
+          ),
+        ),
+      ]);
+      final read = readUpRequest(
+        jsonDecode(jsonEncode(sent)) as Map<String, dynamic>,
+      );
+      expect(read.problem, isNull);
+      expect(read.versions.single.version.deletedClockAhead, isTrue);
+      expect(
+        readUpRequest(
+          upWith([
+            {'name': 'deletedAt', 'valueInstant': '2026-12-20T10:00:00Z'},
+            {'name': 'deletedClockAhead', 'valueBoolean': true},
+          ]),
+        ).problem,
+        contains('deletedClockAhead'),
+      );
+      expect(
+        readUpRequest(
+          upWith([
+            {
+              'name': 'resource',
+              'resource': {'resourceType': 'Patient', 'id': 'p1'},
+            },
+            {'name': 'deletedClockAhead', 'valueBoolean': true},
+          ]),
+        ).problem,
+        contains('deletedClockAhead'),
+      );
+      expect(
+        readUpRequest(
+          upWith([
+            {'name': 'deletedAt', 'valueInstant': '2026-12-20T10:00:00Z'},
+            {'name': 'deletedClockAhead', 'valueString': 'yes'},
+          ]),
+        ).problem,
+        contains('deletedClockAhead must be a boolean'),
+      );
+    });
+
+    test('goes down with a deleted record and a deleted version', () {
+      final back = readDownResponse(
+        jsonDecode(
+          jsonEncode(
+            downResponse([
+              (
+                key: 'Patient/p1',
+                status: 200,
+                versionId: '3',
+                json: null,
+                deletedBy: null,
+                deletedSavedAt: '2026-12-19T10:05:00.123Z',
+                deletedClockAhead: true,
+                history: [
+                  (
+                    versionId: '3',
+                    json: null,
+                    deletedBy: null,
+                    deletedSavedAt: '2026-12-19T10:05:00.123Z',
+                    deletedClockAhead: true,
+                    sentCopy: false,
+                  ),
+                ],
+              ),
+            ]),
+          ),
+        ) as Map<String, dynamic>,
+        withHistory: {'Patient/p1'},
+      );
+      expect(back.single.deletedClockAhead, isTrue);
+      expect(back.single.history!.single.deletedClockAhead, isTrue);
+    });
+  });
+
   // fhirant_db local_save.dart: a server sends who deleted a record with
   // the delete, up and down.
   group('who deleted it', () {
@@ -256,6 +356,7 @@ void main() {
                 json: null,
                 deletedBy: 'urn:uuid:00000000-0000-4000-8000-0000000000aa',
                 deletedSavedAt: '2026-12-19T10:05:00.123Z',
+                deletedClockAhead: false,
                 history: null,
               ),
             ]),
@@ -297,12 +398,14 @@ void main() {
                 json: p,
                 deletedBy: null,
                 deletedSavedAt: null,
+                deletedClockAhead: false,
                 history: [
                   (
                     versionId: '5',
                     json: null,
                     deletedBy: 'urn:uuid:00000000-0000-4000-8000-0000000000aa',
                     deletedSavedAt: '2026-12-19T10:05:00.123Z',
+                    deletedClockAhead: false,
                     sentCopy: true,
                   ),
                   (
@@ -310,6 +413,7 @@ void main() {
                     json: p,
                     deletedBy: null,
                     deletedSavedAt: null,
+                    deletedClockAhead: false,
                     sentCopy: false,
                   ),
                 ],

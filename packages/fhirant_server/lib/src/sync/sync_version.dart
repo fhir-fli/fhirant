@@ -59,9 +59,10 @@ const syncTombstoneMetaKey = 'fhirant.sync.tombstones';
 /// phone's sync never sets it.
 const syncTombstoneOverDeleteKey = 'fhirant.sync.tombstoneOverDelete';
 
-/// When, and by whom, a version was first saved (fhirant_db
-/// local_save.dart).
-typedef LocalStamp = ({String savedAt, String? savedBy});
+/// When, and by whom, a version was first saved, and whether that time was
+/// ahead of the storing server's clock (fhirant_db local_save.dart,
+/// `localClockAheadUrl`).
+typedef LocalStamp = ({String savedAt, String? savedBy, bool clockAhead});
 
 /// Each delete's tombstone meta in this server's history of each of
 /// [keys], by key and version id: what a delete was first saved as
@@ -104,6 +105,7 @@ Future<Map<String, LocalStamp>> deletersOf(
         (
           savedAt: e.lastUpdated.toUtc().toIso8601String(),
           savedBy: (savers ?? const {})[e.versionId],
+          clockAhead: false,
         );
   }
   return out;

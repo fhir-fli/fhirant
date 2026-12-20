@@ -439,7 +439,7 @@ void main() {
       expect(await syncGround(), isNull);
       expect(
         localSaveOf(await patient(cloudDb)),
-        (savedAt: savedAt, savedBy: here),
+        (savedAt: savedAt, savedBy: here, clockAhead: false),
       );
     });
 
@@ -1188,24 +1188,90 @@ void main() {
     });
   });
 
-  test(
-      "the cloud's clock ten minutes behind: the ground's new record and new "
-      'field, kept at 0 above, are dated alike on both (review 2026-12-20)',
-      () async {
-    cloudBehind = const Duration(minutes: 10);
-    addTearDown(() => cloudBehind = Duration.zero);
-    await savePatient(groundDb, {'gender': 'male'});
-    expect(await syncGround(), isNull);
-    expect(await syncGround(), isNull);
-    expect((await timesOf(groundDb)).fields, (await timesOf(cloudDb)).fields);
-    await savePatient(groundDb, {'gender': 'male', 'birthDate': '1990'});
-    expect(await syncGround(), isNull);
-    expect(await syncGround(), isNull);
-    expect((await timesOf(cloudDb)).fields, {'gender': 0, 'birthDate': 0});
-    expect((await timesOf(groundDb)).fields, (await timesOf(cloudDb)).fields);
+  group(
+      "the cloud's clock ten minutes behind: both servers date the ground's "
+      'saves alike, and the cloud keeps their real save time with a '
+      'clock-ahead mark (Grey 2026-12-20)', () {
+    setUp(() => cloudBehind = const Duration(minutes: 10));
+    tearDown(() => cloudBehind = Duration.zero);
+
     Map<String, dynamic>? values(Map<String, dynamic>? json) =>
         json == null ? null : ({...json}..remove('meta'));
-    expect(values(await patient(groundDb)), values(await patient(cloudDb)));
+
+    Future<void> agree() async {
+      expect((await timesOf(groundDb)).fields, (await timesOf(cloudDb)).fields);
+      expect(values(await patient(groundDb)), values(await patient(cloudDb)));
+    }
+
+    /// The cloud's newest version of the patient kept a real save time,
+    /// marked as ahead of the cloud's clock; never 1970.
+    Future<void> markedNot1970() async {
+      final stamp = localSaveOf(await patient(cloudDb));
+      expect(stamp, isNotNull);
+      expect(stamp!.clockAhead, isTrue);
+      expect(DateTime.parse(stamp.savedAt).year, greaterThan(1970));
+    }
+
+    test('a new record, then a new field', () async {
+      await savePatient(groundDb, {'gender': 'male'});
+      expect(await syncGround(), isNull);
+      expect(await syncGround(), isNull);
+      await agree();
+      await markedNot1970();
+      await savePatient(groundDb, {'gender': 'male', 'birthDate': '1990'});
+      expect(await syncGround(), isNull);
+      expect(await syncGround(), isNull);
+      expect((await timesOf(cloudDb)).fields, {'gender': 0, 'birthDate': 0});
+      await agree();
+      await markedNot1970();
+    });
+
+    test('two saves before one sync', () async {
+      await savePatient(groundDb, {'gender': 'male'});
+      await savePatient(groundDb, {'gender': 'male', 'birthDate': '1990'});
+      expect(await syncGround(), isNull);
+      expect(await syncGround(), isNull);
+      await agree();
+    });
+
+    test('the same content saved twice', () async {
+      await savePatient(groundDb, {'gender': 'male'});
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await save(groundDb, {
+        'resourceType': 'Patient',
+        'id': 'p1',
+        'gender': 'male',
+        'meta': {'versionId': 'x'},
+      });
+      expect(await syncGround(), isNull);
+      expect(await syncGround(), isNull);
+      await agree();
+    });
+
+    test('a delete on the ground', () async {
+      await savePatient(groundDb, {'gender': 'male'});
+      expect(await syncGround(), isNull);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await groundDb.deleteResource(fhir.R4ResourceType.Patient, 'p1');
+      expect(await syncGround(), isNull);
+      expect(await syncGround(), isNull);
+      final ground = await timesOf(groundDb);
+      final cloud = await timesOf(cloudDb);
+      expect(ground.deletedAt, cloud.deletedAt);
+      expect(ground.fields, cloud.fields);
+      expect(values(await patient(groundDb)), values(await patient(cloudDb)));
+    });
+
+    test('a cloud edit, then a ground edit, then a sync', () async {
+      await savePatient(groundDb, {'gender': 'male', 'birthDate': '1990'});
+      expect(await syncGround(), isNull);
+      await savePatient(cloudDb, {'gender': 'male', 'birthDate': '1991'});
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await savePatient(groundDb, {'gender': 'female', 'birthDate': '1990'});
+      expect(await syncGround(), isNull);
+      expect(await syncGround(), isNull);
+      await agree();
+    });
   });
 
   group(

@@ -376,8 +376,10 @@ _Here _hereOf(SyncVersion v) => (
 /// Of [above], the versions above a server took down (oldest first), the
 /// ones to write here: not the leading ones it holds already (its own,
 /// sent up and kept as they were: the same content saved at the same
-/// time, [timesThrough]), and not one of the conformance resources each
-/// server loads at set-up (spec_tag.dart). A delete of a record deleted
+/// time, with the same clock-ahead mark, [timesThrough]; one the level
+/// above marked comes down, so this server's times count it as 0 too),
+/// and not one of the conformance resources each server loads at set-up
+/// (spec_tag.dart). A delete of a record deleted
 /// here by then is written as a second tombstone
 /// (`FhirAntDb.addTombstoneOverDelete`). When that leaves none, and the
 /// record here (the newest version in [here]) is not the newest above,
@@ -396,7 +398,7 @@ List<DownVersion> notHeldHere(
     for (final v in here)
       (
         contentHash(v.json),
-        savedAtOf(
+        saveOf(
           v,
           v.json == null ? tombstones[v.versionId] : v.json!['meta'],
         ),
@@ -406,7 +408,7 @@ List<DownVersion> notHeldHere(
   var leading = true;
   for (final v in above) {
     if (leading &&
-        held.contains((contentHash(v.json), Synchronizer._savedAtAbove(v)))) {
+        held.contains((contentHash(v.json), Synchronizer._saveAbove(v)))) {
       continue;
     }
     leading = false;
@@ -862,6 +864,8 @@ class Synchronizer {
                   deletedAt: v.lastUpdated.millisecondsSinceEpoch,
                   deletedBy: deleters?[v.versionId]?.savedBy,
                   deletedSavedAt: deleters?[v.versionId]?.savedAt,
+                  deletedClockAhead:
+                      deleters?[v.versionId]?.clockAhead ?? false,
                   sentCopy: copy,
                 ),
               ),
@@ -907,6 +911,7 @@ class Synchronizer {
         replaced: v.replaced,
         deletedBy: v.deletedBy,
         deletedSavedAt: v.deletedSavedAt,
+        deletedClockAhead: v.deletedClockAhead,
         base: base,
         sentCopy: v.sentCopy,
       );
@@ -987,8 +992,12 @@ class Synchronizer {
               // (upper_side.dart upChain): the version saved then.
               final v = b.versions[i];
               final at = v.deleted
-                  ? msOf(v.deletedSavedAt) ?? v.deletedAt
-                  : msOf(localSaveOf(v.json)?.savedAt);
+                  ? (v.deletedClockAhead ? 0 : msOf(v.deletedSavedAt)) ??
+                      v.deletedAt
+                  : switch (localSaveOf(v.json)) {
+                      final s? => s.clockAhead ? 0 : msOf(s.savedAt),
+                      null => null,
+                    };
               if (at != null && at == c.belowAt) {
                 return switch (b.savers[i]) {
                   final String person => names.of(person),
@@ -1198,6 +1207,7 @@ class Synchronizer {
                     json: rec.json,
                     deletedBy: rec.deletedBy,
                     deletedSavedAt: rec.deletedSavedAt,
+                    deletedClockAhead: rec.deletedClockAhead,
                     sentCopy: false,
                   ),
               ]
@@ -1252,14 +1262,21 @@ class Synchronizer {
     return newest != versionId;
   }
 
-  /// When [v], a version above, was first saved, as [savedAtOf] reads it.
-  static int _savedAtAbove(DownVersion v) {
-    if (v.json == null) return msOf(v.deletedSavedAt) ?? 0;
+  /// When [v], a version above, was first saved, and whether that time is
+  /// marked ahead of a server's clock, as [saveOf] reads it: what tells it
+  /// from another version.
+  static SaveTime _saveAbove(DownVersion v) {
+    if (v.json == null) {
+      return (at: msOf(v.deletedSavedAt) ?? 0, ahead: v.deletedClockAhead);
+    }
     final stamp = localSaveOf(v.json);
     final meta = v.json!['meta'];
-    return msOf(stamp?.savedAt) ??
-        msOf(meta is Map ? meta['lastUpdated'] : null) ??
-        0;
+    return (
+      at: msOf(stamp?.savedAt) ??
+          msOf(meta is Map ? meta['lastUpdated'] : null) ??
+          0,
+      ahead: stamp?.clockAhead ?? false,
+    );
   }
 
   /// Writes [writes] here in one history Bundle (R4B http.html
@@ -1314,6 +1331,7 @@ class Synchronizer {
             v.deletedSavedAt!,
             savedBy: v.deletedBy,
             sentCopy: v.sentCopy,
+            clockAhead: v.deletedClockAhead,
           ),
         };
       }

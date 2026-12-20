@@ -76,6 +76,8 @@ Map<String, dynamic> upRequest(List<KeyedUp> versions) => {
                   'name': 'deletedSavedAt',
                   'valueInstant': v.version.deletedSavedAt,
                 },
+              if (v.version.deletedClockAhead)
+                {'name': 'deletedClockAhead', 'valueBoolean': true},
             ],
           },
       ],
@@ -97,6 +99,7 @@ Map<String, dynamic> upRequest(List<KeyedUp> versions) => {
     var sentCopy = false;
     String? deletedBy;
     String? deletedSavedAt;
+    var deletedClockAhead = false;
     for (final part in _parts(p)) {
       switch (part['name']) {
         case 'key':
@@ -131,6 +134,14 @@ Map<String, dynamic> upRequest(List<KeyedUp> versions) => {
               problem: 'deletedSavedAt must be an instant',
             );
           }
+        case 'deletedClockAhead':
+          if (part['valueBoolean'] is! bool) {
+            return (
+              versions: out,
+              problem: 'deletedClockAhead must be a boolean',
+            );
+          }
+          deletedClockAhead = part['valueBoolean'] as bool;
         default:
           return (
             versions: out,
@@ -152,11 +163,18 @@ Map<String, dynamic> upRequest(List<KeyedUp> versions) => {
             deletedAt != null ||
             deletedBy != null ||
             deletedSavedAt != null ||
+            deletedClockAhead ||
             sentCopy)) {
       return (
         versions: out,
         problem: '$key: the resource is not $key, or carries a deletedAt, '
-            'deletedBy or deletedSavedAt too',
+            'deletedBy, deletedSavedAt or deletedClockAhead too',
+      );
+    }
+    if (deletedClockAhead && deletedSavedAt == null) {
+      return (
+        versions: out,
+        problem: '$key: deletedClockAhead marks a deletedSavedAt',
       );
     }
     out.add(
@@ -170,6 +188,7 @@ Map<String, dynamic> upRequest(List<KeyedUp> versions) => {
           sentCopy: sentCopy,
           deletedBy: deletedBy,
           deletedSavedAt: deletedSavedAt,
+          deletedClockAhead: deletedClockAhead,
         ),
       ),
     );
@@ -346,7 +365,9 @@ List<UpResult> readUpResponse(Map<String, dynamic> parameters) => [
 /// One version of a record in `$sync-down`'s `history`, as the level above
 /// holds it: [versionId] there, [json] (null: a delete), and for a delete
 /// who deleted it where it was first deleted and when ([deletedBy],
-/// [deletedSavedAt]), and whether its tombstone is the level above's copy
+/// [deletedSavedAt], that time marked ahead of the clock of the server that
+/// stored it, [deletedClockAhead]), and whether its tombstone is the level
+/// above's copy
 /// of a delete as sent to it ([sentCopy]). Any other version carries its
 /// local-save extensions in its own meta (fhirant_db local_save.dart).
 typedef DownVersion = ({
@@ -354,6 +375,7 @@ typedef DownVersion = ({
   Map<String, dynamic>? json,
   String? deletedBy,
   String? deletedSavedAt,
+  bool deletedClockAhead,
   bool sentCopy,
 });
 
@@ -362,9 +384,10 @@ typedef DownVersion = ({
 /// included), and the level above's refusal otherwise (404: it never had
 /// it).
 ///
-/// [deletedBy], [deletedSavedAt]: for a deleted record going down to a
-/// server, who deleted it where it was first deleted, and when (fhirant_db
-/// local_save.dart).
+/// [deletedBy], [deletedSavedAt], [deletedClockAhead]: for a deleted
+/// record going down to a server, who deleted it where it was first
+/// deleted, and when, and whether that time is marked ahead of a server's
+/// clock (fhirant_db local_save.dart).
 ///
 /// [history]: to a server that asked for it, every version above after the
 /// one it named (oldest first; the newest is the current version), so it
@@ -377,6 +400,7 @@ typedef DownRecord = ({
   Map<String, dynamic>? json,
   String? deletedBy,
   String? deletedSavedAt,
+  bool deletedClockAhead,
   List<DownVersion>? history,
 });
 
@@ -452,11 +476,14 @@ Map<String, dynamic> downRequest(
 List<Map<String, dynamic>> _deleteParts(
   String? deletedBy,
   String? deletedSavedAt,
+  bool deletedClockAhead,
 ) =>
     [
       if (deletedBy != null) {'name': 'deletedBy', 'valueUri': deletedBy},
       if (deletedSavedAt != null)
         {'name': 'deletedSavedAt', 'valueInstant': deletedSavedAt},
+      if (deletedSavedAt != null && deletedClockAhead)
+        {'name': 'deletedClockAhead', 'valueBoolean': true},
     ];
 
 /// `$sync-down`'s output.
@@ -473,7 +500,11 @@ Map<String, dynamic> downResponse(List<DownRecord> records) => {
                 {'name': 'versionId', 'valueString': r.versionId},
               if (r.json != null) {'name': 'resource', 'resource': r.json},
               if (r.json == null)
-                ..._deleteParts(r.deletedBy, r.deletedSavedAt),
+                ..._deleteParts(
+                  r.deletedBy,
+                  r.deletedSavedAt,
+                  r.deletedClockAhead,
+                ),
               for (final v in r.history ?? const <DownVersion>[])
                 {
                   'name': 'version',
@@ -482,7 +513,11 @@ Map<String, dynamic> downResponse(List<DownRecord> records) => {
                     if (v.json != null)
                       {'name': 'resource', 'resource': v.json}
                     else ...[
-                      ..._deleteParts(v.deletedBy, v.deletedSavedAt),
+                      ..._deleteParts(
+                        v.deletedBy,
+                        v.deletedSavedAt,
+                        v.deletedClockAhead,
+                      ),
                       if (v.sentCopy)
                         {'name': 'sentCopy', 'valueBoolean': true},
                     ],
@@ -511,6 +546,7 @@ List<DownRecord> readDownResponse(
     Map<String, dynamic>? json;
     String? deletedBy;
     String? deletedSavedAt;
+    var deletedClockAhead = false;
     final history = <DownVersion>[];
     for (final part in _parts(p)) {
       switch (part['name']) {
@@ -527,6 +563,8 @@ List<DownRecord> readDownResponse(
         case 'deletedSavedAt':
           final at = part['valueInstant'];
           deletedSavedAt = at is String && msOf(at) != null ? at : null;
+        case 'deletedClockAhead':
+          deletedClockAhead = part['valueBoolean'] == true;
         case 'version':
           history.add(_downVersion(part));
       }
@@ -547,6 +585,8 @@ List<DownRecord> readDownResponse(
         json: json,
         deletedBy: json == null ? deletedBy : null,
         deletedSavedAt: json == null ? deletedSavedAt : null,
+        deletedClockAhead:
+            json == null && deletedSavedAt != null && deletedClockAhead,
         history: withHistory.contains(key) ? history : null,
       ),
     );
@@ -559,6 +599,7 @@ DownVersion _downVersion(Map<String, dynamic> p) {
   Map<String, dynamic>? json;
   String? deletedBy;
   String? deletedSavedAt;
+  var deletedClockAhead = false;
   var sentCopy = false;
   for (final part in _parts(p)) {
     switch (part['name']) {
@@ -571,6 +612,8 @@ DownVersion _downVersion(Map<String, dynamic> p) {
       case 'deletedSavedAt':
         final at = part['valueInstant'];
         deletedSavedAt = at is String && msOf(at) != null ? at : null;
+      case 'deletedClockAhead':
+        deletedClockAhead = part['valueBoolean'] == true;
       case 'sentCopy':
         sentCopy = part['valueBoolean'] == true;
     }
@@ -583,6 +626,8 @@ DownVersion _downVersion(Map<String, dynamic> p) {
     json: json,
     deletedBy: json == null ? deletedBy : null,
     deletedSavedAt: json == null ? deletedSavedAt : null,
+    deletedClockAhead:
+        json == null && deletedSavedAt != null && deletedClockAhead,
     sentCopy: json == null && sentCopy,
   );
 }

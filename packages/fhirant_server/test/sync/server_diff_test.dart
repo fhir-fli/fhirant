@@ -7,7 +7,7 @@ import 'package:fhirant_server/src/sync/record_times.dart';
 import 'package:fhirant_server/src/sync/sync_job.dart';
 import 'package:fhirant_server/src/sync/sync_version.dart';
 import 'package:fhirant_server/src/sync/sync_wire.dart'
-    show DownVersion, downRequest, msOf;
+    show DownVersion, downRequest;
 import 'package:fhirant_server/src/sync/upper_side.dart';
 import 'package:shelf/shelf.dart';
 import 'package:test/test.dart';
@@ -101,9 +101,9 @@ void main() {
     test(
         'a save time ahead of this server is kept as the server that settled '
         'it kept it: this clock may run behind (PR 2b)', () {
-      // The server that settled a version keeps a time past its own clock
-      // as 0 (_trusting); judged again here, a ground server whose clock
-      // runs behind the cloud's would take the cloud's times as 0.
+      // The server that settled a version marks a time past its own clock
+      // (_trusting); judged again here, a ground server whose clock runs
+      // behind the cloud's would take the cloud's times as 0.
       final times = timesThrough(
         [
           SyncVersion('1', at(10), patient({'gender': 'male'}, savedAt: 16)),
@@ -178,36 +178,82 @@ void main() {
       expect(two.last.fields, {'gender': ms(1), 'birthDate': ms(2)});
     });
 
-    test(
-        "a ground server's own version the cloud kept at 0 (the cloud's "
-        'clock behind) is dated 0 on the ground too (review 2026-12-20)', () {
-      final v0 = patient({'gender': 'male'}, savedAt: 1);
-      const zero = '1970-01-01T00:00:00.000Z';
-      final cloud = timesThrough([
-        SyncVersion('1', at(10), v0),
-        SyncVersion(
-          '2',
-          at(11),
-          withLocalSave(patient({'gender': 'female'}), zero),
-        ),
-      ]);
-      final ground = timesThrough([
-        SyncVersion('1', at(10), v0),
-        SyncVersion('2', at(30), patient({'gender': 'female'})),
-        SyncVersion(
-          '3',
-          at(31),
-          withLocalSave(patient({'gender': 'female'}), zero),
-        ),
-      ]);
-      expect(cloud.last.fields, {'gender': 0});
-      expect(ground.last.fields, cloud.last.fields);
+    group(
+        "a ground server's own versions the cloud kept marked ahead of its "
+        'clock count as 0 on the ground too (Grey 2026-12-20)', () {
+      Map<String, dynamic> marked(Map<String, dynamic> json, int savedAt) =>
+          withLocalSave(json, instant(savedAt), clockAhead: true);
+
+      test('one new version', () {
+        final v0 = patient({'gender': 'male'}, savedAt: 1);
+        final female = patient({'gender': 'female'});
+        final cloud = timesThrough([
+          SyncVersion('1', at(10), v0),
+          SyncVersion('2', at(11), marked(female, 30)),
+        ]);
+        final ground = timesThrough([
+          SyncVersion('1', at(10), v0),
+          SyncVersion('2', at(30), female),
+          SyncVersion('3', at(31), marked(female, 30)),
+        ]);
+        expect(cloud.last.fields, {'gender': 0});
+        expect(ground.last.fields, cloud.last.fields);
+      });
+
+      test('two saves before one sync', () {
+        final a = patient({'gender': 'male'});
+        final b = patient({'gender': 'male', 'birthDate': '1990'});
+        final cloud = timesThrough([
+          SyncVersion('1', at(40), marked(a, 30)),
+          SyncVersion('2', at(41), marked(b, 31)),
+        ]);
+        final ground = timesThrough([
+          SyncVersion('1', at(30), a),
+          SyncVersion('2', at(31), b),
+          SyncVersion('3', at(42), marked(a, 30)),
+          SyncVersion('4', at(43), marked(b, 31)),
+        ]);
+        expect(cloud.last.fields, {'gender': 0, 'birthDate': 0});
+        expect(ground.last.fields, cloud.last.fields);
+      });
+
+      test('the same content saved twice', () {
+        final a = patient({'gender': 'male'});
+        final cloud = timesThrough([
+          SyncVersion('1', at(40), marked(a, 30)),
+          SyncVersion('2', at(41), marked(a, 31)),
+        ]);
+        final ground = timesThrough([
+          SyncVersion('1', at(30), a),
+          SyncVersion('2', at(31), a),
+          SyncVersion('3', at(42), marked(a, 30)),
+          SyncVersion('4', at(43), marked(a, 31)),
+        ]);
+        expect(ground.last.fields, cloud.last.fields);
+        expect(ground.last.fields, {'gender': 0});
+      });
+
+      test('a delete', () {
+        final x = patient({'gender': 'male'}, savedAt: 1);
+        final tombstones = {
+          '2': {'extension': localSaveExtensions(instant(5))},
+          '3': {'extension': localSaveExtensions(instant(5), clockAhead: true)},
+        };
+        final ground = timesThrough(
+          [
+            SyncVersion('1', at(10), x),
+            SyncVersion('2', at(11), null),
+            SyncVersion('3', at(12), null),
+          ],
+          tombstones: tombstones,
+        );
+        expect(ground.last.deletedAt, 0);
+      });
     });
 
     test(
-        'the same content at 0 after another version, or a delete at 0, '
-        'does not re-date the earlier one (review 2026-12-20)', () {
-      const zero = '1970-01-01T00:00:00.000Z';
+        'a marked version of other content, or saved at another time, does '
+        'not re-date an earlier one (review 2026-12-20)', () {
       final a = timesThrough([
         SyncVersion('1', at(10), patient({'gender': 'male'}, savedAt: 1)),
         SyncVersion(
@@ -216,9 +262,26 @@ void main() {
           patient({'gender': 'male', 'birthDate': '1990'}, savedAt: 2),
         ),
         SyncVersion(
-            '3', at(12), withLocalSave(patient({'gender': 'male'}), zero)),
+          '3',
+          at(12),
+          withLocalSave(
+            patient({'gender': 'male'}),
+            instant(9),
+            clockAhead: true,
+          ),
+        ),
+        SyncVersion(
+          '4',
+          at(13),
+          withLocalSave(
+            patient({'gender': 'female'}),
+            instant(1),
+            clockAhead: true,
+          ),
+        ),
       ]);
       expect(a[0].fields, {'gender': ms(1)});
+      expect(a[1].fields, {'gender': ms(1), 'birthDate': ms(2)});
       final x = patient({'gender': 'male'}, savedAt: 1);
       final b = timesThrough(
         [
@@ -229,10 +292,11 @@ void main() {
         ],
         tombstones: {
           '2': {'extension': localSaveExtensions(instant(5))},
-          '4': {'extension': localSaveExtensions(zero)},
+          '4': {'extension': localSaveExtensions(instant(7), clockAhead: true)},
         },
       );
       expect(b[2].fields, {'gender': ms(9)});
+      expect(b[3].deletedAt, 0);
     });
 
     test(
@@ -409,11 +473,13 @@ void main() {
     });
   });
 
-  test('a time one server took as 0 stays 0 above it (review 2026-12-20)', () {
+  test(
+      'a time one server marked ahead of its clock stays 0 above it '
+      '(review 2026-12-20; Grey 2026-12-20)', () {
     // A phone whose clock ran 50 minutes ahead: saved at 10 by the ground
-    // server's clock, stamped 60. The ground keeps it as 0; the cloud, at
-    // 120, must too, or the phone's value beats the cloud's real save at
-    // 30.
+    // server's clock, stamped 60. The ground keeps 60, marked ahead; the
+    // cloud, at 120, must take it as 0 too, or the phone's value beats the
+    // cloud's real save at 30.
     final stamps = planStamps(
       'Patient/p1',
       [
@@ -429,11 +495,16 @@ void main() {
       at(10),
       callerId: 'urn:uuid:00000000-0000-4000-8000-000000000001',
     );
-    expect(msOf(stamps.single.savedAt), 0);
+    expect(stamps.single.savedAt, instant(60));
+    expect(stamps.single.clockAhead, isTrue);
     final atGround = patient(
       {'gender': 'male'},
     );
-    final groundVersion = withLocalSave(atGround, stamps.single.savedAt);
+    final groundVersion = withLocalSave(
+      atGround,
+      stamps.single.savedAt,
+      clockAhead: stamps.single.clockAhead,
+    );
     final cloud = [
       SyncVersion('1', at(30), patient({'gender': 'female'}, savedAt: 30)),
     ];
@@ -459,6 +530,7 @@ void main() {
           json: json,
           deletedBy: null,
           deletedSavedAt: json == null ? instant(9) : null,
+          deletedClockAhead: false,
           sentCopy: false,
         );
     final mine = patient({'gender': 'male'}, savedAt: 2);
