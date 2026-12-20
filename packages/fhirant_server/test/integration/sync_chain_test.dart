@@ -1248,6 +1248,10 @@ void main() {
       await agree();
     });
 
+    // Only that both servers agree: the delete itself loses on both, as
+    // every later save at 0 ties with the earlier one at 0 and the tie
+    // keeps the record held (decide.dart). That is the open question put
+    // to Grey 2026-12-20, not this change.
     test('a delete on the ground', () async {
       await savePatient(groundDb, {'gender': 'male'});
       expect(await syncGround(), isNull);
