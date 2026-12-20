@@ -1804,8 +1804,7 @@ class FhirAntDb extends FhirDb {
     final ext = resource.meta?.extension_;
     if (ext == null ||
         !ext.any(
-          (e) =>
-              e.url.valueString?.startsWith(localSaveExtensionBase) ?? false,
+          (e) => e.url.valueString?.startsWith(localSaveExtensionBase) ?? false,
         )) {
       return resource;
     }
@@ -1884,9 +1883,8 @@ class FhirAntDb extends FhirDb {
           resourceType,
           id,
           ifMatchVersion: ifMatchVersion,
-          tombstoneMeta: Zone.current[keepLocalSaveZoneKey] == true
-              ? tombstoneMeta
-              : null,
+          tombstoneMeta:
+              Zone.current[keepLocalSaveZoneKey] == true ? tombstoneMeta : null,
         );
     final person = _saver;
     if (person == null) return delete();
