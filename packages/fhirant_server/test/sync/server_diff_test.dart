@@ -179,6 +179,63 @@ void main() {
     });
 
     test(
+        "a ground server's own version the cloud kept at 0 (the cloud's "
+        'clock behind) is dated 0 on the ground too (review 2026-12-20)', () {
+      final v0 = patient({'gender': 'male'}, savedAt: 1);
+      const zero = '1970-01-01T00:00:00.000Z';
+      final cloud = timesThrough([
+        SyncVersion('1', at(10), v0),
+        SyncVersion(
+          '2',
+          at(11),
+          withLocalSave(patient({'gender': 'female'}), zero),
+        ),
+      ]);
+      final ground = timesThrough([
+        SyncVersion('1', at(10), v0),
+        SyncVersion('2', at(30), patient({'gender': 'female'})),
+        SyncVersion(
+          '3',
+          at(31),
+          withLocalSave(patient({'gender': 'female'}), zero),
+        ),
+      ]);
+      expect(cloud.last.fields, {'gender': 0});
+      expect(ground.last.fields, cloud.last.fields);
+    });
+
+    test(
+        'the same content at 0 after another version, or a delete at 0, '
+        'does not re-date the earlier one (review 2026-12-20)', () {
+      const zero = '1970-01-01T00:00:00.000Z';
+      final a = timesThrough([
+        SyncVersion('1', at(10), patient({'gender': 'male'}, savedAt: 1)),
+        SyncVersion(
+          '2',
+          at(11),
+          patient({'gender': 'male', 'birthDate': '1990'}, savedAt: 2),
+        ),
+        SyncVersion(
+            '3', at(12), withLocalSave(patient({'gender': 'male'}), zero)),
+      ]);
+      expect(a[0].fields, {'gender': ms(1)});
+      final x = patient({'gender': 'male'}, savedAt: 1);
+      final b = timesThrough(
+        [
+          SyncVersion('1', at(10), x),
+          SyncVersion('2', at(11), null),
+          SyncVersion('3', at(12), patient({'gender': 'male'}, savedAt: 9)),
+          SyncVersion('4', at(13), null),
+        ],
+        tombstones: {
+          '2': {'extension': localSaveExtensions(instant(5))},
+          '4': {'extension': localSaveExtensions(zero)},
+        },
+      );
+      expect(b[2].fields, {'gender': ms(9)});
+    });
+
+    test(
         'a value set again by a later save is not the same version: its '
         'time is the later one', () {
       final times = timesThrough([

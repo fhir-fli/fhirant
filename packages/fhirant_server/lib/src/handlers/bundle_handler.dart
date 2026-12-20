@@ -2272,10 +2272,8 @@ Future<BundleEntryException> _refusalOf(
 
 /// The patient a record deleted here was about, for the access log of a
 /// second tombstone (`FhirAntDb.addTombstoneOverDelete`): its index rows,
-/// which `subjectOfCare` reads, went with the first delete. A Patient is
-/// its own; any other, the Patient its last version before the delete
-/// names in `subject` or `patient`, the elements behind the `subject` and
-/// `patient` search parameters `subjectOfCare` reads.
+/// which `subjectOfCare` reads, went with the first delete, so its last
+/// version before the delete is indexed again ([subjectOfCareOf]).
 Future<String?> _subjectOfDeleted(
   FhirAntDb db,
   fhir.R4ResourceType type,
@@ -2284,14 +2282,8 @@ Future<String?> _subjectOfDeleted(
   if (type == fhir.R4ResourceType.Patient) return id;
   for (final e in await db.getHistory(type, id)) {
     if (e.deleted) continue;
-    final json = e.resource?.toJson();
-    for (final element in ['subject', 'patient']) {
-      if (json?[element] case {'reference': final String ref}
-          when ref.startsWith('Patient/')) {
-        return ref.substring('Patient/'.length);
-      }
-    }
-    return null;
+    final resource = e.resource;
+    return resource == null ? null : subjectOfCareOf(resource);
   }
   return null;
 }

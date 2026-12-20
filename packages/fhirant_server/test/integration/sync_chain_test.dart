@@ -70,6 +70,9 @@ class _Phone {
 
 void main() {
   late FhirAntDb cloudDb;
+
+  /// How far the cloud's `$sync-up` clock runs behind (a test sets it).
+  var cloudBehind = Duration.zero;
   late FhirAntServer cloud;
   late TlsIdentity cloudTls;
   late String cloudBase;
@@ -94,6 +97,7 @@ void main() {
       cloudDb,
       jwtSecret: testJwtSecret,
       breachedPasswords: null,
+      syncClock: () => DateTime.now().subtract(cloudBehind),
     );
     await cloud.startHttps(
       port,
@@ -1182,6 +1186,26 @@ void main() {
         (await timesOf(cloudDb)).deletedAt,
       );
     });
+  });
+
+  test(
+      "the cloud's clock ten minutes behind: the ground's new record and new "
+      'field, kept at 0 above, are dated alike on both (review 2026-12-20)',
+      () async {
+    cloudBehind = const Duration(minutes: 10);
+    addTearDown(() => cloudBehind = Duration.zero);
+    await savePatient(groundDb, {'gender': 'male'});
+    expect(await syncGround(), isNull);
+    expect(await syncGround(), isNull);
+    expect((await timesOf(groundDb)).fields, (await timesOf(cloudDb)).fields);
+    await savePatient(groundDb, {'gender': 'male', 'birthDate': '1990'});
+    expect(await syncGround(), isNull);
+    expect(await syncGround(), isNull);
+    expect((await timesOf(cloudDb)).fields, {'gender': 0, 'birthDate': 0});
+    expect((await timesOf(groundDb)).fields, (await timesOf(cloudDb)).fields);
+    Map<String, dynamic>? values(Map<String, dynamic>? json) =>
+        json == null ? null : ({...json}..remove('meta'));
+    expect(values(await patient(groundDb)), values(await patient(cloudDb)));
   });
 
   group(

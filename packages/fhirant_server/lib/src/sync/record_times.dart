@@ -230,7 +230,9 @@ int distrusted(int at, DateTime now) =>
 ///   ground server's own version, sent to the cloud server and kept there
 ///   after a version the ground server had not seen yet, or kept there only
 ///   as a copy, comes back down in its place. So each server's history
-///   gives the same times as the history it was copied from. (A held record
+///   gives the same times as the history it was copied from. So is a
+///   version whose next non-copy is the same content saved at 0: the level
+///   above kept it at 0, its clock more than five minutes behind. (A held record
 ///   written again after a copy, with only copies between, stays the
 ///   version before: the copies did not change the record.)
 ///
@@ -250,7 +252,17 @@ List<RecordTimes> timesThrough(
   for (var i = 0; i < versions.length; i++) {
     var between = false;
     for (var j = i + 1; j < versions.length; j++) {
-      if (between && ids[j] == ids[i]) {
+      // This server's own version as the level above kept it: the same
+      // content next, saved at 0 (upper_side.dart `_trusting`: its clock
+      // was more than five minutes behind this one's), with only copies
+      // between. Not a delete: every delete has the same content.
+      final keptAtZero = !between &&
+          !copy[j] &&
+          versions[i].json != null &&
+          ids[j].$1 == ids[i].$1 &&
+          ids[j].$2 == 0 &&
+          ids[i].$2 != 0;
+      if ((between && ids[j] == ids[i]) || keptAtZero) {
         placedLater.add(i);
         break;
       }
