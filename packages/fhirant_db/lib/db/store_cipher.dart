@@ -101,7 +101,17 @@ const storeRawKeyLength = 32;
 /// ordinary passphrase", so a wrong length would not fail, it would quietly
 /// become a passphrase. A store written under a raw key opens only under
 /// the same raw key: the same bytes given as a passphrase are another key.
+///
+/// A key of all zero bytes is refused too: it is what an unfilled
+/// `Uint8List(32)` holds, and a store under it would look encrypted while
+/// anyone could open it (review 2026-12-20, measured: it opened with 64
+/// zeros). The passphrase path refuses an empty key for the same reason.
 void applyStoreCipherRawKey(Database raw, Uint8List key) {
+  _checkRawKey(key);
+  _applyStoreKeyLiteral(raw, _rawKeyLiteral(key));
+}
+
+void _checkRawKey(Uint8List key) {
   if (key.length != storeRawKeyLength) {
     throw ArgumentError.value(
       key.length,
@@ -109,7 +119,9 @@ void applyStoreCipherRawKey(Database raw, Uint8List key) {
       'must be $storeRawKeyLength bytes',
     );
   }
-  _applyStoreKeyLiteral(raw, _rawKeyLiteral(key));
+  if (key.every((b) => b == 0)) {
+    throw ArgumentError.value(key, 'key', 'must not be all zero bytes');
+  }
 }
 
 String _rawKeyLiteral(Uint8List key) =>
@@ -156,13 +168,7 @@ QueryExecutor openStoreFile(File file, String key) =>
 /// isolate starts, and the setup closure captures a copy of the bytes, never
 /// the caller's list or scope.
 QueryExecutor openStoreFileRawKey(File file, Uint8List key) {
-  if (key.length != storeRawKeyLength) {
-    throw ArgumentError.value(
-      key.length,
-      'key.length',
-      'must be $storeRawKeyLength bytes',
-    );
-  }
+  _checkRawKey(key);
   final bytes = Uint8List.fromList(key);
   return NativeDatabase.createInBackground(
     file,

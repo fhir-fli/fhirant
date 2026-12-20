@@ -63,24 +63,40 @@ void main() {
     }
   }
 
-  test('a raw key that is not 32 bytes is refused before any PRAGMA runs', () {
-    final raw = sqlite3.open('${dir.path}/raw.db');
-    try {
-      for (final n in [0, 16, 31, 33, 64]) {
+  test(
+    'a raw key that is not 32 bytes, or is all zeros, is refused before '
+    'any PRAGMA runs',
+    () {
+      final raw = sqlite3.open('${dir.path}/raw.db');
+      try {
+        for (final key in [
+          for (final n in [0, 16, 31, 33, 64]) Uint8List(n)..fillRange(0, n, 1),
+          Uint8List(32),
+        ]) {
+          expect(
+            () => applyStoreCipherRawKey(raw, key),
+            throwsArgumentError,
+            reason: '${key.length} bytes: $key',
+          );
+          expect(
+            () => openStoreFileRawKey(File('${dir.path}/x.db'), key),
+            throwsArgumentError,
+          );
+        }
+        // No PRAGMA ran: the journal is not yet WAL, and the file is
+        // still plain SQLite, which only a keyed connection would change.
         expect(
-          () => applyStoreCipherRawKey(raw, Uint8List(n)),
-          throwsArgumentError,
-          reason: '$n bytes',
+            raw.select('PRAGMA journal_mode').first.values.first, isNot('wal'));
+        expect(
+          () => applyStoreCipherRawKey(raw, keyBytes(1)),
+          returnsNormally,
         );
+        expect(raw.select('PRAGMA journal_mode').first.values.first, 'wal');
+      } finally {
+        raw.close();
       }
-      expect(
-        () => applyStoreCipherRawKey(raw, keyBytes(1)),
-        returnsNormally,
-      );
-    } finally {
-      raw.close();
-    }
-  });
+    },
+  );
 
   test('a store under a raw key is not plaintext on disk, and opens again',
       () async {
