@@ -1291,6 +1291,39 @@ void main() {
       expect((await patient(cloudDb))?['gender'], 'other');
     });
 
+    test(
+        'a second ground edit after a lost reply to the first: the lower '
+        "side's own versions above are not changes made above (review "
+        '2026-12-20)', () async {
+      await savePatient(groundDb, {'gender': 'male'});
+      expect(await syncGround(), isNull);
+      expect(await syncGround(), isNull);
+      final before = await groundDb
+          .customSelect(
+            'SELECT peer, local_version, remote_version, took_version '
+            'FROM sync_pairs',
+          )
+          .get();
+      await savePatient(groundDb, {'gender': 'female'});
+      expect(await syncGround(), isNull);
+      // The state a lost $sync-up reply leaves: the cloud wrote it, the
+      // ground's pair did not move.
+      for (final r in before) {
+        await groundDb.setSyncPair(
+          r.read<String>('peer'),
+          'Patient/p1',
+          local: r.read<String?>('local_version'),
+          remote: r.read<String?>('remote_version'),
+          took: r.read<String?>('took_version'),
+        );
+      }
+      await savePatient(groundDb, {'gender': 'other'});
+      expect(await syncGround(), isNull);
+      expect(await syncGround(), isNull);
+      await agree();
+      expect((await patient(cloudDb))?['gender'], 'other');
+    });
+
     test('a second ground edit of the same field, taken', () async {
       await savePatient(groundDb, {'gender': 'male'});
       expect(await syncGround(), isNull);

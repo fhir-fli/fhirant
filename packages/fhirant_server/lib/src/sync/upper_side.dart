@@ -583,6 +583,7 @@ List<Clash> planClashes(
   required String? caller,
   required bool callerIsServer,
   String? Function(String versionId)? saverOf,
+  String? base,
 }) =>
     _plan(
       key,
@@ -592,6 +593,7 @@ List<Clash> planClashes(
       caller: caller,
       callerIsServer: callerIsServer,
       saverOf: saverOf ?? (_) => caller,
+      base: base,
     ).clashes;
 
 /// When, and by whom, each version [_plan] writes for [ups] was first
@@ -661,6 +663,12 @@ _Plan _plan(
     versions,
     base,
     tombstones: tombstones,
+    own: {
+      for (final up in ups)
+        if (msOf(upStamp(up, callerId, fromServer: stampsTrusted).savedAt)
+            case final at?)
+          (contentHash(up.json), at),
+    },
   );
   final writes = <Write>[];
   final clashes = <Clash>[];
@@ -696,9 +704,10 @@ _Plan _plan(
   //   value went into the history there first (decide.dart) and is listed
   //   there (measured 2026-12-18: the ground server sent the cloud a
   //   phone's losing version and its winner, and both servers listed the
-  //   one lost value). Only a server: a phone settles nothing, so a
-  //   person's save that loses to their own earlier one (a phone clock
-  //   set back between them) is a loss, listed here.
+  //   one lost value). Only a server: a phone settles nothing. (A
+  //   person's save built on their own earlier one is no clash, and is
+  //   taken whatever its time, decide.dart `changedAbove`; one whose base
+  //   is not known here and loses to their own earlier one is listed.)
   // - A value this server held already, at the same time, and replaced
   //   (measured 2026-12-18: a consultant on the cloud replaced a value the
   //   ground had sent up; the ground sending it again listed it as lost
@@ -1282,8 +1291,13 @@ Future<Response> syncDownHandler(
 /// `(deleted)` when it was deleted or made again since: what the lower side
 /// did not have. A version kept as sent (fhirant_db `localSentCopyUrl`;
 /// a delete's in [tombstones]) changed nothing: the record went on from
-/// the one before it. Null when not known: no [base] while a version is
-/// held, or a [base] not held here.
+/// the one before it. So did one of the lower side's own versions sent in
+/// this call ([own]: each one's content digest and save time,
+/// [contentHash], [saveOf]): kept here by an earlier call whose answer
+/// never reached it, it is what the lower side had (review 2026-12-20: a
+/// lost answer left the lower side's next save at 0 losing to its own
+/// earlier one). Null when not known: no [base] while a version is held,
+/// or a [base] not held here.
 ///
 /// Read from the values, not their times: a time of 0 (a save whose clock
 /// was ahead) does not tell one save from another (Grey 2026-12-20).
@@ -1292,6 +1306,7 @@ Set<String>? changedAboveSince(
   List<SyncVersion> versions,
   String? base, {
   Map<String, Map<String, dynamic>?> tombstones = const {},
+  Set<(String, int)> own = const {},
 }) {
   if (base == null) return versions.isEmpty ? <String>{} : null;
   final at = versions.lastIndexWhere((v) => v.versionId == base);
@@ -1304,6 +1319,11 @@ Set<String>? changedAboveSince(
         : isSentCopy(v.json);
     if (copy) continue;
     final json = v.json;
+    final meta = json == null ? tombstones[v.versionId] : json['meta'];
+    if (own.contains((contentHash(json), saveOf(v, meta).at))) {
+      before = json;
+      continue;
+    }
     if (json == null || before == null) {
       if (json == null && before == null) continue;
       out

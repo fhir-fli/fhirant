@@ -1,5 +1,6 @@
 import 'package:fhirant_db/fhirant_db.dart'
     show localSaveExtensions, withLocalSave;
+import 'package:fhirant_server/src/sync/record_times.dart' show contentHash;
 import 'package:fhirant_server/src/sync/sync_version.dart';
 import 'package:fhirant_server/src/sync/upper_side.dart';
 import 'package:test/test.dart';
@@ -93,5 +94,34 @@ void main() {
     expect(changedAboveSince(h, null), isNull);
     expect(changedAboveSince(h, '9'), isNull);
     expect(changedAboveSince(const [], null), isEmpty);
+  });
+
+  test(
+      "the lower side's own versions, kept by a call whose answer was lost, "
+      'are not changes above', () {
+    final male = patient({'gender': 'male'});
+    final female = withLocalSave(
+      patient({'gender': 'female'}),
+      at(2).toIso8601String(),
+    );
+    final history = [v('1', male), v('2', female)];
+    expect(changedAboveSince(history, '1'), {'gender'});
+    expect(
+      changedAboveSince(
+        history,
+        '1',
+        own: {(contentHash(female), at(2).millisecondsSinceEpoch)},
+      ),
+      isEmpty,
+    );
+    // The same content saved at another time is someone else's save.
+    expect(
+      changedAboveSince(
+        history,
+        '1',
+        own: {(contentHash(female), at(3).millisecondsSinceEpoch)},
+      ),
+      {'gender'},
+    );
   });
 }
