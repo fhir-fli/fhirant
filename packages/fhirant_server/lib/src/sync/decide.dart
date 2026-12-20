@@ -47,10 +47,25 @@ class UpVersion {
     this.replaced = const {},
     this.deletedBy,
     this.deletedSavedAt,
+    this.base,
+    this.sentCopy = false,
   });
 
   /// The record, or null for a delete.
   final Map<String, dynamic>? json;
+
+  /// On the wire: the level above's version id the versions sent of this
+  /// record build on (the version the lower side last took down, or what
+  /// the level above answered as `sentAs` for its versions sent before);
+  /// null for a record the lower side made. The level above works out
+  /// [changed], [replaced] and [createdAt] from it (upper_side.dart
+  /// `upChain`); the lower side sends none of them.
+  final String? base;
+
+  /// On the wire, for a delete from a server: whether its tombstone is that
+  /// server's copy of a delete as sent to it (fhirant_db
+  /// `localSentCopyUrl`), which a version's own meta says for any other.
+  final bool sentCopy;
 
   /// The fields this version changed, and when each was saved.
   final Map<String, int> changed;
@@ -111,6 +126,8 @@ class UpVersion {
         replaced: replaced,
         deletedBy: deletedBy,
         deletedSavedAt: deletedSavedAt,
+        base: base,
+        sentCopy: sentCopy,
       );
 }
 

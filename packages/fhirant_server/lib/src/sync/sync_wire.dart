@@ -66,46 +66,16 @@ Map<String, dynamic> upRequest(List<KeyedUp> versions) => {
                   'name': 'deletedAt',
                   'valueInstant': instantOf(v.version.deletedAt!),
                 },
-              if (v.version.createdAt != null)
-                {
-                  'name': 'createdAt',
-                  'valueInstant': instantOf(v.version.createdAt!),
-                },
+              if (v.version.base != null)
+                {'name': 'base', 'valueString': v.version.base},
+              if (v.version.sentCopy)
+                {'name': 'sentCopy', 'valueBoolean': true},
               if (v.version.deletedBy != null)
                 {'name': 'deletedBy', 'valueUri': v.version.deletedBy},
               if (v.version.deletedSavedAt != null)
                 {
                   'name': 'deletedSavedAt',
                   'valueInstant': v.version.deletedSavedAt,
-                },
-              // A delete: the time of each value the record had below.
-              if (v.version.deleted)
-                for (final name in v.version.replaced.keys.toList()..sort())
-                  {
-                    'name': 'had',
-                    'part': [
-                      {'name': 'name', 'valueString': name},
-                      {
-                        'name': 'savedAt',
-                        'valueInstant': instantOf(v.version.replaced[name]!),
-                      },
-                    ],
-                  },
-              for (final name in v.version.changed.keys.toList()..sort())
-                {
-                  'name': 'field',
-                  'part': [
-                    {'name': 'name', 'valueString': name},
-                    {
-                      'name': 'savedAt',
-                      'valueInstant': instantOf(v.version.changed[name]!),
-                    },
-                    if (v.version.replaced[name] != null)
-                      {
-                        'name': 'replaced',
-                        'valueInstant': instantOf(v.version.replaced[name]!),
-                      },
-                  ],
                 },
             ],
           },
@@ -124,11 +94,10 @@ Map<String, dynamic> upRequest(List<KeyedUp> versions) => {
     String? key;
     Map<String, dynamic>? json;
     int? deletedAt;
-    int? createdAt;
+    String? base;
+    var sentCopy = false;
     String? deletedBy;
     String? deletedSavedAt;
-    final changed = <String, int>{};
-    final replaced = <String, int>{};
     for (final part in _parts(p)) {
       switch (part['name']) {
         case 'key':
@@ -140,11 +109,16 @@ Map<String, dynamic> upRequest(List<KeyedUp> versions) => {
           if (deletedAt == null) {
             return (versions: out, problem: 'deletedAt must be an instant');
           }
-        case 'createdAt':
-          createdAt = msOf(part['valueInstant']);
-          if (createdAt == null) {
-            return (versions: out, problem: 'createdAt must be an instant');
+        case 'base':
+          base = part['valueString'] as String?;
+          if (base == null || !fhirIdGrammar.hasMatch(base)) {
+            return (versions: out, problem: 'base must be a version id');
           }
+        case 'sentCopy':
+          if (part['valueBoolean'] is! bool) {
+            return (versions: out, problem: 'sentCopy must be a boolean');
+          }
+          sentCopy = part['valueBoolean'] as bool;
         case 'deletedBy':
           deletedBy = part['valueUri'] as String?;
           if (deletedBy == null) {
@@ -158,46 +132,11 @@ Map<String, dynamic> upRequest(List<KeyedUp> versions) => {
               problem: 'deletedSavedAt must be an instant',
             );
           }
-        case 'had':
-          String? name;
-          int? at;
-          for (final f in _parts(part)) {
-            switch (f['name']) {
-              case 'name':
-                name = f['valueString'] as String?;
-              case 'savedAt':
-                at = msOf(f['valueInstant']);
-            }
-          }
-          if (name == null || at == null) {
-            return (
-              versions: out,
-              problem: 'each had needs a name and a savedAt instant',
-            );
-          }
-          replaced[name] = at;
-        case 'field':
-          String? name;
-          int? savedAt;
-          int? was;
-          for (final f in _parts(part)) {
-            switch (f['name']) {
-              case 'name':
-                name = f['valueString'] as String?;
-              case 'savedAt':
-                savedAt = msOf(f['valueInstant']);
-              case 'replaced':
-                was = msOf(f['valueInstant']);
-            }
-          }
-          if (name == null || savedAt == null) {
-            return (
-              versions: out,
-              problem: 'each field needs a name and a savedAt instant',
-            );
-          }
-          changed[name] = savedAt;
-          if (was != null) replaced[name] = was;
+        default:
+          return (
+            versions: out,
+            problem: 'unknown part ${part['name']} of a version',
+          );
       }
     }
     if (!isResourceKey(key)) {
@@ -213,10 +152,11 @@ Map<String, dynamic> upRequest(List<KeyedUp> versions) => {
         ('${json['resourceType']}/${json['id']}' != key ||
             deletedAt != null ||
             deletedBy != null ||
-            deletedSavedAt != null)) {
+            deletedSavedAt != null ||
+            sentCopy)) {
       return (
         versions: out,
-        problem: '$key: the resource is not $key, or carries a deletedAt '
+        problem: '$key: the resource is not $key, or carries a deletedAt, '
             'deletedBy or deletedSavedAt too',
       );
     }
@@ -225,10 +165,10 @@ Map<String, dynamic> upRequest(List<KeyedUp> versions) => {
         key: key!,
         version: UpVersion(
           json: json,
-          changed: changed,
+          changed: const {},
           deletedAt: deletedAt,
-          createdAt: createdAt,
-          replaced: replaced,
+          base: base,
+          sentCopy: sentCopy,
           deletedBy: deletedBy,
           deletedSavedAt: deletedSavedAt,
         ),
@@ -243,6 +183,7 @@ typedef UpResult = ({
   String key,
   int status,
   String? versionId,
+  String? sentAs,
   int wrote,
   bool deleted,
   List<Clash> clashes,
@@ -347,6 +288,7 @@ Map<String, dynamic> upResponse(List<UpResult> results) => {
               {'name': 'status', 'valueInteger': r.status},
               if (r.versionId != null)
                 {'name': 'versionId', 'valueString': r.versionId},
+              if (r.sentAs != null) {'name': 'sentAs', 'valueString': r.sentAs},
               {'name': 'wrote', 'valueInteger': r.wrote},
               if (r.deleted) {'name': 'deleted', 'valueBoolean': true},
               for (final c in r.clashes) _clashPart(c),
@@ -364,6 +306,7 @@ List<UpResult> readUpResponse(Map<String, dynamic> parameters) => [
             String? key;
             var status = 0;
             String? versionId;
+            String? sentAs;
             var wrote = 0;
             var deleted = false;
             final clashes = <Clash>[];
@@ -376,6 +319,8 @@ List<UpResult> readUpResponse(Map<String, dynamic> parameters) => [
                   status = part['valueInteger'] as int? ?? 0;
                 case 'versionId':
                   versionId = part['valueString'] as String?;
+                case 'sentAs':
+                  sentAs = part['valueString'] as String?;
                 case 'wrote':
                   wrote = part['valueInteger'] as int? ?? 0;
                 case 'deleted':
@@ -390,6 +335,7 @@ List<UpResult> readUpResponse(Map<String, dynamic> parameters) => [
               key: key ?? '',
               status: status,
               versionId: versionId,
+              sentAs: sentAs,
               wrote: wrote,
               deleted: deleted,
               clashes: clashes,

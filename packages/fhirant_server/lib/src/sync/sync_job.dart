@@ -311,14 +311,12 @@ Future<List<WaitingChange>> changesWaiting({
     final pairs = await db.syncPairs(peer, chunk);
     final todo = Synchronizer._toRead(chunk, pairs, seen, waitingBefore);
     final histories = await local.histories(todo);
-    final rows = await db.syncTimes(todo);
     final savers = await db.versionSavers(todo);
     for (final key in todo) {
       final versions = histories[key] ?? await local.history(key);
       final at = {for (final v in versions) v.versionId: v.lastUpdated};
       for (final (:versionId, version: _) in Synchronizer._versionsUp(
         versions,
-        rows[key] ?? const {},
         pairs[key],
       )) {
         out.add(
@@ -559,7 +557,6 @@ class Synchronizer {
       final pairs = await db.syncPairs(peer, chunk);
       final todo = _toRead(chunk, pairs, seen, waitingBefore);
       final histories = await local.histories(todo);
-      final rows = await db.syncTimes(todo);
       // Who saved each version: whom it goes up as, on a phone; on a
       // server, whom a clash the level above settles is told of.
       final savers = await db.versionSavers(todo);
@@ -578,13 +575,15 @@ class Synchronizer {
         _readHere[key] = _hereOf(versions.last);
         final up = _versionsUp(
           versions,
-          rows[key] ?? const {},
           pairs[key],
           // A server sends each version with when, and by whom, it was
           // first saved (fhirant_db local_save.dart); a phone sends none.
           savers: upAs == null ? savers[key] ?? const {} : null,
           deleters: upAs == null && versions.any((v) => v.deleted)
               ? await deletersOf(db, key, savers[key])
+              : null,
+          tombstones: upAs == null && versions.any((v) => v.deleted)
+              ? (await tombstoneMetas(db, [key]))[key]
               : null,
         );
         if (up.isEmpty) {
@@ -761,76 +760,95 @@ class Synchronizer {
 
   /// The versions of one record to send up: those after the version the
   /// last sync left it at ([pair]'s `local`; all of them when there is
-  /// none, or it is not in the history), less the specification's own,
-  /// each with the fields it changed over the version before it.
+  /// none, or it is not in the history), less the specification's own and
+  /// those that changed nothing over the version before them. The level
+  /// above works out what each changed (Grey 2026-12-19); none is told it.
   ///
   /// With [savers] (a server sending up), each version goes with when, and
   /// by whom, it was first saved: its local-save extensions, else its save
-  /// here by its saver here; a delete with [deleters]' person.
+  /// here by its saver here; a delete with [deleters]' person, and is a
+  /// copy when its tombstone meta ([tombstones]) says so.
   static List<({String versionId, UpVersion version})> _versionsUp(
     List<SyncVersion> versions,
-    Map<String, ({String hash, String times})> rows,
     ({String? local, String? remote})? pair, {
     Map<String, String>? savers,
     Map<String, LocalStamp>? deleters,
+    Map<String, Map<String, dynamic>?>? tombstones,
   }) {
-    final times = timesThrough(versions, rows);
     final from = pair?.local == null
         ? 0
         : versions.indexWhere((v) => v.versionId == pair!.local) + 1;
     final out = <({String versionId, UpVersion version})>[];
-    for (var i = from; i < versions.length; i++) {
+    // The record before each version, as this side held it: a server's
+    // copy of a version as sent to it is history, not the record
+    // (fhirant_db `localSentCopyUrl`).
+    Map<String, dynamic>? before;
+    var held = false;
+    for (var i = 0; i < versions.length; i++) {
       final v = versions[i];
-      if (isSpecVersion(v.json)) continue;
-      final before = i > 0 ? times[i - 1] : null;
-      if (v.deleted) {
-        if (before == null || before.deletedAt != null) continue;
-        out.add(
-          (
-            versionId: v.versionId,
-            version: UpVersion(
-              json: null,
-              changed: const {},
-              deletedAt: times[i].deletedAt,
-              replaced: before.fields,
-              deletedBy: deleters?[v.versionId]?.savedBy,
-              deletedSavedAt: deleters?[v.versionId]?.savedAt,
+      final copy = v.deleted
+          ? isSentCopyMeta(tombstones?[v.versionId])
+          : isSentCopy(v.json);
+      if (i >= from && !isSpecVersion(v.json)) {
+        if (v.deleted) {
+          if (held || copy) {
+            out.add(
+              (
+                versionId: v.versionId,
+                version: UpVersion(
+                  json: null,
+                  changed: const {},
+                  deletedAt: v.lastUpdated.millisecondsSinceEpoch,
+                  deletedBy: deleters?[v.versionId]?.savedBy,
+                  deletedSavedAt: deleters?[v.versionId]?.savedAt,
+                  sentCopy: copy,
+                ),
+              ),
+            );
+          }
+        } else if (copy || !held || !sameContent(before, v.json)) {
+          // The version that made the record, or made it again after a
+          // delete, goes up even when it changed no field (a record of
+          // its id alone).
+          out.add(
+            (
+              versionId: v.versionId,
+              version: UpVersion(
+                json: savers == null || hasLocalSave(v.json)
+                    ? v.json
+                    : withLocalSave(
+                        v.json!,
+                        switch (v.json!['meta']) {
+                          {'lastUpdated': final String at} => at,
+                          _ => v.lastUpdated.toUtc().toIso8601String(),
+                        },
+                        savedBy: savers[v.versionId],
+                      ),
+                changed: const {},
+              ),
             ),
-          ),
-        );
-        continue;
+          );
+        }
       }
-      final changed = changedTimes(before, times[i]);
-      // The version that made the record, or made it again after a delete,
-      // goes up even when it changed no field (a record of its id alone).
-      final made = before == null || before.deletedAt != null;
-      if (changed.isEmpty && !made) continue;
-      out.add(
-        (
-          versionId: v.versionId,
-          version: UpVersion(
-            json: savers == null || hasLocalSave(v.json)
-                ? v.json
-                : withLocalSave(
-                    v.json!,
-                    switch (v.json!['meta']) {
-                      {'lastUpdated': final String at} => at,
-                      _ => v.lastUpdated.toUtc().toIso8601String(),
-                    },
-                    savedBy: savers[v.versionId],
-                  ),
-            changed: changed,
-            createdAt: made ? v.lastUpdated.millisecondsSinceEpoch : null,
-            replaced: {
-              for (final name in changed.keys)
-                if (before?.fields[name] case final at?) name: at,
-            },
-          ),
-        ),
-      );
+      if (copy) continue;
+      before = v.json;
+      held = v.json != null;
     }
     return out;
   }
+
+  /// [v] building on [base] above ([UpVersion.base]).
+  static UpVersion _withBase(UpVersion v, String? base) => UpVersion(
+        json: v.json,
+        changed: v.changed,
+        deletedAt: v.deletedAt,
+        createdAt: v.createdAt,
+        replaced: v.replaced,
+        deletedBy: v.deletedBy,
+        deletedSavedAt: v.deletedSavedAt,
+        base: base,
+        sentCopy: v.sentCopy,
+      );
 
   /// One `$sync-up` call through [client], as the person [saver] when a
   /// phone's; records each record the level above took. Returns whether a
@@ -847,7 +865,14 @@ class Synchronizer {
     try {
       results = await client.syncUp([
         for (final b in batch)
-          for (final v in b.versions) (key: b.key, version: v),
+          for (final (i, v) in b.versions.indexed)
+            (
+              key: b.key,
+              // What these versions build on above: the version this side
+              // last took down, or what the level above kept the version
+              // sent before them as.
+              version: i == 0 ? _withBase(v, pairs[b.key]?.remote) : v,
+            ),
       ]);
     } on SyncFailure catch (e) {
       // A whole call's answer says nothing about any one change (its body,
@@ -897,10 +922,12 @@ class Synchronizer {
           await names.addAccounts([...b.savers.nonNulls]);
           String? savedBelow(Clash c) {
             for (var i = 0; i < b.versions.length; i++) {
+              // The level above dated each change by the version's save
+              // (upper_side.dart upChain): the version saved then.
               final v = b.versions[i];
-              final at = c.field == '(deleted)'
-                  ? (v.deletedAt ?? v.latest)
-                  : v.changed[c.field];
+              final at = v.deleted
+                  ? msOf(v.deletedSavedAt) ?? v.deletedAt
+                  : msOf(localSaveOf(v.json)?.savedAt);
               if (at != null && at == c.belowAt) {
                 return switch (b.savers[i]) {
                   final String person => names.of(person),
@@ -954,15 +981,14 @@ class Synchronizer {
         if (r.wrote > 0) {
           r.deleted ? report.deletedOnPeer++ : report.writtenToPeer++;
         }
-        // The level above's version is not this side's until it comes
-        // down ([_down]): left as it was, so a run that fails here takes
-        // it down next time (measured: the settled record never came).
-        await db.setSyncPair(
-          peer,
-          b.key,
-          local: b.last,
-          remote: pairs[b.key]?.remote,
-        );
+        // The level above's version of what this side sent ([UpResult]
+        // `sentAs`): what the next version sent builds on. When the record
+        // kept above is another version, it differs, so the take-down
+        // ([_down]) still takes it, here or on the next run (measured: the
+        // settled record never came).
+        final remote = r.sentAs ?? pairs[b.key]?.remote;
+        await db.setSyncPair(peer, b.key, local: b.last, remote: remote);
+        pairs[b.key] = (local: b.last, remote: remote);
         through.add(b.key);
       }
       await db.clearSyncRefused(peer, through.toList());
@@ -1099,7 +1125,9 @@ class Synchronizer {
       // outside a transaction, for 501 records).
       await db.transaction<void>(() async {
         for (final a in already) {
-          if (a.current != null) {
+          // A server keeps the times the level above sends down
+          // (record_times.dart); a phone settles nothing, and keeps none.
+          if (a.current != null && upAs == null) {
             await db.setSyncTimes(
               a.key,
               a.current!.versionId,
@@ -1190,12 +1218,14 @@ class Synchronizer {
               v.key.substring(slash + 1),
             );
         if (versionId == null) throw StateError('${v.key}: no version');
-        await db.setSyncTimes(
-          v.key,
-          versionId,
-          contentHash: contentHash(v.json),
-          times: rec.times.toJson(),
-        );
+        if (upAs == null) {
+          await db.setSyncTimes(
+            v.key,
+            versionId,
+            contentHash: contentHash(v.json),
+            times: rec.times.toJson(),
+          );
+        }
         // The pair in the same commit as the record: written after it, a
         // stop between the two left a version here past the pair, saved by
         // nobody, held back for good (review 2026-12-16).

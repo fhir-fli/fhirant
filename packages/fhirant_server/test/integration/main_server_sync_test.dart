@@ -448,8 +448,14 @@ void main() {
       for (final c in await mainServerDb.syncClashes())
         if (c.key == 'Patient/c') (c.field, c.above, c.below),
     ];
-    expect(lost, isNotEmpty);
-    expect(lost.where((c) => '$c'.contains('not-a-gender')), isEmpty);
+    // The phone had male, and its kept version replaced it with female:
+    // no clash (the main server compares the kept versions with what the
+    // phone built on, Grey 2026-12-19). The left-out value is not listed.
+    expect(lost, isEmpty);
+    expect(
+      [for (final v in await historyAbove('c')) v['gender']],
+      ['male', 'female'],
+    );
   });
 
   test('a fault while storing a version leaves none of the record out',
@@ -515,6 +521,35 @@ void main() {
     );
     // The phone keeps every version it saved.
     expect((await read(a.db, 'p'))!['gender'], 'not-a-gender');
+  });
+
+  test(
+      'a record whose newest version is bad is refused even when its bad '
+      'value loses: the phone builds on it next', () async {
+    // The version as sent is what the phone's next version is compared
+    // with (`sentAs`); one that cannot be stored leaves nothing to build
+    // on, so the record is refused, as when the bad value would win
+    // (fhirant#194; Grey 2026-12-19: "don't save invalid resources").
+    await save(mainServerDb, {'id': 'q', 'gender': 'male'}, by: null);
+    final a = await newPhone();
+    await enrol(a);
+    await syncNow(a);
+    await save(a.db, {'id': 'q', 'gender': 'not-a-gender'});
+    await save(mainServerDb, {'id': 'q', 'gender': 'female'}, by: null);
+    final job = await syncNow(a);
+    expect(job.report.failures, isEmpty);
+    expect(
+      [
+        for (final r in await a.sync.refusedChanges(mainServer: mainServerBase))
+          (r.key, r.status),
+      ],
+      [('Patient/q', 400)],
+    );
+    expect(
+      [for (final v in await historyAbove('q')) v['gender']],
+      ['male', 'female'],
+    );
+    expect((await read(a.db, 'q'))!['gender'], 'not-a-gender');
   });
 
   /// The local-save extensions (sync/local_save.dart) on [meta], by url.
@@ -684,6 +719,114 @@ void main() {
       expect(r.statusCode, anyOf(200, 201), reason: r.body);
       final stored = await read(mainServerDb, 'lc');
       expect(localSave(stored!['meta'] as Map<String, dynamic>?), isEmpty);
+    });
+  });
+
+  group('every version a phone sends is kept (Grey 2026-12-19)', () {
+    bool copy(Map<String, dynamic> json) => isSentCopy(json);
+
+    test(
+        'one the main server merged with a newer value goes into the history '
+        'as sent, before the merged record', () async {
+      await save(mainServerDb, {'id': 'm', 'gender': 'male'}, by: null);
+      final a = await newPhone();
+      await enrol(a);
+      await syncNow(a);
+      await save(
+        mainServerDb,
+        {'id': 'm', 'gender': 'male', 'birthDate': '1990-01-01'},
+        by: null,
+      );
+      await save(a.db, {
+        'id': 'm',
+        'gender': 'male',
+        'telecom': [
+          {'system': 'phone', 'value': '0772 000 111'},
+        ],
+      });
+      final job = await syncNow(a);
+      expect(job.report.failures, isEmpty);
+      final history = await historyAbove('m');
+      final sent = history.where(
+        (v) => v['telecom'] != null && v['birthDate'] == null,
+      );
+      expect(sent, hasLength(1));
+      expect(copy(sent.single), isTrue);
+      expect(localSaveOf(sent.single)?.savedBy, _amina.id);
+      expect(copy(history.last), isFalse);
+      expect(history.last['telecom'], isNotNull);
+      expect(history.last['birthDate'], '1990-01-01');
+      // Nothing was lost: no review.
+      expect(await mainServerDb.syncClashes(), isEmpty);
+      // The phone holds the merged record, with no mark.
+      final onPhone = (await read(a.db, 'm'))!;
+      expect(onPhone['birthDate'], '1990-01-01');
+      expect(hasLocalSave(onPhone), isFalse);
+    });
+
+    test(
+        "a second person's version is compared with the first's as sent, so "
+        'a newer value it never had stays', () async {
+      await save(mainServerDb, {'id': 'n', 'gender': 'male'}, by: null);
+      final a = await newPhone([_amina, _okot]);
+      await enrol(a);
+      await syncNow(a);
+      // Saved on the main server after the phone took the record, before
+      // either save on the phone.
+      await save(
+        mainServerDb,
+        {'id': 'n', 'gender': 'male', 'birthDate': '1990-01-01'},
+        by: null,
+      );
+      final telecom = [
+        {'system': 'phone', 'value': '0772 000 111'},
+      ];
+      await save(a.db, {'id': 'n', 'gender': 'male', 'telecom': telecom});
+      await save(
+        a.db,
+        {
+          'id': 'n',
+          'gender': 'male',
+          'telecom': telecom,
+          'address': [
+            {'city': 'Gulu'},
+          ],
+        },
+        by: _okot,
+      );
+      final job = await syncNow(a);
+      expect(job.report.failures, isEmpty);
+      expect(job.report.waiting, isEmpty);
+      final above = (await read(mainServerDb, 'n'))!;
+      expect(above['birthDate'], '1990-01-01');
+      expect(above['telecom'], telecom);
+      expect(above['address'], [
+        {'city': 'Gulu'},
+      ]);
+      expect(await mainServerDb.syncClashes(), isEmpty);
+      expect((await read(a.db, 'n'))!['birthDate'], '1990-01-01');
+    });
+
+    test(
+        "a second person's undo of the first's change goes up: compared with "
+        'the first as sent, not with what the phone last took', () async {
+      final a = await newPhone([_amina, _okot]);
+      await enrol(a);
+      await save(a.db, {'id': 'u', 'gender': 'male'});
+      await syncNow(a);
+      await save(a.db, {
+        'id': 'u',
+        'gender': 'male',
+        'telecom': [
+          {'system': 'phone', 'value': '0772 000 111'},
+        ],
+      });
+      await save(a.db, {'id': 'u', 'gender': 'male'}, by: _okot);
+      final job = await syncNow(a);
+      expect(job.report.failures, isEmpty);
+      expect(job.report.waiting, isEmpty);
+      expect((await read(mainServerDb, 'u'))!['telecom'], isNull);
+      expect((await read(a.db, 'u'))!['telecom'], isNull);
     });
   });
 

@@ -28,7 +28,9 @@ import 'test_helpers.dart';
 
 /// An HTTP client that runs its phone's [_Phone.beforeDown] once, just
 /// before the first `$sync-down` it sends: a save made on the phone between
-/// the two halves of a sync.
+/// the two halves of a sync. With [_Phone.failDown], it answers that
+/// `$sync-down` 503 instead: the ground server out of reach between the
+/// halves.
 class _Hooked extends http.BaseClient {
   _Hooked(this._inner, this._phone);
   final http.Client _inner;
@@ -36,6 +38,10 @@ class _Hooked extends http.BaseClient {
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (_phone.failDown && request.url.path.endsWith(r'$sync-down')) {
+      _phone.failDown = false;
+      return http.StreamedResponse(Stream.value(utf8.encode('down')), 503);
+    }
     final hook = _phone.beforeDown;
     if (hook != null && request.url.path.endsWith(r'$sync-down')) {
       _phone.beforeDown = null;
@@ -57,6 +63,7 @@ class _Phone {
   final PhonePerson person;
   late final MainServerSync sync;
   Future<void> Function()? beforeDown;
+  bool failDown = false;
 }
 
 void main() {
@@ -483,6 +490,24 @@ void main() {
     // Nothing was lost, so nothing waits for review.
     expect(await groundDb.syncClashes(), isEmpty);
     expect(await cloudDb.syncClashes(), isEmpty);
+    // B's version as B sent it (the address, not the phone number A sent
+    // first) is in both servers' history, as a copy; neither server's
+    // record is one (Grey 2026-12-19: both servers keep every version).
+    for (final db in [groundDb, cloudDb]) {
+      final history = [
+        for (final v in await db.getResourceHistory(
+          fhir.R4ResourceType.Patient,
+          'p1',
+        ))
+          v.toJson(),
+      ];
+      final asSent = history.where(
+        (v) => v['address'] != null && v['telecom'] == null,
+      );
+      expect(asSent, isNotEmpty);
+      expect(asSent.every(isSentCopy), isTrue);
+      expect(isSentCopy((await patient(db))!), isFalse);
+    }
   });
 
   for (final cloudLater in [true, false]) {
@@ -1047,5 +1072,64 @@ void main() {
       );
       expect(r.keys.toSet(), {'resourceType', 'id', 'meta', 'gender'});
     }
+  });
+
+  group('a phone delete that loses to a later edit (review 2026-12-20)', () {
+    Future<void> deleteOn(_Phone p) => runZoned(
+          () => p.db.deleteResource(fhir.R4ResourceType.Patient, 'p1'),
+          zoneValues: {savedByZoneKey: p.person.id},
+        );
+    Future<List<(bool, bool)>> history(FhirAntDb db) async => [
+          for (final e in await db.getHistory(
+            fhir.R4ResourceType.Patient,
+            'p1',
+          ))
+            (e.deleted, isSentCopyMeta(e.meta)),
+        ];
+
+    test(
+        'its take-down failing, the phone still takes the record kept at the '
+        'next sync', () async {
+      final a = await newPhone('A');
+      final d = await newPhone('D');
+      await savePatient(a.db, {'gender': 'female', 'birthDate': '1990-01-01'});
+      await syncPhone(a);
+      await syncPhone(d);
+      await deleteOn(d);
+      await savePatient(a.db, {'gender': 'female', 'birthDate': '1995-05-05'});
+      await syncPhone(a);
+      d.failDown = true;
+      final job = await startPhone(d);
+      await job!.done;
+      // The delete is kept at the ground as sent, then the record.
+      expect((await history(groundDb)).first, (false, false));
+      expect((await history(groundDb))[1], (true, true));
+      await syncPhone(d);
+      expect((await patient(d.db))?['birthDate'], '1995-05-05');
+    });
+
+    test(
+        "the ground's copy of the delete is history at the cloud, listed "
+        'once, at the ground', () async {
+      final a = await newPhone('A');
+      final d = await newPhone('D');
+      await savePatient(a.db, {'gender': 'female', 'birthDate': '1990-01-01'});
+      await syncPhone(a);
+      expect(await syncGround(), isNull);
+      await syncPhone(d);
+      await deleteOn(d);
+      await savePatient(a.db, {'gender': 'female', 'birthDate': '1995-05-05'});
+      await syncPhone(a);
+      await syncPhone(d);
+      expect(await syncGround(), isNull);
+      expect(
+        [for (final c in await groundDb.syncClashes()) c.field],
+        ['(deleted)'],
+      );
+      expect(await cloudDb.syncClashes(), isEmpty);
+      expect((await patient(cloudDb))?['birthDate'], '1995-05-05');
+      // The cloud keeps the delete as the ground sent it, as a copy.
+      expect(await history(cloudDb), contains((true, true)));
+    });
   });
 }

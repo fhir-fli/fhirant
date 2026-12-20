@@ -27,6 +27,14 @@ const localSavedAtUrl = '${localSaveExtensionBase}saved-at';
 /// The person who saved it there (valueUri, their person id).
 const localSavedByUrl = '${localSaveExtensionBase}saved-by';
 
+/// Marks a version kept as the level below sent it (valueBoolean true):
+/// history, not the record as it stood. A server keeps every version a
+/// phone or server below sends (Grey 2026-12-19: "Version B and Version C
+/// are both saved as historical versions"); when the record it keeps from
+/// one differs from it, the version as sent goes into the history first,
+/// with this mark, and the record kept after it.
+const localSentCopyUrl = '${localSaveExtensionBase}sent-copy';
+
 /// The zone value under which a save keeps the local-save extensions it
 /// carries: a sync's own writes. Every other save drops them.
 const Symbol keepLocalSaveZoneKey = #fhirant.keepLocalSave;
@@ -71,10 +79,12 @@ Map<String, dynamic> withoutLocalSave(Map<String, dynamic> json) {
 List<Map<String, dynamic>> localSaveExtensions(
   String savedAt, {
   String? savedBy,
+  bool sentCopy = false,
 }) =>
     [
       {'url': localSavedAtUrl, 'valueInstant': savedAt},
       if (savedBy != null) {'url': localSavedByUrl, 'valueUri': savedBy},
+      if (sentCopy) {'url': localSentCopyUrl, 'valueBoolean': true},
     ];
 
 /// [json] with the local-save extensions for a save at [savedAt] by
@@ -83,6 +93,7 @@ Map<String, dynamic> withLocalSave(
   Map<String, dynamic> json,
   String savedAt, {
   String? savedBy,
+  bool sentCopy = false,
 }) {
   final bare = withoutLocalSave(json);
   final meta = Map<String, dynamic>.of(
@@ -90,7 +101,7 @@ Map<String, dynamic> withLocalSave(
   );
   meta['extension'] = [
     ...?(meta['extension'] as List?),
-    ...localSaveExtensions(savedAt, savedBy: savedBy),
+    ...localSaveExtensions(savedAt, savedBy: savedBy, sentCopy: sentCopy),
   ];
   return {...bare, 'meta': meta};
 }
@@ -109,3 +120,19 @@ Map<String, dynamic> withLocalSave(
   }
   return at == null ? null : (savedAt: at, savedBy: by);
 }
+
+/// Whether [meta] (a version's, or a tombstone's) marks a version kept as
+/// the level below sent it ([localSentCopyUrl]).
+bool isSentCopyMeta(Object? meta) {
+  if (meta is! Map) return false;
+  for (final e in (meta['extension'] as List?) ?? const []) {
+    if (e is Map && e['url'] == localSentCopyUrl && e['valueBoolean'] == true) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// Whether [json] is a version kept as the level below sent it
+/// ([localSentCopyUrl]).
+bool isSentCopy(Map<String, dynamic>? json) => isSentCopyMeta(json?['meta']);

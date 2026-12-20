@@ -1579,6 +1579,7 @@ class _RefusesOne implements SyncEndpoint {
             key: refused,
             status: status,
             versionId: null,
+            sentAs: null,
             wrote: 0,
             deleted: false,
             clashes: const <Clash>[],
