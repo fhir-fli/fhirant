@@ -113,7 +113,10 @@ class DatabaseService {
     // real query nothing visible (100 single reads 22 → 26 ms, a token page
     // 12 → 6 ms, a count 70 → 73 ms, RSS unchanged). The JSON decode of
     // each row still happens on the caller.
-    final db = FhirAntDb(_opener(await _storeFile(), key));
+    // The main server: who saved each version is kept in it
+    // (`FhirAntDb.savesSaverInVersion`).
+    final db = FhirAntDb(_opener(await _storeFile(), key))
+      ..savesSaverInVersion = true;
     try {
       await db.initialize();
     } catch (_) {

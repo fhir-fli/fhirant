@@ -31,6 +31,17 @@ class FhirAntDb extends FhirDb {
     fhirDao.serverOwnedTags = {'$specTagSystem|$specTagCode'};
   }
 
+  /// Whether this store is a main server's or the cloud's: who saved each
+  /// version is then kept in the version, as its `local-saved-by`
+  /// extension ([withLocalSavedBy]), and `version_savers` is not written
+  /// (Grey 2026-12-20; a restore of the records alone drops that table,
+  /// so the history no longer said who saved anything). HAPI made the same
+  /// move for a version's source: `ResourceHistoryTable.java`, "This was
+  /// added in 6.8.0 - In the future we should drop
+  /// ResourceHistoryProvenanceEntity" (read 2026-12-20). A phone keeps the
+  /// table and carries no extension (Grey 2026-12-19): false.
+  bool savesSaverInVersion = false;
+
   @override
   int get schemaVersion => 46;
 
@@ -97,7 +108,8 @@ class FhirAntDb extends FhirDb {
   ///
   /// `version_savers`: the person who saved each version here, recorded
   /// with the save ([savedByZoneKey]); a phone sends each version up as
-  /// the person who saved it.
+  /// the person who saved it. A server writes none: the version keeps it
+  /// ([savesSaverInVersion]).
   ///
   /// `sync_waiting`: records a sync could not send yet (their saver is not
   /// approved above), looked at again on every run past the cursor.
@@ -199,10 +211,13 @@ class FhirAntDb extends FhirDb {
       );
 
   /// Who saved each version of [resourceKeys]: by key, then version id. A
-  /// key with no recorded saver is absent. Read 400 keys at a time.
+  /// key with no recorded saver is absent. Read 400 keys at a time. On a
+  /// server ([savesSaverInVersion]) from the versions themselves, their
+  /// `local-saved-by` ([localSavedByUrl]); else from `version_savers`.
   Future<Map<String, Map<String, String>>> versionSavers(
     List<String> resourceKeys,
   ) async {
+    if (savesSaverInVersion) return _saversInVersions(resourceKeys);
     final out = <String, Map<String, String>>{};
     for (var i = 0; i < resourceKeys.length; i += 400) {
       final chunk = resourceKeys.sublist(i, min(i + 400, resourceKeys.length));
@@ -1196,6 +1211,52 @@ class FhirAntDb extends FhirDb {
     'sync_clashes',
   };
 
+  /// [versionSavers] on a server: each version's `local-saved-by`, read by
+  /// SQLite's JSON functions, so no version is parsed here.
+  Future<Map<String, Map<String, String>>> _saversInVersions(
+    List<String> resourceKeys,
+  ) async {
+    final out = <String, Map<String, String>>{};
+    for (var i = 0; i < resourceKeys.length; i += 400) {
+      final pairs = [
+        for (final k in resourceKeys.sublist(
+          i,
+          min(i + 400, resourceKeys.length),
+        ))
+          if (k.indexOf('/') case final slash when slash > 0)
+            (k.substring(0, slash), k.substring(slash + 1)),
+      ];
+      if (pairs.isEmpty) continue;
+      final where = ' WHERE (resource_type, id) IN '
+          "(VALUES ${List.filled(pairs.length, '(?, ?)').join(', ')})";
+      final keyVars = [
+        for (final (type, id) in pairs) ...[
+          Variable.withString(type),
+          Variable.withString(id),
+        ],
+      ];
+      final rows = await customSelect(
+        "SELECT v.resource_type || '/' || v.id AS key, v.version_id, "
+        "(SELECT json_extract(e.value, '\$.valueUri') FROM "
+        "json_each(json_extract(v.resource, '\$.meta.extension')) AS e "
+        "WHERE json_extract(e.value, '\$.url') = ? LIMIT 1) AS person "
+        'FROM ${_versionsSql(where)} AS v',
+        variables: [
+          Variable.withString(localSavedByUrl),
+          ...keyVars,
+          ...keyVars,
+        ],
+      ).get();
+      for (final r in rows) {
+        final person = r.read<String?>('person');
+        if (person == null) continue;
+        (out[r.read<String>('key')] ??= {})[r.read<String>('version_id')] =
+            person;
+      }
+    }
+    return out;
+  }
+
   /// Writes every table of this database to [path] as a SQLite file
   /// encrypted under [passphrase], streamed by SQLite: `ATTACH … KEY` then
   /// `INSERT INTO bk.t SELECT * FROM main.t` per table, `user_version`
@@ -1695,7 +1756,8 @@ class FhirAntDb extends FhirDb {
   ///
   /// Inside a zone that carries [savedByZoneKey], the person it names is
   /// recorded as the saver of the new version, in the same transaction
-  /// ([versionSavers]).
+  /// ([versionSavers]): in the version itself on a server
+  /// ([savesSaverInVersion]).
   ///
   /// Outside a zone that carries [keepLocalSaveZoneKey] (a sync's own
   /// writes), the local-save extensions are dropped (local_save.dart).
@@ -1706,13 +1768,13 @@ class FhirAntDb extends FhirDb {
     bool asServer = false,
   }) {
     Future<fhir.Resource> save() => fhirDao.saveResource(
-          _localSaveChecked(resource),
+          _stamped(_localSaveChecked(resource)),
           ifMatchVersion: ifMatchVersion,
           mergeTags: mergeTags,
           asServer: asServer,
         );
     final person = _saver;
-    if (person == null) return save();
+    if (person == null || savesSaverInVersion) return save();
     return transaction(() async {
       final saved = await save();
       await _recordSaver(saved, person);
@@ -1725,6 +1787,12 @@ class FhirAntDb extends FhirDb {
   ///
   /// [asServer] is for the server's own writes, the specification load:
   /// only such a save writes a tag in `FhirDao.serverOwnedTags`.
+  ///
+  /// A bulk load (the access log's batches, the specification, sample
+  /// data) records no saver, on a server or a phone: the access log's
+  /// batch is written from whichever zone flushes it, and was stamped as
+  /// that person's, other people's events with it (review 2026-12-20,
+  /// reproduced: 462 of 466 events).
   Future<bool> saveResources(
     List<fhir.Resource> resourcesList, {
     bool asServer = false,
@@ -1733,6 +1801,22 @@ class FhirAntDb extends FhirDb {
         [for (final r in resourcesList) _localSaveChecked(r)],
         asServer: asServer,
       );
+
+  /// [resource] with who saved it ([withLocalSavedBy]), on a server
+  /// ([savesSaverInVersion]) when a person signed in saves it and it is
+  /// not a sync's own write ([keepLocalSaveZoneKey]), which carries its
+  /// own; else itself.
+  fhir.Resource _stamped(fhir.Resource resource) {
+    final person = _saver;
+    if (!savesSaverInVersion ||
+        person == null ||
+        Zone.current[keepLocalSaveZoneKey] == true) {
+      return resource;
+    }
+    return fhir.Resource.fromJson(
+      withLocalSavedBy(resource.toJson(), person),
+    );
+  }
 
   /// [resource] without the local-save extensions, unless a sync is
   /// writing it ([keepLocalSaveZoneKey]): no other client sets them.
@@ -1760,9 +1844,13 @@ class FhirAntDb extends FhirDb {
   Future<List<fhir.Resource>> saveResourceList(
     List<fhir.Resource> input,
   ) {
-    final resourcesList = [for (final r in input) _localSaveChecked(r)];
+    final resourcesList = [
+      for (final r in input) _stamped(_localSaveChecked(r)),
+    ];
     final person = _saver;
-    if (person == null) return fhirDao.saveResourceList(resourcesList);
+    if (person == null || savesSaverInVersion) {
+      return fhirDao.saveResourceList(resourcesList);
+    }
     return transaction(() async {
       final saved = await fhirDao.saveResourceList(resourcesList);
       for (final r in saved) {
@@ -1873,12 +1961,16 @@ class FhirAntDb extends FhirDb {
           ],
         );
         final person = _saver;
-        if (person != null) await setVersionSaver('$type/$id', next, person);
+        if (person != null && !savesSaverInVersion) {
+          await setVersionSaver('$type/$id', next, person);
+        }
         return next;
       });
 
   /// Inside a zone that carries [savedByZoneKey], records its person as
-  /// the saver of the delete's version, in the same transaction.
+  /// the saver of the delete's version, in the same transaction: in the
+  /// tombstone on a server ([savesSaverInVersion]), else in
+  /// `version_savers`.
   ///
   /// [tombstoneMeta] goes into the delete's tombstone (fhir_db 0.16.7) when
   /// a sync is writing it ([keepLocalSaveZoneKey]): its local-save
@@ -1889,15 +1981,22 @@ class FhirAntDb extends FhirDb {
     String? ifMatchVersion,
     Map<String, dynamic>? tombstoneMeta,
   }) {
+    final person = _saver;
+    final sync = Zone.current[keepLocalSaveZoneKey] == true;
     Future<bool> delete() => fhirDao.deleteResource(
           resourceType,
           id,
           ifMatchVersion: ifMatchVersion,
-          tombstoneMeta:
-              Zone.current[keepLocalSaveZoneKey] == true ? tombstoneMeta : null,
+          tombstoneMeta: sync
+              ? tombstoneMeta
+              // Who deleted it, in the delete's own version, on a server
+              // ([savesSaverInVersion]).
+              : savesSaverInVersion && person != null
+                  ? withLocalSavedBy(const {}, person)['meta']
+                      as Map<String, dynamic>
+                  : null,
         );
-    final person = _saver;
-    if (person == null) return delete();
+    if (person == null || savesSaverInVersion) return delete();
     return transaction(() async {
       final deleted = await delete();
       if (deleted) {

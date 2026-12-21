@@ -104,7 +104,8 @@ void main() {
   final phones = <_Phone>[];
 
   setUp(() async {
-    mainServerDb = FhirAntDb(NativeDatabase.memory());
+    mainServerDb = FhirAntDb(NativeDatabase.memory())
+      ..savesSaverInVersion = true;
     await mainServerDb.initialize();
     mainServer = FhirAntServer(
       mainServerDb,

@@ -1216,7 +1216,9 @@ Future<Response> syncDownHandler(
   Map<String, dynamic>? down(String key, Map<String, dynamic>? json) {
     if (json == null) return null;
     if (toPhone) return withoutLocalSave(json);
-    if (hasLocalSave(json)) return json;
+    // Saved below when it has a saved-at; else saved here, at its
+    // lastUpdated, by whom its saved-by names.
+    if (localSaveOf(json) != null) return json;
     final s = heldStamp(json, (v) => savers[key]?[v]);
     return withLocalSave(json, s.savedAt, savedBy: s.savedBy);
   }

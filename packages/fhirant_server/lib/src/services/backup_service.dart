@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -308,28 +309,36 @@ class BackupService {
       }
     }
 
-    await db.transaction<void>(() async {
-      for (final entry in entries) {
-        if (refused.contains(entry)) continue;
-        final resource = entry.resource;
-        if (resource == null) {
-          failures.add('Bundle entry has no resource');
-          continue;
-        }
-        try {
-          // Per-resource: the rest of the backup still restores, and the
-          // caller gets the list with each cause. The wrapper used to
-          // swallow the cause and return null (REVIEW-2026-09-17 ST7).
-          await db.saveResource(resource);
-          saved++;
-        } catch (e) {
-          failures.add(
-            'Failed to save ${resource.resourceTypeString}/'
-            '${resource.id ?? "(no id)"}: $e',
-          );
-        }
-      }
-    });
+    // On a server, each record comes back with who saved it, as the
+    // backup has it, not stamped with whoever runs the restore; a phone
+    // carries none (fhirant_db local_save.dart; review 2026-12-20).
+    Future<void> write() => db.transaction<void>(() async {
+          for (final entry in entries) {
+            if (refused.contains(entry)) continue;
+            final resource = entry.resource;
+            if (resource == null) {
+              failures.add('Bundle entry has no resource');
+              continue;
+            }
+            try {
+              // Per-resource: the rest of the backup still restores, and the
+              // caller gets the list with each cause. The wrapper used to
+              // swallow the cause and return null (REVIEW-2026-09-17 ST7).
+              await db.saveResource(resource);
+              saved++;
+            } catch (e) {
+              failures.add(
+                'Failed to save ${resource.resourceTypeString}/'
+                '${resource.id ?? "(no id)"}: $e',
+              );
+            }
+          }
+        });
+    if (db.savesSaverInVersion) {
+      await runZoned(write, zoneValues: {keepLocalSaveZoneKey: true});
+    } else {
+      await write();
+    }
 
     return BackupRestoreResult(saved: saved, failures: failures);
   }
