@@ -1787,12 +1787,18 @@ class FhirAntDb extends FhirDb {
   ///
   /// [asServer] is for the server's own writes, the specification load:
   /// only such a save writes a tag in `FhirDao.serverOwnedTags`.
+  ///
+  /// A bulk load (the access log's batches, the specification, sample
+  /// data) records no saver, on a server or a phone: the access log's
+  /// batch is written from whichever zone flushes it, and was stamped as
+  /// that person's, other people's events with it (review 2026-12-20,
+  /// reproduced: 462 of 466 events).
   Future<bool> saveResources(
     List<fhir.Resource> resourcesList, {
     bool asServer = false,
   }) =>
       fhirDao.saveResources(
-        [for (final r in resourcesList) _stamped(_localSaveChecked(r))],
+        [for (final r in resourcesList) _localSaveChecked(r)],
         asServer: asServer,
       );
 

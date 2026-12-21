@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/native.dart';
@@ -64,6 +65,43 @@ void main() {
       equals('Okello'),
     );
     await replacement.close();
+  });
+
+  test(
+      'on a server, who saved each record comes back with it, not who ran '
+      'the restore; a phone keeps none (review 2026-12-20)', () async {
+    const amina = 'urn:uuid:6f1c2c1e-0f0a-4c3b-9d0e-111111111111';
+    const admin = 'urn:uuid:6f1c2c1e-0f0a-4c3b-9d0e-222222222222';
+    db.savesSaverInVersion = true;
+    await runZoned(seed, zoneValues: {savedByZoneKey: amina});
+    final envelope = await BackupService.create(db, 'correct horse battery');
+    for (final server in [true, false]) {
+      final replacement = FhirAntDb(NativeDatabase.memory())
+        ..savesSaverInVersion = server;
+      try {
+        await runZoned(
+          () => BackupService.restore(
+            replacement,
+            envelope,
+            passphrase: 'correct horse battery',
+          ),
+          zoneValues: {savedByZoneKey: admin},
+        );
+        final patient = (await replacement.getResource(
+          fhir.R4ResourceType.Patient,
+          'pat-1',
+        ))!
+            .toJson();
+        expect(
+          localSavedByOf(patient),
+          server ? amina : isNull,
+          reason: server ? 'server' : 'phone',
+        );
+        if (!server) expect(hasLocalSave(patient), isFalse);
+      } finally {
+        await replacement.close();
+      }
+    }
   });
 
   test('the exported file carries no readable patient data', () async {

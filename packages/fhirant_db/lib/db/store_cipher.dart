@@ -92,8 +92,10 @@ const storeRawKeyLength = 32;
 /// the key derivation (PBKDF2, 256,000 rounds under SQLCipher 4) that a
 /// passphrase gets. The derivation is there to slow the guessing of a
 /// passphrase a person chose; 256 random bits leave nothing to guess.
-/// Scarab measured 2026-12-20, five opens each on a laptop: 112-113 ms
-/// under the passphrase, 4 ms under the same bytes raw.
+/// Scarab measured 2026-12-20 on an emulator (Pixel 3a, API 36, debug
+/// build), ten reopens each, alternating: a median 145 ms under the
+/// passphrase, 9 ms raw (scarab integration_test/store_open_time_test.dart,
+/// tool/timing/store_open_emulator_2026-12-20.tsv, scarab #60 77d89bd).
 ///
 /// A key of any other length is refused: sqlite3mc's pragma page
 /// (utelle.github.io/SQLite3MultipleCiphers, config_sql_pragmas): "any

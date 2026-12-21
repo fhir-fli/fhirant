@@ -120,6 +120,17 @@ void main() {
       expect(await tableRows(), 0);
     });
 
+    test(
+        'a bulk load (the access log, the specification, sample data) '
+        'stamps nobody, whoever\'s zone it runs in (review 2026-12-20: the '
+        "access log's batch, flushed in one person's zone, was stamped as "
+        'theirs)', () async {
+      await asAmina(() => db.saveResources([patient('p1'), patient('p2')]));
+      for (final id in ['p1', 'p2']) {
+        expect(savedByIn(metaOf((await history(id)).single)), isNull);
+      }
+    });
+
     test('a save with nobody signed in carries no saver', () async {
       await db.saveResource(patient('p1'));
       expect(savedByIn(metaOf((await history('p1')).single)), isNull);

@@ -45,6 +45,9 @@ void main() {
       (invocation) async =>
           (invocation.positionalArguments[0] as Future<void> Function())(),
     );
+    // A phone's store: the restore asks whether to keep who saved each
+    // record (BackupService.restore).
+    when(() => mockDb.savesSaverInVersion).thenReturn(false);
   });
 
   group('backupHandler', () {
