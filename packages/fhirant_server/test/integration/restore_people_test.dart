@@ -71,6 +71,41 @@ void main() {
     expect(await to.syncWaiting('https://main'), isEmpty);
   });
 
+  test(
+      "on a server, who saved each version is in it, so a restore of the "
+      'records alone keeps it (Grey 2026-12-20)', () async {
+    final server = FhirAntDb(NativeDatabase.memory())
+      ..savesSaverInVersion = true;
+    await server.initialize();
+    final restored = FhirAntDb(NativeDatabase.memory())
+      ..savesSaverInVersion = true;
+    await restored.initialize();
+    try {
+      await runZoned(
+        () async {
+          await server.saveResource(
+            fhir.Patient.fromJson({'resourceType': 'Patient', 'id': 'p1'}),
+          );
+          await server.deleteResource(fhir.R4ResourceType.Patient, 'p1');
+        },
+        zoneValues: {savedByZoneKey: amina},
+      );
+      final path = '${dir.path}/server.sqlite';
+      await server.copyEncrypted(path, 'correct horse');
+      await restored.restoreEncrypted(
+        path,
+        'correct horse',
+        withServerState: false,
+      );
+      expect(await restored.versionSavers(['Patient/p1']), {
+        'Patient/p1': {'1': amina, '2': amina},
+      });
+    } finally {
+      await server.close();
+      await restored.close();
+    }
+  });
+
   test('a restore with the server state brings all three', () async {
     await to.restoreEncrypted(await backup(), 'correct horse');
     expect(

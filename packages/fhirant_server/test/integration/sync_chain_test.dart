@@ -143,7 +143,7 @@ void main() {
   }
 
   setUp(() async {
-    cloudDb = FhirAntDb(NativeDatabase.memory());
+    cloudDb = FhirAntDb(NativeDatabase.memory())..savesSaverInVersion = true;
     await cloudDb.initialize();
     cloudTls = generateTlsIdentity();
     cloudCertificate = fingerprint(cloudTls);
@@ -155,7 +155,7 @@ void main() {
       scopes: ['system/*.*'],
     );
 
-    groundDb = FhirAntDb(NativeDatabase.memory());
+    groundDb = FhirAntDb(NativeDatabase.memory())..savesSaverInVersion = true;
     await groundDb.initialize();
     await groundDb.setAuditForwardingReceiver(
       cloudBase,
@@ -439,6 +439,24 @@ void main() {
       expect(await syncGround(), isNull);
       expect(
         localSaveOf(await patient(cloudDb)),
+        (savedAt: savedAt, savedBy: here, clockAhead: false),
+      );
+    });
+
+    test(
+        "a consultant's save on the cloud reaches the main server with "
+        'its saver and its time there', () async {
+      await savePatient(cloudDb, {'gender': 'male'});
+      expect(await syncGround(), isNull);
+      await runZoned(
+        () => savePatient(cloudDb, {'gender': 'female'}),
+        zoneValues: {savedByZoneKey: here},
+      );
+      final savedAt = ((await patient(cloudDb))!['meta'] as Map)['lastUpdated'];
+      await Future<void>.delayed(const Duration(milliseconds: 1100));
+      expect(await syncGround(), isNull);
+      expect(
+        localSaveOf(await patient(groundDb)),
         (savedAt: savedAt, savedBy: here, clockAhead: false),
       );
     });

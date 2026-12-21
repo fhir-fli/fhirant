@@ -116,7 +116,9 @@ void main(List<String> arguments) async {
   // SQLite is built from the sqlite3mc source (SQLite3 Multiple Ciphers)
   // via the build hook declared in pubspec.yaml. `openStoreFile` (fhirant_db)
   // opens it on its own isolate, configured by `applyStoreCipher`.
-  final db = FhirAntDb(openStoreFile(dbFile, encryptionKey));
+  // A main server or the cloud: who saved each version is kept in it.
+  final db = FhirAntDb(openStoreFile(dbFile, encryptionKey))
+    ..savesSaverInVersion = true;
 
   try {
     await db.initialize();

@@ -879,7 +879,9 @@ class Synchronizer {
             (
               versionId: v.versionId,
               version: UpVersion(
-                json: savers == null || hasLocalSave(v.json)
+                // Saved here when it has no saved-at of its own (a server
+                // stamps only who saved it, fhirant_db local_save.dart).
+                json: savers == null || localSaveOf(v.json) != null
                     ? v.json
                     : withLocalSave(
                         v.json!,

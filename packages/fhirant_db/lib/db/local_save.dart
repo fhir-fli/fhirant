@@ -13,8 +13,10 @@
 ///
 /// Only a sync's own writes keep them ([keepLocalSaveZoneKey]); every
 /// other save drops them, so no other client can set them. A version
-/// without them was saved on the server that stores it, at its
-/// lastUpdated.
+/// without a [localSavedAtUrl] was saved on the server that stores it, at
+/// its lastUpdated, by the person its [localSavedByUrl] names: a server
+/// stamps that on every save a signed-in person makes
+/// (`FhirAntDb.savesSaverInVersion`, Grey 2026-12-20).
 library;
 
 /// The common start of both extensions' urls.
@@ -147,6 +149,36 @@ Map<String, dynamic> withLocalSave(
     }
   }
   return at == null ? null : (savedAt: at, savedBy: by, clockAhead: ahead);
+}
+
+/// The person [json]'s [localSavedByUrl] names, or null when it has none.
+String? localSavedByOf(Map<String, dynamic>? json) {
+  final meta = json?['meta'];
+  if (meta is! Map) return null;
+  for (final e in (meta['extension'] as List?) ?? const []) {
+    if (e is Map && e['url'] == localSavedByUrl) {
+      return e['valueUri'] as String?;
+    }
+  }
+  return null;
+}
+
+/// [json] saved here by [person]: its local-save extensions replaced by a
+/// [localSavedByUrl] naming them, and no [localSavedAtUrl] (its time is
+/// its lastUpdated).
+Map<String, dynamic> withLocalSavedBy(
+  Map<String, dynamic> json,
+  String person,
+) {
+  final bare = withoutLocalSave(json);
+  final meta = Map<String, dynamic>.of(
+    (bare['meta'] as Map<String, dynamic>?) ?? const {},
+  );
+  meta['extension'] = [
+    ...?(meta['extension'] as List?),
+    {'url': localSavedByUrl, 'valueUri': person},
+  ];
+  return {...bare, 'meta': meta};
 }
 
 /// Whether [meta] (a version's, or a tombstone's) marks a version kept as
