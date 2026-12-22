@@ -10,6 +10,8 @@ import 'package:fhirant_server/src/auth/device_join.dart';
 import 'package:fhirant_server/src/auth/password_watch.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart';
 import 'package:fhirant_server/src/handlers/handlers.dart';
+import 'package:fhirant_server/src/handlers/live_binding_handler.dart';
+import 'package:fhirant_server/src/live/live_updates.dart';
 import 'package:fhirant_server/src/middlewares/audit_middleware.dart';
 import 'package:fhirant_server/src/middlewares/auth_middleware.dart';
 import 'package:fhirant_server/src/middlewares/body_limit_middleware.dart';
@@ -246,6 +248,18 @@ class FhirAntServer {
   /// sweep finished subscriptions with it.
   SubscriptionService? _subscriptions;
 
+  /// The live updates of the router [createRouter] built last.
+  LiveUpdates? _live;
+
+  /// The live updates' heartbeat (LiveUpdates.beat): every
+  /// LiveUpdates.heartbeatSeconds, as each live Subscription's
+  /// backport-heartbeat-period says.
+  Timer? _heartbeatTimer;
+
+  /// The live updates of the router [createRouter] built last, for a test.
+  @visibleForTesting
+  LiveUpdates? get live => _live;
+
   /// The audit trail's write queue, one transaction per tick; drained on
   /// stop so no audited request goes unrecorded.
   late final AuditQueue _audit = AuditQueue(dbInterface);
@@ -346,8 +360,9 @@ class FhirAntServer {
     // single HTTP client rather than building one per write, and so every
     // bound websocket is visible to every write.
     final websockets = WebSocketSubscriptions();
+    final live = _live = LiveUpdates(dbInterface);
     final subscriptions =
-        SubscriptionService(dbInterface, websockets: websockets);
+        SubscriptionService(dbInterface, websockets: websockets, live: live);
     _subscriptions = subscriptions;
     final router = Router()
       // Auth routes
@@ -390,11 +405,13 @@ class FhirAntServer {
       )
       ..post(
         '/auth/revoke',
-        (Request req) => revokeHandler(req, dbInterface, _jwtService),
+        (Request req) =>
+            revokeHandler(req, dbInterface, _jwtService, live: _live),
       )
       ..post(
         '/auth/logout',
-        (Request req) => logoutHandler(req, dbInterface, _jwtService),
+        (Request req) =>
+            logoutHandler(req, dbInterface, _jwtService, live: _live),
       )
       ..get(
         '/auth/authorize',
@@ -785,12 +802,23 @@ class FhirAntServer {
       ..post(r'/$backup', (Request req) => backupHandler(req, dbInterface))
       ..post(
         r'/$restore',
-        (Request req) => restoreHandler(
-          req,
-          dbInterface,
-          authenticationEnabled: !devMode,
-          fileScanner: fileScanner,
-        ),
+        (Request req) async {
+          final restored = await restoreHandler(
+            req,
+            dbInterface,
+            authenticationEnabled: !devMode,
+            fileScanner: fileScanner,
+          );
+          // What each phone holds is now settled by a sync, not by the
+          // events since: every live socket closes (review of 2026-12-21).
+          if (restored.statusCode < 300) {
+            await live.closeEverything(
+              LiveClose.storeRestored,
+              'store restored',
+            );
+          }
+          return restored;
+        },
       )
       // FHIRPath endpoint - supports GET and POST
       ..get(
@@ -820,7 +848,27 @@ class FhirAntServer {
       )
       // Websocket channel for Subscription. R4 subscription.html: the client
       // connects here, sends `bind :id`, and the server answers `bound :id`.
-      ..get('/ws', websocketHandler(websockets, dbInterface))
+      ..get('/ws', websocketHandler(websockets, dbInterface, live: live))
+      // Live updates (Subscriptions R5 Backport STU 1.1.0): the token a
+      // websocket binds with.
+      ..get(
+        r'/Subscription/<id>/$get-ws-binding-token',
+        (Request req, String id) =>
+            liveBindingTokenHandler(req, id, dbInterface, live),
+      )
+      ..post(
+        r'/Subscription/<id>/$get-ws-binding-token',
+        (Request req, String id) =>
+            liveBindingTokenHandler(req, id, dbInterface, live),
+      )
+      ..get(
+        r'/Subscription/<id>/$status',
+        (Request req, String id) => liveStatusHandler(req, id, dbInterface),
+      )
+      ..post(
+        r'/Subscription/<id>/$status',
+        (Request req, String id) => liveStatusHandler(req, id, dbInterface),
+      )
       // Mapping/Transform endpoint
       ..post(
         r'/$transform',
@@ -1030,13 +1078,22 @@ class FhirAntServer {
       )
       ..delete(
         '/<resourceType>/<id>',
-        (Request req, String resourceType, String id) =>
-            deleteResourceHandler(req, resourceType, id, dbInterface),
+        (Request req, String resourceType, String id) => deleteResourceHandler(
+          req,
+          resourceType,
+          id,
+          dbInterface,
+          subscriptions: subscriptions,
+        ),
       )
       ..delete(
         '/<resourceType>',
-        (Request req, String resourceType) =>
-            conditionalDeleteHandler(req, resourceType, dbInterface),
+        (Request req, String resourceType) => conditionalDeleteHandler(
+          req,
+          resourceType,
+          dbInterface,
+          subscriptions: subscriptions,
+        ),
       );
 
     _router = router;
@@ -1292,6 +1349,10 @@ class FhirAntServer {
     _auditForwardTimer = null;
     _uploadTimer?.cancel();
     _uploadTimer = null;
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = null;
+    // Each phone syncs when the server is back.
+    await _live?.closeEverything(LiveClose.serverStopping, 'server stopping');
     // An upload going on writes to the store: it ends before the store
     // can be closed, or is left to its lease after a minute.
     await recordsUpload.idle.timeout(
@@ -1353,6 +1414,15 @@ class FhirAntServer {
         );
     upload();
     _uploadTimer = Timer.periodic(uploadEvery, (_) => upload());
+    _heartbeatTimer = Timer.periodic(
+      const Duration(seconds: LiveUpdates.heartbeatSeconds),
+      (_) => unawaited(
+        (_live?.beat() ?? Future<void>.value())
+            .catchError((Object e, StackTrace st) {
+          FhirantLogging().logError('Live update heartbeat failed', e, st);
+        }),
+      ),
+    );
     _auditForwardTimer = Timer.periodic(auditForwardEvery, (_) {
       unawaited(
         auditForwarder.run().catchError((Object e, StackTrace st) {

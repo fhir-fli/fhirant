@@ -145,7 +145,17 @@ Future<bool> isNewResourceInPatientCompartment(
     return _binaryInPatientCompartment(resource, patientId, dbInterface);
   }
 
-  final params = compartmentDefinitions['Patient']?[resourceType];
+  return namesPatientByCompartment(resource, patientId);
+}
+
+/// Whether [resource] points at `Patient/[patientId]` through a parameter
+/// the published Patient CompartmentDefinition names for its type, read
+/// by the same extractor that indexes it, so every reference form the
+/// store matches is matched here (a version-specific or absolute one
+/// included). For a Patient that parameter is `link`.
+bool namesPatientByCompartment(fhir.Resource resource, String patientId) {
+  final params =
+      compartmentDefinitions['Patient']?[resource.resourceTypeString];
   if (params == null) return false;
 
   // The extractor reads meta.lastUpdated; a new resource may have no meta

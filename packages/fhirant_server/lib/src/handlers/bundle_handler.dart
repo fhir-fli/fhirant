@@ -344,7 +344,7 @@ Future<Response> _processTransaction(
   // Only now, after the commit. Notifying from inside the transaction would
   // tell a subscriber a resource exists and then roll it back, and a rest-hook
   // POST cannot be recalled.
-  await _notify(subscriptions, operations);
+  await _notify(subscriptions, operations, principal);
 
   final resultEntries = resultByIndex.whereType<fhir.BundleEntry>().toList();
   final resultBundle = fhir.Bundle(
@@ -576,7 +576,7 @@ Future<Response> _processBatch(
 
   // A batch entry commits on its own, so by here every successful one is
   // durable and the notifications are safe to send.
-  await _notify(subscriptions, operations);
+  await _notify(subscriptions, operations, principal);
 
   final resultBundle =
       fhir.Bundle(type: fhir.BundleType.batchResponse, entry: resultEntries);
@@ -1180,6 +1180,7 @@ Future<_BundleOperation?> _processBundleEntry(
   fhir.Resource? previousResource;
   fhir.Resource? createdResource;
   fhir.Resource? deletedResource;
+  var conditionallyDeleted = const <String>[];
   String? subjectBeforeDelete;
   String? tombstoneVersionId;
   String status;
@@ -1719,7 +1720,7 @@ Future<_BundleOperation?> _processBundleEntry(
       if (resourceId == null) {
         // A type-level DELETE with a query is the conditional delete,
         // bounded as `DELETE /[type]?…` is.
-        final deleted = await _entryConditionalDelete(
+        conditionallyDeleted = await _entryConditionalDelete(
           dbInterface,
           resourceTypeEnum,
           query,
@@ -1728,7 +1729,7 @@ Future<_BundleOperation?> _processBundleEntry(
           principal,
         );
         resultResource = null;
-        status = deleted == 0 ? '200' : '204';
+        status = conditionallyDeleted.isEmpty ? '200' : '204';
         break;
       }
 
@@ -1811,6 +1812,7 @@ Future<_BundleOperation?> _processBundleEntry(
     previousResource: previousResource,
     createdResource: createdResource,
     deletedResource: deletedResource,
+    conditionallyDeleted: conditionallyDeleted,
     subjectBeforeDelete: subjectBeforeDelete,
     tombstoneVersionId: tombstoneVersionId,
   );
@@ -1831,6 +1833,7 @@ _BundleOperation _operationOf({
   fhir.Resource? previousResource,
   fhir.Resource? createdResource,
   fhir.Resource? deletedResource,
+  List<String> conditionallyDeleted = const [],
   String? subjectBeforeDelete,
   String? tombstoneVersionId,
 }) {
@@ -1863,6 +1866,7 @@ _BundleOperation _operationOf({
     previousResource: previousResource,
     createdResource: createdResource,
     deletedResource: deletedResource,
+    conditionallyDeleted: conditionallyDeleted,
     // R4B subscription.html (hl7.org/fhir/R4B/subscription.html, read
     // 2026-12-09, verbatim): "the server checks every resource that is
     // created or updated". A read changes nothing, so a GET entry notifies
@@ -1946,8 +1950,8 @@ Future<fhir.Bundle> _entrySearch(
 /// A type-level DELETE inside a Bundle: the conditional delete, bounded at
 /// [kMaxConditionalDeletes] matches as `DELETE /[type]?…` is (more is a
 /// 412), inside [compartment] when the caller's delete of the type is
-/// confined. Returns how many were deleted.
-Future<int> _entryConditionalDelete(
+/// confined. Returns the ids deleted.
+Future<List<String>> _entryConditionalDelete(
   FhirAntDb dbInterface,
   fhir.R4ResourceType type,
   Map<String, List<String>> query,
@@ -1979,10 +1983,10 @@ Future<int> _entryConditionalDelete(
       code: fhir.IssueType.tooCostly,
     );
   }
-  var deleted = 0;
+  final deleted = <String>[];
   for (final r in matches) {
     if (await dbInterface.deleteResource(type, r.id!.valueString!)) {
-      deleted++;
+      deleted.add(r.id!.valueString!);
     }
   }
   return deleted;
@@ -2035,14 +2039,50 @@ Future<fhir.Resource> _activated(
 
 /// Sends notifications for the writes a Bundle made, once they are durable.
 ///
+/// Every version written goes to the R4 criteria Subscriptions, as each
+/// always did. A live Subscription ([LiveUpdates]) hears of a record once
+/// per Bundle, its last change in it: a sync's history Bundle writes every
+/// version of a record (upper_side.dart), and a phone takes the newest
+/// (review of 2026-12-21: three versions would have been three events).
+/// A delete that removed a record goes to live Subscriptions alone.
 Future<void> _notify(
   SubscriptionService subscriptions,
   List<_BundleOperation> operations,
+  Principal? principal,
 ) async {
-  for (final operation in operations) {
+  final last = <String, int>{};
+  for (final (i, operation) in operations.indexed) {
+    final key = _writtenIdentity(operation);
+    if (key != null) last[key] = i;
+  }
+  for (final (i, operation) in operations.indexed) {
+    final key = _writtenIdentity(operation);
+    final newest = key != null && last[key] == i;
     final resource = operation.notifiableResource;
     if (resource != null) {
-      await subscriptions.onResourceChanged(resource);
+      await subscriptions.onResourceChanged(
+        resource,
+        newest: newest,
+        writtenBy: principal,
+      );
+    } else if (operation.method == fhir.HTTPVerb.dELETE &&
+        operation.deletedResource != null) {
+      if (newest) {
+        await subscriptions.onResourceDeleted(
+          operation.resourceType.toString(),
+          operation.resourceId!,
+        );
+      } else if (operation.resourceType.toString() == 'Subscription') {
+        // Made again later in the Bundle: forgotten here, in order, so the
+        // new write records its own owner.
+        await subscriptions.subscriptionDeleted(operation.resourceId!);
+      }
+    }
+    for (final id in operation.conditionallyDeleted) {
+      await subscriptions.onResourceDeleted(
+        operation.resourceType.toString(),
+        id,
+      );
     }
   }
 }
@@ -2195,6 +2235,7 @@ class _BundleOperation {
     this.previousResource,
     this.createdResource,
     this.deletedResource,
+    this.conditionallyDeleted = const [],
     this.notifiableResource,
     this.subjectBeforeDelete,
     this.tombstoneVersionId,
@@ -2206,6 +2247,10 @@ class _BundleOperation {
   final fhir.Resource? previousResource;
   final fhir.Resource? createdResource;
   final fhir.Resource? deletedResource;
+
+  /// For a conditional delete (a DELETE with a query and no id), the ids
+  /// it deleted.
+  final List<String> conditionallyDeleted;
 
   /// The resource as saved, for a create or an update, and null for a delete.
   ///

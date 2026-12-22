@@ -28,8 +28,10 @@ import 'package:test/test.dart';
 /// What the table makes visible, each a deliberate reading and not a gap:
 /// - `auth/*`, `/`, `/metadata`, `/favicon.ico`, `/.well-known/*` derive
 ///   nothing: they are public (auth_middleware `_publicPaths`), the token
-///   is what they hand out. `GET /health` and `GET /ws` derive a search on
-///   "health" / "ws" but are public too, so the derivation is never asked.
+///   is what they hand out. `GET /health` derives a search on "health"
+///   but is public too, so the derivation is never asked. `GET /ws`
+///   derives nothing: it names no type, and what a socket hears is checked
+///   at each bind and, for live updates, at each record (2026-12-21).
 /// - `admin/*` derive `c`/`r`/`u` on the type "admin": the admin role's
 ///   `system/*.*` covers it and the handlers check the role themselves
 ///   (`_requireAdmin`); another role is refused by scope and by role alike.
@@ -132,7 +134,25 @@ void main() {
     ('POST', r'/$cql', 'r', '-', 'rootData'),
     ('POST', r'/$immds-forecast', 'r', '-', 'rootData'),
     ('POST', r'/$immds-forecast-who', 'r', '-', 'rootData'),
-    ('GET', '/ws', 's', 'ws', '-'),
+    ('GET', '/ws', 's', '-', '-'),
+    // Live updates: the handlers check the Subscription's read and its
+    // owner (live_binding_handler.dart).
+    (
+      'GET',
+      r'/Subscription/<id>/$get-ws-binding-token',
+      'r',
+      'Subscription',
+      '-'
+    ),
+    (
+      'POST',
+      r'/Subscription/<id>/$get-ws-binding-token',
+      'r',
+      'Subscription',
+      '-'
+    ),
+    ('GET', r'/Subscription/<id>/$status', 'r', 'Subscription', '-'),
+    ('POST', r'/Subscription/<id>/$status', 'r', 'Subscription', '-'),
     ('POST', r'/$transform', 'r', '-', '-'),
     ('GET', r'/$export', 'r', '-', 'system'),
     ('GET', r'/Group/<groupId>/$export', 'r', 'Group', '-'),
@@ -205,7 +225,7 @@ void main() {
     final rows = table.map((r) => '${r.$1} ${r.$2}').toSet();
     expect(routes.difference(rows), isEmpty, reason: 'routes with no row');
     expect(rows.difference(routes), isEmpty, reason: 'rows with no route');
-    expect(table, hasLength(110));
+    expect(table, hasLength(114));
   });
 
   test('each row says what authorizeRequest derives for its route', () {

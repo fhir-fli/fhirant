@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:dart_jsonwebtoken/dart_jsonwebtoken.dart';
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
+import 'package:fhirant_server/src/live/live_updates.dart';
 import 'package:fhirant_server/src/utils/form_urlencoded.dart';
 import 'package:fhirant_server/src/utils/jwt_service.dart';
 import 'package:fhirant_server/src/utils/parameters_body.dart';
@@ -20,11 +21,17 @@ import 'package:shelf/shelf.dart';
 /// caller could grow the table without bound (REVIEW-2026-09-08 row 17).
 /// A string that does not verify is answered 200 all the same, as RFC 7009
 /// asks, and nothing is stored.
+///
+/// Revoking a token also ends its person's live updates on its phone
+/// ([LiveUpdates.signedOut]): this is the revocation endpoint the server
+/// advertises, so an app signing out may use it rather than
+/// `/auth/logout` (review 5).
 Future<Response> revokeHandler(
   Request request,
   FhirAntDb dbInterface,
-  JwtService jwtService,
-) async {
+  JwtService jwtService, {
+  LiveUpdates? live,
+}) async {
   try {
     final body = ClientFields(await _parseBody(request));
 
@@ -41,10 +48,12 @@ Future<Response> revokeHandler(
       );
     }
 
-    if (jwtService.verifyToken(token) != null) {
+    final claims = jwtService.verifyToken(token);
+    if (claims != null) {
       final tokenHash = TokenHasher.hash(token);
       final expiresAt = _extractExpiresAt(token);
       await dbInterface.revokeToken(tokenHash, expiresAt);
+      await live?.signedOut(claims);
     }
 
     return Response.ok(
@@ -65,21 +74,27 @@ Future<Response> revokeHandler(
 /// Handler for POST /auth/logout.
 ///
 /// Revokes the Bearer token from the Authorization header and optionally
-/// a `refresh_token` from the request body.
+/// a `refresh_token` from the request body, and ends that person's live
+/// updates on that phone ([LiveUpdates.signedOut]): a binding names the
+/// session that asked for it, which a refresh since may have replaced
+/// (review 3, 2026-12-21: such a socket stayed open up to its hour).
 Future<Response> logoutHandler(
   Request request,
   FhirAntDb dbInterface,
-  JwtService jwtService,
-) async {
+  JwtService jwtService, {
+  LiveUpdates? live,
+}) async {
   try {
     // Revoke the access token from the Authorization header
     final authHeader = request.headers['authorization'];
     if (authHeader != null && authHeader.startsWith('Bearer ')) {
       final accessToken = authHeader.substring(7);
-      if (jwtService.verifyToken(accessToken) != null) {
+      final claims = jwtService.verifyToken(accessToken);
+      if (claims != null) {
         final tokenHash = TokenHasher.hash(accessToken);
         final expiresAt = _extractExpiresAt(accessToken);
         await dbInterface.revokeToken(tokenHash, expiresAt);
+        await live?.signedOut(claims);
       }
     }
 
@@ -89,12 +104,16 @@ Future<Response> logoutHandler(
       final body = ClientFields(_tryParseBody(bodyStr));
       final refreshToken = body.string('refresh_token');
       if (body.problem case final problem?) return _invalidRequest(problem);
-      if (refreshToken != null &&
-          refreshToken.isNotEmpty &&
-          jwtService.verifyToken(refreshToken) != null) {
-        final refreshHash = TokenHasher.hash(refreshToken);
+      final refreshClaims = refreshToken == null || refreshToken.isEmpty
+          ? null
+          : jwtService.verifyToken(refreshToken);
+      if (refreshClaims != null) {
+        final refreshHash = TokenHasher.hash(refreshToken!);
         final expiresAt = _extractExpiresAt(refreshToken);
         await dbInterface.revokeToken(refreshHash, expiresAt);
+        // A sign-out whose access token has run out still ends the live
+        // updates, by the refresh token's person and phone (review 4).
+        await live?.signedOut(refreshClaims);
       }
     }
 

@@ -185,7 +185,10 @@ Future<Response> patchResourceHandler(
           'Internal error',
         );
       }
-      await subs.onResourceChanged(savedResource);
+      await subs.onResourceChanged(
+        savedResource,
+        writtenBy: Principal.of(request),
+      );
 
       final responseResource = savedResource;
 

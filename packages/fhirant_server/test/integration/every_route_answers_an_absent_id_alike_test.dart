@@ -70,7 +70,9 @@ void main() {
               r.verb != 'PUT',
         )
         .toList();
-    expect(routes, hasLength(24));
+    // 28 with `$get-ws-binding-token` and `$status` on a Subscription,
+    // each GET and POST (2026-12-21).
+    expect(routes, hasLength(28));
 
     final unalike = <String>[];
     for (final route in routes) {

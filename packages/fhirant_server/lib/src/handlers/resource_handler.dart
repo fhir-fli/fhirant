@@ -1389,7 +1389,10 @@ Future<Response> postResourceHandler(
     {
       final responseResource = savedResource;
 
-      await subs.onResourceChanged(responseResource);
+      await subs.onResourceChanged(
+        responseResource,
+        writtenBy: Principal.of(request),
+      );
 
       FhirantLogging().logInfo(
         'Resource of type $resourceType saved successfully with ID: {id}',
@@ -1564,7 +1567,10 @@ Future<Response> putResourceHandler(
       if (deferredChanges != null) {
         deferredChanges.add(responseResource);
       } else {
-        await subs.onResourceChanged(responseResource);
+        await subs.onResourceChanged(
+          responseResource,
+          writtenBy: Principal.of(request),
+        );
       }
 
       FhirantLogging().logInfo(
@@ -1733,8 +1739,9 @@ Future<Response> deleteResourceHandler(
   Request request,
   String resourceType,
   String id,
-  FhirAntDb dbInterface,
-) async {
+  FhirAntDb dbInterface, {
+  SubscriptionService? subscriptions,
+}) async {
   try {
     final lookup = await lookupStored(
       request,
@@ -1765,6 +1772,8 @@ Future<Response> deleteResourceHandler(
       FhirantLogging().logInfo(
         'Resource of type $resourceType with ID: {id} deleted successfully.',
       );
+      // Live Subscriptions hear of deletes (LiveUpdates).
+      await subscriptions?.onResourceDeleted(resourceType, id);
       // Return 204 No Content per FHIR spec, or 200 with OperationOutcome
       // Using 204 as it's more RESTful for successful deletion
       return Response(204);
@@ -1943,7 +1952,7 @@ Future<Response> conditionalUpdateHandler(
     );
   });
   for (final c in changed) {
-    await subs.onResourceChanged(c);
+    await subs.onResourceChanged(c, writtenBy: Principal.of(request));
   }
   return response;
 }
@@ -2025,8 +2034,9 @@ Response _refusal(int status, fhir.IssueType code, String message) => Response(
 Future<Response> conditionalDeleteHandler(
   Request request,
   String resourceType,
-  FhirAntDb dbInterface,
-) async {
+  FhirAntDb dbInterface, {
+  SubscriptionService? subscriptions,
+}) async {
   try {
     final type = fhir.R4ResourceType.fromString(resourceType);
     if (type == null) {
@@ -2110,16 +2120,22 @@ Future<Response> conditionalDeleteHandler(
     }
 
     // Delete all matching resources, together or not at all.
+    final gone = <String>[];
     final deleted = await dbInterface.transaction(() async {
       var n = 0;
       for (final resource in results) {
         final id = resource.id?.toString() ?? '';
         if (await dbInterface.deleteResource(type, id)) {
           n++;
+          gone.add(id);
         }
       }
       return n;
     });
+    // Once durable: live Subscriptions hear of deletes (LiveUpdates).
+    for (final id in gone) {
+      await subscriptions?.onResourceDeleted(resourceType, id);
+    }
 
     FhirantLogging().logInfo(
       'Conditional delete: deleted $deleted of ${results.length} '

@@ -54,6 +54,10 @@ const _computeOnly = {
   // syncDownHandler): the level below takes records down from a server
   // whose disk is full.
   r'$sync-down',
+  // A binding token is held in memory only (live/live_updates.dart
+  // issue); `$status` reads the Subscription and its count.
+  r'$get-ws-binding-token',
+  r'$status',
 };
 
 /// The [StorageNeed] of [method] on [path] (`request.url.path`, no leading
