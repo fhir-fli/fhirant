@@ -452,12 +452,28 @@ void main() {
         .toJson();
     await live.deliver(subscription, (key: 'Patient/pB', resource: linked));
     expect(await db.liveEventsOf('s4'), 1);
+    // A version-specific link, as the store's index reads it.
+    final versioned = (await db.saveResource(
+      fhir.Resource.fromJson({
+        'resourceType': 'Patient',
+        'id': 'pD',
+        'link': [
+          {
+            'other': {'reference': 'Patient/p1/_history/1'},
+            'type': 'seealso',
+          },
+        ],
+      }),
+    ))
+        .toJson();
+    await live.deliver(subscription, (key: 'Patient/pD', resource: versioned));
+    expect(await db.liveEventsOf('s4'), 2);
     final unlinked = (await db.saveResource(
       fhir.Resource.fromJson({'resourceType': 'Patient', 'id': 'pC'}),
     ))
         .toJson();
     await live.deliver(subscription, (key: 'Patient/pC', resource: unlinked));
-    expect(await db.liveEventsOf('s4'), 1);
+    expect(await db.liveEventsOf('s4'), 2);
   });
 
   test('a socket hears only what its own session may read', () async {

@@ -370,7 +370,8 @@ class LiveUpdates {
   /// Subscription's sockets are closed ([LiveClose.accessEnded]) and
   /// nothing is counted: the phone syncs at every bind before it applies
   /// what it hears (Scarab's `MainServerSync.live`, agreed 2026-12-21),
-  /// so what changed meanwhile reaches it by that sync, not by the count. For a reader confined to a patient's compartment,
+  /// so what changed meanwhile reaches it by that sync, not by the count.
+  /// For a reader confined to a patient's compartment,
   /// see [_placeFor].
   Future<void> deliver(
     fhir.Subscription subscription,
@@ -494,13 +495,8 @@ class LiveUpdates {
   /// reader may read was never told).
   Future<bool> _inCompartment(fhir.Resource resource, String patient) async {
     if (resource is fhir.Patient) {
-      if (resource.id?.valueString == patient) return true;
-      return resource.link?.any((l) {
-            final ref = l.other.reference?.valueString;
-            return ref == 'Patient/$patient' ||
-                (ref?.endsWith('/Patient/$patient') ?? false);
-          }) ??
-          false;
+      return resource.id?.valueString == patient ||
+          namesPatientByCompartment(resource, patient);
     }
     return isNewResourceInPatientCompartment(resource, patient, db);
   }
