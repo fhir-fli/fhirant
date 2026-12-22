@@ -43,7 +43,7 @@ class FhirAntDb extends FhirDb {
   bool savesSaverInVersion = false;
 
   @override
-  int get schemaVersion => 46;
+  int get schemaVersion => 47;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -63,6 +63,7 @@ class FhirAntDb extends FhirDb {
           await _createDeviceInvitationsTable();
           await _createDefinitionGenerationTable();
           await _createDeviceLogRelayTable();
+          await _createLiveSubscriptionsTable();
           await _createHistoryOrderIndexes();
           await createValueIndexes();
         },
@@ -918,6 +919,76 @@ class FhirAntDb extends FhirDb {
     ''');
   }
 
+  /// Each live-update Subscription's owner and how many events it has had
+  /// (schema 47). The owner is the server's statement of who created it,
+  /// never the client's, so it lives here and not in the resource, where a
+  /// PUT could set it.
+  ///
+  /// Subscriptions R5 Backport STU 1.1.0 errors.html, "Handling Errors as
+  /// a Server" (read 2026-12-21, verbatim): "A server SHALL: Increment the
+  /// eventsSinceSubscriptionStart counter internally." R4B
+  /// SubscriptionStatus.eventsSinceSubscriptionStart is "Events since the
+  /// Subscription was created", so the count outlives a restart of the
+  /// server and is kept here, not in memory.
+  Future<void> _createLiveSubscriptionsTable() => customStatement('''
+        CREATE TABLE IF NOT EXISTS live_subscriptions (
+          subscription_id TEXT PRIMARY KEY,
+          events INTEGER NOT NULL DEFAULT 0,
+          owner TEXT
+        )
+      ''');
+
+  /// Records [owner] as the owner of the live-update Subscription
+  /// [subscriptionId] when it has none; an owner already recorded stays,
+  /// and so does the count. One statement, so two first writes at once
+  /// cannot both win.
+  Future<void> setLiveOwner(String subscriptionId, String owner) =>
+      customStatement(
+        'INSERT INTO live_subscriptions (subscription_id, owner) VALUES (?, ?) '
+        'ON CONFLICT(subscription_id) DO UPDATE '
+        'SET owner = COALESCE(live_subscriptions.owner, excluded.owner)',
+        [subscriptionId, owner],
+      );
+
+  /// The owner [setLiveOwner] recorded for [subscriptionId], or null.
+  Future<String?> liveOwnerOf(String subscriptionId) async {
+    final rows = await customSelect(
+      'SELECT owner FROM live_subscriptions WHERE subscription_id = ?',
+      variables: [Variable.withString(subscriptionId)],
+    ).get();
+    return rows.isEmpty ? null : rows.first.read<String?>('owner');
+  }
+
+  /// Counts one more event for the live-update Subscription
+  /// [subscriptionId] and returns its number: one more than the last, 1
+  /// for the first. One statement, so two events counted together never
+  /// share a number.
+  Future<int> countLiveEvent(String subscriptionId) async {
+    final row = await customSelect(
+      'INSERT INTO live_subscriptions (subscription_id, events) VALUES (?, 1) '
+      'ON CONFLICT(subscription_id) DO UPDATE SET events = events + 1 '
+      'RETURNING events',
+      variables: [Variable.withString(subscriptionId)],
+    ).getSingle();
+    return row.read<int>('events');
+  }
+
+  /// How many events the live-update Subscription [subscriptionId] has
+  /// had; 0 when none.
+  Future<int> liveEventsOf(String subscriptionId) async {
+    final rows = await customSelect(
+      'SELECT events FROM live_subscriptions WHERE subscription_id = ?',
+      variables: [Variable.withString(subscriptionId)],
+    ).get();
+    return rows.isEmpty ? 0 : rows.first.read<int>('events');
+  }
+
+  /// Forgets [subscriptionId]'s owner and count, once it is deleted.
+  Future<void> forgetLiveSubscription(String subscriptionId) => customStatement(
+        'DELETE FROM live_subscriptions WHERE subscription_id = ?',
+        [subscriptionId],
+      );
+
   /// Which `$sync` runs now (schema 33): one row at most, the holder's own
   /// random name, the peer, and when it started and last showed it was
   /// alive, in seconds since 1970 by this device's clock. Every process and
@@ -1209,6 +1280,9 @@ class FhirAntDb extends FhirDb {
     'sync_refused',
     // Lost values with patient data in them, and who reviewed them.
     'sync_clashes',
+    // Whose each live-update Subscription is, and how many events it has
+    // had: a row planted by a restore would make someone its owner.
+    'live_subscriptions',
   };
 
   /// [versionSavers] on a server: each version's `local-saved-by`, read by

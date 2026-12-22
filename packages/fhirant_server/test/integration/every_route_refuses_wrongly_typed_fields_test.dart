@@ -101,6 +101,16 @@ void main() {
         'url': 'http://example.org/cm',
         'status': 'active',
       },
+      // The live-update operations read no body; a Subscription makes
+      // theirs an answer about it, not a 404.
+      {
+        'resourceType': 'Subscription',
+        'id': 'nope',
+        'status': 'off',
+        'reason': 'x',
+        'criteria': 'Patient',
+        'channel': {'type': 'rest-hook', 'endpoint': 'https://example.org'},
+      },
     ]) {
       await db.saveResource(fhir.Resource.fromJson(json));
     }

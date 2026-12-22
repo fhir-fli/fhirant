@@ -7,6 +7,7 @@ import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart';
 import 'package:fhirant_server/src/auth/search_reach.dart';
+import 'package:fhirant_server/src/live/live_updates.dart';
 import 'package:fhirant_server/src/services/websocket_subscriptions.dart';
 import 'package:fhirant_server/src/utils/search_parser.dart';
 import 'package:http/http.dart' as http;
@@ -31,9 +32,13 @@ typedef ParsedCriteria = ({
 /// exactly the question, and it reuses the search engine rather than
 /// reimplementing parameter semantics beside it.
 ///
-/// 🛑 No notification is sent for a delete. That is the spec's rule, not an
-/// omission: "there is no notification when a resource is deleted, or when a
-/// resource is updated so that it no longer meets the criteria."
+/// 🛑 No notification is sent for a delete on an R4 criteria Subscription.
+/// That is the spec's rule, not an omission: "there is no notification when
+/// a resource is deleted, or when a resource is updated so that it no
+/// longer meets the criteria." A Subscription on the live topic
+/// ([LiveUpdates]) is the Backport's, whose topic triggers on delete (R4B
+/// SubscriptionTopic.resourceTrigger.supportedInteraction, bound to
+/// interaction-trigger: create, update, delete), and is told of deletes.
 class SubscriptionService {
   /// Creates a service over [db], optionally with an injected [httpClient] so
   /// rest-hook delivery can be tested without a network.
@@ -42,11 +47,13 @@ class SubscriptionService {
     http.Client? httpClient,
     DateTime Function()? clock,
     WebSocketSubscriptions? websockets,
+    LiveUpdates? live,
     this.maxConsecutiveFailures = 5,
     this.deliveryTimeout = const Duration(seconds: 10),
     this.maxQueued = 10000,
   })  : _http = httpClient ?? http.Client(),
         websockets = websockets ?? WebSocketSubscriptions(),
+        live = live ?? LiveUpdates(db),
         _clock = clock ?? DateTime.now;
 
   /// The database subscriptions are read from and status written back to.
@@ -56,6 +63,9 @@ class SubscriptionService {
 
   /// The sockets clients have bound, for the websocket channel.
   final WebSocketSubscriptions websockets;
+
+  /// Live updates: Subscriptions on [LiveUpdates.topicUrl].
+  final LiveUpdates live;
 
   /// Consecutive delivery failures before a subscription is switched `off`.
   ///
@@ -86,8 +96,9 @@ class SubscriptionService {
   /// dropped. Ten thousand is a choice; at ~1 KB a resource it is ~10 MB.
   final int maxQueued;
 
-  /// Changes the worker has not evaluated yet, oldest first.
-  final Queue<fhir.Resource> _queue = Queue<fhir.Resource>();
+  /// Changes the worker has not evaluated yet, oldest first: a version
+  /// written, or a delete ([_Change.resource] null).
+  final Queue<_Change> _queue = Queue<_Change>();
 
   /// The running worker, or null while the queue is empty.
   Future<void>? _worker;
@@ -258,6 +269,7 @@ class SubscriptionService {
     fhir.Subscription original, {
     Principal? principal,
   }) async {
+    if (LiveUpdates.isLive(original)) return _activateLive(original, principal);
     final criteria = parseCriteria(original.criteria.valueString ?? '');
     // Both extensions are the server's statement, never the client's: the
     // compartment is set from the caller, and the failure count starts from
@@ -353,6 +365,36 @@ class SubscriptionService {
     return _withStatus(subscription, 'active', null);
   }
 
+  /// [subscription], on the live topic, made `active` with this server's
+  /// heartbeat and its writer recorded as its owner, or `error` with why
+  /// it cannot be honoured. The R4 extensions ([compartmentExtensionUrl],
+  /// [failureCountExtensionUrl]) are the criteria channel's and are
+  /// removed: what a live Subscription's owner may read is checked at
+  /// each event ([LiveUpdates.deliver]).
+  Future<fhir.Subscription> _activateLive(
+    fhir.Subscription original,
+    Principal? principal,
+  ) async {
+    final subscription = LiveUpdates.withHeartbeat(
+      original.copyWith(
+        extension_: original.extension_
+            ?.where(
+              (e) =>
+                  e.url.valueString != compartmentExtensionUrl &&
+                  e.url.valueString != failureCountExtensionUrl,
+            )
+            .toList(),
+      ),
+    );
+    if (subscription.status.valueString == 'off') return subscription;
+    final problem = LiveUpdates.problemWith(subscription);
+    if (problem != null) return _withStatus(subscription, 'error', problem);
+    if (_hasEnded(subscription)) {
+      return _withStatus(subscription, 'off', null);
+    }
+    return _withStatus(subscription, 'active', null);
+  }
+
   /// Queues [changed] for evaluation and delivery, and returns.
   ///
   /// The write that calls this has already been committed; it is answered
@@ -365,13 +407,74 @@ class SubscriptionService {
   ///
   /// Only waits when [maxQueued] changes are already queued, and then only
   /// until the worker takes one. Never throws.
-  Future<void> onResourceChanged(fhir.Resource changed) async {
+  ///
+  /// [newest] false for a version a later write in the same Bundle
+  /// replaced: live Subscriptions hear of the record once, at its newest.
+  ///
+  /// [writtenBy] is who wrote it: for a live Subscription now saved, its
+  /// owner when it has none ([LiveUpdates.recordOwner]), recorded before
+  /// this returns so the owner can ask for a token at once.
+  Future<void> onResourceChanged(
+    fhir.Resource changed, {
+    bool newest = true,
+    Principal? writtenBy,
+  }) async {
+    final id = changed.id?.valueString;
+    if (changed is fhir.Subscription &&
+        id != null &&
+        changed.status.valueString == 'active' &&
+        LiveUpdates.isLive(changed)) {
+      try {
+        await live.recordOwner(id, writtenBy);
+      } catch (e, stackTrace) {
+        FhirantLogging().logError(
+          'Recording a live Subscription owner failed',
+          e,
+          stackTrace,
+        );
+      }
+    }
+    await _enqueue((resource: changed, key: _keyOf(changed), newest: newest));
+  }
+
+  /// Queues the delete of [resourceType]/[id], for live Subscriptions
+  /// alone ([LiveUpdates]), and returns; waits as [onResourceChanged]
+  /// does. Never throws.
+  ///
+  /// A deleted Subscription's live owner and count are forgotten before
+  /// this returns ([subscriptionDeleted]).
+  Future<void> onResourceDeleted(String resourceType, String id) async {
+    if (resourceType == 'Subscription') await subscriptionDeleted(id);
+    await _enqueue((resource: null, key: '$resourceType/$id', newest: true));
+  }
+
+  /// Forgets the deleted Subscription [id]'s live owner and count, and
+  /// closes its sockets ([LiveUpdates.forget]), at once, not by the queue:
+  /// a write that makes it again, next in the same batch or the next
+  /// request, records its new owner only after this (review 4: in a
+  /// batch the old owner stayed). Never throws.
+  Future<void> subscriptionDeleted(String id) async {
+    try {
+      await live.forget(id);
+    } catch (e, stackTrace) {
+      FhirantLogging().logError(
+        'Forgetting a live Subscription failed',
+        e,
+        stackTrace,
+      );
+    }
+  }
+
+  Future<void> _enqueue(_Change change) async {
     while (_queue.length >= maxQueued) {
       await _taken.future;
     }
-    _queue.add(changed);
+    _queue.add(change);
     _worker ??= _run();
   }
+
+  static String _keyOf(fhir.Resource resource) =>
+      '${resource.resourceType}/${resource.id?.valueString ?? ''}';
 
   /// Completes when every queued change has been evaluated and delivered.
   /// For tests and for an orderly stop; a write never waits on it.
@@ -396,7 +499,8 @@ class SubscriptionService {
   /// Never throws: a subscriber that is unreachable must not stop the worker.
   /// A delivery failure is recorded on the subscription itself, which is what
   /// `Subscription.error` is for.
-  Future<void> _evaluate(fhir.Resource changed) async {
+  Future<void> _evaluate(_Change change) async {
+    final changed = change.resource;
     try {
       // `error` is deliverable, not terminal. R4 subscription.html: "The
       // server may retry the notification a fixed number of times", and "If
@@ -418,7 +522,17 @@ class SubscriptionService {
           await db.saveResource(_withStatus(resource, 'off', null));
           continue;
         }
-        if (!await matches(resource, changed)) {
+        if (LiveUpdates.isLive(resource)) {
+          if (resource.status.valueString != 'active' || !change.newest) {
+            continue;
+          }
+          await live.deliver(
+            resource,
+            (key: change.key, resource: changed?.toJson()),
+          );
+          continue;
+        }
+        if (changed == null || !await matches(resource, changed)) {
           continue;
         }
         await _deliver(resource, changed);
@@ -689,3 +803,8 @@ class SubscriptionService {
     );
   }
 }
+
+/// One change queued for the worker: the version written, or the delete of
+/// [key] ([resource] null); [newest] false for a version a later write in
+/// the same Bundle replaced.
+typedef _Change = ({fhir.Resource? resource, String key, bool newest});

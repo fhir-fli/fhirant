@@ -81,11 +81,13 @@ void main() {
     // `POST /admin/device-invitations` (2026-12-07); 105 with `POST /$sync-up`
     // and `POST /$sync-down` (2026-12-15); 108 with the three
     // `/admin/phone-people` routes (2026-12-16); 110 with the two
-    // `/admin/sync-clashes` routes (2026-12-18).
-    expect(routes, hasLength(110));
+    // `/admin/sync-clashes` routes (2026-12-18); 114 with
+    // `$get-ws-binding-token` and `$status` on a Subscription, each GET and
+    // POST (2026-12-21).
+    expect(routes, hasLength(114));
     expect(
       routes.where((r) => r.path.contains(r'$')),
-      hasLength(55),
+      hasLength(59),
     );
     expect(
       routes.map((r) => '${r.verb} ${r.path}'),

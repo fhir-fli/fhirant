@@ -54,15 +54,16 @@ const auditAgentKey = 'audit_agent';
 Response _withAgent(Response response, Map<String, dynamic> agent) =>
     response.change(context: {auditAgentKey: agent});
 
-/// The account a verified token names by its `sub` ([User.accountKey]),
-/// or null. The token's `sub` is the only thing read from it about the
-/// account: ids restart at 1 in every store, and a token naming an id named
-/// whoever held that number in another store sharing the signing secret
-/// (REVIEW-2026-10-17, ASVS 5.0.0 V10.3.3; JwtService).
-Future<User?> _accountOf(Map<String, dynamic> payload, FhirAntDb db) {
-  final sub = payload['sub'];
-  return sub is String ? db.getUserByAccountKey(sub) : Future.value();
-}
+/// What a request refused for [ended] is told.
+String sessionEndedMessage(SessionEnded ended) => switch (ended) {
+      SessionEnded.noAccount => 'The account this token names does not exist',
+      SessionEnded.revoked => 'Token has been revoked',
+      SessionEnded.inactive => 'Account is deactivated',
+      SessionEnded.predatesAccount => 'Token predates a change to the account',
+      SessionEnded.appRemoved =>
+        'The app this session belongs to is not registered',
+      SessionEnded.personRefused => 'This person is not approved on this phone',
+    };
 
 /// The scopes a token carries, or null when it carries none.
 List<String>? _tokenScopes(Map<String, dynamic> payload) {
@@ -100,7 +101,7 @@ Map<String, dynamic> _authUser(
 /// patient, so that [authorizeRequest] refuses it (REVIEW-2026-09-17 A1)
 /// rather than the request going on with no scope at all, which the root
 /// `_history` and `_search` answer as an empty page.
-List<String> _scopesNow(List<String>? requested, User account) =>
+List<String> scopesNow(List<String>? requested, User account) =>
     SmartScopeEnforcer.grantScopes(
       requested ?? const [],
       SmartScopeEnforcer.heldScopes(account),
@@ -209,23 +210,17 @@ Middleware authMiddleware(JwtService jwtService, FhirAntDb dbInterface) {
           }
           if (payload != null &&
               SmartScopeEnforcer.allScopesParse(requested ?? const [])) {
-            final revoked =
-                await dbInterface.isTokenRevoked(TokenHasher.hash(rawToken));
-            final account =
-                revoked ? null : await _accountOf(payload, dbInterface);
-            if (account != null &&
-                account.active &&
-                !tokenPredatesAccount(payload, account) &&
-                !await tokenAppRemoved(payload, dbInterface) &&
-                !await tokenPersonRefusedOnPhone(
-                  payload,
-                  account,
-                  dbInterface,
-                )) {
+            final session = await userSessionNow(
+              payload,
+              TokenHasher.hash(rawToken),
+              dbInterface,
+            );
+            final account = session.account;
+            if (account != null && session.ended == null) {
               final authUser = _authUser(
                 payload,
                 account,
-                _scopesNow(requested, account),
+                scopesNow(requested, account),
               );
               final updatedRequest =
                   request.change(context: {'auth_user': authUser});
@@ -307,7 +302,13 @@ Middleware authMiddleware(JwtService jwtService, FhirAntDb dbInterface) {
       // (REVIEW-2026-09-08 row 14). An account cannot be deleted, only
       // deactivated, so a missing row is a token this store never issued:
       // its `sub` names no one here, and the audit record names no one.
-      final account = await _accountOf(payload, dbInterface);
+      // The checks, in order (token_bound.dart [userSessionNow]): revoked,
+      // deactivated, a token from before the account's password, role,
+      // scopes or activation last changed (REVIEW-2026-09-17 A14), its app
+      // removed, its person refused on its phone.
+      final session =
+          await userSessionNow(payload, TokenHasher.hash(token), dbInterface);
+      final account = session.account;
       if (account == null) {
         return unauthorized('The account this token names does not exist');
       }
@@ -315,35 +316,9 @@ Middleware authMiddleware(JwtService jwtService, FhirAntDb dbInterface) {
         'userId': account.id,
         'username': account.username,
       };
-
-      // Check if the token has been revoked
-      final revoked = await dbInterface.isTokenRevoked(TokenHasher.hash(token));
-      if (revoked) {
-        return _withAgent(unauthorized('Token has been revoked'), known);
-      }
-      if (!account.active) {
-        return _withAgent(unauthorized('Account is deactivated'), known);
-      }
-      // A token from before the account's password, role, scopes or
-      // activation last changed is over (token_bound.dart; REVIEW-2026-09-17
-      // A14).
-      if (tokenPredatesAccount(payload, account)) {
-        return _withAgent(
-          unauthorized('Token predates a change to the account'),
-          known,
-        );
-      }
-      if (await tokenAppRemoved(payload, dbInterface)) {
-        return _withAgent(
-          unauthorized('The app this session belongs to is not registered'),
-          known,
-        );
-      }
-      if (await tokenPersonRefusedOnPhone(payload, account, dbInterface)) {
-        return _withAgent(
-          unauthorized('This person is not approved on this phone'),
-          known,
-        );
+      final ended = session.ended;
+      if (ended != null) {
+        return _withAgent(unauthorized(sessionEndedMessage(ended)), known);
       }
       // A lock (five wrong passwords) blocks password login; it does not
       // end sessions. It did: five anonymous wrong passwords against a
@@ -367,7 +342,7 @@ Middleware authMiddleware(JwtService jwtService, FhirAntDb dbInterface) {
         );
       }
 
-      final scopes = _scopesNow(requested, account);
+      final scopes = scopesNow(requested, account);
       final principal = Principal(
         userId: account.id,
         username: account.username,

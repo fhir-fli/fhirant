@@ -3,6 +3,7 @@ import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart';
 import 'package:fhirant_server/src/auth/search_reach.dart';
+import 'package:fhirant_server/src/live/live_updates.dart';
 import 'package:fhirant_server/src/services/websocket_subscriptions.dart';
 import 'package:fhirant_server/src/utils/stored_resource.dart';
 import 'package:shelf/shelf.dart';
@@ -30,7 +31,18 @@ import 'package:shelf_web_socket/shelf_web_socket.dart';
 /// An id that is not stored binds as before: REVIEW_DECISIONS.md,
 /// A16.6, reverted the existence check (2026-09-19). A refused bind is not
 /// answered, as an unknown message is not.
-Handler websocketHandler(WebSocketSubscriptions registry, FhirAntDb db) {
+///
+/// A `bind-with-token` is the Subscriptions Backport's bind, for a
+/// Subscription on the live topic, and goes to [live]
+/// ([LiveUpdates.handleMessage]): the token it carries is the
+/// authorization, single use and given only to the Subscription's owner.
+/// The socket itself is opened with the person's token, as every route
+/// here but the public ones is (auth_middleware.dart).
+Handler websocketHandler(
+  WebSocketSubscriptions registry,
+  FhirAntDb db, {
+  LiveUpdates? live,
+}) {
   return (Request request) {
     final principal = Principal.of(request);
     Future<bool> mayBind(String message) async {
@@ -73,6 +85,10 @@ Handler websocketHandler(WebSocketSubscriptions registry, FhirAntDb db) {
       final sink = webSocket.sink;
       webSocket.stream.asyncMap((message) async {
         if (message is! String) return null;
+        if (live != null && LiveUpdates.bindTokenIn(message) != null) {
+          await live.handleMessage(message, sink, connectedAs: principal);
+          return null;
+        }
         if (!await mayBind(message)) {
           FhirantLogging().logInfo('Websocket bind refused');
           return null;
@@ -85,10 +101,14 @@ Handler websocketHandler(WebSocketSubscriptions registry, FhirAntDb db) {
             FhirantLogging().logInfo('Websocket $reply');
           }
         },
-        onDone: () => registry.release(sink),
+        onDone: () {
+          registry.release(sink);
+          live?.release(sink);
+        },
         onError: (Object e) {
           FhirantLogging().logError('Websocket error, releasing sockets', e);
           registry.release(sink);
+          live?.release(sink);
         },
         cancelOnError: true,
       );

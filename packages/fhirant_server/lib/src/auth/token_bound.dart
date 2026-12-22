@@ -58,3 +58,62 @@ Future<bool> tokenPersonRefusedOnPhone(
   final ask = await db.personPhone(personId, clientId);
   return ask != null && ask.status != PersonPhoneStatus.approved;
 }
+
+/// Why a person's session, [payload] a verified JWT of theirs, no longer
+/// stands. Each is one of the checks every request makes
+/// (auth_middleware.dart); a live-update socket makes them again at each
+/// send and each heartbeat (live/live_updates.dart), so a socket ends
+/// when a request with the same token would be refused.
+enum SessionEnded {
+  /// The `sub` names no account here.
+  noAccount,
+
+  /// The token was revoked (signed out).
+  revoked,
+
+  /// The account was deactivated.
+  inactive,
+
+  /// The account's password, role, scopes or activation changed since.
+  predatesAccount,
+
+  /// The app the session belongs to was removed.
+  appRemoved,
+
+  /// The person was refused on the phone the session belongs to.
+  personRefused,
+}
+
+/// The account behind [payload] and whether its session still stands, by
+/// the checks every request makes, in the order it makes them. [tokenHash]
+/// is the token's hash (TokenHasher.hash) for the revocation check; null
+/// when there is no token to check, only an owner recorded from one
+/// (live/live_updates.dart, between bindings).
+///
+/// The account is the one the token's `sub` names ([User.accountKey]); the
+/// `sub` is the only thing read from it about the account: ids restart at
+/// 1 in every store, and a token naming an id named whoever held that
+/// number in another store sharing the signing secret (REVIEW-2026-10-17,
+/// ASVS 5.0.0 V10.3.3; JwtService).
+Future<({User? account, SessionEnded? ended})> userSessionNow(
+  Map<String, dynamic> payload,
+  String? tokenHash,
+  FhirAntDb db,
+) async {
+  final sub = payload['sub'];
+  final account = sub is String ? await db.getUserByAccountKey(sub) : null;
+  if (account == null) return (account: null, ended: SessionEnded.noAccount);
+  SessionEnded? ended;
+  if (tokenHash != null && await db.isTokenRevoked(tokenHash)) {
+    ended = SessionEnded.revoked;
+  } else if (!account.active) {
+    ended = SessionEnded.inactive;
+  } else if (tokenPredatesAccount(payload, account)) {
+    ended = SessionEnded.predatesAccount;
+  } else if (await tokenAppRemoved(payload, db)) {
+    ended = SessionEnded.appRemoved;
+  } else if (await tokenPersonRefusedOnPhone(payload, account, db)) {
+    ended = SessionEnded.personRefused;
+  }
+  return (account: account, ended: ended);
+}

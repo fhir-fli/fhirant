@@ -131,6 +131,10 @@ const _expected = <String, StorageNeed>{
   r'GET /Composition/<id>/$document': StorageNeed.none,
   r'GET /<compartmentType>/<id>/$everything': StorageNeed.none,
   r'GET /<resourceType>/<id>/$meta': StorageNeed.none,
+  r'GET /Subscription/<id>/$get-ws-binding-token': StorageNeed.none,
+  r'POST /Subscription/<id>/$get-ws-binding-token': StorageNeed.none,
+  r'GET /Subscription/<id>/$status': StorageNeed.none,
+  r'POST /Subscription/<id>/$status': StorageNeed.none,
   r'POST /<resourceType>/<id>/$meta-add': StorageNeed.record,
   r'POST /<resourceType>/<id>/$meta-delete': StorageNeed.record,
   'GET /<resourceType>/<id>/_history/<vid>': StorageNeed.none,
@@ -195,8 +199,10 @@ void main() {
       // `POST /admin/device-invitations` (2026-12-07); 105 with
       // `POST /$sync-up` and `POST /$sync-down` (2026-12-15); 108 with
       // the three `/admin/phone-people` routes (2026-12-16); 110 with the
-      // two `/admin/sync-clashes` routes (2026-12-18).
-      expect(registered.length, 110);
+      // two `/admin/sync-clashes` routes (2026-12-18); 114 with
+      // `$get-ws-binding-token` and `$status` on a Subscription, each GET
+      // and POST (2026-12-21).
+      expect(registered.length, 114);
       expect(
         registered.difference(_expected.keys.toSet()),
         isEmpty,

@@ -421,8 +421,12 @@ class SmartScopeEnforcer {
     // Skip $-prefixed operations at root level
     if (segments[0].startsWith(r'$')) return null;
 
-    // Skip non-resource paths
-    if (const {'auth', 'metadata', 'favicon.ico', '.well-known'}
+    // Skip non-resource paths. `ws` is the websocket a Subscription binds
+    // over: it names no type, and what a socket hears is checked at each
+    // bind (websocket_handler.dart) and, for live updates, at each record
+    // (live_updates.dart). Read as the type `ws` it was refused to every
+    // scope that did not cover all types (2026-12-21).
+    if (const {'auth', 'metadata', 'favicon.ico', '.well-known', 'ws'}
         .contains(segments[0])) {
       return null;
     }
