@@ -78,4 +78,12 @@ void main() {
     expect(await db.liveHereOf('https://b/', 'p1'), isNull);
     expect(await db.liveHereOf('https://a/', 'p2'), 's2');
   });
+
+  test("the Subscriptions an owner owns, and no one else's", () async {
+    await db.setLiveOwner('s1', 'a');
+    await db.setLiveOwner('s2', 'b');
+    await db.setLiveOwner('s3', 'a');
+    expect((await db.liveSubscriptionsOwnedBy('a'))..sort(), ['s1', 's3']);
+    expect(await db.liveSubscriptionsOwnedBy('c'), isEmpty);
+  });
 }

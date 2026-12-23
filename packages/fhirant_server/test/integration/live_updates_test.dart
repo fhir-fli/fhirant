@@ -2,8 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/native.dart';
-import 'package:fhir_r4/fhir_r4.dart' show R4ResourceType;
+import 'package:fhir_r4/fhir_r4.dart' show R4ResourceType, Subscription;
 import 'package:fhirant_db/fhirant_db.dart';
+import 'package:fhirant_server/src/auth/request_authorization.dart';
 import 'package:fhirant_server/src/fhirant_server.dart';
 import 'package:fhirant_server/src/live/live_updates.dart';
 import 'package:fhirant_server/src/utils/jwt_service.dart';
@@ -167,6 +168,48 @@ void main() {
         body: jsonEncode(hook),
       );
       expect(h.statusCode, 403, reason: h.body);
+    });
+
+    test('keeps one: the one made last stands', () async {
+      final first = await create(reader, liveSubscription());
+      final second = await create(reader, liveSubscription());
+      final gone = await http.get(
+        at('Subscription/${first['id']}'),
+        headers: as(nurse),
+      );
+      expect(gone.statusCode, anyOf(404, 410), reason: gone.body);
+      final kept = await http.get(
+        at('Subscription/${second['id']}'),
+        headers: as(nurse),
+      );
+      expect(kept.statusCode, 200, reason: kept.body);
+      // Another person's stays.
+      final nurses = await create(nurse, liveSubscription());
+      final third = await create(reader, liveSubscription());
+      expect(third['id'], isNot(second['id']));
+      final still = await http.get(
+        at('Subscription/${nurses['id']}'),
+        headers: as(nurse),
+      );
+      expect(still.statusCode, 200, reason: still.body);
+    });
+
+    test("an app's token, which owns none, makes none", () {
+      final app = Principal(
+        userId: -1,
+        username: 'app',
+        role: 'readonly',
+        scopes: ['system/*.rs'],
+        clientId: 'app',
+      );
+      expect(
+        storeRefusal(
+          app,
+          Subscription.fromJson(liveSubscription()),
+          creating: true,
+        )?.statusCode,
+        403,
+      );
     });
 
     test('changes no Subscription, its own included', () async {

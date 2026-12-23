@@ -290,12 +290,16 @@ Response? authorizeRequest(
 /// updates alone. Grey 2026-12-22: "If you can read something, they
 /// should be able to see updates". The resource itself is checked when it
 /// is stored ([storeRefusal] with `creating`): a websocket Subscription
-/// on the live topic ([LiveUpdates.topicUrl]) and nothing else. Medplum
-/// grants the same to accounts that may only read: create on
-/// `Subscription?type=websocket&author=%profile` (docs/access/
-/// access-policies.md, "WebSocket Subscriptions", read 2026-12-22).
-/// What it may hear is still only what it may read
-/// (live/live_updates.dart, at every send).
+/// on the live topic ([LiveUpdates.topicUrl]) and nothing else, made by a
+/// person (an app's token owns none, so it may not). Medplum's
+/// access-policy guide asks the same for every user of its websocket
+/// subscriptions: create on `Subscription?type=websocket&author=%profile`,
+/// "so that users can only manage their own subscriptions" (docs/access/
+/// access-policies.md, "WebSocket Subscriptions", read 2026-12-22); there
+/// an administrator grants it, here every reader has it. What it may hear
+/// is still only what it may read (live/live_updates.dart, at every
+/// send), and the server keeps one per person per phone
+/// ([LiveUpdates.recordOwner]).
 bool mayCreateOwnLiveSubscription(
   Principal principal,
   String method,
@@ -344,11 +348,12 @@ Response? storeRefusal(
   final channel = resource.channel.type.valueString;
   if (creating &&
       !principal.may('Subscription', 'c') &&
-      (channel != 'websocket' ||
+      (principal.userId < 0 ||
+          channel != 'websocket' ||
           resource.criteria.valueString?.trim() != LiveUpdates.topicUrl)) {
     return forbidden(
-      'Insufficient scope for c on Subscription: an account that may not '
-      'create records creates only its own live-update Subscription '
+      'Insufficient scope for c on Subscription: a person who may not '
+      'create records creates only their own live-update Subscription '
       '(websocket, criteria ${LiveUpdates.topicUrl}).',
     );
   }
