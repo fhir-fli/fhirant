@@ -599,20 +599,17 @@ class MainServerSync {
         return start();
       },
       take: (records) => _takeLive(peer, records),
+      // Ended or cancelled, with nothing of it under way.
+      onFinished: () {
+        if (identical(_lives[key]?.run, run)) _lives.remove(key);
+        client.close();
+        socketClient.close(force: true);
+      },
     );
     final before = _lives.remove(key);
     if (before != null) unawaited(before.run.close());
     _lives[key] = (run: run, peer: peer, certificate: certificate);
-    return run.stream.transform(
-      StreamTransformer<LiveEvent, LiveEvent>.fromHandlers(
-        handleDone: (sink) {
-          if (identical(_lives[key]?.run, run)) _lives.remove(key);
-          client.close();
-          socketClient.close(force: true);
-          sink.close();
-        },
-      ),
-    );
+    return run.stream;
   }
 
   /// [person]'s access token at [peer]: the sign-in kept, while it has

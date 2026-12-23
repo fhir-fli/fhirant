@@ -10,8 +10,9 @@ import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/device_identity.dart';
 import 'package:fhirant_server/src/fhirant_server.dart';
 import 'package:fhirant_server/src/sync/audit_forwarder.dart';
+import 'package:fhirant_server/src/sync/live_client.dart' show LiveRun;
 import 'package:fhirant_server/src/sync/main_server_sync.dart';
-import 'package:fhirant_server/src/sync/sync_job.dart';
+import 'package:fhirant_server/src/sync/sync_version.dart' show versionAfter;
 import 'package:http/http.dart' as http;
 import 'package:shelf/shelf.dart';
 import 'package:test/test.dart';
@@ -61,7 +62,10 @@ class _Hooked extends http.BaseClient {
   }
 
   @override
-  void close() => inner.close();
+  void close() {
+    hooks.closed++;
+    inner.close();
+  }
 }
 
 /// What every client a phone makes to the main server does: [before]
@@ -72,6 +76,7 @@ class _Hooks {
   http.StreamedResponse Function(http.BaseRequest, List<int> body, int status)?
       rewrite;
   final List<String> paths = [];
+  int closed = 0;
 }
 
 class _Phone {
@@ -430,6 +435,102 @@ void main() {
     expect(await versionsHere(b.db, 'p1'), afterSync);
   });
 
+  test(
+      'a delete held while the sync ran never removes the record made '
+      'again since', () async {
+    final b = await newPhone();
+    await enrol(b, _amina);
+    await putAbove('p1', 'One');
+    final first = await b.sync.startAsPeople(
+      mainServer: mainServerBase,
+      certificate: mainServerCertificate,
+      people: [_amina],
+    );
+    await first!.done;
+    expect(await family(b.db, 'p1'), 'One');
+    // While the live run's sync runs: deleted above, then made again.
+    // The sync brings the record made again; the delete, held, comes
+    // after it and must not remove it.
+    // Before it reads what changed above, as nothing changed before it.
+    var armed = true;
+    b.hooks.before['_history'] = () async {
+      if (!armed) return;
+      armed = false;
+      await deleteAbove('p1');
+      await putAbove('p1', 'Again');
+    };
+    final events = listen(b, _amina);
+    final synced = await events.next<LiveSynced>();
+    final at = events.all.indexOf(synced) + 1;
+    final held = await events.next<LiveApplied>((e) => true, at);
+    final again = await events.next<LiveApplied>(
+      (e) => !identical(e, held),
+      events.all.indexOf(held) + 1,
+    );
+    expect(held.keys, isEmpty);
+    expect(again.keys, isEmpty);
+    expect(await family(b.db, 'p1'), 'Again');
+  });
+
+  test('an update whose record cannot be taken is settled by a sync', () {
+    final base = Uri.parse('https://main.example/');
+    Map<String, dynamic> bundle(Map<String, dynamic> entry) => {
+          'resourceType': 'Bundle',
+          'entry': [
+            {
+              'resource': {'resourceType': 'SubscriptionStatus'},
+            },
+            entry,
+          ],
+        };
+    // A path of the phone's own server, not a record.
+    expect(
+      LiveRun.recordIn(
+        bundle({
+          'request': {'method': 'DELETE', 'url': 'admin/users/2/role'},
+          'response': {'status': '204', 'etag': 'W/"2"'},
+        }),
+        base,
+      ),
+      isNull,
+    );
+    expect(
+      LiveRun.recordIn(
+        bundle({
+          'resource': {
+            'resourceType': 'admin',
+            'id': 'users',
+            'meta': {'versionId': '1'},
+          },
+          'request': {'method': 'PUT', 'url': 'admin/users'},
+        }),
+        base,
+      ),
+      isNull,
+    );
+    // A delete with no version of its own.
+    expect(
+      LiveRun.recordIn(
+        bundle({
+          'request': {'method': 'DELETE', 'url': 'Patient/p1'},
+          'response': {'status': '204'},
+        }),
+        base,
+      ),
+      isNull,
+    );
+    final delete = LiveRun.recordIn(
+      bundle({
+        'request': {'method': 'DELETE', 'url': 'Patient/p1'},
+        'response': {'status': '204', 'etag': 'W/"4"'},
+      }),
+      base,
+    );
+    expect(delete?.key, 'Patient/p1');
+    expect(delete?.versionId, '4');
+    expect(delete?.json, isNull);
+  });
+
   test('a skipped event number ends the stream with a sync needed', () async {
     final (b, events) = await boundPhone();
     final id = await b.db.liveHereOf(mainServerBase, _amina.id);
@@ -610,11 +711,20 @@ void main() {
       () async {
     final b = await newPhone();
     await enrol(b, _amina);
-    final events = listen(b, _amina);
-    await Future<void>.delayed(const Duration(milliseconds: 1));
-    await events.subscription.cancel();
+    late final _Events events;
+    final cancelled = Completer<void>();
+    // Cancelled as the phone asks for its binding token: before the bind.
+    b.hooks.before[r'$get-ws-binding-token'] = () async {
+      unawaited(events.subscription.cancel().then(cancelled.complete));
+    };
+    final closedBefore = b.hooks.closed;
+    events = listen(b, _amina);
+    await cancelled.future.timeout(const Duration(seconds: 20));
     listening.remove(events);
+    expect(events.all.whereType<LiveConnected>(), isEmpty);
     expect(await b.db.syncLease(), isNull);
+    // The run's client to the main server is closed with it.
+    expect(b.hooks.closed, greaterThan(closedBefore));
     await b.db.close();
     phones.remove(b);
   });

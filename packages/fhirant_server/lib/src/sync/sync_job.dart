@@ -366,16 +366,6 @@ typedef _Run = ({
 /// ([contentHash]).
 typedef _Here = ({String versionId, bool deleted, bool spec, String hash});
 
-/// Whether version id [a] is later than [b] on the same server: fhirant
-/// numbers each record's versions 1, 2, 3 (fhir_db). Ids that are not
-/// numbers are compared as text, and an equal id is not later.
-bool versionAfter(String a, String b) {
-  final x = int.tryParse(a);
-  final y = int.tryParse(b);
-  if (x != null && y != null) return x > y;
-  return a != b && a.compareTo(b) > 0;
-}
-
 _Here _hereOf(SyncVersion v) => (
       versionId: v.versionId,
       deleted: v.deleted,
@@ -1277,10 +1267,10 @@ class Synchronizer {
   /// Takes down [records], each the newest version above of its record as
   /// a live update brought it (live_client.dart), as the down step takes
   /// the records a sync brings ([_takeDown]). A record whose version above
-  /// is not newer than the one this side last took is left alone: a live
-  /// update that arrives after a sync took the same or a later version
-  /// never sets the record back. A delete carries no version id: it keeps
-  /// the version the pair names, and the next sync sets it.
+  /// (a delete's own, too) is not newer than the one this side last took
+  /// is left alone: a live update that arrives after a sync took the same
+  /// or a later version never sets the record back, nor deletes one made
+  /// again since. A record with no version is left alone too.
   ///
   /// The caller holds the store's sync lease.
   Future<void> takeLive(List<DownRecord> records) async {
@@ -1290,23 +1280,11 @@ class Synchronizer {
     for (final r in records) {
       // What a sync leaves alone, a live update does too, whatever sent it.
       if (_typeSkipped(r.key)) continue;
-      final above = pairs[r.key]?.remote;
       final v = r.versionId;
-      if (v != null && above != null && !versionAfter(v, above)) continue;
-      taken.add(
-        v == null
-            ? (
-                key: r.key,
-                status: r.status,
-                versionId: above,
-                json: r.json,
-                deletedBy: r.deletedBy,
-                deletedSavedAt: r.deletedSavedAt,
-                deletedClockAhead: r.deletedClockAhead,
-                history: r.history,
-              )
-            : r,
-      );
+      if (v == null) continue;
+      final above = pairs[r.key]?.remote;
+      if (above != null && !versionAfter(v, above)) continue;
+      taken.add(r);
     }
     await _takeDown(taken, pairs);
   }

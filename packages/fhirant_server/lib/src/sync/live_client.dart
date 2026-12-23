@@ -32,6 +32,7 @@ import 'package:fhirant_server/src/live/live_updates.dart'
 import 'package:fhirant_server/src/sync/sync_job.dart';
 import 'package:fhirant_server/src/sync/sync_wire.dart';
 import 'package:http/http.dart' as http;
+import 'package:meta/meta.dart' show visibleForTesting;
 
 /// What a phone's live updates did ([MainServerSync.live]).
 sealed class LiveEvent {
@@ -137,6 +138,7 @@ class LiveRun {
     required this.quiet,
     required this.handshakeWithin,
     required this.renewBefore,
+    this.onFinished,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now {
     _out = StreamController<LiveEvent>(
@@ -188,9 +190,22 @@ class LiveRun {
   /// current one expires).
   final Duration renewBefore;
 
+  /// Called once when the run has ended, either way, and nothing of it is
+  /// under way: its clients may be closed.
+  final void Function()? onFinished;
+
   final DateTime Function() _clock;
 
   late final StreamController<LiveEvent> _out;
+
+  bool _finished = false;
+
+  Future<void> _finish() async {
+    if (_finished) return;
+    _finished = true;
+    await _settled();
+    onFinished?.call();
+  }
 
   /// The events, as they happen. Cancelling closes the socket and stops
   /// the sync running for it; the cancel completes when no write of this
@@ -544,7 +559,7 @@ class LiveRun {
             'event $events came after event $_expected',
           );
         }
-        final record = _recordIn(bundle);
+        final record = recordIn(bundle, base);
         if (record == null) {
           return _needed(
             LiveSyncReason.gap,
@@ -599,13 +614,25 @@ class LiveRun {
   }
 
   /// The record an event notification carries, as a sync takes it down:
-  /// the version written, or a delete of the record named.
-  DownRecord? _recordIn(Map<String, dynamic> bundle) {
-    final entries = bundle['entry'] as List;
-    if (entries.length < 2 || entries[1] is! Map) return null;
+  /// the version written, or a delete of the record named with its own
+  /// version id (`response.etag`, live_updates.dart). Null for anything
+  /// else, which the phone settles by a sync: a key that is not an R4 type
+  /// and a FHIR id, as the sync refuses it (sync_wire.dart
+  /// [isResourceKey]: `admin/users/2/role` from a peer would otherwise be
+  /// a write to the phone's own account route, review of PR #110), a
+  /// resource whose type and id are not the key's, or a delete with no
+  /// version (it could not be told from one before the record was made
+  /// again).
+  @visibleForTesting
+  static DownRecord? recordIn(Map<String, dynamic> bundle, Uri base) {
+    final entries = bundle['entry'];
+    if (entries is! List || entries.length < 2 || entries[1] is! Map) {
+      return null;
+    }
     final entry = entries[1] as Map;
     final resource = entry['resource'];
     final request = entry['request'];
+    final response = entry['response'];
     final method = request is Map ? request['method'] : null;
     if (resource is Map<String, dynamic>) {
       final type = resource['resourceType'];
@@ -615,8 +642,10 @@ class LiveRun {
       if (type is! String || id is! String || versionId is! String) {
         return null;
       }
+      final key = '$type/$id';
+      if (!isResourceKey(key)) return null;
       return (
-        key: '$type/$id',
+        key: key,
         status: 200,
         versionId: versionId,
         json: resource,
@@ -630,13 +659,16 @@ class LiveRun {
     final url = (request as Map)['url'];
     if (url is! String) return null;
     final key = url.startsWith('$base') ? url.substring('$base'.length) : url;
-    if (!RegExp(r'^[A-Z][A-Za-z]+/[A-Za-z0-9\-.]{1,64}$').hasMatch(key)) {
-      return null;
-    }
+    if (!isResourceKey(key)) return null;
+    final etag = response is Map ? response['etag'] : null;
+    final version = etag is String
+        ? RegExp(r'^(?:W/)?"([^"]+)"$').firstMatch(etag)?.group(1)
+        : null;
+    if (version == null) return null;
     return (
       key: key,
       status: 200,
-      versionId: null,
+      versionId: version,
       json: null,
       deletedBy: null,
       deletedSavedAt: null,
@@ -718,6 +750,7 @@ class LiveRun {
       _out.add(last);
       unawaited(_out.close());
     }
+    unawaited(_finish());
   }
 
   /// Completes when nothing of this run is under way: the sync it started
@@ -737,6 +770,6 @@ class LiveRun {
       handshake.completeError(TimeoutException('cancelled'));
     }
     await _socket?.close(1000);
-    await _settled();
+    await _finish();
   }
 }
