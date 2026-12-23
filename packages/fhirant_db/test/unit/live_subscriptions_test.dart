@@ -58,4 +58,24 @@ void main() {
   test('the count is server state, left out of a records-only restore', () {
     expect(FhirAntDb.serverStateTables, contains('live_subscriptions'));
   });
+
+  // Schema 48: on a phone, the live-update Subscription it made for each
+  // person at each main server, so signing in again binds the same one.
+  test('a phone keeps one Subscription per person per main server', () async {
+    expect(await db.liveHereOf('https://a/', 'p1'), isNull);
+    await db.setLiveHere('https://a/', 'p1', 's1');
+    await db.setLiveHere('https://a/', 'p2', 's2');
+    await db.setLiveHere('https://b/', 'p1', 's3');
+    expect(await db.liveHereOf('https://a/', 'p1'), 's1');
+    expect(await db.liveHereOf('https://b/', 'p1'), 's3');
+    await db.setLiveHere('https://a/', 'p1', 's4');
+    expect(await db.liveHereOf('https://a/', 'p1'), 's4');
+    await db.forgetLiveHere('p1', peer: 'https://a/');
+    expect(await db.liveHereOf('https://a/', 'p1'), isNull);
+    expect(await db.liveHereOf('https://b/', 'p1'), 's3');
+    expect(await db.liveHereOf('https://a/', 'p2'), 's2');
+    await db.forgetLiveHere('p1');
+    expect(await db.liveHereOf('https://b/', 'p1'), isNull);
+    expect(await db.liveHereOf('https://a/', 'p2'), 's2');
+  });
 }

@@ -119,9 +119,15 @@ class AuditForwarder {
   /// left out, so every certificate reaches the check below (before, a
   /// certificate the platform trusted was let through with any fingerprint).
   /// With no [certificate], the platform's trust alone.
-  static http.Client pinnedClient(String? certificate) {
+  static http.Client pinnedClient(String? certificate) =>
+      IOClient(pinnedHttpClient(certificate));
+
+  /// [pinnedClient]'s dart:io client, for what `package:http` does not
+  /// carry: the websocket a phone's live updates come over
+  /// (live_client.dart).
+  static HttpClient pinnedHttpClient(String? certificate) {
     final pin = certificate == null ? null : normalFingerprint(certificate);
-    final io = HttpClient(
+    return HttpClient(
       // SecurityContext() holds no roots.
       context: pin == null ? null : SecurityContext(),
     )
@@ -129,7 +135,6 @@ class AuditForwarder {
       ..badCertificateCallback = (cert, host, port) =>
           pin != null &&
           normalFingerprint(sha256.convert(cert.der).toString()) == pin;
-    return IOClient(io);
   }
 
   /// [fingerprint] as bare lower-case hex.

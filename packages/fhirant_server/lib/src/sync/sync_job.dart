@@ -1156,99 +1156,137 @@ class Synchronizer {
         _touched.addAll(todo);
         continue;
       }
-      // A server compares what came down with its own history.
-      final mine = await local.histories([
-        for (final r in records)
-          if (upAs == null || !_readHere.containsKey(r.key)) r.key,
-      ]);
-      final tombstonesHere = upAs == null
-          ? await tombstoneMetas(db, [for (final r in records) r.key])
-          : const <String, Map<String, Map<String, dynamic>?>>{};
-      final writes = <_Down>[];
-      final already = <({String key, _Here? current, DownRecord rec})>[];
-      for (final rec in records) {
-        final key = rec.key;
-        if (rec.status == 404) continue;
-        if (rec.status != 200) {
-          report.failures.add('$key: the level above answered ${rec.status}');
+      await _takeDown(records, pairs);
+    }
+  }
+
+  /// Writes here what [records] carry, each a record as the level above
+  /// holds it, as the down step takes it: a record saved here since it
+  /// last went up stays, and goes up next time ([SyncReport.retryLater]);
+  /// one already as above has its pair set; the rest are written with
+  /// their pairs in the same commit ([_writeTogether]). [pairs] are their
+  /// pairs as they stand.
+  Future<void> _takeDown(
+    List<DownRecord> records,
+    Map<String, SyncPair> pairs,
+  ) async {
+    // A server compares what came down with its own history.
+    final mine = await local.histories([
+      for (final r in records)
+        if (upAs == null || !_readHere.containsKey(r.key)) r.key,
+    ]);
+    final tombstonesHere = upAs == null
+        ? await tombstoneMetas(db, [for (final r in records) r.key])
+        : const <String, Map<String, Map<String, dynamic>?>>{};
+    final writes = <_Down>[];
+    final already = <({String key, _Here? current, DownRecord rec})>[];
+    for (final rec in records) {
+      final key = rec.key;
+      if (rec.status == 404) continue;
+      if (rec.status != 200) {
+        report.failures.add('$key: the level above answered ${rec.status}');
+        _touched.add(key);
+        continue;
+      }
+      if (rec.json != null && isSpecVersion(rec.json)) continue;
+      var current = _readHere[key];
+      var versionsHere = const <SyncVersion>[];
+      if (current == null || upAs == null) {
+        try {
+          versionsHere = mine[key] ?? await local.history(key);
+        } on SyncFailure catch (e) {
+          report.failures.add('$key: read here: $e');
           _touched.add(key);
           continue;
         }
-        if (rec.json != null && isSpecVersion(rec.json)) continue;
-        var current = _readHere[key];
-        var versionsHere = const <SyncVersion>[];
-        if (current == null || upAs == null) {
-          try {
-            versionsHere = mine[key] ?? await local.history(key);
-          } on SyncFailure catch (e) {
-            report.failures.add('$key: read here: $e');
-            _touched.add(key);
-            continue;
-          }
-          current ??= versionsHere.isEmpty ? null : _hereOf(versionsHere.last);
-        }
-        final pair = pairs[key];
-        // Saved here after this record last went up: it stays, and goes up
-        // next time. The specification's own copy never goes up, so it is
-        // replaced.
+        current ??= versionsHere.isEmpty ? null : _hereOf(versionsHere.last);
+      }
+      final pair = pairs[key];
+      // Saved here after this record last went up: it stays, and goes up
+      // next time. The specification's own copy never goes up, so it is
+      // replaced.
+      if (current != null &&
+          !current.spec &&
+          pair?.local != current.versionId) {
+        report.retryLater.add('$key (changed here during the sync)');
+        _touched.add(key);
+        continue;
+      }
+      final heldHere = current != null && !current.deleted;
+      final toWrite = rec.history == null
+          ? <DownVersion>[
+              if (rec.json == null
+                  ? heldHere
+                  : !heldHere || current.hash != contentHash(rec.json))
+                (
+                  versionId: rec.versionId ?? '',
+                  json: rec.json,
+                  deletedBy: rec.deletedBy,
+                  deletedSavedAt: rec.deletedSavedAt,
+                  deletedClockAhead: rec.deletedClockAhead,
+                  sentCopy: false,
+                ),
+            ]
+          : notHeldHere(
+              rec.history!,
+              versionsHere,
+              tombstonesHere[key] ?? const {},
+            );
+      if (toWrite.isEmpty) {
+        // Already as above: its times and the pair only. A version read
+        // by the up step may have been saved over since; then that save
+        // stays, and goes up next time.
         if (current != null &&
-            !current.spec &&
-            pair?.local != current.versionId) {
+            _readHere.containsKey(key) &&
+            await _savedSince(key, current.versionId)) {
           report.retryLater.add('$key (changed here during the sync)');
           _touched.add(key);
           continue;
         }
-        final heldHere = current != null && !current.deleted;
-        final toWrite = rec.history == null
-            ? <DownVersion>[
-                if (rec.json == null
-                    ? heldHere
-                    : !heldHere || current.hash != contentHash(rec.json))
-                  (
-                    versionId: rec.versionId ?? '',
-                    json: rec.json,
-                    deletedBy: rec.deletedBy,
-                    deletedSavedAt: rec.deletedSavedAt,
-                    deletedClockAhead: rec.deletedClockAhead,
-                    sentCopy: false,
-                  ),
-              ]
-            : notHeldHere(
-                rec.history!,
-                versionsHere,
-                tombstonesHere[key] ?? const {},
-              );
-        if (toWrite.isEmpty) {
-          // Already as above: its times and the pair only. A version read
-          // by the up step may have been saved over since; then that save
-          // stays, and goes up next time.
-          if (current != null &&
-              _readHere.containsKey(key) &&
-              await _savedSince(key, current.versionId)) {
-            report.retryLater.add('$key (changed here during the sync)');
-            _touched.add(key);
-            continue;
-          }
-          already.add((key: key, current: current, rec: rec));
-          continue;
-        }
-        writes.add((record: rec, replaces: current, versions: toWrite));
+        already.add((key: key, current: current, rec: rec));
+        continue;
       }
-      // One commit for them all (measured 2026-12-15: two writes each,
-      // outside a transaction, for 501 records).
-      await db.transaction<void>(() async {
-        for (final a in already) {
-          await db.setSyncPair(
-            peer,
-            a.key,
-            local: a.current?.versionId,
-            remote: a.rec.versionId,
-            took: upAs == null ? a.rec.versionId : null,
-          );
-        }
-      });
-      await _writeHere(writes);
+      writes.add((record: rec, replaces: current, versions: toWrite));
     }
+    // One commit for them all (measured 2026-12-15: two writes each,
+    // outside a transaction, for 501 records).
+    await db.transaction<void>(() async {
+      for (final a in already) {
+        await db.setSyncPair(
+          peer,
+          a.key,
+          local: a.current?.versionId,
+          remote: a.rec.versionId,
+          took: upAs == null ? a.rec.versionId : null,
+        );
+      }
+    });
+    await _writeHere(writes);
+  }
+
+  /// Takes down [records], each the newest version above of its record as
+  /// a live update brought it (live_client.dart), as the down step takes
+  /// the records a sync brings ([_takeDown]). A record whose version above
+  /// (a delete's own, too) is not newer than the one this side last took
+  /// is left alone: a live update that arrives after a sync took the same
+  /// or a later version never sets the record back, nor deletes one made
+  /// again since. A record with no version is left alone too.
+  ///
+  /// The caller holds the store's sync lease.
+  Future<void> takeLive(List<DownRecord> records) async {
+    if (records.isEmpty) return;
+    final pairs = await db.syncPairs(peer, [for (final r in records) r.key]);
+    final taken = <DownRecord>[];
+    for (final r in records) {
+      // What a sync leaves alone, a live update does too, whatever sent it.
+      if (_typeSkipped(r.key)) continue;
+      final v = r.versionId;
+      if (v == null) continue;
+      final above = pairs[r.key]?.remote;
+      if (above != null && !versionAfter(v, above)) continue;
+      taken.add(r);
+    }
+    await _takeDown(taken, pairs);
   }
 
   /// The status the reply carried ([SyncFailure.status]).

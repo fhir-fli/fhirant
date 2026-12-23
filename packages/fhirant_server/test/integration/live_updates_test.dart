@@ -404,6 +404,9 @@ void main() {
     final gone = (third['entry'] as List)[1] as Map;
     expect(gone['resource'], isNull);
     expect(gone['request'], {'method': 'DELETE', 'url': key});
+    // The delete's own version, so a phone tells it from one before the
+    // record was made again (review of PR B, 2026-12-22).
+    expect(gone['response'], {'status': '204', 'etag': 'W/"3"'});
   });
 
   test('deletes in a Bundle and by search are sent too', () async {

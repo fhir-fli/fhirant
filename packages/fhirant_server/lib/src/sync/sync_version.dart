@@ -110,3 +110,13 @@ Future<Map<String, LocalStamp>> deletersOf(
   }
   return out;
 }
+
+/// Whether version id [a] is later than [b] on the same server: fhirant
+/// numbers each record's versions 1, 2, 3 (fhir_db). Ids that are not
+/// numbers are compared as text, and an equal id is not later.
+bool versionAfter(String a, String b) {
+  final x = int.tryParse(a);
+  final y = int.tryParse(b);
+  if (x != null && y != null) return x > y;
+  return a != b && a.compareTo(b) > 0;
+}

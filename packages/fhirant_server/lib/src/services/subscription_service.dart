@@ -9,6 +9,8 @@ import 'package:fhirant_server/src/auth/request_authorization.dart';
 import 'package:fhirant_server/src/auth/search_reach.dart';
 import 'package:fhirant_server/src/live/live_updates.dart';
 import 'package:fhirant_server/src/services/websocket_subscriptions.dart';
+import 'package:fhirant_server/src/sync/sync_version.dart'
+    show tombstoneMetas, versionAfter;
 import 'package:fhirant_server/src/utils/search_parser.dart';
 import 'package:http/http.dart' as http;
 
@@ -434,7 +436,14 @@ class SubscriptionService {
         );
       }
     }
-    await _enqueue((resource: changed, key: _keyOf(changed), newest: newest));
+    await _enqueue(
+      (
+        resource: changed,
+        key: _keyOf(changed),
+        newest: newest,
+        deletedVersion: null,
+      ),
+    );
   }
 
   /// Queues the delete of [resourceType]/[id], for live Subscriptions
@@ -443,9 +452,29 @@ class SubscriptionService {
   ///
   /// A deleted Subscription's live owner and count are forgotten before
   /// this returns ([subscriptionDeleted]).
+  ///
+  /// The delete's own version id goes with it, read now, before the queue:
+  /// by the time the queue reaches it the record may be made again
+  /// ([LiveUpdates.deliver]'s `deletedVersion`). The newest delete in its
+  /// history is this one, or one after it that is heard of too.
   Future<void> onResourceDeleted(String resourceType, String id) async {
     if (resourceType == 'Subscription') await subscriptionDeleted(id);
-    await _enqueue((resource: null, key: '$resourceType/$id', newest: true));
+    final key = '$resourceType/$id';
+    String? deletedVersion;
+    try {
+      final deletes = (await tombstoneMetas(db, [key]))[key]?.keys ?? const [];
+      for (final v in deletes) {
+        if (deletedVersion == null || versionAfter(v, deletedVersion)) {
+          deletedVersion = v;
+        }
+      }
+    } catch (e, stackTrace) {
+      FhirantLogging()
+          .logError('Reading a delete version failed', e, stackTrace);
+    }
+    await _enqueue(
+      (resource: null, key: key, newest: true, deletedVersion: deletedVersion),
+    );
   }
 
   /// Forgets the deleted Subscription [id]'s live owner and count, and
@@ -529,6 +558,7 @@ class SubscriptionService {
           await live.deliver(
             resource,
             (key: change.key, resource: changed?.toJson()),
+            deletedVersion: change.deletedVersion,
           );
           continue;
         }
@@ -807,4 +837,9 @@ class SubscriptionService {
 /// One change queued for the worker: the version written, or the delete of
 /// [key] ([resource] null); [newest] false for a version a later write in
 /// the same Bundle replaced.
-typedef _Change = ({fhir.Resource? resource, String key, bool newest});
+typedef _Change = ({
+  fhir.Resource? resource,
+  String key,
+  bool newest,
+  String? deletedVersion,
+});

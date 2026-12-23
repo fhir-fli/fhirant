@@ -373,10 +373,17 @@ class LiveUpdates {
   /// so what changed meanwhile reaches it by that sync, not by the count.
   /// For a reader confined to a patient's compartment,
   /// see [_placeFor].
+  ///
+  /// [deletedVersion] is a delete's own version id, sent as the entry's
+  /// `response.etag` (R4B Bundle.entry.response.etag: "The Etag for the
+  /// resource, if the operation for the entry produced a versioned
+  /// resource"), so a phone can tell a delete from before a record was
+  /// made again from one after it (review of PR B, 2026-12-22).
   Future<void> deliver(
     fhir.Subscription subscription,
-    LiveChange change,
-  ) async {
+    LiveChange change, {
+    String? deletedVersion,
+  }) async {
     final id = subscription.id?.valueString;
     if (id == null) return;
     final reader = await _ownerPrincipal(id);
@@ -438,6 +445,7 @@ class LiveUpdates {
           'event-notification',
           number,
           change: (key: change.key, resource: record),
+          deletedVersion: deletedVersion,
         ),
       );
     }
@@ -709,6 +717,7 @@ class LiveUpdates {
     String type,
     int events, {
     LiveChange? change,
+    String? deletedVersion,
   }) {
     final now = _instant(_clock());
     // An id of [A-Za-z0-9\-\.] (R4B StructureDefinition-id), and a
@@ -767,6 +776,8 @@ class LiveUpdates {
                   : _versionOf(change.resource) == '1'
                       ? '201'
                       : '200',
+              if (change.resource == null && deletedVersion != null)
+                'etag': 'W/"$deletedVersion"',
             },
           },
       ],
