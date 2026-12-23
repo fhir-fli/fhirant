@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/audit_feed.dart';
+import 'package:fhirant_server/src/live/live_updates.dart' show LiveUpdates;
 import 'package:fhirant_server/src/utils/smart_scopes.dart';
 import 'package:shelf/shelf.dart';
 
@@ -274,12 +275,40 @@ Response? authorizeRequest(
     if (resourceType != null &&
         resourceType != '_history' &&
         resourceType != '_search') {
-      if (!principal.may(resourceType, permission)) {
+      if (!principal.may(resourceType, permission) &&
+          !mayCreateOwnLiveSubscription(principal, method, path)) {
         return forbidden('Insufficient scope for $permission on $resourceType');
       }
     }
   }
   return null;
+}
+
+/// Whether [principal], who may not create Subscriptions, may still ask to
+/// create one by `POST [base]/Subscription` ([method], [path]): anyone who
+/// may read Subscriptions, as every account may, for their own live
+/// updates alone. Grey 2026-12-22: "If you can read something, they
+/// should be able to see updates". The resource itself is checked when it
+/// is stored ([storeRefusal] with `creating`): a websocket Subscription
+/// on the live topic ([LiveUpdates.topicUrl]) and nothing else, made by a
+/// person (an app's token owns none, so it may not). Medplum's
+/// access-policy guide asks the same for every user of its websocket
+/// subscriptions: create on `Subscription?type=websocket&author=%profile`,
+/// "so that users can only manage their own subscriptions" (docs/access/
+/// access-policies.md, "WebSocket Subscriptions", read 2026-12-22); there
+/// an administrator grants it, here every reader has it. What it may hear
+/// is still only what it may read (live/live_updates.dart, at every
+/// send), and the server keeps one per person per phone
+/// ([LiveUpdates.recordOwner]).
+bool mayCreateOwnLiveSubscription(
+  Principal principal,
+  String method,
+  String path,
+) {
+  final bare = path.startsWith('/') ? path.substring(1) : path;
+  return method.toUpperCase() == 'POST' &&
+      bare.replaceFirst(RegExp(r'/+$'), '') == 'Subscription' &&
+      principal.may('Subscription', 'r');
 }
 
 /// Why [principal] may not store [resource], or null. A `Subscription` with
@@ -291,7 +320,15 @@ Response? authorizeRequest(
 /// dials in for, stays open to anyone who may create Subscriptions. Any
 /// account with `c` on Subscription could register a rest-hook
 /// (REVIEW-2026-09-08 row 18).
-Response? storeRefusal(Principal? principal, fhir.Resource resource) {
+///
+/// [creating] is true for a create: an account that may not create
+/// Subscriptions creates its own live-update one and nothing else
+/// ([mayCreateOwnLiveSubscription]).
+Response? storeRefusal(
+  Principal? principal,
+  fhir.Resource resource, {
+  bool creating = false,
+}) {
   if (principal == null) return null;
   if (resource is fhir.AuditEvent) {
     final refused = auditFeedRefusal(principal, resource);
@@ -309,6 +346,17 @@ Response? storeRefusal(Principal? principal, fhir.Resource resource) {
   }
   if (resource is! fhir.Subscription) return null;
   final channel = resource.channel.type.valueString;
+  if (creating &&
+      !principal.may('Subscription', 'c') &&
+      (principal.userId < 0 ||
+          channel != 'websocket' ||
+          resource.criteria.valueString?.trim() != LiveUpdates.topicUrl)) {
+    return forbidden(
+      'Insufficient scope for c on Subscription: a person who may not '
+      'create records creates only their own live-update Subscription '
+      '(websocket, criteria ${LiveUpdates.topicUrl}).',
+    );
+  }
   if (channel == 'rest-hook' && !principal.isSystem) {
     return forbidden(
       'A rest-hook Subscription sends resources out of this server; creating '

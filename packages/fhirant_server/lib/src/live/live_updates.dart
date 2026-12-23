@@ -197,13 +197,24 @@ class LiveUpdates {
     if (principal == null || principal.userId < 0) return;
     final account = await db.getUserById(principal.userId);
     if (account == null) return;
-    await db.setLiveOwner(
-      subscriptionId,
-      jsonEncode({
-        'sub': account.accountKey,
-        if (principal.clientId != null) 'client_id': principal.clientId,
-      }),
-    );
+    final owner = jsonEncode({
+      'sub': account.accountKey,
+      if (principal.clientId != null) 'client_id': principal.clientId,
+    });
+    await db.setLiveOwner(subscriptionId, owner);
+    if (await db.liveOwnerOf(subscriptionId) != owner) return;
+    // One per person per phone: the one made last stands, and any made
+    // before it by the same person on the same phone is deleted. Each
+    // live Subscription costs a count in the store on every write here,
+    // listened to or not, and an account that may only read may make them
+    // (request_authorization.dart, mayCreateOwnLiveSubscription): without
+    // this, one account could make the server do as many writes per write
+    // as it made Subscriptions (review of 2026-12-22).
+    for (final other in await db.liveSubscriptionsOwnedBy(owner)) {
+      if (other == subscriptionId) continue;
+      await db.deleteResource(fhir.R4ResourceType.Subscription, other);
+      await forget(other);
+    }
   }
 
   /// The answer to `$get-ws-binding-token` on [subscriptionId] for

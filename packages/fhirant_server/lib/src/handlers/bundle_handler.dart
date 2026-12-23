@@ -1351,6 +1351,7 @@ Future<_BundleOperation?> _processBundleEntry(
         principal,
         entryIndex,
         dbInterface,
+        creating: true,
       );
       await _requireBodyInCompartment(
         createPatient,
@@ -2008,9 +2009,10 @@ Future<fhir.Resource> _activated(
   SubscriptionService subscriptions,
   Principal? principal,
   int entryIndex,
-  FhirAntDb dbInterface,
-) async {
-  final refused = storeRefusal(principal, resource);
+  FhirAntDb dbInterface, {
+  bool creating = false,
+}) async {
+  final refused = storeRefusal(principal, resource, creating: creating);
   if (refused != null) {
     throw await _refusalOf(refused, entryIndex);
   }

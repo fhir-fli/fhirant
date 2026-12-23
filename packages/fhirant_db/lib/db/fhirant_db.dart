@@ -960,6 +960,16 @@ class FhirAntDb extends FhirDb {
     return rows.isEmpty ? null : rows.first.read<String?>('owner');
   }
 
+  /// The live-update Subscriptions [owner] owns ([setLiveOwner]), as the
+  /// owner was recorded.
+  Future<List<String>> liveSubscriptionsOwnedBy(String owner) async {
+    final rows = await customSelect(
+      'SELECT subscription_id FROM live_subscriptions WHERE owner = ?',
+      variables: [Variable.withString(owner)],
+    ).get();
+    return [for (final r in rows) r.read<String>('subscription_id')];
+  }
+
   /// Counts one more event for the live-update Subscription
   /// [subscriptionId] and returns its number: one more than the last, 1
   /// for the first. One statement, so two events counted together never

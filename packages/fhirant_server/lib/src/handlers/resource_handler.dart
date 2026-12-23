@@ -1335,7 +1335,8 @@ Future<Response> postResourceHandler(
           );
         }
       }
-      final storeRefused = storeRefusal(Principal.of(request), resource);
+      final storeRefused =
+          storeRefusal(Principal.of(request), resource, creating: true);
       if (storeRefused != null) return storeRefused;
       // A device's log entry (auth/audit_feed.dart): IHE ITI-20 "shall
       // validate".
