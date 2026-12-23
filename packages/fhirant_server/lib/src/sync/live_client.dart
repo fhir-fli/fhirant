@@ -29,6 +29,8 @@ import 'dart:io';
 import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/live/live_updates.dart'
     show LiveClose, LiveUpdates;
+import 'package:fhirant_server/src/sync/main_server_sync.dart'
+    show PersonSignInFailure;
 import 'package:fhirant_server/src/sync/sync_job.dart';
 import 'package:fhirant_server/src/sync/sync_wire.dart';
 import 'package:http/http.dart' as http;
@@ -104,9 +106,17 @@ enum LiveSyncReason {
   /// The main server closed the socket, or it broke.
   serverClosed,
 
-  /// The main server refused: the person's sign-in, the Subscription, the
-  /// binding token, or the bind.
+  /// The main server answered no (a 4xx): the person's sign-in, the
+  /// Subscription or the binding token; or named a websocket elsewhere.
+  /// Trying again at once gets the same answer: a phone waits for the
+  /// next sync that gets through.
   refused,
+
+  /// The main server could not be reached, answered with a server error
+  /// (5xx), or did not answer the bind in time: a network or a busy
+  /// server, worth trying again after a wait (Scarab security,
+  /// 2026-12-22: a refusal and a broken line call for different retries).
+  unreachable,
 
   /// The main server closed the socket because the person's access ended:
   /// signed out, deactivated, password changed, refused on this phone
@@ -252,7 +262,7 @@ class LiveRun {
       try {
         binding = await _binding();
       } on Object catch (e) {
-        return _needed(LiveSyncReason.refused, '$e');
+        return _needed(reasonFor(e), '$e');
       }
       if (binding == null || _ended) return;
       final url = _checkedUrl(binding.url);
@@ -271,7 +281,7 @@ class LiveRun {
           customClient: socketClient,
         );
       } on Object catch (e) {
-        return _needed(LiveSyncReason.serverClosed, 'could not connect: $e');
+        return _needed(LiveSyncReason.unreachable, 'could not connect: $e');
       }
       if (_ended) {
         await socket.close(1000);
@@ -291,7 +301,7 @@ class LiveRun {
         events = await handshake.future.timeout(handshakeWithin);
       } on TimeoutException {
         return _needed(
-          LiveSyncReason.refused,
+          LiveSyncReason.unreachable,
           'the main server did not answer the bind',
         );
       }
@@ -367,7 +377,7 @@ class LiveRun {
         }
         if (made.statusCode != 201) {
           _needed(
-            LiveSyncReason.refused,
+            _byStatus(made.statusCode),
             'the main server did not make the Subscription '
             '(${made.statusCode})',
           );
@@ -421,7 +431,7 @@ class LiveRun {
         continue;
       }
       _needed(
-        LiveSyncReason.refused,
+        _byStatus(reply.statusCode),
         'the main server gave no binding token (${reply.statusCode})',
       );
       return null;
@@ -499,6 +509,35 @@ class LiveRun {
     } on Object {
       return null;
     }
+  }
+
+  /// The reason an answer with [status] ends the run: a server error is
+  /// worth trying again after a wait, anything else is a no.
+  static LiveSyncReason _byStatus(int status) =>
+      status >= 500 ? LiveSyncReason.unreachable : LiveSyncReason.refused;
+
+  /// The reason [error], thrown while signing in or asking for the
+  /// binding, ends the run: the main server's own no
+  /// ([PersonSignInFailure], unless it was a server error) is
+  /// [LiveSyncReason.refused]; a network that failed, or no answer in
+  /// time, is [LiveSyncReason.unreachable].
+  @visibleForTesting
+  static LiveSyncReason reasonFor(Object error) {
+    if (error is PersonSignInFailure) {
+      final status = error.status;
+      return status != null && status >= 500
+          ? LiveSyncReason.unreachable
+          : LiveSyncReason.refused;
+    }
+    if (error is http.ClientException ||
+        error is SocketException ||
+        error is TlsException ||
+        error is HttpException ||
+        error is WebSocketException ||
+        error is TimeoutException) {
+      return LiveSyncReason.unreachable;
+    }
+    return LiveSyncReason.refused;
   }
 
   /// [url] when it is a secure websocket at the main server's own host and
@@ -709,7 +748,7 @@ class LiveRun {
           _socket?.add('bind-with-token: ${binding.token}');
           _renewAt(binding.expires);
         } on Object catch (e) {
-          _needed(LiveSyncReason.refused, 'binding again failed: $e');
+          _needed(reasonFor(e), 'binding again failed: $e');
         }
       });
     });

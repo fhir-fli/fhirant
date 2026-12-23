@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show SocketException;
 
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:drift/native.dart';
@@ -837,6 +838,112 @@ void main() {
     final applied = await events.next<LiveApplied>((e) => true, seen);
     expect(applied.keys, ['Patient/p1']);
     expect(await family(b.db, 'p1'), 'Okello');
+  });
+
+  test('a main server that cannot be reached is not a refusal', () async {
+    final b = await newPhone();
+    final events = _Events(
+      b.sync.live(
+        mainServer: 'https://127.0.0.1:1',
+        certificate: mainServerCertificate,
+        person: _amina,
+      ),
+    );
+    listening.add(events);
+    final needed = await events.next<LiveSyncNeeded>();
+    expect(needed.reason, LiveSyncReason.unreachable);
+  });
+
+  test('a websocket that will not open is not a refusal', () async {
+    final b = await newPhone();
+    await enrol(b, _amina);
+    b.hooks.rewrite = (request, body, status) {
+      var text = utf8.decode(body);
+      if (request.url.path.endsWith(r'$get-ws-binding-token')) {
+        text = text.replaceAll('/ws"', '/no-socket-here"');
+      }
+      return http.StreamedResponse(Stream.value(utf8.encode(text)), status);
+    };
+    final events = listen(b, _amina);
+    final needed = await events.next<LiveSyncNeeded>();
+    expect(needed.reason, LiveSyncReason.unreachable);
+    expect(needed.detail, contains('could not connect'));
+  });
+
+  test('a server error is not a refusal; a no is', () async {
+    final b = await newPhone();
+    await enrol(b, _amina);
+    var status = 503;
+    b.hooks.rewrite = (request, body, answered) => http.StreamedResponse(
+          Stream.value(body),
+          request.url.path.endsWith(r'$get-ws-binding-token')
+              ? status
+              : answered,
+        );
+    final busy = listen(b, _amina);
+    expect(
+      (await busy.next<LiveSyncNeeded>()).reason,
+      LiveSyncReason.unreachable,
+    );
+    status = 400;
+    final no = listen(b, _amina);
+    expect(
+      (await no.next<LiveSyncNeeded>()).reason,
+      LiveSyncReason.refused,
+    );
+  });
+
+  test('why a failure ends the run', () {
+    expect(
+      LiveRun.reasonFor(http.ClientException('down')),
+      LiveSyncReason.unreachable,
+    );
+    expect(
+      LiveRun.reasonFor(const SocketException('down')),
+      LiveSyncReason.unreachable,
+    );
+    expect(
+      LiveRun.reasonFor(TimeoutException('slow')),
+      LiveSyncReason.unreachable,
+    );
+    expect(
+      LiveRun.reasonFor(PersonSignInFailure('no', status: 403)),
+      LiveSyncReason.refused,
+    );
+    expect(
+      LiveRun.reasonFor(PersonSignInFailure('busy', status: 503)),
+      LiveSyncReason.unreachable,
+    );
+    expect(
+      LiveRun.reasonFor(PersonSignInFailure('signed out')),
+      LiveSyncReason.refused,
+    );
+  });
+
+  test('cancelling once the stream has ended waits for the sync it started',
+      () async {
+    final b = await newPhone();
+    await enrol(b, _amina);
+    final gate = Completer<void>();
+    // The run's sync, as it reads what changed above, is held; the main
+    // server ends the socket meanwhile.
+    b.hooks.before['_history'] = () async {
+      await mainServer.live!.closeEverything(4004, 'server stopping');
+      await gate.future;
+    };
+    final events = listen(b, _amina);
+    await events.next<LiveSyncNeeded>();
+    var cancelled = false;
+    final cancel = events.subscription.cancel().then((_) => cancelled = true);
+    listening.remove(events);
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(cancelled, isFalse);
+    expect(await b.db.syncLease(), isNotNull);
+    gate.complete();
+    await cancel;
+    expect(await b.db.syncLease(), isNull);
+    await b.db.close();
+    phones.remove(b);
   });
 
   test('version ids compare as numbers', () {
