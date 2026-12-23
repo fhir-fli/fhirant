@@ -555,7 +555,7 @@ class MainServerSync {
     final key = '$peer\n${person.id}';
     final mark = _forgets;
     final base = Uri.parse(peer.toString().endsWith('/') ? '$peer' : '$peer/');
-    final client = _client(certificate);
+    final client = AnswerWithin(_client(certificate), liveHandshakeWithin);
     final socketClient = _socketClient(certificate);
     late final LiveRun run;
     run = LiveRun(

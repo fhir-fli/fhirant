@@ -113,7 +113,8 @@ enum LiveSyncReason {
   refused,
 
   /// The main server could not be reached, answered with a server error
-  /// (5xx), or did not answer the bind in time: a network or a busy
+  /// (5xx) or too many requests (429), or did not answer a request, the
+  /// websocket's opening or the bind in time: a network or a busy
   /// server, worth trying again after a wait (Scarab security,
   /// 2026-12-22: a refusal and a broken line call for different retries).
   unreachable,
@@ -275,11 +276,15 @@ class LiveRun {
       }
       final WebSocket socket;
       try {
+        // A main server that takes the connection and never answers the
+        // upgrade would hold this for good: the client's connection
+        // timeout covers only reaching it (Scarab security's review,
+        // 2026-12-22). Socket.IO gives each attempt 20 s.
         socket = await WebSocket.connect(
           '$url',
           headers: {'Authorization': 'Bearer ${binding.bearer}'},
           customClient: socketClient,
-        );
+        ).timeout(handshakeWithin);
       } on Object catch (e) {
         return _needed(LiveSyncReason.unreachable, 'could not connect: $e');
       }
@@ -513,8 +518,13 @@ class LiveRun {
 
   /// The reason an answer with [status] ends the run: a server error is
   /// worth trying again after a wait, anything else is a no.
-  static LiveSyncReason _byStatus(int status) =>
-      status >= 500 ? LiveSyncReason.unreachable : LiveSyncReason.refused;
+  static LiveSyncReason _byStatus(int status) => _tryAgainLater(status)
+      ? LiveSyncReason.unreachable
+      : LiveSyncReason.refused;
+
+  /// A server error, or too many requests (RFC 6585 section 4: "too many
+  /// requests in a given amount of time"), which a wait cures.
+  static bool _tryAgainLater(int status) => status >= 500 || status == 429;
 
   /// The reason [error], thrown while signing in or asking for the
   /// binding, ends the run: the main server's own no
@@ -525,7 +535,7 @@ class LiveRun {
   static LiveSyncReason reasonFor(Object error) {
     if (error is PersonSignInFailure) {
       final status = error.status;
-      return status != null && status >= 500
+      return status != null && _tryAgainLater(status)
           ? LiveSyncReason.unreachable
           : LiveSyncReason.refused;
     }
@@ -775,9 +785,20 @@ class LiveRun {
   void _needed(LiveSyncReason reason, String detail) =>
       _end(LiveSyncNeeded(reason, detail));
 
+  /// Calls off whatever of this run is waiting on the network: a sign-in,
+  /// a request for the binding, a websocket being opened. Without it, a
+  /// main server that stopped answering held the run, and every wait for
+  /// its end, for good (Scarab security's review, 2026-12-22). Both
+  /// clients are this run's alone.
+  void _callOff() {
+    client.close();
+    socketClient.close(force: true);
+  }
+
   void _end(LiveEvent last) {
     if (_ended) return;
     _ended = true;
+    _callOff();
     _quietTimer?.cancel();
     _renewTimer?.cancel();
     final handshake = _handshake;
@@ -802,6 +823,7 @@ class LiveRun {
 
   Future<void> _cancel() async {
     _ended = true;
+    _callOff();
     _quietTimer?.cancel();
     _renewTimer?.cancel();
     final handshake = _handshake;
@@ -811,4 +833,26 @@ class LiveRun {
     await _socket?.close(1000);
     await _finish();
   }
+}
+
+/// [inner], with each request given [within] to start answering: a main
+/// server that takes a request and never answers ends it with a
+/// [TimeoutException] instead of holding it for good. dart:io's client
+/// limits only reaching the server (`connectionTimeout`).
+class AnswerWithin extends http.BaseClient {
+  /// [inner], each request limited to [within].
+  AnswerWithin(this.inner, this.within);
+
+  /// The client the requests go through.
+  final http.Client inner;
+
+  /// How long the server has to start answering.
+  final Duration within;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) =>
+      inner.send(request).timeout(within);
+
+  @override
+  void close() => inner.close();
 }

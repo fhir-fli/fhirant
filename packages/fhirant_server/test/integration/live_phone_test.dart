@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show SocketException;
+import 'dart:io';
 
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:drift/native.dart';
@@ -135,6 +135,7 @@ void main() {
   late String mainServerAdmin;
   final phones = <_Phone>[];
   final listening = <_Events>[];
+  var handshakeWithin = const Duration(seconds: 10);
 
   setUp(() async {
     mainServerDb = FhirAntDb(NativeDatabase.memory())
@@ -180,6 +181,7 @@ void main() {
     Duration? quiet,
     Duration? renewBefore,
     Handler Function(Handler)? wrapRouter,
+    HttpClient Function(String? certificate)? socketClient,
   }) async {
     final db = FhirAntDb(NativeDatabase.memory());
     await db.initialize();
@@ -199,7 +201,8 @@ void main() {
         client: (certificate) =>
             _Hooked(AuditForwarder.pinnedClient(certificate), hooks),
         liveQuiet: quiet ?? const Duration(minutes: 10),
-        liveHandshakeWithin: const Duration(seconds: 10),
+        socketClient: socketClient,
+        liveHandshakeWithin: handshakeWithin,
         liveRenewBefore: renewBefore ?? const Duration(minutes: 5),
       ),
       hooks,
@@ -944,6 +947,117 @@ void main() {
     expect(await b.db.syncLease(), isNull);
     await b.db.close();
     phones.remove(b);
+  });
+
+  group('a main server that stops answering', () {
+    // A TLS server that takes the websocket's upgrade request and never
+    // answers it.
+    late SecureServerSocket silent;
+    final held = <SecureSocket>[];
+    final dropped = <SecureSocket>[];
+    setUp(() async {
+      handshakeWithin = const Duration(seconds: 2);
+      final tls = generateTlsIdentity();
+      silent = (await SecureServerSocket.bind(
+        '127.0.0.1',
+        0,
+        SecurityContext()
+          ..useCertificateChainBytes(utf8.encode(tls.certificatePem))
+          ..usePrivateKeyBytes(utf8.encode(tls.privateKeyPem)),
+      ))
+        ..listen((s) {
+          held.add(s);
+          s.listen(
+            (_) {},
+            onError: (_) {},
+            onDone: () => dropped.add(s),
+          );
+        });
+    });
+    tearDown(() async {
+      handshakeWithin = const Duration(seconds: 10);
+      for (final s in held) {
+        s.destroy();
+      }
+      held.clear();
+      dropped.clear();
+      await silent.close();
+    });
+
+    HttpClient toSilent(String? certificate) =>
+        AuditForwarder.pinnedHttpClient(certificate)
+          ..connectionFactory =
+              (uri, proxyHost, proxyPort) => SecureSocket.startConnect(
+                    '127.0.0.1',
+                    silent.port,
+                    onBadCertificate: (_) => true,
+                  );
+
+    test('a websocket upgrade never answered ends the run unreachable',
+        () async {
+      final b = await newPhone(socketClient: toSilent);
+      await enrol(b, _amina);
+      final events = listen(b, _amina);
+      final needed = await events.next<LiveSyncNeeded>();
+      expect(needed.reason, LiveSyncReason.unreachable);
+    });
+
+    test('cancelling while the upgrade waits ends at once', () async {
+      handshakeWithin = const Duration(minutes: 5);
+      final b = await newPhone(socketClient: toSilent);
+      await enrol(b, _amina);
+      final events = listen(b, _amina);
+      // The request for the upgrade has reached the silent server.
+      while (held.isEmpty) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      listening.remove(events);
+      await events.subscription.cancel().timeout(const Duration(seconds: 5));
+    });
+
+    test('signing out while the upgrade waits drops the connection', () async {
+      handshakeWithin = const Duration(minutes: 5);
+      final b = await newPhone(socketClient: toSilent);
+      await enrol(b, _amina);
+      final events = listen(b, _amina);
+      while (held.isEmpty) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      // Held: the end is not delivered, so nothing cancels the stream.
+      events.subscription.pause();
+      b.sync.forget(_amina.id);
+      final until = DateTime.now().add(const Duration(seconds: 5));
+      while (dropped.isEmpty && DateTime.now().isBefore(until)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(dropped, isNotEmpty);
+      events.subscription.resume();
+      await events.next<LiveClosed>();
+    });
+
+    test('a request never answered ends the run unreachable', () async {
+      final b = await newPhone();
+      await enrol(b, _amina);
+      final never = Completer<void>();
+      b.hooks.before[r'$get-ws-binding-token'] = () => never.future;
+      final events = listen(b, _amina);
+      final needed = await events.next<LiveSyncNeeded>();
+      expect(needed.reason, LiveSyncReason.unreachable);
+      expect(needed.detail, contains('TimeoutException'));
+    });
+  });
+
+  test('too many requests is worth trying again; other 4xx are not', () {
+    expect(
+      LiveRun.reasonFor(PersonSignInFailure('slow down', status: 429)),
+      LiveSyncReason.unreachable,
+    );
+    expect(
+      LiveRun.reasonFor(PersonSignInFailure('no', status: 401)),
+      LiveSyncReason.refused,
+    );
   });
 
   test('version ids compare as numbers', () {
