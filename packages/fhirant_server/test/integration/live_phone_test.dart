@@ -827,14 +827,16 @@ void main() {
     );
   });
 
-  test('a read-only account makes no Subscription, so live is refused',
-      () async {
+  test('a read-only account hears what it may read, like everyone', () async {
     final b = await newPhone();
     await enrol(b, _amina, role: 'readonly');
     final events = listen(b, _amina);
-    final needed = await events.next<LiveSyncNeeded>();
-    expect(needed.reason, LiveSyncReason.refused);
-    expect(needed.detail, contains('(403)'));
+    await events.next<LiveSynced>();
+    final seen = events.all.length;
+    await putAbove('p1', 'Okello');
+    final applied = await events.next<LiveApplied>((e) => true, seen);
+    expect(applied.keys, ['Patient/p1']);
+    expect(await family(b.db, 'p1'), 'Okello');
   });
 
   test('version ids compare as numbers', () {

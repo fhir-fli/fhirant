@@ -114,6 +114,106 @@ void main() {
     return (id, socket);
   }
 
+  // Grey 2026-12-22: "If you can read something, they should be able to
+  // see updates". An account that may only read creates its own live
+  // Subscription and no other.
+  group('an account that may only read', () {
+    late String reader;
+    setUp(() async {
+      reader = await issueTestToken(
+        db,
+        username: 'reader',
+        role: 'readonly',
+        scopes: ['user/*.rs'],
+      );
+    });
+
+    test('makes its live Subscription and hears what it may read', () async {
+      final (_, socket) = await bound(reader);
+      final made = await create(
+        nurse,
+        {'resourceType': 'Patient', 'gender': 'female'},
+      );
+      final event = await socket.next();
+      expect(_status(event)['type'], 'event-notification');
+      expect(
+        ((event['entry'] as List)[1] as Map)['resource']['id'],
+        made['id'],
+      );
+    });
+
+    test('makes no other Subscription', () async {
+      final other = {
+        ...liveSubscription(),
+        'criteria': 'Patient?gender=female',
+      };
+      final r = await http.post(
+        at('Subscription'),
+        headers: as(reader),
+        body: jsonEncode(other),
+      );
+      expect(r.statusCode, 403, reason: r.body);
+      final hook = {
+        ...liveSubscription(),
+        'channel': {
+          'type': 'rest-hook',
+          'endpoint': 'https://elsewhere.invalid/',
+          'payload': 'application/fhir+json',
+        },
+      };
+      final h = await http.post(
+        at('Subscription'),
+        headers: as(reader),
+        body: jsonEncode(hook),
+      );
+      expect(h.statusCode, 403, reason: h.body);
+    });
+
+    test('changes no Subscription, its own included', () async {
+      final mine = await create(reader, liveSubscription());
+      final r = await http.put(
+        at('Subscription/${mine['id']}'),
+        headers: as(reader),
+        body: jsonEncode({...mine, 'reason': 'changed'}),
+      );
+      expect(r.statusCode, 403, reason: r.body);
+    });
+
+    test('creates nothing else by the same route', () async {
+      final r = await http.post(
+        at('Patient'),
+        headers: as(reader),
+        body: jsonEncode({'resourceType': 'Patient'}),
+      );
+      expect(r.statusCode, 403, reason: r.body);
+    });
+
+    test('in a Bundle: its live Subscription, and no other', () async {
+      Future<http.Response> post(Map<String, dynamic> subscription) =>
+          http.post(
+            at(''),
+            headers: as(reader),
+            body: jsonEncode({
+              'resourceType': 'Bundle',
+              'type': 'transaction',
+              'entry': [
+                {
+                  'resource': subscription,
+                  'request': {'method': 'POST', 'url': 'Subscription'},
+                },
+              ],
+            }),
+          );
+      final live = await post(liveSubscription());
+      expect(live.statusCode, 200, reason: live.body);
+      final other = await post({
+        ...liveSubscription(),
+        'criteria': 'Patient?gender=female',
+      });
+      expect(other.statusCode, 403, reason: other.body);
+    });
+  });
+
   test('a live Subscription is made active, with a 60 s heartbeat', () async {
     final stored = await create(nurse, liveSubscription());
     expect(stored['status'], 'active');
