@@ -760,6 +760,38 @@ void main() {
     phones.remove(b);
   });
 
+  test('cancelling once the stream has ended still waits for the write',
+      () async {
+    final gate = Completer<void>();
+    var holding = false;
+    final entered = Completer<void>();
+    Handler hold(Handler inner) => (request) async {
+          if (holding && request.method == 'POST' && request.url.path.isEmpty) {
+            if (!entered.isCompleted) entered.complete();
+            await gate.future;
+          }
+          return inner(request);
+        };
+    final (b, events) = await boundPhone(wrapRouter: hold);
+    holding = true;
+    await putAbove('p1', 'Okello');
+    await entered.future.timeout(const Duration(seconds: 20));
+    // The main server closes the socket while the update is written; the
+    // listener cancels on the end it hears.
+    await mainServer.live!.closeEverything(4004, 'server stopping');
+    await events.next<LiveSyncNeeded>();
+    var cancelled = false;
+    final cancel = events.subscription.cancel().then((_) => cancelled = true);
+    listening.remove(events);
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(cancelled, isFalse);
+    gate.complete();
+    await cancel;
+    expect(await b.db.syncLease(), isNull);
+    await b.db.close();
+    phones.remove(b);
+  });
+
   test('a second phone hears what the first sends up, with no sync', () async {
     final a = await newPhone();
     await enrol(a, _okot);

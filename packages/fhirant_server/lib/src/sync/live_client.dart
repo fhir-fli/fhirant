@@ -198,14 +198,14 @@ class LiveRun {
 
   late final StreamController<LiveEvent> _out;
 
-  bool _finished = false;
+  Future<void>? _finishing;
 
-  Future<void> _finish() async {
-    if (_finished) return;
-    _finished = true;
-    await _settled();
-    onFinished?.call();
-  }
+  /// Waits until nothing of the run is under way, then calls [onFinished]
+  /// once; every caller, the first or a later one, waits for the same.
+  Future<void> _finish() => _finishing ??= () async {
+        await _settled();
+        onFinished?.call();
+      }();
 
   /// The events, as they happen. Cancelling closes the socket and stops
   /// the sync running for it; the cancel completes when no write of this
@@ -619,8 +619,8 @@ class LiveRun {
   /// else, which the phone settles by a sync: a key that is not an R4 type
   /// and a FHIR id, as the sync refuses it (sync_wire.dart
   /// [isResourceKey]: `admin/users/2/role` from a peer would otherwise be
-  /// a write to the phone's own account route, review of PR #110), a
-  /// resource whose type and id are not the key's, or a delete with no
+  /// a write to the phone's own account route, review of PR #110), or a
+  /// delete with no
   /// version (it could not be told from one before the record was made
   /// again).
   @visibleForTesting
