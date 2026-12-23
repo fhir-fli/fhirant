@@ -43,7 +43,7 @@ class FhirAntDb extends FhirDb {
   bool savesSaverInVersion = false;
 
   @override
-  int get schemaVersion => 47;
+  int get schemaVersion => 48;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -64,6 +64,7 @@ class FhirAntDb extends FhirDb {
           await _createDefinitionGenerationTable();
           await _createDeviceLogRelayTable();
           await _createLiveSubscriptionsTable();
+          await _createLiveHereTable();
           await _createHistoryOrderIndexes();
           await createValueIndexes();
         },
@@ -989,6 +990,48 @@ class FhirAntDb extends FhirDb {
         [subscriptionId],
       );
 
+  /// On a phone, the live-update Subscription it made at each main server
+  /// for each person (schema 48): one per person per phone, so a person
+  /// signing in again binds the one they had rather than leaving another
+  /// on the main server counting events for nobody.
+  Future<void> _createLiveHereTable() => customStatement('''
+        CREATE TABLE IF NOT EXISTS live_here (
+          peer TEXT NOT NULL,
+          person TEXT NOT NULL,
+          subscription_id TEXT NOT NULL,
+          PRIMARY KEY (peer, person)
+        )
+      ''');
+
+  /// The live-update Subscription this phone made at [peer] for [person],
+  /// or null.
+  Future<String?> liveHereOf(String peer, String person) async {
+    final rows = await customSelect(
+      'SELECT subscription_id FROM live_here WHERE peer = ? AND person = ?',
+      variables: [Variable.withString(peer), Variable.withString(person)],
+    ).get();
+    return rows.isEmpty ? null : rows.first.read<String>('subscription_id');
+  }
+
+  /// Records [subscriptionId] as the live-update Subscription this phone
+  /// made at [peer] for [person], in place of any before it.
+  Future<void> setLiveHere(String peer, String person, String subscriptionId) =>
+      customStatement(
+        'INSERT INTO live_here (peer, person, subscription_id) '
+        'VALUES (?, ?, ?) ON CONFLICT(peer, person) DO UPDATE '
+        'SET subscription_id = excluded.subscription_id',
+        [peer, person, subscriptionId],
+      );
+
+  /// Forgets the live-update Subscription this phone made for [person] at
+  /// [peer], or at every main server when [peer] is null.
+  Future<void> forgetLiveHere(String person, {String? peer}) => peer == null
+      ? customStatement('DELETE FROM live_here WHERE person = ?', [person])
+      : customStatement(
+          'DELETE FROM live_here WHERE peer = ? AND person = ?',
+          [peer, person],
+        );
+
   /// Which `$sync` runs now (schema 33): one row at most, the holder's own
   /// random name, the peer, and when it started and last showed it was
   /// alive, in seconds since 1970 by this device's clock. Every process and
@@ -1283,6 +1326,10 @@ class FhirAntDb extends FhirDb {
     // Whose each live-update Subscription is, and how many events it has
     // had: a row planted by a restore would make someone its owner.
     'live_subscriptions',
+    // Which Subscription this phone binds for each person: a planted row
+    // binds nothing (the main server checks the owner), but it is the
+    // phone's own state, not a record.
+    'live_here',
   };
 
   /// [versionSavers] on a server: each version's `local-saved-by`, read by

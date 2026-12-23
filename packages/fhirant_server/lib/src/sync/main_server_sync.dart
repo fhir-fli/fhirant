@@ -29,25 +29,41 @@
 /// level above answers 401 ([RemoteEndpoint.renewToken]).
 library;
 
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
 
 import 'package:fhirant_db/fhirant_db.dart';
+import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/auth/device_identity.dart';
 import 'package:fhirant_server/src/auth/device_join.dart';
 import 'package:fhirant_server/src/auth/person_grant.dart' show personGrantType;
 import 'package:fhirant_server/src/handlers/sync_handler.dart'
     show syncPeerKey, syncPeerProblem;
+import 'package:fhirant_server/src/live/live_updates.dart' show LiveUpdates;
 import 'package:fhirant_server/src/middlewares/auth_middleware.dart'
     show appRole;
 import 'package:fhirant_server/src/services/storage_floor.dart';
 import 'package:fhirant_server/src/sync/audit_forwarder.dart';
+import 'package:fhirant_server/src/sync/live_client.dart';
 import 'package:fhirant_server/src/sync/person_sign_in_reason.dart';
 import 'package:fhirant_server/src/sync/sync_endpoint.dart';
 import 'package:fhirant_server/src/sync/sync_job.dart';
+import 'package:fhirant_server/src/sync/sync_wire.dart' show DownRecord;
 import 'package:fhirant_server/src/utils/smart_scopes.dart';
 import 'package:http/http.dart' as http;
 import 'package:shelf/shelf.dart';
 
+export 'package:fhirant_server/src/sync/live_client.dart'
+    show
+        LiveApplied,
+        LiveClosed,
+        LiveConnected,
+        LiveEvent,
+        LiveSyncNeeded,
+        LiveSyncReason,
+        LiveSynced;
 export 'package:fhirant_server/src/sync/person_sign_in_reason.dart';
 
 /// Starts this phone's syncs with its main server.
@@ -65,10 +81,33 @@ class MainServerSync {
     SyncJobs? jobs,
     this.floor,
     http.Client Function(String? certificate)? client,
+    HttpClient Function(String? certificate)? socketClient,
     DateTime Function()? now,
+    this.liveQuiet = const Duration(
+      seconds: LiveUpdates.heartbeatSeconds * 2 + 30,
+    ),
+    this.liveHandshakeWithin = const Duration(seconds: 30),
+    this.liveRenewBefore = const Duration(minutes: 5),
   })  : jobs = jobs ?? SyncJobs(),
         _client = client ?? AuditForwarder.pinnedClient,
+        _socketClient = socketClient ?? AuditForwarder.pinnedHttpClient,
         _now = now ?? DateTime.now;
+
+  /// How long live updates go with nothing from the main server before
+  /// the line counts as gone ([LiveSyncReason.heartbeatsMissed]): two
+  /// heartbeats missed, and half a minute for a slow network.
+  final Duration liveQuiet;
+
+  /// How long the main server has to answer a live bind.
+  final Duration liveHandshakeWithin;
+
+  /// How long before a live binding ends the phone binds again.
+  final Duration liveRenewBefore;
+
+  final HttpClient Function(String? certificate) _socketClient;
+
+  /// The live updates running, by main server and person ([live]).
+  final Map<String, ({LiveRun run, Uri peer, String? certificate})> _lives = {};
 
   /// This phone's store.
   final FhirAntDb db;
@@ -131,9 +170,13 @@ class MainServerSync {
   /// Drops the kept sign-in of [personId] at every main server, or every
   /// kept sign-in when null: a person signing out of the phone (Grey
   /// 2026-12-18: the phone syncs a person only while they are signed in).
-  /// A sync running now keeps none it gets for them after this.
+  /// A sync running now keeps none it gets for them after this. Their live
+  /// updates end ([LiveClosed]) and the Subscription this phone made for
+  /// them is deleted at the main server, while the sign-in kept still
+  /// lets it; one left (offline) is bound again at their next sign-in.
   void forget([String? personId]) {
     _forgets++;
+    _endLive(personId);
     if (personId == null) {
       _kept.clear();
       _forgotAllAt = _forgets;
@@ -482,6 +525,250 @@ class MainServerSync {
       );
     }
     return job;
+  }
+
+  /// Live updates for [person], the person signed in on this phone now,
+  /// from [mainServer] (https; [certificate] its SHA-256 fingerprint when
+  /// no authority signed it): each record they may read there, written,
+  /// changed or deleted, taken into this phone's store as it happens
+  /// (SYNC-PLAN F2; live_client.dart).
+  ///
+  /// Listening starts it: it makes the person's Subscription there the
+  /// first time (one per person per phone, kept here), binds a socket,
+  /// syncs once ([startAsPeople] for [person]; [LiveSynced]), then takes
+  /// each update as a sync takes a record down: a record changed here
+  /// since it last went up stays, and goes up at the next sync. It never
+  /// reconnects by itself: it ends with [LiveSyncNeeded] when the line
+  /// breaks, a number is skipped or the main server refuses, and with
+  /// [LiveClosed] when [forget] signs the person out or live updates are
+  /// started for them again. Cancelling it closes the socket and stops
+  /// the sync it started; the cancel completes once nothing of it is
+  /// writing and the store's sync lease is released.
+  ///
+  /// Throws [ArgumentError] for an address that is not a main server's.
+  Stream<LiveEvent> live({
+    required String mainServer,
+    String? certificate,
+    required PhonePerson person,
+  }) {
+    final peer = _peerOf(mainServer);
+    final key = '$peer\n${person.id}';
+    final mark = _forgets;
+    final base = Uri.parse(peer.toString().endsWith('/') ? '$peer' : '$peer/');
+    final client = _client(certificate);
+    final socketClient = _socketClient(certificate);
+    late final LiveRun run;
+    run = LiveRun(
+      base: base,
+      client: client,
+      socketClient: socketClient,
+      reason: 'Live updates to a phone for ${person.name}',
+      quiet: liveQuiet,
+      handshakeWithin: liveHandshakeWithin,
+      renewBefore: liveRenewBefore,
+      clock: _now,
+      token: ({fresh = false}) async {
+        final identity = await DeviceIdentity.load(db);
+        return _personToken(
+          peer,
+          certificate,
+          identity,
+          person,
+          client,
+          mark,
+          fresh: fresh,
+        );
+      },
+      subscriptionHere: () => db.liveHereOf('$peer', person.id),
+      keepSubscription: (id) => id == null
+          ? db.forgetLiveHere(person.id, peer: '$peer')
+          : db.setLiveHere('$peer', person.id, id),
+      sync: (shouldStop) async {
+        Future<SyncJob?> start() => startAsPeople(
+              mainServer: mainServer,
+              certificate: certificate,
+              people: [person],
+              shouldStop: shouldStop,
+            );
+        final job = await start();
+        if (job != null) return job;
+        // One running in this process: once it ends, this one runs.
+        final running = jobs.current;
+        if (running == null || !running.running) return null;
+        await running.done;
+        return start();
+      },
+      take: (records) => _takeLive(peer, records),
+    );
+    final before = _lives.remove(key);
+    if (before != null) unawaited(before.run.close());
+    _lives[key] = (run: run, peer: peer, certificate: certificate);
+    return run.stream.transform(
+      StreamTransformer<LiveEvent, LiveEvent>.fromHandlers(
+        handleDone: (sink) {
+          if (identical(_lives[key]?.run, run)) _lives.remove(key);
+          client.close();
+          socketClient.close(force: true);
+          sink.close();
+        },
+      ),
+    );
+  }
+
+  /// [person]'s access token at [peer]: the sign-in kept, while it has
+  /// [keepUntilLeft] to run and [fresh] is false, or a new one, kept.
+  Future<String> _personToken(
+    Uri peer,
+    String? certificate,
+    DeviceIdentity identity,
+    PhonePerson person,
+    http.Client client,
+    int mark, {
+    bool fresh = false,
+  }) async {
+    if (_forgottenSince(mark, person.id)) {
+      throw PersonSignInFailure(
+        '${person.name} signed out of this phone',
+        reason: PersonSignInReason.signedOut,
+      );
+    }
+    final key = _keptKey(peer, certificate, identity.clientId, person.id);
+    final held = _kept[key];
+    if (!fresh &&
+        held != null &&
+        held.until.difference(_now()) > keepUntilLeft) {
+      return held.token;
+    }
+    final base = Uri.parse(peer.toString().endsWith('/') ? '$peer' : '$peer/');
+    final at = _now();
+    try {
+      final grant = await personGrantAt(client, base, identity, person);
+      if (!_forgottenSince(mark, person.id)) {
+        _kept[key] = (
+          token: grant.token,
+          scopes: grant.scopes,
+          until: at.add(grant.lifetime),
+        );
+      }
+      return grant.token;
+    } on PersonSignInFailure {
+      _kept.remove(key);
+      rethrow;
+    }
+  }
+
+  static final Random _random = Random.secure();
+
+  /// Takes [records], live updates from [peer], into this store under the
+  /// store's sync lease, as a sync's down step takes them
+  /// ([Synchronizer.takeLive]). A sync running in this process is waited
+  /// for; null when another holds the lease.
+  Future<SyncReport?> _takeLive(Uri peer, List<DownRecord> records) async {
+    final running = jobs.current;
+    if (running != null && running.running) await running.done;
+    final holder = List.generate(
+      16,
+      (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+    if (!await db.claimSyncLease(
+      holder,
+      '$peer',
+      staleAfter: jobs.staleAfter,
+    )) {
+      return null;
+    }
+    try {
+      final identity = await DeviceIdentity.load(db);
+      final local = _localAs(identity);
+      final report = SyncReport();
+      await Synchronizer(
+        db: db,
+        peer: '$peer',
+        local: local,
+        // Taking a record asks nothing of the level above.
+        remote: local,
+        report: report,
+        floor: floor,
+        alsoSkipped: deviceSkippedTypes,
+        // A phone's: a live update sends nothing up.
+        upAs: (_) async => (
+          client: null,
+          why: 'a live update sends nothing up',
+          who: 'nobody',
+        ),
+      ).takeLive(records);
+      return report;
+    } finally {
+      await db.releaseSyncLease(holder);
+    }
+  }
+
+  /// Ends the live updates of [personId], or of everyone when null, and
+  /// deletes each one's Subscription at its main server while the sign-in
+  /// kept lets it.
+  void _endLive(String? personId) {
+    final ending = [
+      for (final MapEntry(:key, :value) in _lives.entries)
+        if (personId == null || key.endsWith('\n$personId')) (key, value),
+    ];
+    for (final (key, live) in ending) {
+      _lives.remove(key);
+      final person = key.substring(key.indexOf('\n') + 1);
+      final kept = [
+        for (final MapEntry(key: k, value: v) in _kept.entries)
+          if (k.startsWith('${live.peer}\n${live.certificate ?? ''}\n') &&
+              k.endsWith('\n$person') &&
+              v.until.isAfter(_now()))
+            v.token,
+      ];
+      unawaited(
+        live.run.close().then((_) async {
+          final id = live.run.subscriptionId;
+          if (id == null || kept.isEmpty) return;
+          await _deleteLive(
+            live.peer,
+            live.certificate,
+            person,
+            id,
+            kept.first,
+          );
+        }),
+      );
+    }
+  }
+
+  /// Deletes the Subscription [id] this phone made at [peer] for
+  /// [person], as them; forgets it here once the main server has no such
+  /// Subscription. Never throws: one left is bound again at their next
+  /// sign-in.
+  Future<void> _deleteLive(
+    Uri peer,
+    String? certificate,
+    String person,
+    String id,
+    String token,
+  ) async {
+    final client = _client(certificate);
+    try {
+      final base =
+          Uri.parse(peer.toString().endsWith('/') ? '$peer' : '$peer/');
+      final reply = await client.delete(
+        base.resolve('Subscription/$id'),
+        headers: {'Authorization': 'Bearer $token'},
+      );
+      if (reply.statusCode == 200 ||
+          reply.statusCode == 204 ||
+          reply.statusCode == 404 ||
+          reply.statusCode == 410) {
+        if (await db.liveHereOf('$peer', person) == id) {
+          await db.forgetLiveHere(person, peer: '$peer');
+        }
+      }
+    } on Object catch (e, st) {
+      FhirantLogging().logWarning('Live Subscription not deleted', e, st);
+    } finally {
+      client.close();
+    }
   }
 
   /// The changes saved on this phone that have not gone up to
