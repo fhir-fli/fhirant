@@ -53,6 +53,7 @@ class SubscriptionService {
     this.maxConsecutiveFailures = 5,
     this.deliveryTimeout = const Duration(seconds: 10),
     this.maxQueued = 10000,
+    this.onChange,
   })  : _http = httpClient ?? http.Client(),
         websockets = websockets ?? WebSocketSubscriptions(),
         live = live ?? LiveUpdates(db),
@@ -66,8 +67,24 @@ class SubscriptionService {
   /// The sockets clients have bound, for the websocket channel.
   final WebSocketSubscriptions websockets;
 
-  /// Live updates: Subscriptions on [LiveUpdates.topicUrl].
+  /// Live updates: Subscriptions on [LiveUpdates.topics].
   final LiveUpdates live;
+
+  /// Told of every change reported here, at once, with its key
+  /// (`Type/id`) and the client_id of who wrote it, when known: the
+  /// ground server uploads to the cloud server on it
+  /// (sync/records_upload.dart). Never awaited; what it throws is logged.
+  void Function(String key, String? writer)? onChange;
+
+  void _told(String key, String? writer) {
+    final tell = onChange;
+    if (tell == null) return;
+    try {
+      tell(key, writer);
+    } catch (e, stackTrace) {
+      FhirantLogging().logError('A change listener failed', e, stackTrace);
+    }
+  }
 
   /// Consecutive delivery failures before a subscription is switched `off`.
   ///
@@ -389,7 +406,10 @@ class SubscriptionService {
       ),
     );
     if (subscription.status.valueString == 'off') return subscription;
-    final problem = LiveUpdates.problemWith(subscription);
+    final problem = LiveUpdates.problemWith(
+      subscription,
+      byDevice: principal != null && principal.userId < 0,
+    );
     if (problem != null) return _withStatus(subscription, 'error', problem);
     if (_hasEnded(subscription)) {
       return _withStatus(subscription, 'off', null);
@@ -427,7 +447,11 @@ class SubscriptionService {
         changed.status.valueString == 'active' &&
         LiveUpdates.isLive(changed)) {
       try {
-        await live.recordOwner(id, writtenBy);
+        await live.recordOwner(
+          id,
+          writtenBy,
+          topic: LiveUpdates.topicOf(changed)!,
+        );
       } catch (e, stackTrace) {
         FhirantLogging().logError(
           'Recording a live Subscription owner failed',
@@ -436,12 +460,15 @@ class SubscriptionService {
         );
       }
     }
+    final key = _keyOf(changed);
+    _told(key, writtenBy?.clientId);
     await _enqueue(
       (
         resource: changed,
-        key: _keyOf(changed),
+        key: key,
         newest: newest,
         deletedVersion: null,
+        writer: writtenBy?.clientId,
       ),
     );
   }
@@ -457,9 +484,16 @@ class SubscriptionService {
   /// by the time the queue reaches it the record may be made again
   /// ([LiveUpdates.deliver]'s `deletedVersion`). The newest delete in its
   /// history is this one, or one after it that is heard of too.
-  Future<void> onResourceDeleted(String resourceType, String id) async {
+  ///
+  /// [writtenBy] is who deleted it, as for [onResourceChanged].
+  Future<void> onResourceDeleted(
+    String resourceType,
+    String id, {
+    Principal? writtenBy,
+  }) async {
     if (resourceType == 'Subscription') await subscriptionDeleted(id);
     final key = '$resourceType/$id';
+    _told(key, writtenBy?.clientId);
     String? deletedVersion;
     try {
       final deletes = (await tombstoneMetas(db, [key]))[key]?.keys ?? const [];
@@ -473,7 +507,13 @@ class SubscriptionService {
           .logError('Reading a delete version failed', e, stackTrace);
     }
     await _enqueue(
-      (resource: null, key: key, newest: true, deletedVersion: deletedVersion),
+      (
+        resource: null,
+        key: key,
+        newest: true,
+        deletedVersion: deletedVersion,
+        writer: writtenBy?.clientId,
+      ),
     );
   }
 
@@ -559,6 +599,7 @@ class SubscriptionService {
             resource,
             (key: change.key, resource: changed?.toJson()),
             deletedVersion: change.deletedVersion,
+            writer: change.writer,
           );
           continue;
         }
@@ -842,4 +883,5 @@ typedef _Change = ({
   String key,
   bool newest,
   String? deletedVersion,
+  String? writer,
 });

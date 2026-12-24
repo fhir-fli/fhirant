@@ -117,3 +117,23 @@ Future<({User? account, SessionEnded? ended})> userSessionNow(
   }
   return (account: account, ended: ended);
 }
+
+/// The registration of the app behind [payload], an app's own token
+/// (`client_credentials`), while that token still stands, by the checks
+/// every request makes of one (auth_middleware.dart): the app is
+/// registered, still signs in as itself, and the token, whose hash is
+/// [tokenHash], was not revoked. Null once any fails. A live-update
+/// socket an app holds makes them again at each send and heartbeat
+/// (live/live_updates.dart), as a person's does with [userSessionNow].
+Future<OAuthClient?> appSessionNow(
+  Map<String, dynamic> payload,
+  String tokenHash,
+  FhirAntDb db,
+) async {
+  final sub = payload['sub'];
+  if (sub is! String) return null;
+  final app = await db.getOAuthClient(sub);
+  if (app == null || !app.signsInAsItself) return null;
+  if (await db.isTokenRevoked(tokenHash)) return null;
+  return app;
+}

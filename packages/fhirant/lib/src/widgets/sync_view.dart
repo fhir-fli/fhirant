@@ -6,13 +6,7 @@ import 'package:fhirant/src/state/admin_session.dart';
 import 'package:fhirant/src/widgets/accounts_view.dart' show clock;
 import 'package:fhirant/src/widgets/password_input.dart';
 import 'package:fhirant_server/fhirant_server.dart'
-    show
-        AuditForwardingState,
-        SyncClashRow,
-        SyncState,
-        SyncStatus,
-        SyncedPeer,
-        kRecordsUploadEvery;
+    show AuditForwardingState, SyncClashRow, SyncState, SyncStatus, SyncedPeer;
 import 'package:material_ui/material_ui.dart';
 
 /// Sync with the server above this one (the cloud server, for the ground
@@ -272,24 +266,23 @@ class _UploadCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final receiver = state.receiver;
-    final every = kRecordsUploadEvery.inMinutes;
     final lines = <Widget>[
       Text('Automatic upload', style: Theme.of(context).textTheme.titleSmall),
       const SizedBox(height: 8),
     ];
     if (receiver == null) {
       lines.add(
-        Text(
+        const Text(
           'Off: no cloud server is set. Set it on the Access log tab, and '
-          "this server's records go there every $every minutes.",
-          key: const Key('upload-off'),
+          "this server's records go there as soon as they change.",
+          key: Key('upload-off'),
         ),
       );
     } else {
       lines.add(
         Text(
-          "This server's records go to $receiver every $every minutes "
-          'while the server runs, and when it starts.',
+          "This server's records go to $receiver as soon as they change, "
+          'and its changes come here, while the server runs.',
         ),
       );
       final attempt = state.recordsLastAttempt;

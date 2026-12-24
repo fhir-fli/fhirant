@@ -16,7 +16,11 @@ import 'package:shelf/shelf.dart';
 /// no state, so GET and POST both answer).
 ///
 /// The caller must read the Subscription, as any read does, and be its
-/// owner on the phone it was made on ([LiveUpdates.issue]). The instance
+/// owner on the phone it was made on ([LiveUpdates.issue]). A device
+/// signed in as itself holds no scope on Subscription
+/// (request_authorization.dart, mayWatchAsDevice): it is asked only to be
+/// the owner, and a Subscription it does not own, or that is not stored,
+/// is refused alike, so it learns nothing of others'. The instance
 /// form only: the type form, which "may either return a token for all
 /// Subscriptions available to the caller ... or fail the request", fails
 /// here (the route is not registered), so a token always names one
@@ -36,17 +40,39 @@ Future<Response> liveBindingTokenHandler(
       !header.startsWith('Bearer ')) {
     return forbidden('A binding token is given to a signed-in person only.');
   }
-  final lookup =
-      await lookupStoredFor(principal, db, 'Subscription', id, permission: 'r');
-  if (lookup is! StoredFound) return lookupRefusal(lookup);
-  final subscription = lookup.resource as fhir.Subscription;
+  final fhir.Subscription subscription;
+  if (principal.userId < 0 && !principal.may('Subscription', 'r')) {
+    // Whether it is this device's comes first, so a Subscription of
+    // another's, active or not, is refused as one not stored is.
+    final stored = await db.getResource(fhir.R4ResourceType.Subscription, id);
+    final owner = stored is fhir.Subscription
+        ? LiveUpdates.ownerJson(await db.liveOwnerOf(id))
+        : null;
+    if (stored is! fhir.Subscription ||
+        owner == null ||
+        owner['device'] != principal.clientId) {
+      return forbidden('Only the device that made this Subscription may bind '
+          'to it.');
+    }
+    subscription = stored;
+  } else {
+    final lookup = await lookupStoredFor(
+      principal,
+      db,
+      'Subscription',
+      id,
+      permission: 'r',
+    );
+    if (lookup is! StoredFound) return lookupRefusal(lookup);
+    subscription = lookup.resource as fhir.Subscription;
+  }
   if (!LiveUpdates.isLive(subscription) ||
       subscription.status.valueString != 'active') {
     return outcomeResponse(
       422,
       'business-rule',
       'Subscription/$id is not an active Subscription on '
-          '${LiveUpdates.topicUrl}.',
+          '${LiveUpdates.topics.join(' or ')}.',
     );
   }
   final requested = request.requestedUri;
@@ -115,7 +141,7 @@ Future<Response> liveStatusHandler(
             'type': 'query-status',
             'eventsSinceSubscriptionStart': '${await db.liveEventsOf(id)}',
             'subscription': {'reference': '${base}Subscription/$id'},
-            'topic': LiveUpdates.topicUrl,
+            'topic': LiveUpdates.topicOf(subscription),
             if (subscription.error?.valueString != null)
               'error': [
                 {'text': subscription.error!.valueString},

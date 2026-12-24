@@ -1774,7 +1774,11 @@ Future<Response> deleteResourceHandler(
         'Resource of type $resourceType with ID: {id} deleted successfully.',
       );
       // Live Subscriptions hear of deletes (LiveUpdates).
-      await subscriptions?.onResourceDeleted(resourceType, id);
+      await subscriptions?.onResourceDeleted(
+        resourceType,
+        id,
+        writtenBy: Principal.of(request),
+      );
       // Return 204 No Content per FHIR spec, or 200 with OperationOutcome
       // Using 204 as it's more RESTful for successful deletion
       return Response(204);
@@ -2135,7 +2139,11 @@ Future<Response> conditionalDeleteHandler(
     });
     // Once durable: live Subscriptions hear of deletes (LiveUpdates).
     for (final id in gone) {
-      await subscriptions?.onResourceDeleted(resourceType, id);
+      await subscriptions?.onResourceDeleted(
+        resourceType,
+        id,
+        writtenBy: Principal.of(request),
+      );
     }
 
     FhirantLogging().logInfo(

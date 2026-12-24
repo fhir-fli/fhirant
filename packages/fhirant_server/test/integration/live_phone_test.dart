@@ -10,6 +10,7 @@ import 'package:fhirant_crypto/fhirant_crypto.dart'
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/device_identity.dart';
 import 'package:fhirant_server/src/fhirant_server.dart';
+import 'package:fhirant_server/src/live/live_updates.dart';
 import 'package:fhirant_server/src/sync/audit_forwarder.dart';
 import 'package:fhirant_server/src/sync/live_client.dart' show LiveRun;
 import 'package:fhirant_server/src/sync/main_server_sync.dart';
@@ -949,6 +950,233 @@ void main() {
     phones.remove(b);
   });
 
+  group('a phone waiting for approval (watchApprovals)', () {
+    /// Registers [phone] at the main server, for its access log alone, as
+    /// the QR code does, and asks for [person] there: they wait.
+    Future<String> registerAndAsk(_Phone phone, PhonePerson person) async {
+      final identity = await DeviceIdentity.load(phone.db);
+      final r = await toMainServer.put(
+        Uri.parse(
+          '$mainServerBase/admin/clients/'
+          '${Uri.encodeComponent(identity.clientId)}',
+        ),
+        headers: {
+          'Authorization': 'Bearer $mainServerAdmin',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({
+          'name': 'Phone',
+          'jwks': identity.publicJwks,
+          'system_scopes': const [auditForwardScope],
+          'device': true,
+        }),
+      );
+      expect(r.statusCode, 201, reason: r.body);
+      await expectLater(
+        phone.sync.startAsPeople(
+          mainServer: mainServerBase,
+          certificate: mainServerCertificate,
+          people: [person],
+        ),
+        throwsA(
+          isA<PersonSignInFailure>().having(
+            (f) => f.people[person.id]?.reason ?? f.reason,
+            'reason',
+            PersonSignInReason.waiting,
+          ),
+        ),
+      );
+      return identity.clientId;
+    }
+
+    _Nudges watch(_Phone phone) {
+      final nudges = _Nudges(
+        phone.sync.watchApprovals(
+          mainServer: mainServerBase,
+          certificate: mainServerCertificate,
+        ),
+      );
+      addTearDown(nudges.subscription.cancel);
+      return nudges;
+    }
+
+    test('a waiting person signs in as soon as an administrator approves',
+        () async {
+      final b = await newPhone();
+      final clientId = await registerAndAsk(b, _amina);
+      final nudges = watch(b);
+      await nudges.next<NudgeConnected>();
+      final approvedAt = DateTime.now();
+      final a = await toMainServer.post(
+        Uri.parse('$mainServerBase/admin/phone-people/approve'),
+        headers: {
+          'Authorization': 'Bearer $mainServerAdmin',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({'person_id': _amina.id, 'client_id': clientId}),
+      );
+      expect(a.statusCode, 200, reason: a.body);
+      await nudges.next<NudgeChanged>();
+      final heardIn = DateTime.now().difference(approvedAt);
+      printOnFailure('approval heard in ${heardIn.inMilliseconds} ms');
+      expect(heardIn, lessThan(const Duration(seconds: 5)));
+      final job = await b.sync.startAsPeople(
+        mainServer: mainServerBase,
+        certificate: mainServerCertificate,
+        people: [_amina],
+      );
+      expect(job, isNotNull);
+      await job!.done;
+      expect(job.error, isNull);
+    });
+
+    test('a phone the main server does not know is refused', () async {
+      final b = await newPhone();
+      final nudges = watch(b);
+      final ended = await nudges.next<NudgeEnded>();
+      expect(ended.reason, LiveSyncReason.refused, reason: ended.detail);
+    });
+
+    test('a phone removed while it listens ends with access ended', () async {
+      final b = await newPhone();
+      final clientId = await registerAndAsk(b, _amina);
+      final nudges = watch(b);
+      await nudges.next<NudgeConnected>();
+      final d = await toMainServer.delete(
+        Uri.parse(
+          '$mainServerBase/admin/clients/${Uri.encodeComponent(clientId)}',
+        ),
+        headers: {'Authorization': 'Bearer $mainServerAdmin'},
+      );
+      expect(d.statusCode, anyOf(200, 204), reason: d.body);
+      await mainServer.live!.beat();
+      final ended = await nudges.next<NudgeEnded>();
+      expect(ended.reason, LiveSyncReason.accessEnded, reason: ended.detail);
+    });
+
+    test('cancelling closes the socket at the main server', () async {
+      final b = await newPhone();
+      final clientId = await registerAndAsk(b, _amina);
+      final nudges = watch(b);
+      await nudges.next<NudgeConnected>();
+      final ids = await mainServerDb.liveSubscriptionsOwnedBy(
+        LiveUpdates.deviceOwner(clientId, LiveUpdates.phonePeopleTopicUrl),
+      );
+      expect(ids, hasLength(1));
+      expect(mainServer.live!.socketsFor(ids.single), 1);
+      await nudges.subscription.cancel();
+      final deadline = DateTime.now().add(const Duration(seconds: 10));
+      while (mainServer.live!.socketsFor(ids.single) != 0) {
+        if (DateTime.now().isAfter(deadline)) fail('socket still bound');
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(b.hooks.closed, greaterThan(0));
+    });
+
+    test('nothing from the main server for too long ends it', () async {
+      final b = await newPhone(quiet: const Duration(seconds: 1));
+      await registerAndAsk(b, _amina);
+      final nudges = watch(b);
+      await nudges.next<NudgeConnected>();
+      final ended = await nudges.next<NudgeEnded>();
+      expect(ended.reason, LiveSyncReason.heartbeatsMissed);
+    });
+
+    test('a heartbeat that counts an event not heard is a change', () async {
+      final b = await newPhone();
+      final clientId = await registerAndAsk(b, _amina);
+      final nudges = watch(b);
+      await nudges.next<NudgeConnected>();
+      final ids = await mainServerDb.liveSubscriptionsOwnedBy(
+        LiveUpdates.deviceOwner(clientId, LiveUpdates.phonePeopleTopicUrl),
+      );
+      // Counted at the main server, never sent.
+      await mainServerDb.countLiveEvent(ids.single);
+      await mainServer.live!.beat();
+      await nudges.next<NudgeChanged>();
+    });
+
+    test('it binds again before its binding ends, and still hears', () async {
+      // Renewed at once: the binding lasts an hour.
+      final b = await newPhone(renewBefore: const Duration(hours: 2));
+      final clientId = await registerAndAsk(b, _amina);
+      final nudges = watch(b);
+      await nudges.next<NudgeConnected>();
+      final deadline = DateTime.now().add(const Duration(seconds: 10));
+      while (b.hooks.paths
+              .where((p) => p.endsWith(r'$get-ws-binding-token'))
+              .length <
+          2) {
+        if (DateTime.now().isAfter(deadline)) fail('not bound again');
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      final a = await toMainServer.post(
+        Uri.parse('$mainServerBase/admin/phone-people/approve'),
+        headers: {
+          'Authorization': 'Bearer $mainServerAdmin',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({'person_id': _amina.id, 'client_id': clientId}),
+      );
+      expect(a.statusCode, 200, reason: a.body);
+      await nudges.next<NudgeChanged>();
+    });
+
+    test('a sign-in the main server no longer takes is made again once',
+        () async {
+      final b = await newPhone();
+      await registerAndAsk(b, _amina);
+      var refused = false;
+      b.hooks.rewrite = (request, body, status) {
+        if (!refused && request.url.path.endsWith('Subscription')) {
+          refused = true;
+          return http.StreamedResponse(Stream.value(utf8.encode('{}')), 401);
+        }
+        return http.StreamedResponse(Stream.value(body), status);
+      };
+      final signInsBefore =
+          b.hooks.paths.where((p) => p.endsWith('/auth/token')).length;
+      final nudges = watch(b);
+      await nudges.next<NudgeConnected>();
+      expect(
+        b.hooks.paths.where((p) => p.endsWith('/auth/token')).length,
+        signInsBefore + 2,
+      );
+    });
+
+    test('a websocket named at another server is refused', () async {
+      final b = await newPhone();
+      await registerAndAsk(b, _amina);
+      b.hooks.rewrite = (request, body, status) {
+        if (request.url.path.endsWith(r'$get-ws-binding-token')) {
+          final text = utf8
+              .decode(body)
+              .replaceAll('wss://127.0.0.1:', 'wss://elsewhere.invalid:');
+          return http.StreamedResponse(Stream.value(utf8.encode(text)), status);
+        }
+        return http.StreamedResponse(Stream.value(body), status);
+      };
+      final nudges = watch(b);
+      final ended = await nudges.next<NudgeEnded>();
+      expect(ended.reason, LiveSyncReason.refused);
+      expect(ended.detail, contains('elsewhere.invalid'));
+    });
+
+    test('listening again keeps one Subscription at the main server', () async {
+      final b = await newPhone();
+      final clientId = await registerAndAsk(b, _amina);
+      final first = watch(b);
+      await first.next<NudgeConnected>();
+      await first.subscription.cancel();
+      final second = watch(b);
+      await second.next<NudgeConnected>();
+      final ids = await mainServerDb.liveSubscriptionsOwnedBy(
+        LiveUpdates.deviceOwner(clientId, LiveUpdates.phonePeopleTopicUrl),
+      );
+      expect(ids, hasLength(1));
+    });
+  });
+
   group('a main server that stops answering', () {
     // A TLS server that takes the websocket's upgrade request and never
     // answers it.
@@ -1065,4 +1293,36 @@ void main() {
     expect(versionAfter('9', '10'), isFalse);
     expect(versionAfter('3', '3'), isFalse);
   });
+}
+
+/// A device's listening events as they come, and a wait for the next of a
+/// kind.
+class _Nudges {
+  _Nudges(Stream<NudgeEvent> stream) {
+    subscription = stream.listen((e) {
+      all.add(e);
+      for (final w in List.of(_waits)) {
+        if (w.$1(e)) {
+          _waits.remove(w);
+          w.$2.complete(e);
+        }
+      }
+    });
+  }
+
+  // Cancelled by each test, or at its tear-down.
+  // ignore: cancel_subscriptions
+  late final StreamSubscription<NudgeEvent> subscription;
+  final List<NudgeEvent> all = [];
+  final List<(bool Function(NudgeEvent), Completer<NudgeEvent>)> _waits = [];
+
+  /// The first event of type [T], from now or already come.
+  Future<T> next<T extends NudgeEvent>() {
+    for (final e in all) {
+      if (e is T) return Future.value(e);
+    }
+    final c = Completer<NudgeEvent>();
+    _waits.add(((NudgeEvent e) => e is T, c));
+    return c.future.timeout(const Duration(seconds: 20)).then((e) => e as T);
+  }
 }

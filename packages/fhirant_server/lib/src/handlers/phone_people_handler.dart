@@ -15,6 +15,7 @@ import 'package:fhirant_server/src/auth/account_rules.dart';
 import 'package:fhirant_server/src/auth/owner_claim.dart';
 import 'package:fhirant_server/src/handlers/account_handler.dart'
     show requireAdmin;
+import 'package:fhirant_server/src/live/live_updates.dart';
 import 'package:shelf/shelf.dart';
 
 Response _json(int status, Object body) => Response(
@@ -66,11 +67,13 @@ Future<Object> _ask(Request request) async {
   return body;
 }
 
-/// `POST /admin/phone-people/approve`.
+/// `POST /admin/phone-people/approve`. The phone, when it listens as
+/// itself, is told something changed ([LiveUpdates.nudge]).
 Future<Response> approvePhonePersonHandler(
   Request request,
-  FhirAntDb db,
-) async {
+  FhirAntDb db, {
+  LiveUpdates? live,
+}) async {
   final refused = requireAdmin(request);
   if (refused != null) return refused;
   final ask = await _ask(request);
@@ -95,6 +98,7 @@ Future<Response> approvePhonePersonHandler(
     salt: password.salt,
     role: role,
   );
+  await live?.nudge(LiveUpdates.phonePeopleTopicUrl, client);
   return _json(200, {
     'person_id': person,
     'client_id': client,
@@ -103,11 +107,13 @@ Future<Response> approvePhonePersonHandler(
   });
 }
 
-/// `POST /admin/phone-people/refuse`.
+/// `POST /admin/phone-people/refuse`. The phone, when it listens as
+/// itself, is told something changed ([LiveUpdates.nudge]).
 Future<Response> refusePhonePersonHandler(
   Request request,
-  FhirAntDb db,
-) async {
+  FhirAntDb db, {
+  LiveUpdates? live,
+}) async {
   final refused = requireAdmin(request);
   if (refused != null) return refused;
   final ask = await _ask(request);
@@ -119,5 +125,6 @@ Future<Response> refusePhonePersonHandler(
     return _json(404, {'error': 'No phone asked for this person'});
   }
   await db.refusePersonPhone(person, client);
+  await live?.nudge(LiveUpdates.phonePeopleTopicUrl, client);
   return _json(200, {'person_id': person, 'client_id': client});
 }
