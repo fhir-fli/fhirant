@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/client_credentials.dart';
 import 'package:fhirant_server/src/auth/device_identity.dart';
+import 'package:fhirant_server/src/sync/clock_check.dart';
 import 'package:fhirant_server/src/utils/jwt_service.dart';
 import 'package:shelf/shelf.dart';
 import 'package:test/test.dart';
@@ -223,6 +224,49 @@ void main() {
         expect((await json(r))['error'], 'invalid_client');
       });
     }
+
+    test('its sign-in carries its clock, which the server keeps', () async {
+      final signed = JWT.decode(phone.signAssertion(_tokenUrl)).payload as Map;
+      expect(signed['iat'], isA<int>());
+      final r = await token(form(phone.signAssertion(_tokenUrl)));
+      expect(r.statusCode, 200);
+      final readings = await db.clockReadingsSince(
+        DateTime.now().subtract(const Duration(minutes: 1)),
+      );
+      expect(readings.single.source, 'client:${phone.clientId}');
+      expect(readings.single.kind, ClockKind.client);
+      expect(readings.single.ahead.abs(), lessThan(const Duration(seconds: 5)));
+    });
+
+    test("a phone whose clock is ahead is told this server's is behind",
+        () async {
+      final ahead = DateTime.now().add(const Duration(minutes: 7));
+      final r = await token(
+        form(
+          assertionWith(
+            claims: {
+              'iat': ahead.millisecondsSinceEpoch ~/ 1000,
+              'exp': ahead
+                      .add(const Duration(minutes: 4))
+                      .millisecondsSinceEpoch ~/
+                  1000,
+            },
+          ),
+        ),
+      );
+      expect(r.statusCode, 400);
+      expect(
+        (await json(r))['error_description'],
+        allOf(contains('more than five minutes ahead'), contains('7 min')),
+      );
+      final readings = await db.clockReadingsSince(
+        DateTime.now().subtract(const Duration(minutes: 1)),
+      );
+      expect(
+        readings.single.ahead.inMinutes,
+        inInclusiveRange(6, 7),
+      );
+    });
 
     test('is refused when another key signed the assertion', () async {
       final otherDb = FhirAntDb(NativeDatabase.memory());

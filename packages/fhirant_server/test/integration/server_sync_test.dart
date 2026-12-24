@@ -6,6 +6,7 @@ import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/fhirant_server.dart';
 import 'package:fhirant_server/src/services/disk_space.dart';
+import 'package:fhirant_server/src/sync/clock_check.dart';
 import 'package:fhirant_server/src/sync/decide.dart';
 import 'package:fhirant_server/src/sync/record_times.dart';
 import 'package:fhirant_server/src/sync/sync_endpoint.dart';
@@ -32,6 +33,8 @@ void main() {
   late String peerUrl;
   // Every request the peer received, as "METHOD path".
   late List<String> peerRequests;
+  // How far the peer's clock reads ahead, in the Date of its answers.
+  Duration? peerClockAhead;
 
   setUp(() async {
     here = await createTestServer(devMode: true, syncPeerClient: tls.client);
@@ -41,7 +44,15 @@ void main() {
       (request) async {
         if (request.method != 'POST') {
           peerRequests.add('${request.method} ${request.url.path}');
-          return there.handler(request);
+          final answer = await there.handler(request);
+          final ahead = peerClockAhead;
+          return ahead == null
+              ? answer
+              : answer.change(
+                  headers: {
+                    'date': HttpDate.format(DateTime.now().toUtc().add(ahead)),
+                  },
+                );
         }
         // A POST is named by its Bundle type too.
         final body = await request.readAsString();
@@ -54,6 +65,7 @@ void main() {
   });
 
   tearDown(() async {
+    peerClockAhead = null;
     await peerSocket.close(force: true);
     await here.server.stop();
     await there.server.stop();
@@ -426,6 +438,20 @@ void main() {
       (await read(here.db, 'sourced'))!['meta']['source'],
       'http://lab.example/fhir',
     );
+  });
+
+  test("a sync reads the level above's clock against this one", () async {
+    await sync();
+    final even = await clockCheck(here.db);
+    expect(even!.fromServer, isTrue);
+    expect(even.othersAhead.abs(), lessThan(const Duration(seconds: 3)));
+    expect(clockIsOff(even), isFalse);
+
+    peerClockAhead = const Duration(minutes: 7);
+    await sync();
+    final off = await clockCheck(here.db);
+    expect(off!.othersAhead.inSeconds, inInclusiveRange(417, 421));
+    expect(clockIsOff(off), isTrue);
   });
 
   test('a second sync with nothing changed writes nothing', () async {

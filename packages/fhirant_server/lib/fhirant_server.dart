@@ -15,6 +15,7 @@ export 'src/sync/audit_forwarder.dart'
         DeviceSignInFailure,
         auditForwardScope,
         deviceRecordsScope;
+export 'src/sync/clock_check.dart';
 export 'src/sync/main_server_sync.dart';
 export 'src/sync/records_upload.dart' show kRecordsUploadEvery;
 export 'src/sync/sync_job.dart' show SyncJob, SyncJobs, SyncReport;

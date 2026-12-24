@@ -239,7 +239,14 @@ class SyncClient {
   /// created at or after the given instant in time", and "The history
   /// interaction can be used to set up a subscription from one system to
   /// another, so that resources are synchronized between them".
-  Future<({String? latest, DateTime now, bool whole})> scan(
+  ///
+  /// `ahead` is how far the server's clock read ahead of this machine's
+  /// (behind when negative): its `Date` against the middle of the first
+  /// request here, to within the round trip and the header's second; null
+  /// with no `Date`. CommCare measures a phone's clock the same way, from
+  /// every answer's `Date` (commcare-core CommCareNetworkServiceGenerator,
+  /// `driftInterceptor`, read 2026-12-23).
+  Future<({String? latest, DateTime now, bool whole, Duration? ahead})> scan(
     String? since,
     FutureOr<void> Function(String key, SyncVersion? version) onEntry,
   ) async {
@@ -247,8 +254,12 @@ class SyncClient {
         '${from == null ? '' : '&_since=${Uri.encodeQueryComponent(from)}'}';
     var whole = since == null;
     var next = first(since);
+    final sent = DateTime.now().toUtc();
     var reply = await endpoint.send('GET', next);
-    final now = _dateOf(reply) ?? DateTime.now().toUtc();
+    final answered = DateTime.now().toUtc();
+    final date = _dateOf(reply);
+    final ahead = date?.difference(sent.add(answered.difference(sent) ~/ 2));
+    final now = date ?? answered;
     final cursorAt = since == null ? null : DateTime.tryParse(since);
     if (cursorAt != null &&
         now.isBefore(cursorAt.subtract(const Duration(seconds: 1)))) {
@@ -277,7 +288,7 @@ class SyncClient {
       next = link;
       reply = await endpoint.send('GET', next);
     }
-    return (latest: latest, now: now, whole: whole);
+    return (latest: latest, now: now, whole: whole, ahead: ahead);
   }
 
   /// Sends [entries] (each a `Bundle.entry` with its `request`) as one

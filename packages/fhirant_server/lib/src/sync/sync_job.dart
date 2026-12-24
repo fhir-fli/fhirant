@@ -6,6 +6,7 @@ import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/services/storage_floor.dart';
 import 'package:fhirant_server/src/sync/clash_rows.dart';
+import 'package:fhirant_server/src/sync/clock_check.dart';
 import 'package:fhirant_server/src/sync/decide.dart';
 import 'package:fhirant_server/src/sync/person_sign_in_reason.dart';
 import 'package:fhirant_server/src/sync/record_times.dart';
@@ -556,6 +557,16 @@ class Synchronizer {
       );
     });
     await _down(seenThere, activeHere, here.whole ? seenHere : null);
+    if (there.ahead case final ahead?) {
+      // The level above's clock, for this device's clock check
+      // (clock_check.dart).
+      await db.recordClockReading(
+        source: peer,
+        kind: ClockKind.server,
+        ahead: ahead,
+        readAt: DateTime.now().toUtc(),
+      );
+    }
 
     final considered = {
       for (final k in seenHere.keys)

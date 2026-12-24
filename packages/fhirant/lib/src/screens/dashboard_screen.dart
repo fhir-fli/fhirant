@@ -1,5 +1,6 @@
 import 'package:fhirant/src/widgets/administration_card.dart';
 import 'package:fhirant/src/widgets/backup_card.dart';
+import 'package:fhirant/src/widgets/clock_banner.dart';
 import 'package:fhirant/src/widgets/network_info_card.dart';
 import 'package:fhirant/src/widgets/request_log_card.dart';
 import 'package:fhirant/src/widgets/resource_counts_card.dart';
@@ -32,6 +33,7 @@ class DashboardScreen extends StatelessWidget {
           padding: EdgeInsets.all(16),
           child: Column(
             children: [
+              ClockBanner(),
               ServerControlCard(),
               SizedBox(height: 8),
               NetworkInfoCard(),

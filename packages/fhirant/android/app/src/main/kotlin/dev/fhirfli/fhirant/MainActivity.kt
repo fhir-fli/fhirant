@@ -2,6 +2,7 @@ package dev.fhirfli.fhirant
 
 import android.content.Intent
 import android.os.Bundle
+import android.provider.Settings
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -30,6 +31,24 @@ class MainActivity : FlutterFragmentActivity() {
         vault = v
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, StoreVault.CHANNEL)
             .setMethodCallHandler(v)
+        // The date and time settings, for the dashboard's clock banner
+        // (clock_banner.dart): the app cannot set the clock itself.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SETTINGS_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                if (call.method == "openDateSettings") {
+                    startActivity(
+                        Intent(Settings.ACTION_DATE_SETTINGS)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                    result.success(null)
+                } else {
+                    result.notImplemented()
+                }
+            }
+    }
+
+    companion object {
+        const val SETTINGS_CHANNEL = "dev.fhirfli.fhirant/settings"
     }
 
     @Deprecated("The screen-lock confirmation below API 30 answers here.")

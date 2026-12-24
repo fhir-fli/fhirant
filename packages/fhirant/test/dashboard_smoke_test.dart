@@ -4,6 +4,7 @@ import 'package:fhirant/src/screens/dashboard_screen.dart';
 import 'package:fhirant/src/services/database_service.dart';
 import 'package:fhirant/src/services/server_service.dart';
 import 'package:fhirant/src/state/server_state.dart';
+import 'package:fhirant/src/widgets/clock_banner.dart';
 import 'package:fhirant_db/fhirant_db.dart' show FhirAntDb;
 import 'package:fhirant_server/fhirant_server.dart' show RequestLogEntry;
 import 'package:flutter_test/flutter_test.dart';
@@ -76,6 +77,9 @@ void main() {
       await _pumpAt(tester, entry.value, _app(state));
 
       expect(find.text('FHIR ANT'), findsOneWidget);
+      // The clock warning is on the page; with no store open it is empty.
+      expect(find.byType(ClockBanner), findsOneWidget);
+      expect(find.byType(MaterialBanner), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
