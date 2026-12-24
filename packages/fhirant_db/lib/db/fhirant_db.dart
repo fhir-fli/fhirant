@@ -1073,13 +1073,23 @@ class FhirAntDb extends FhirDb {
         [source, kind, ahead.inMilliseconds, readAt.millisecondsSinceEpoch],
       );
 
-  /// Every clock reading taken at or after [since], by this device's clock.
+  /// Every clock reading taken at or after [since] and no later than
+  /// [until], by this device's clock. A reading stamped after [until] was
+  /// taken while this clock read ahead and has since been set back: how
+  /// far the others read then says nothing of the clock now (review
+  /// 2026-12-23: set back from 12 hours ahead, the readings stamped
+  /// tomorrow kept the warning up for 13 hours).
   Future<List<({String source, String kind, Duration ahead, DateTime readAt})>>
-      clockReadingsSince(DateTime since) async {
+      clockReadingsSince(DateTime since, {DateTime? until}) async {
     final rows = await customSelect(
       'SELECT source, kind, ahead_ms, read_at_ms FROM clock_readings '
-      'WHERE read_at_ms >= ?',
-      variables: [Variable.withInt(since.millisecondsSinceEpoch)],
+      'WHERE read_at_ms >= ? AND read_at_ms <= ?',
+      variables: [
+        Variable.withInt(since.millisecondsSinceEpoch),
+        Variable.withInt(
+          (until ?? DateTime.now()).millisecondsSinceEpoch,
+        ),
+      ],
     ).get();
     return [
       for (final r in rows)

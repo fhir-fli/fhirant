@@ -20,8 +20,10 @@ const clockOffLimit = Duration(minutes: 1);
 /// How old a reading may be and still count.
 const clockReadingsWithin = Duration(hours: 1);
 
-/// How many phones must agree when there is no recent reading of the
-/// level above: one phone set wrong by hand is not this clock wrong.
+/// How many phones must have signed in when there is no recent reading
+/// of the level above. With two, both must read this clock off (the
+/// middle taken is the nearer of the two): one phone set wrong by hand is
+/// not this clock wrong.
 const clockPhonesNeeded = 2;
 
 /// What this device knows of its clock: how far the others read
@@ -40,8 +42,10 @@ typedef ClockCheck = ({Duration othersAhead, bool fromServer, int phones});
 /// 2026-12-23).
 Future<ClockCheck?> clockCheck(FhirAntDb db, {DateTime? now}) async {
   final at = (now ?? DateTime.now()).toUtc();
-  final readings =
-      await db.clockReadingsSince(at.subtract(clockReadingsWithin));
+  final readings = await db.clockReadingsSince(
+    at.subtract(clockReadingsWithin),
+    until: at,
+  );
   final servers = [
     for (final r in readings)
       if (r.kind == ClockKind.server) r,
@@ -54,9 +58,17 @@ Future<ClockCheck?> clockCheck(FhirAntDb db, {DateTime? now}) async {
       if (r.kind == ClockKind.client) r.ahead,
   ]..sort();
   if (phones.length < clockPhonesNeeded) return null;
+  // With an even count, of the two middle readings the one nearer this
+  // clock: two phones that disagree are not this clock wrong, and one
+  // phone, set wrong or signing what it likes, cannot move the verdict by
+  // itself (review 2026-12-23: the mean of the two raised the warning for
+  // one phone set two hours off).
+  final half = phones.length ~/ 2;
   final middle = phones.length.isOdd
-      ? phones[phones.length ~/ 2]
-      : (phones[phones.length ~/ 2 - 1] + phones[phones.length ~/ 2]) ~/ 2;
+      ? phones[half]
+      : (phones[half - 1].abs() <= phones[half].abs()
+          ? phones[half - 1]
+          : phones[half]);
   return (othersAhead: middle, fromServer: false, phones: phones.length);
 }
 

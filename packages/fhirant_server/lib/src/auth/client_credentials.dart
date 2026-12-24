@@ -223,7 +223,12 @@ Future<Object> checkAssertion(
       ? DateTime.fromMillisecondsSinceEpoch(iat.toInt() * 1000, isUtc: true)
           .difference(at)
       : null;
-  if (deviceAhead != null) {
+  // Only a phone's (an app registered as a device): its clock is set by
+  // its mobile network. Recorded before the time checks, so a phone this
+  // clock refuses still counts; a replayed assertion could set an old
+  // reading, and the middle of the phones (clock_check.dart) keeps one
+  // phone from moving the verdict alone.
+  if (deviceAhead != null && client.device) {
     await db.recordClockReading(
       source: 'client:${client.clientId}',
       kind: ClockKind.client,

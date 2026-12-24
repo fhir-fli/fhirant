@@ -1,5 +1,6 @@
 package dev.fhirfli.fhirant
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
@@ -36,11 +37,14 @@ class MainActivity : FlutterFragmentActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SETTINGS_CHANNEL)
             .setMethodCallHandler { call, result ->
                 if (call.method == "openDateSettings") {
-                    startActivity(
-                        Intent(Settings.ACTION_DATE_SETTINGS)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                    )
-                    result.success(null)
+                    try {
+                        startActivity(Intent(Settings.ACTION_DATE_SETTINGS))
+                        result.success(null)
+                    } catch (e: ActivityNotFoundException) {
+                        // A phone with no such screen: the banner says where
+                        // the setting is instead.
+                        result.error("noDateSettings", e.message, null)
+                    }
                 } else {
                     result.notImplemented()
                 }

@@ -225,7 +225,25 @@ void main() {
       });
     }
 
+    // As a phone joined by invitation is (putOAuthClient device: true).
+    Future<void> markDevice() => db.customStatement(
+          'UPDATE oauth_clients SET device = 1 WHERE client_id = ?',
+          [phone.clientId],
+        );
+
+    test('an app that is not a phone leaves no clock reading', () async {
+      final r = await token(form(phone.signAssertion(_tokenUrl)));
+      expect(r.statusCode, 200);
+      expect(
+        await db.clockReadingsSince(
+          DateTime.now().subtract(const Duration(minutes: 1)),
+        ),
+        isEmpty,
+      );
+    });
+
     test('its sign-in carries its clock, which the server keeps', () async {
+      await markDevice();
       final signed = JWT.decode(phone.signAssertion(_tokenUrl)).payload as Map;
       expect(signed['iat'], isA<int>());
       final r = await token(form(phone.signAssertion(_tokenUrl)));
@@ -240,6 +258,7 @@ void main() {
 
     test("a phone whose clock is ahead is told this server's is behind",
         () async {
+      await markDevice();
       final ahead = DateTime.now().add(const Duration(minutes: 7));
       final r = await token(
         form(
@@ -257,7 +276,10 @@ void main() {
       expect(r.statusCode, 400);
       expect(
         (await json(r))['error_description'],
-        allOf(contains('more than five minutes ahead'), contains('7 min')),
+        allOf(
+          contains('more than five minutes ahead'),
+          contains('7 min behind the device'),
+        ),
       );
       final readings = await db.clockReadingsSince(
         DateTime.now().subtract(const Duration(minutes: 1)),
@@ -265,6 +287,30 @@ void main() {
       expect(
         readings.single.ahead.inMinutes,
         inInclusiveRange(6, 7),
+      );
+    });
+
+    test("a phone whose clock is behind is told this server's is ahead",
+        () async {
+      await markDevice();
+      final behind = DateTime.now().subtract(const Duration(minutes: 9));
+      final r = await token(
+        form(
+          assertionWith(
+            claims: {
+              'iat': behind.millisecondsSinceEpoch ~/ 1000,
+              'exp': behind
+                      .add(const Duration(minutes: 4))
+                      .millisecondsSinceEpoch ~/
+                  1000,
+            },
+          ),
+        ),
+      );
+      expect(r.statusCode, 400);
+      expect(
+        (await json(r))['error_description'],
+        allOf(contains('expired'), contains('9 min ahead of the device')),
       );
     });
 

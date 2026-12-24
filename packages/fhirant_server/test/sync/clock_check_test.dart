@@ -12,6 +12,7 @@ class _Skewed implements SyncEndpoint {
   _Skewed(this.ahead, {this.withDate = true});
   final Duration ahead;
   final bool withDate;
+  Duration delay = Duration.zero;
 
   @override
   Uri get base => Uri.parse('https://cloud.example/');
@@ -23,15 +24,17 @@ class _Skewed implements SyncEndpoint {
     Map<String, String>? headers,
     String? body,
     Map<String, Object>? context,
-  }) async =>
-      (
-        status: 200,
-        headers: {
-          if (withDate)
-            'date': HttpDate.format(DateTime.now().toUtc().add(ahead)),
-        },
-        body: '{"resourceType":"Bundle","type":"history","entry":[]}',
-      );
+  }) async {
+    await Future<void>.delayed(delay);
+    return (
+      status: 200,
+      headers: {
+        if (withDate)
+          'date': HttpDate.format(DateTime.now().toUtc().add(ahead)),
+      },
+      body: '{"resourceType":"Bundle","type":"history","entry":[]}',
+    );
+  }
 }
 
 void main() {
@@ -90,6 +93,33 @@ void main() {
     expect(check.phones, 3);
     expect(check.othersAhead, const Duration(minutes: 7));
     expect(clockIsOff(check), isTrue);
+  });
+
+  test('two phones that disagree are not this clock wrong', () async {
+    await reading('client:a', ClockKind.client, Duration.zero);
+    await reading('client:b', ClockKind.client, const Duration(hours: 2));
+    final check = await clockCheck(db, now: now);
+    expect(check!.othersAhead, Duration.zero);
+    expect(clockIsOff(check), isFalse);
+    await reading('client:a', ClockKind.client, const Duration(hours: 2));
+    expect(clockIsOff(await clockCheck(db, now: now)), isTrue);
+  });
+
+  test('a reading stamped after now does not count', () async {
+    await reading(
+      'https://cloud/',
+      ClockKind.server,
+      const Duration(hours: -12),
+      ago: const Duration(hours: -12),
+    );
+    expect(await clockCheck(db, now: now), isNull);
+  });
+
+  test('a slow answer is no reading', () async {
+    final slow = _Skewed(const Duration(minutes: 7))
+      ..delay = clockReadingRoundTrip + const Duration(seconds: 1);
+    final scanned = await SyncClient(slow).scan(null, (_, __) {});
+    expect(scanned.ahead, isNull);
   });
 
   test('an old reading does not count', () async {

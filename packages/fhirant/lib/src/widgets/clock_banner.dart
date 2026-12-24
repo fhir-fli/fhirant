@@ -106,7 +106,19 @@ class _ClockBannerState extends State<ClockBanner> {
         actions: [
           TextButton(
             onPressed: () async {
-              await widget.openSettings();
+              try {
+                await widget.openSettings();
+              } on PlatformException {
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'This phone has no date screen to open. Set the time '
+                      'in Settings, under System, Date & time.',
+                    ),
+                  ),
+                );
+              }
               await _refresh();
             },
             child: const Text('Set date and time'),

@@ -1,5 +1,6 @@
 import 'package:fhirant/src/widgets/clock_banner.dart';
 import 'package:fhirant_server/fhirant_server.dart' show ClockCheck;
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -80,6 +81,18 @@ void main() {
     await tester.tap(find.text('Set date and time'));
     await tester.pump();
     expect(opened, 1);
+  });
+
+  testWidgets('a phone with no date screen is told where it is',
+      (tester) async {
+    await _show(
+      tester,
+      (othersAhead: const Duration(minutes: 7), fromServer: true, phones: 0),
+      open: () async => throw PlatformException(code: 'noDateSettings'),
+    );
+    await tester.tap(find.text('Set date and time'));
+    await tester.pump();
+    expect(find.textContaining('under System, Date & time'), findsOneWidget);
   });
 
   testWidgets('it asks Android for the date settings', (tester) async {

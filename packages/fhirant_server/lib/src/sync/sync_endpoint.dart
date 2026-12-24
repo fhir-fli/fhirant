@@ -12,6 +12,11 @@ import 'package:shelf/shelf.dart';
 /// One reply from a FHIR server: status, headers (lower-case names), body.
 typedef SyncReply = ({int status, Map<String, String> headers, String body});
 
+/// The longest a request may take for its `Date` to count as a reading
+/// of the level above's clock ([SyncClient.scan]): the reading is right to
+/// within half of it and the header's second.
+const clockReadingRoundTrip = Duration(seconds: 10);
+
 /// A FHIR server a sync reads and writes through its REST interface: the
 /// peer over HTTP ([RemoteEndpoint]), or this server's own handlers in
 /// process ([LocalEndpoint]). Both sides are read and written the same way,
@@ -258,7 +263,14 @@ class SyncClient {
     var reply = await endpoint.send('GET', next);
     final answered = DateTime.now().toUtc();
     final date = _dateOf(reply);
-    final ahead = date?.difference(sent.add(answered.difference(sent) ~/ 2));
+    // Only from a quick answer: the request may wait out 429s and sign in
+    // again (RemoteEndpoint.send), and the Date is the last reply's, so a
+    // long call reads the level above ahead by half the wait (review
+    // 2026-12-23: up to 30 s).
+    final took = answered.difference(sent);
+    final ahead = date == null || took > clockReadingRoundTrip
+        ? null
+        : date.difference(sent.add(took ~/ 2));
     final now = date ?? answered;
     final cursorAt = since == null ? null : DateTime.tryParse(since);
     if (cursorAt != null &&
