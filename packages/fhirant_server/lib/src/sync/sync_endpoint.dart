@@ -12,6 +12,11 @@ import 'package:shelf/shelf.dart';
 /// One reply from a FHIR server: status, headers (lower-case names), body.
 typedef SyncReply = ({int status, Map<String, String> headers, String body});
 
+/// The longest a request may take for its `Date` to count as a reading
+/// of the level above's clock ([SyncClient.scan]): the reading is right to
+/// within half of it and the header's second.
+const clockReadingRoundTrip = Duration(seconds: 10);
+
 /// A FHIR server a sync reads and writes through its REST interface: the
 /// peer over HTTP ([RemoteEndpoint]), or this server's own handlers in
 /// process ([LocalEndpoint]). Both sides are read and written the same way,
@@ -239,7 +244,14 @@ class SyncClient {
   /// created at or after the given instant in time", and "The history
   /// interaction can be used to set up a subscription from one system to
   /// another, so that resources are synchronized between them".
-  Future<({String? latest, DateTime now, bool whole})> scan(
+  ///
+  /// `ahead` is how far the server's clock read ahead of this machine's
+  /// (behind when negative): its `Date` against the middle of the first
+  /// request here, to within the round trip and the header's second; null
+  /// with no `Date`. CommCare measures a phone's clock the same way, from
+  /// every answer's `Date` (commcare-core CommCareNetworkServiceGenerator,
+  /// `driftInterceptor`, read 2026-12-23).
+  Future<({String? latest, DateTime now, bool whole, Duration? ahead})> scan(
     String? since,
     FutureOr<void> Function(String key, SyncVersion? version) onEntry,
   ) async {
@@ -247,8 +259,19 @@ class SyncClient {
         '${from == null ? '' : '&_since=${Uri.encodeQueryComponent(from)}'}';
     var whole = since == null;
     var next = first(since);
+    final sent = DateTime.now().toUtc();
     var reply = await endpoint.send('GET', next);
-    final now = _dateOf(reply) ?? DateTime.now().toUtc();
+    final answered = DateTime.now().toUtc();
+    final date = _dateOf(reply);
+    // Only from a quick answer: the request may wait out 429s and sign in
+    // again (RemoteEndpoint.send), and the Date is the last reply's, so a
+    // long call reads the level above ahead by half the wait (review
+    // 2026-12-23: up to 30 s).
+    final took = answered.difference(sent);
+    final ahead = date == null || took > clockReadingRoundTrip
+        ? null
+        : date.difference(sent.add(took ~/ 2));
+    final now = date ?? answered;
     final cursorAt = since == null ? null : DateTime.tryParse(since);
     if (cursorAt != null &&
         now.isBefore(cursorAt.subtract(const Duration(seconds: 1)))) {
@@ -277,7 +300,7 @@ class SyncClient {
       next = link;
       reply = await endpoint.send('GET', next);
     }
-    return (latest: latest, now: now, whole: whole);
+    return (latest: latest, now: now, whole: whole, ahead: ahead);
   }
 
   /// Sends [entries] (each a `Bundle.entry` with its `request`) as one

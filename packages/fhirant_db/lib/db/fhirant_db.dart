@@ -43,7 +43,7 @@ class FhirAntDb extends FhirDb {
   bool savesSaverInVersion = false;
 
   @override
-  int get schemaVersion => 48;
+  int get schemaVersion => 49;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -65,6 +65,7 @@ class FhirAntDb extends FhirDb {
           await _createDeviceLogRelayTable();
           await _createLiveSubscriptionsTable();
           await _createLiveHereTable();
+          await _createClockReadingsTable();
           await _createHistoryOrderIndexes();
           await createValueIndexes();
         },
@@ -1042,6 +1043,68 @@ class FhirAntDb extends FhirDb {
           [peer, person],
         );
 
+  /// How far another clock read from this device's (schema 49): the level
+  /// above's, from the `Date` of its answers, and each phone's, from the
+  /// time it signed its sign-in at. One row per [source], the latest.
+  Future<void> _createClockReadingsTable() => customStatement('''
+        CREATE TABLE IF NOT EXISTS clock_readings (
+          source TEXT PRIMARY KEY,
+          kind TEXT NOT NULL,
+          ahead_ms INTEGER NOT NULL,
+          read_at_ms INTEGER NOT NULL
+        )
+      ''');
+
+  /// Records that [source]'s clock read [ahead] ahead of this device's
+  /// (behind when negative) at [readAt], by this device's clock, in place
+  /// of its reading before. [kind] is `server` (the level above) or
+  /// `phone`.
+  Future<void> recordClockReading({
+    required String source,
+    required String kind,
+    required Duration ahead,
+    required DateTime readAt,
+  }) =>
+      customStatement(
+        'INSERT INTO clock_readings (source, kind, ahead_ms, read_at_ms) '
+        'VALUES (?, ?, ?, ?) ON CONFLICT(source) DO UPDATE SET '
+        'kind = excluded.kind, ahead_ms = excluded.ahead_ms, '
+        'read_at_ms = excluded.read_at_ms',
+        [source, kind, ahead.inMilliseconds, readAt.millisecondsSinceEpoch],
+      );
+
+  /// Every clock reading taken at or after [since] and no later than
+  /// [until], by this device's clock. A reading stamped after [until] was
+  /// taken while this clock read ahead and has since been set back: how
+  /// far the others read then says nothing of the clock now (review
+  /// 2026-12-23: set back from 12 hours ahead, the readings stamped
+  /// tomorrow kept the warning up for 13 hours).
+  Future<List<({String source, String kind, Duration ahead, DateTime readAt})>>
+      clockReadingsSince(DateTime since, {DateTime? until}) async {
+    final rows = await customSelect(
+      'SELECT source, kind, ahead_ms, read_at_ms FROM clock_readings '
+      'WHERE read_at_ms >= ? AND read_at_ms <= ?',
+      variables: [
+        Variable.withInt(since.millisecondsSinceEpoch),
+        Variable.withInt(
+          (until ?? DateTime.now()).millisecondsSinceEpoch,
+        ),
+      ],
+    ).get();
+    return [
+      for (final r in rows)
+        (
+          source: r.read<String>('source'),
+          kind: r.read<String>('kind'),
+          ahead: Duration(milliseconds: r.read<int>('ahead_ms')),
+          readAt: DateTime.fromMillisecondsSinceEpoch(
+            r.read<int>('read_at_ms'),
+            isUtc: true,
+          ),
+        ),
+    ];
+  }
+
   /// Which `$sync` runs now (schema 33): one row at most, the holder's own
   /// random name, the peer, and when it started and last showed it was
   /// alive, in seconds since 1970 by this device's clock. Every process and
@@ -1076,6 +1139,8 @@ class FhirAntDb extends FhirDb {
     'device_invitations',
     'definition_generation',
     'device_log_relay',
+    // This device's clock against others': it describes the clock here.
+    'clock_readings',
     SearchParameterIndexing.leaseTable,
   };
 

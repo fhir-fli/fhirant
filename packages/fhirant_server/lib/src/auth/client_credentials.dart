@@ -19,6 +19,7 @@ import 'dart:convert';
 
 import 'package:dart_jsonwebtoken/dart_jsonwebtoken.dart';
 import 'package:fhirant_db/fhirant_db.dart';
+import 'package:fhirant_server/src/sync/clock_check.dart';
 import 'package:fhirant_server/src/utils/jwt_service.dart';
 import 'package:fhirant_server/src/utils/no_store.dart';
 import 'package:fhirant_server/src/utils/smart_scopes.dart';
@@ -213,22 +214,48 @@ Future<Object> checkAssertion(
       'the assertion aud must be this token endpoint: ${audiences.first}',
     );
   }
+  final at = now();
+  // iat, when present: the device's clock when it signed (RFC 7519
+  // §4.1.6), kept for this server's clock check (clock_check.dart) and
+  // named in a refusal for time, so the device can say whose clock is off.
+  final iat = claims['iat'];
+  final deviceAhead = iat is num
+      ? DateTime.fromMillisecondsSinceEpoch(iat.toInt() * 1000, isUtc: true)
+          .difference(at)
+      : null;
+  // Only a phone's (an app registered as a device): its clock is set by
+  // its mobile network. Recorded before the time checks, so a phone this
+  // clock refuses still counts; a replayed assertion could set an old
+  // reading, and the middle of the phones (clock_check.dart) keeps one
+  // phone from moving the verdict alone.
+  if (deviceAhead != null && client.device) {
+    await db.recordClockReading(
+      source: 'client:${client.clientId}',
+      kind: ClockKind.client,
+      ahead: deviceAhead,
+      readAt: at.toUtc(),
+    );
+  }
+  String clocks() => deviceAhead == null
+      ? ''
+      : ' (this server reads ${at.toUtc().toIso8601String()}, '
+          '${_minutes(deviceAhead)} '
+          '${deviceAhead.isNegative ? 'ahead of' : 'behind'} the device)';
   // exp: required, not past, and no more than five minutes ahead (RFC
   // 7523 §3 item 4; client-confidential-asymmetric.html).
   final exp = claims['exp'];
-  final at = now();
   if (exp is! num) {
     return _error(bad, 'the assertion must carry exp');
   }
   final expires =
       DateTime.fromMillisecondsSinceEpoch(exp.toInt() * 1000, isUtc: true);
   if (expires.isBefore(at.subtract(assertionClockSkew))) {
-    return _error(bad, 'the assertion has expired');
+    return _error(bad, 'the assertion has expired${clocks()}');
   }
   if (expires.isAfter(at.add(assertionLifetime + assertionClockSkew))) {
     return _error(
       bad,
-      'the assertion exp is more than five minutes ahead',
+      'the assertion exp is more than five minutes ahead${clocks()}',
     );
   }
   // nbf, when present: not before it (RFC 7523 §3 item 5).
@@ -236,7 +263,7 @@ Future<Object> checkAssertion(
   if (nbf is num &&
       DateTime.fromMillisecondsSinceEpoch(nbf.toInt() * 1000, isUtc: true)
           .isAfter(at.add(assertionClockSkew))) {
-    return _error(bad, 'the assertion is not valid yet');
+    return _error(bad, 'the assertion is not valid yet${clocks()}');
   }
   // jti: required, and never seen before for this iss
   // (client-confidential-asymmetric.html).
@@ -376,4 +403,11 @@ Future<Response> clientCredentialsGrant(
     }),
     headers: jsonNoStoreHeaders,
   );
+}
+
+/// [d], unsigned: seconds under a minute, else the nearest whole minute
+/// (`iat` is in whole seconds, so a seventh minute reads 6 min 59 s).
+String _minutes(Duration d) {
+  final s = d.abs().inSeconds;
+  return s < 60 ? '$s s' : '${(s / 60).round()} min';
 }

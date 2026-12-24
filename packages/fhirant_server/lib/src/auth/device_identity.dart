@@ -183,6 +183,9 @@ class DeviceIdentity {
         'sub': subject,
         'aud': tokenUrl,
         'jti': jti,
+        // The device's clock when it signed (RFC 7519 §4.1.6), which the
+        // server checks its own clock against (clock_check.dart).
+        'iat': at.millisecondsSinceEpoch ~/ 1000,
         'exp':
             at.add(const Duration(minutes: 4)).millisecondsSinceEpoch ~/ 1000,
       },
