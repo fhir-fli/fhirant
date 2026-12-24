@@ -47,6 +47,7 @@ import 'package:fhirant_server/src/middlewares/auth_middleware.dart'
 import 'package:fhirant_server/src/services/storage_floor.dart';
 import 'package:fhirant_server/src/sync/audit_forwarder.dart';
 import 'package:fhirant_server/src/sync/live_client.dart';
+import 'package:fhirant_server/src/sync/nudge_client.dart';
 import 'package:fhirant_server/src/sync/person_sign_in_reason.dart';
 import 'package:fhirant_server/src/sync/sync_endpoint.dart';
 import 'package:fhirant_server/src/sync/sync_job.dart';
@@ -64,6 +65,8 @@ export 'package:fhirant_server/src/sync/live_client.dart'
         LiveSyncNeeded,
         LiveSyncReason,
         LiveSynced;
+export 'package:fhirant_server/src/sync/nudge_client.dart'
+    show NudgeChanged, NudgeConnected, NudgeEnded, NudgeEvent;
 export 'package:fhirant_server/src/sync/person_sign_in_reason.dart';
 
 /// Starts this phone's syncs with its main server.
@@ -612,6 +615,87 @@ class MainServerSync {
     return run.stream;
   }
 
+  /// This phone, signed in as itself at [mainServer], listening for any
+  /// change to who may sign in on it there: an administrator approving or
+  /// refusing a person on it, or activating or deactivating the account of
+  /// one it asked for (live_updates.dart,
+  /// [LiveUpdates.phonePeopleTopicUrl]; Grey 2026-12-24). Nothing else
+  /// travels: on [NudgeConnected] and on each [NudgeChanged] the phone
+  /// signs in again each person waiting, and that answer says what was
+  /// decided. Listen while anyone on the phone waits; cancel when no one
+  /// does, or at lock.
+  ///
+  /// It never reconnects by itself: it ends with [NudgeEnded] when the
+  /// line breaks, heartbeats stop or the main server refuses (the phone
+  /// not registered there, or removed: [LiveSyncReason.refused] or
+  /// [LiveSyncReason.accessEnded]). Throws [ArgumentError] for an address
+  /// that is not a main server's.
+  Stream<NudgeEvent> watchApprovals({
+    required String mainServer,
+    String? certificate,
+  }) =>
+      _watch(
+        mainServer: mainServer,
+        certificate: certificate,
+        topic: LiveUpdates.phonePeopleTopicUrl,
+        reason: 'Approvals for a phone',
+      );
+
+  /// This server, signed in as itself at [mainServer] (the ground server
+  /// at the cloud server), listening for any change to the records there
+  /// it did not make itself ([LiveUpdates.topicUrl], content `empty`). On
+  /// [NudgeConnected] and each [NudgeChanged] it syncs
+  /// (records_upload.dart), which brings every version. Ends with
+  /// [NudgeEnded], [LiveSyncReason.refused], when its registration there
+  /// does not keep its records ([keepsRecords]): the Subscription is
+  /// refused.
+  Stream<NudgeEvent> watchRecords({
+    required String mainServer,
+    String? certificate,
+  }) =>
+      _watch(
+        mainServer: mainServer,
+        certificate: certificate,
+        topic: LiveUpdates.topicUrl,
+        reason: 'Changes for a server that keeps these records',
+      );
+
+  Stream<NudgeEvent> _watch({
+    required String mainServer,
+    required String? certificate,
+    required String topic,
+    required String reason,
+  }) {
+    final peer = _peerOf(mainServer);
+    final base = Uri.parse(peer.toString().endsWith('/') ? '$peer' : '$peer/');
+    final client = AnswerWithin(_client(certificate), liveHandshakeWithin);
+    final socketClient = _socketClient(certificate);
+    String? held;
+    return NudgeRun(
+      base: base,
+      client: client,
+      socketClient: socketClient,
+      topic: topic,
+      reason: reason,
+      quiet: liveQuiet,
+      handshakeWithin: liveHandshakeWithin,
+      renewBefore: liveRenewBefore,
+      clock: _now,
+      token: ({fresh = false}) async {
+        if (!fresh && held != null) return held!;
+        final identity = await DeviceIdentity.load(db);
+        // A server that does not keep the records there is refused its
+        // Subscription (request_authorization.dart, storeRefusal).
+        final grant = await deviceGrant(client, base, identity, scopes: scopes);
+        return held = grant.token;
+      },
+      onFinished: () {
+        client.close();
+        socketClient.close(force: true);
+      },
+    ).stream;
+  }
+
   /// [person]'s access token at [peer]: the sign-in kept, while it has
   /// [keepUntilLeft] to run and [fresh] is false, or a new one, kept.
   Future<String> _personToken(
@@ -832,29 +916,8 @@ class MainServerSync {
     try {
       final grant = await deviceGrant(client, base, identity, scopes: scopes);
       // Registered there for the access log alone: a sync would be refused
-      // record by record, so it stops here and says what to change. The
-      // server writes a grant of all five permissions as `system/*.*`
-      // (SmartScopeEnforcer.grantScopes), so the grant is compared by what
-      // it permits, not as text.
-      const records = [deviceRecordsScope];
-      final permitted = SmartScopeEnforcer.grantScopes(
-        records,
-        grant.scopes,
-        patientContext: false,
-      );
-      final needed = SmartScopeEnforcer.grantScopes(
-        records,
-        records,
-        patientContext: false,
-      );
-      if (!(permitted.length == needed.length &&
-          needed.every(permitted.contains))) {
-        throw DeviceSignInFailure(
-          '$peer lets this device send its access log but not keep its '
-          "records: its administrator ticks \"Keeps this server's records\" "
-          "on this device's registration there (Apps tab).",
-        );
-      }
+      // record by record, so it stops here and says what to change.
+      if (!keepsRecords(grant.scopes)) throw _notKeepingRecords(peer);
       token = grant.token;
     } catch (_) {
       client.close();
@@ -879,6 +942,14 @@ class MainServerSync {
     return job;
   }
 }
+
+/// Why [peer] refuses this server's records: its registration there is for
+/// the access log alone.
+DeviceSignInFailure _notKeepingRecords(Uri peer) => DeviceSignInFailure(
+      '$peer lets this device send its access log but not keep its '
+      "records: its administrator ticks \"Keeps this server's records\" "
+      "on this device's registration there (Apps tab).",
+    );
 
 /// The main server did not register this phone: [message] says why, as
 /// the main server put it; [status] is its HTTP status.

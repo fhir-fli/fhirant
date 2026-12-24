@@ -2073,6 +2073,7 @@ Future<void> _notify(
         await subscriptions.onResourceDeleted(
           operation.resourceType.toString(),
           operation.resourceId!,
+          writtenBy: principal,
         );
       } else if (operation.resourceType.toString() == 'Subscription') {
         // Made again later in the Bundle: forgotten here, in order, so the
@@ -2084,6 +2085,7 @@ Future<void> _notify(
       await subscriptions.onResourceDeleted(
         operation.resourceType.toString(),
         id,
+        writtenBy: principal,
       );
     }
   }

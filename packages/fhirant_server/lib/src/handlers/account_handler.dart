@@ -8,6 +8,7 @@ import 'package:fhirant_server/src/auth/owner_claim.dart';
 import 'package:fhirant_server/src/auth/password_watch.dart';
 import 'package:fhirant_server/src/handlers/authorize_handler.dart'
     show redirectFormProblem;
+import 'package:fhirant_server/src/live/live_updates.dart';
 import 'package:fhirant_server/src/utils/breached_passwords.dart';
 import 'package:fhirant_server/src/utils/jwt_service.dart';
 import 'package:fhirant_server/src/utils/no_store.dart';
@@ -276,6 +277,7 @@ Future<Response> setActiveHandler(
   FhirAntDb dbInterface, {
   required bool active,
   PasswordWatch? watch,
+  LiveUpdates? live,
 }) async {
   final refused = requireAdmin(request);
   if (refused != null) return refused;
@@ -294,6 +296,16 @@ Future<Response> setActiveHandler(
     'User $userId ${active ? 'activated' : 'deactivated'} by admin',
   );
   if (!active) await tellWatch(watch, (w) => w.withdrawn(updated));
+  // Each phone that asked for this person, listening as itself, is told
+  // something changed: it signs them in again and learns which.
+  final personId = updated.personId;
+  if (live != null && personId != null) {
+    for (final ask in await dbInterface.personPhones()) {
+      if (ask.personId == personId) {
+        await live.nudge(LiveUpdates.phonePeopleTopicUrl, ask.clientId);
+      }
+    }
+  }
   return Response.ok(jsonEncode(_publicUser(updated)));
 }
 

@@ -17,7 +17,6 @@ export 'src/sync/audit_forwarder.dart'
         deviceRecordsScope;
 export 'src/sync/clock_check.dart';
 export 'src/sync/main_server_sync.dart';
-export 'src/sync/records_upload.dart' show kRecordsUploadEvery;
 export 'src/sync/sync_job.dart' show SyncJob, SyncJobs, SyncReport;
 export 'src/utils/backup_crypto.dart' show BackupDecryptionException;
 export 'src/utils/jwt_secret.dart';

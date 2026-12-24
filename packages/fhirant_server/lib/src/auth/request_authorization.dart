@@ -4,6 +4,9 @@ import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/audit_feed.dart';
 import 'package:fhirant_server/src/live/live_updates.dart' show LiveUpdates;
+import 'package:fhirant_server/src/middlewares/auth_middleware.dart'
+    show deviceRole;
+import 'package:fhirant_server/src/sync/audit_forwarder.dart' show keepsRecords;
 import 'package:fhirant_server/src/utils/smart_scopes.dart';
 import 'package:shelf/shelf.dart';
 
@@ -276,7 +279,8 @@ Response? authorizeRequest(
         resourceType != '_history' &&
         resourceType != '_search') {
       if (!principal.may(resourceType, permission) &&
-          !mayCreateOwnLiveSubscription(principal, method, path)) {
+          !mayCreateOwnLiveSubscription(principal, method, path) &&
+          !mayWatchAsDevice(principal, method, path)) {
         return forbidden('Insufficient scope for $permission on $resourceType');
       }
     }
@@ -309,6 +313,26 @@ bool mayCreateOwnLiveSubscription(
   return method.toUpperCase() == 'POST' &&
       bare.replaceFirst(RegExp(r'/+$'), '') == 'Subscription' &&
       principal.may('Subscription', 'r');
+}
+
+/// Whether [principal], a phone or server signed in as itself
+/// ([deviceRole]), may make [method] on [path] to hear its own topic
+/// (live/live_updates.dart, Grey 2026-12-24): `POST [base]/Subscription`,
+/// and `$get-ws-binding-token` on one. A device holds no scope on
+/// Subscription. What it may make is checked when it is stored
+/// ([storeRefusal] with `creating`) and activated: a websocket
+/// Subscription with content `empty`, on the approvals topic, or on the
+/// records topic when the device keeps this server's records. A token is
+/// given only to the device that made it ([LiveUpdates.issue]).
+bool mayWatchAsDevice(Principal principal, String method, String path) {
+  if (principal.userId >= 0 || principal.role != deviceRole) return false;
+  final bare = (path.startsWith('/') ? path.substring(1) : path)
+      .replaceFirst(RegExp(r'/+$'), '');
+  final verb = method.toUpperCase();
+  if (bare == 'Subscription') return verb == 'POST';
+  return (verb == 'POST' || verb == 'GET') &&
+      RegExp(r'^Subscription/[A-Za-z0-9\-.]{1,64}/\$get-ws-binding-token$')
+          .hasMatch(bare);
 }
 
 /// Why [principal] may not store [resource], or null. A `Subscription` with
@@ -346,15 +370,31 @@ Response? storeRefusal(
   }
   if (resource is! fhir.Subscription) return null;
   final channel = resource.channel.type.valueString;
+  final criteria = resource.criteria.valueString?.trim();
+  // A device signed in as itself creates its own live Subscription:
+  // websocket, on the approvals topic, or on the records topic when it
+  // keeps this server's records. Anything else is refused below, as for
+  // any caller who may not create Subscriptions.
+  if (creating &&
+      principal.userId < 0 &&
+      principal.role == deviceRole &&
+      channel == 'websocket' &&
+      (criteria == LiveUpdates.phonePeopleTopicUrl ||
+          (criteria == LiveUpdates.topicUrl &&
+              keepsRecords(principal.scopes)))) {
+    return null;
+  }
   if (creating &&
       !principal.may('Subscription', 'c') &&
       (principal.userId < 0 ||
           channel != 'websocket' ||
-          resource.criteria.valueString?.trim() != LiveUpdates.topicUrl)) {
+          criteria != LiveUpdates.topicUrl)) {
     return forbidden(
       'Insufficient scope for c on Subscription: a person who may not '
       'create records creates only their own live-update Subscription '
-      '(websocket, criteria ${LiveUpdates.topicUrl}).',
+      '(websocket, criteria ${LiveUpdates.topicUrl}); a device signed in as '
+      'itself only its own on ${LiveUpdates.phonePeopleTopicUrl}, or on '
+      "${LiveUpdates.topicUrl} when it keeps this server's records.",
     );
   }
   if (channel == 'rest-hook' && !principal.isSystem) {

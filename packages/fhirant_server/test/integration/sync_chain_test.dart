@@ -167,7 +167,7 @@ void main() {
       breachedPasswords: null,
       keepStorageFree: false,
       // The tests run the upload themselves.
-      uploadEvery: const Duration(hours: 1),
+      uploadsByItself: false,
     );
     final groundTls = generateTlsIdentity();
     groundCertificate = fingerprint(groundTls);

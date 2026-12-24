@@ -29,6 +29,8 @@ import 'dart:io';
 import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/live/live_updates.dart'
     show LiveClose, LiveUpdates;
+import 'package:fhirant_server/src/sync/audit_forwarder.dart'
+    show DeviceSignInFailure;
 import 'package:fhirant_server/src/sync/main_server_sync.dart'
     show PersonSignInFailure;
 import 'package:fhirant_server/src/sync/sync_job.dart';
@@ -382,13 +384,13 @@ class LiveRun {
         }
         if (made.statusCode != 201) {
           _needed(
-            _byStatus(made.statusCode),
+            byStatus(made.statusCode),
             'the main server did not make the Subscription '
             '(${made.statusCode})',
           );
           return null;
         }
-        id = _createdId(made);
+        id = createdIdOf(made);
         if (id == null) {
           _needed(
             LiveSyncReason.refused,
@@ -404,7 +406,7 @@ class LiveRun {
         headers: headers(bearer),
       );
       if (reply.statusCode == 200) {
-        final parsed = _bindingFrom(reply.body);
+        final parsed = bindingFrom(reply.body);
         if (parsed == null) {
           _needed(
             LiveSyncReason.refused,
@@ -436,7 +438,7 @@ class LiveRun {
         continue;
       }
       _needed(
-        _byStatus(reply.statusCode),
+        byStatus(reply.statusCode),
         'the main server gave no binding token (${reply.statusCode})',
       );
       return null;
@@ -446,7 +448,7 @@ class LiveRun {
   }
 
   /// The id of the Subscription [made] reports made.
-  static String? _createdId(http.Response made) {
+  static String? createdIdOf(http.Response made) {
     try {
       final json = jsonDecode(made.body);
       final id = json is Map ? json['id'] : null;
@@ -462,13 +464,19 @@ class LiveRun {
   }
 
   /// The Subscription a phone makes for a person's live updates: the
-  /// main server's one topic, websocket, full records, a heartbeat each
-  /// [LiveUpdates.heartbeatSeconds].
-  static Map<String, dynamic> subscriptionFor(String reason) => {
+  /// main server's records topic, websocket, full records, a heartbeat
+  /// each [LiveUpdates.heartbeatSeconds]. A device signed in as itself
+  /// makes one on [topic] with [content] `empty` (nudge_client.dart).
+  static Map<String, dynamic> subscriptionFor(
+    String reason, {
+    String topic = LiveUpdates.topicUrl,
+    String content = 'full-resource',
+  }) =>
+      {
         'resourceType': 'Subscription',
         'status': 'requested',
         'reason': reason,
-        'criteria': LiveUpdates.topicUrl,
+        'criteria': topic,
         'channel': {
           'extension': [
             {
@@ -482,14 +490,16 @@ class LiveRun {
             'extension': [
               {
                 'url': LiveUpdates.payloadContentUrl,
-                'valueCode': 'full-resource',
+                'valueCode': content,
               },
             ],
           },
         },
       };
 
-  static ({String token, DateTime expires, String url})? _bindingFrom(
+  /// The token, expiry and websocket url a `$get-ws-binding-token`
+  /// answer, [body], carries, or null when it carries no such three.
+  static ({String token, DateTime expires, String url})? bindingFrom(
     String body,
   ) {
     try {
@@ -518,7 +528,7 @@ class LiveRun {
 
   /// The reason an answer with [status] ends the run: a server error is
   /// worth trying again after a wait, anything else is a no.
-  static LiveSyncReason _byStatus(int status) => _tryAgainLater(status)
+  static LiveSyncReason byStatus(int status) => _tryAgainLater(status)
       ? LiveSyncReason.unreachable
       : LiveSyncReason.refused;
 
@@ -531,10 +541,11 @@ class LiveRun {
   /// ([PersonSignInFailure], unless it was a server error) is
   /// [LiveSyncReason.refused]; a network that failed, or no answer in
   /// time, is [LiveSyncReason.unreachable].
-  @visibleForTesting
   static LiveSyncReason reasonFor(Object error) {
-    if (error is PersonSignInFailure) {
-      final status = error.status;
+    if (error is PersonSignInFailure || error is DeviceSignInFailure) {
+      final status = error is PersonSignInFailure
+          ? error.status
+          : (error as DeviceSignInFailure).status;
       return status != null && _tryAgainLater(status)
           ? LiveSyncReason.unreachable
           : LiveSyncReason.refused;

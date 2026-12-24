@@ -7,9 +7,11 @@ import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart';
 import 'package:fhirant_server/src/auth/token_bound.dart';
 import 'package:fhirant_server/src/middlewares/auth_middleware.dart'
-    show scopesNow;
+    show deviceRole, scopesNow;
+import 'package:fhirant_server/src/sync/audit_forwarder.dart' show keepsRecords;
 import 'package:fhirant_server/src/sync/sync_job.dart'
     show deviceSkippedTypes, isSpecVersion, syncSkippedTypes;
+import 'package:fhirant_server/src/utils/jwt_service.dart';
 import 'package:fhirant_server/src/utils/patient_scope.dart';
 import 'package:fhirant_server/src/utils/token_hasher.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
@@ -99,9 +101,22 @@ class LiveUpdates {
   /// use is worth nothing.
   final Duration bindingLasts;
 
-  /// The one topic: every record a person may read.
+  /// The records topic: every record a person may read.
   static const topicUrl =
       'http://fhirfli.dev/fhirant/SubscriptionTopic/records';
+
+  /// The approvals topic: a change to who may sign in on one phone, for
+  /// that phone signed in as itself (Grey 2026-12-24). It fires when an
+  /// administrator approves or refuses a person on the phone, or
+  /// activates or deactivates the account of a person the phone asked
+  /// for. Content `empty` only: the phone asks again by signing the
+  /// person in, and that answer is the authority, so the message carries
+  /// nothing anyone could forge or replay.
+  static const phonePeopleTopicUrl =
+      'http://fhirfli.dev/fhirant/SubscriptionTopic/phone-people';
+
+  /// The topics this server serves.
+  static const Set<String> topics = {topicUrl, phonePeopleTopicUrl};
 
   /// The extension that names a Subscription's payload content
   /// (StructureDefinition-backport-payload-content), on
@@ -124,33 +139,66 @@ class LiveUpdates {
   final Map<String, _Issued> _issued = {};
   final Map<WebSocketSink, Map<String, _Binding>> _bound = {};
 
-  /// Whether [subscription] is on the live topic.
-  static bool isLive(fhir.Subscription subscription) =>
-      subscription.criteria.valueString?.trim() == topicUrl;
+  /// The topic [subscription] is on, when it is one of [topics].
+  static String? topicOf(fhir.Subscription subscription) {
+    final criteria = subscription.criteria.valueString?.trim();
+    return topics.contains(criteria) ? criteria : null;
+  }
 
-  /// Why [subscription], on the live topic, cannot be honoured, or null.
-  /// A websocket channel, full-resource content, and this server's
+  /// Whether [subscription] is on one of this server's topics.
+  static bool isLive(fhir.Subscription subscription) =>
+      topicOf(subscription) != null;
+
+  /// The payload content [subscription] asks for
+  /// ([payloadContentUrl]), or null.
+  static String? contentOf(fhir.Subscription subscription) =>
+      subscription.channel.payload?.element?.extension_
+          ?.where((e) => e.url.valueString == payloadContentUrl)
+          .map((e) => e.valueX)
+          .whereType<fhir.FhirCode>()
+          .firstOrNull
+          ?.valueString;
+
+  /// Why [subscription], on one of this server's topics, cannot be
+  /// honoured, or null. A websocket channel, JSON, and this server's
   /// heartbeat period; the rest of the Subscription is the client's.
-  static String? problemWith(fhir.Subscription subscription) {
+  ///
+  /// [byDevice] is whether a phone or server signed in as itself writes
+  /// it. A person hears full records on the records topic; a device hears
+  /// only that something changed (content `empty`), on either topic.
+  /// payloads.html (Backport STU 1.1.0, read 2026-12-24, verbatim): "From
+  /// a security perspective, empty payloads expose the lowest risk, since
+  /// they contain no PHI." A device then asks: the server above syncs, a
+  /// phone signs the waiting person in.
+  static String? problemWith(
+    fhir.Subscription subscription, {
+    bool byDevice = false,
+  }) {
+    final topic = topicOf(subscription) ?? topicUrl;
     final channel = subscription.channel;
     if (channel.type.valueString != 'websocket') {
-      return 'The topic $topicUrl is sent over a websocket channel only.';
+      return 'The topic $topic is sent over a websocket channel only.';
     }
     // channels.html, "Websockets" (read 2026-12-21): "Notifications sent
     // from the server SHALL be in the MIME Type specified by the
     // Subscription.channel.payload". This server sends JSON.
     if (channel.payload?.valueString != 'application/fhir+json') {
-      return 'The topic $topicUrl is sent as application/fhir+json only: '
+      return 'The topic $topic is sent as application/fhir+json only: '
           'channel.payload must say so.';
     }
-    final content = channel.payload?.element?.extension_
-        ?.where(
-          (e) => e.url.valueString == payloadContentUrl,
-        )
-        .map((e) => e.valueX)
-        .whereType<fhir.FhirCode>()
-        .firstOrNull
-        ?.valueString;
+    final content = contentOf(subscription);
+    if (byDevice) {
+      if (content != 'empty') {
+        return 'A device signed in as itself hears that something changed, '
+            'not what: channel.payload needs the extension '
+            '$payloadContentUrl with the code empty.';
+      }
+      return null;
+    }
+    if (topic == phonePeopleTopicUrl) {
+      return 'The topic $phonePeopleTopicUrl is for a phone signed in as '
+          'itself.';
+    }
     if (content != 'full-resource') {
       return 'The topic $topicUrl sends full-resource payloads only: '
           'channel.payload needs the extension $payloadContentUrl with the '
@@ -193,14 +241,29 @@ class LiveUpdates {
   /// a session ended by a password or role change ends that socket's
   /// binding, and the phone binds again with its new session (review 3:
   /// the generation kept here ended the Subscription for good).
-  Future<void> recordOwner(String subscriptionId, Principal? principal) async {
-    if (principal == null || principal.userId < 0) return;
-    final account = await db.getUserById(principal.userId);
-    if (account == null) return;
-    final owner = jsonEncode({
-      'sub': account.accountKey,
-      if (principal.clientId != null) 'client_id': principal.clientId,
-    });
+  ///
+  /// A phone or server signed in as itself ([deviceRole]) owns the
+  /// Subscription as that device, one per device per [topic]
+  /// ([deviceOwner]); any other app owns none.
+  Future<void> recordOwner(
+    String subscriptionId,
+    Principal? principal, {
+    String topic = topicUrl,
+  }) async {
+    if (principal == null) return;
+    final String owner;
+    if (principal.userId < 0) {
+      final clientId = principal.clientId;
+      if (clientId == null || principal.role != deviceRole) return;
+      owner = deviceOwner(clientId, topic);
+    } else {
+      final account = await db.getUserById(principal.userId);
+      if (account == null) return;
+      owner = jsonEncode({
+        'sub': account.accountKey,
+        if (principal.clientId != null) 'client_id': principal.clientId,
+      });
+    }
     await db.setLiveOwner(subscriptionId, owner);
     if (await db.liveOwnerOf(subscriptionId) != owner) return;
     // One per person per phone: the one made last stands, and any made
@@ -216,6 +279,11 @@ class LiveUpdates {
       await forget(other);
     }
   }
+
+  /// The owner recorded for a device, [clientId], on [topic]: one
+  /// Subscription per device per topic.
+  static String deviceOwner(String clientId, String topic) =>
+      jsonEncode({'device': clientId, 'topic': topic});
 
   /// The answer to `$get-ws-binding-token` on [subscriptionId] for
   /// [principal], whose session [payload] and [tokenHash] are: a token,
@@ -233,11 +301,13 @@ class LiveUpdates {
     required String websocketUrl,
   }) async {
     final owner = await _ownerOf(subscriptionId);
-    if (owner == null || !_sameSession(owner, payload)) {
+    if (owner == null ||
+        !_sameSession(owner, payload) ||
+        (_isDevice(owner) && !await _deviceStands(owner, payload, tokenHash))) {
       return (
         parameters: null,
         refused: 'Only the person who made this Subscription, on the phone '
-            'they made it on, may bind to it.',
+            'they made it on, or the device that made it, may bind to it.',
       );
     }
     final now = _clock();
@@ -292,29 +362,42 @@ class LiveUpdates {
       return true;
     }
     final owner = await _ownerOf(issued.subscriptionId);
-    final session = await userSessionNow(issued.payload, issued.tokenHash, db);
-    if (owner == null ||
-        !_sameSession(owner, issued.payload) ||
-        session.ended != null ||
-        connectedAs == null ||
-        connectedAs.userId != session.account?.id ||
-        connectedAs.clientId != owner['client_id']) {
+    final bool stands;
+    if (owner == null || !_sameSession(owner, issued.payload)) {
+      stands = false;
+    } else if (_isDevice(owner)) {
+      stands = connectedAs != null &&
+          connectedAs.userId < 0 &&
+          connectedAs.clientId == owner['device'] &&
+          await _deviceStands(owner, issued.payload, issued.tokenHash);
+    } else {
+      final session =
+          await userSessionNow(issued.payload, issued.tokenHash, db);
+      stands = session.ended == null &&
+          connectedAs != null &&
+          connectedAs.userId == session.account?.id &&
+          connectedAs.clientId == owner['client_id'];
+    }
+    if (!stands) {
       FhirantLogging().logInfo('Live update bind refused: access');
       return true;
     }
     final subscription = await _active(issued.subscriptionId);
     if (subscription == null) return true;
+    final topic = topicOf(subscription)!;
     (_bound[sink] ??= {})[issued.subscriptionId] = _Binding(
       payload: issued.payload,
       tokenHash: issued.tokenHash,
       base: issued.base,
       expires: issued.expires,
+      topic: topic,
     );
     sink.add(
       jsonEncode(
         _bundle(
           issued.base,
           issued.subscriptionId,
+          topic,
           'handshake',
           await db.liveEventsOf(issued.subscriptionId),
         ),
@@ -390,13 +473,22 @@ class LiveUpdates {
   /// resource, if the operation for the entry produced a versioned
   /// resource"), so a phone can tell a delete from before a record was
   /// made again from one after it (review of PR B, 2026-12-22).
+  ///
+  /// [writer] is the client_id of who wrote it. A device's own writes are
+  /// not told to it: the ground server's upload to the cloud server would
+  /// otherwise come back to it as a change, and it would sync for nothing.
   Future<void> deliver(
     fhir.Subscription subscription,
     LiveChange change, {
     String? deletedVersion,
+    String? writer,
   }) async {
     final id = subscription.id?.valueString;
-    if (id == null) return;
+    if (id == null || topicOf(subscription) != topicUrl) return;
+    final owner = await _ownerOf(id);
+    if (owner != null && _isDevice(owner)) {
+      return _deliverToDevice(id, owner, change, writer);
+    }
     final reader = await _ownerPrincipal(id);
     if (reader == null) {
       await _closeAll(id, LiveClose.accessEnded, 'access ended');
@@ -453,10 +545,74 @@ class LiveUpdates {
         _bundle(
           binding.base,
           id,
+          topicUrl,
           'event-notification',
           number,
           change: (key: change.key, resource: record),
           deletedVersion: deletedVersion,
+        ),
+      );
+    }
+  }
+
+  /// [deliver] for a Subscription a device owns ([owner]): counted when
+  /// the device still keeps this server's records ([_deviceNow]: it may
+  /// read every record) and did not write it, and told as an empty event
+  /// (payloads.html: no focus, no entry but the status). The device
+  /// syncs, which brings every version.
+  Future<void> _deliverToDevice(
+    String id,
+    Map<String, dynamic> owner,
+    LiveChange change,
+    String? writer,
+  ) async {
+    final app = await _deviceNow(owner);
+    if (app == null) {
+      await _closeAll(id, LiveClose.accessEnded, 'access ended');
+      return;
+    }
+    if (writer != null && writer == owner['device']) return;
+    final type = change.key.substring(0, change.key.indexOf('/'));
+    if (syncSkippedTypes.contains(type) ||
+        deviceSkippedTypes.contains(type) ||
+        isSpecVersion(change.resource)) {
+      return;
+    }
+    await _tellDevice(id);
+  }
+
+  /// Tells the device [clientId] that something on [topic] changed for it:
+  /// its Subscription there, when it has one, counts an event and sends it
+  /// empty. For [phonePeopleTopicUrl], called when a person on the phone
+  /// is approved or refused, or their account activated or deactivated.
+  Future<void> nudge(String topic, String clientId) async {
+    // A device no longer allowed is cut off at the send
+    // ([_stillStands]).
+    for (final id
+        in await db.liveSubscriptionsOwnedBy(deviceOwner(clientId, topic))) {
+      await _tellDevice(id);
+    }
+  }
+
+  /// Counts an event for the device's Subscription [id] and sends it empty
+  /// to every socket bound to it that still stands.
+  Future<void> _tellDevice(String id) async {
+    final subscription = await _active(id);
+    if (subscription == null) return;
+    final topic = topicOf(subscription)!;
+    final number = await db.countLiveEvent(id);
+    for (final entry in _bindingsOf(id)) {
+      if (!await _stillStands(entry.key, id, entry.value)) continue;
+      _send(
+        entry.key,
+        id,
+        _bundle(
+          entry.value.base,
+          id,
+          topic,
+          'event-notification',
+          number,
+          empty: true,
         ),
       );
     }
@@ -542,7 +698,13 @@ class LiveUpdates {
         _send(
           sink,
           id,
-          _bundle(binding.base, id, 'heartbeat', await db.liveEventsOf(id)),
+          _bundle(
+            binding.base,
+            id,
+            binding.topic,
+            'heartbeat',
+            await db.liveEventsOf(id),
+          ),
         );
       }
     }
@@ -584,9 +746,17 @@ class LiveUpdates {
       return false;
     }
     final owner = await _ownerOf(id);
-    final session =
-        await userSessionNow(binding.payload, binding.tokenHash, db);
-    if (owner == null || session.ended != null) {
+    final bool ended;
+    if (owner == null) {
+      ended = true;
+    } else if (_isDevice(owner)) {
+      ended = !await _deviceStands(owner, binding.payload, binding.tokenHash);
+    } else {
+      final session =
+          await userSessionNow(binding.payload, binding.tokenHash, db);
+      ended = session.ended != null;
+    }
+    if (ended) {
       await _closeOne(
         sink,
         id,
@@ -620,6 +790,34 @@ class LiveUpdates {
     return _readerFrom({'client_id': owner['client_id']}, account);
   }
 
+  /// Whether [owner] is a device's ([deviceOwner]).
+  static bool _isDevice(Map<String, dynamic> owner) =>
+      owner['device'] is String;
+
+  /// The registration of the device [owner] names while it may still
+  /// hear its topic, or null: registered, a device, signing in as itself,
+  /// and for [topicUrl] still keeping this server's records
+  /// ([keepsRecords]).
+  Future<OAuthClient?> _deviceNow(Map<String, dynamic> owner) async {
+    final app = await db.getOAuthClient(owner['device'] as String);
+    if (app == null || !app.device || !app.signsInAsItself) return null;
+    if (owner['topic'] == topicUrl && !keepsRecords(app.systemScopes)) {
+      return null;
+    }
+    return app;
+  }
+
+  /// Whether the device session [payload] (its own token, hashed
+  /// [tokenHash]) still stands for [owner]: the token not revoked and the
+  /// device still allowed its topic ([_deviceNow]).
+  Future<bool> _deviceStands(
+    Map<String, dynamic> owner,
+    Map<String, dynamic> payload,
+    String tokenHash,
+  ) async =>
+      await appSessionNow(payload, tokenHash, db) != null &&
+      await _deviceNow(owner) != null;
+
   /// [account] as a reader with the scopes [claims] carry, narrowed to
   /// what the account may now have ([scopesNow]), as every request is.
   static Principal _readerFrom(Map<String, dynamic> claims, User account) {
@@ -638,22 +836,27 @@ class LiveUpdates {
   }
 
   /// Whether [payload], a session's claims, is [owner]'s person on
-  /// [owner]'s phone.
+  /// [owner]'s phone, or [owner]'s device signed in as itself.
   static bool _sameSession(
     Map<String, dynamic> owner,
     Map<String, dynamic> payload,
   ) =>
-      owner['sub'] == payload['sub'] &&
-      owner['client_id'] == payload['client_id'];
+      _isDevice(owner)
+          ? JwtService.isAppToken(payload) && payload['sub'] == owner['device']
+          : owner['sub'] == payload['sub'] &&
+              owner['client_id'] == payload['client_id'];
 
-  Future<Map<String, dynamic>?> _ownerOf(String id) async {
-    final raw = await db.liveOwnerOf(id);
+  Future<Map<String, dynamic>?> _ownerOf(String id) async =>
+      ownerJson(await db.liveOwnerOf(id));
+
+  /// An owner as [FhirAntDb.liveOwnerOf] keeps it, read, or null.
+  static Map<String, dynamic>? ownerJson(String? raw) {
     if (raw == null) return null;
     final json = jsonDecode(raw);
     return json is Map<String, dynamic> ? json : null;
   }
 
-  /// [id] when it is stored, active and on the live topic, or null.
+  /// [id] when it is stored, active and on one of [topics], or null.
   Future<fhir.Subscription?> _active(String id) async {
     final stored = await db.getResource(fhir.R4ResourceType.Subscription, id);
     if (stored is! fhir.Subscription ||
@@ -722,13 +925,21 @@ class LiveUpdates {
   /// one, and a delete as its request with no resource (payloads.html:
   /// "If a server cannot include the resource contents ... the server
   /// SHALL populate the entry.request and/or entry.response elements").
+  ///
+  /// [empty] for a device's Subscription: payloads.html (read 2026-12-24,
+  /// verbatim), "a server SHALL NOT include references to resources (e.g.,
+  /// SubscriptionStatus.notificationEvent.focus ...)" and "notification
+  /// bundles SHALL not contain Bundle.entry elements other than the
+  /// SubscriptionStatus for the notification".
   Map<String, dynamic> _bundle(
     String base,
     String subscriptionId,
+    String topic,
     String type,
     int events, {
     LiveChange? change,
     String? deletedVersion,
+    bool empty = false,
   }) {
     final now = _instant(_clock());
     // An id of [A-Za-z0-9\-\.] (R4B StructureDefinition-id), and a
@@ -755,11 +966,15 @@ class LiveUpdates {
                   'timestamp': now,
                   'focus': {'reference': '$base${change.key}'},
                 },
+              ]
+            else if (empty)
+              'notificationEvent': [
+                {'eventNumber': '$events', 'timestamp': now},
               ],
             'subscription': {
               'reference': '${base}Subscription/$subscriptionId',
             },
-            'topic': topicUrl,
+            'topic': topic,
           },
           'request': {
             'method': 'GET',
@@ -843,12 +1058,14 @@ class _Binding {
     required this.tokenHash,
     required this.base,
     required this.expires,
+    required this.topic,
   });
 
   final Map<String, dynamic> payload;
   final String tokenHash;
   final String base;
   final DateTime expires;
+  final String topic;
 }
 
 /// Where a change stands for a reader confined to a patient's compartment

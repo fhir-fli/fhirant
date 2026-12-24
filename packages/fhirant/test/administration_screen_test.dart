@@ -461,7 +461,7 @@ void main() {
     await until(tester, find.byKey(const Key('upload-failed')));
     await tester.pumpAndSettle();
     expect(
-      find.textContaining('records go to $cloud every 5 minutes'),
+      find.textContaining('records go to $cloud as soon as they change'),
       findsOneWidget,
     );
     expect(find.textContaining(why), findsOneWidget);

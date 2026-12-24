@@ -60,6 +60,7 @@ import 'package:fhirant_server/src/auth/audit_feed.dart' show deviceIdSystem;
 import 'package:fhirant_server/src/auth/client_credentials.dart'
     show jwtBearerAssertionType;
 import 'package:fhirant_server/src/auth/device_identity.dart';
+import 'package:fhirant_server/src/utils/smart_scopes.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart' show IOClient;
 
@@ -71,6 +72,20 @@ const auditForwardScope = 'system/AuditEvent.c';
 /// phone so registered is a device (`"device": true`), which never has the
 /// server's own authority (SmartScopeEnforcer.isSystemAuthorized).
 const deviceRecordsScope = 'system/*.cruds';
+
+/// Whether [scopes], what a device is granted, permit all that
+/// [deviceRecordsScope] does: its registration has "Keeps this server's
+/// records" ticked. The server writes a grant of all five permissions as
+/// `system/*.*` (SmartScopeEnforcer.grantScopes), so a grant is compared
+/// by what it permits, not as text.
+bool keepsRecords(List<String> scopes) {
+  const records = [deviceRecordsScope];
+  final permitted =
+      SmartScopeEnforcer.grantScopes(records, scopes, patientContext: false);
+  final needed =
+      SmartScopeEnforcer.grantScopes(records, records, patientContext: false);
+  return permitted.length == needed.length && needed.every(permitted.contains);
+}
 
 /// What one run did.
 class AuditForwardResult {
@@ -472,6 +487,7 @@ Future<({String token, List<String> scopes})> deviceGrant(
       'the server refused this device sign-in (${reply.statusCode}): '
       '${AuditForwarder._short(reply.body)}. Is it registered there as '
       '${identity.clientId}?',
+      status: reply.statusCode,
     );
   }
   final body = jsonDecode(reply.body) as Map<String, dynamic>;
@@ -491,10 +507,13 @@ Future<({String token, List<String> scopes})> deviceGrant(
 /// Why a device could not sign in at its server.
 class DeviceSignInFailure implements Exception {
   /// Creates a failure.
-  DeviceSignInFailure(this.message);
+  DeviceSignInFailure(this.message, {this.status});
 
   /// What went wrong, for the person setting the phone up.
   final String message;
+
+  /// The server's HTTP status, when it answered no.
+  final int? status;
 
   @override
   String toString() => message;

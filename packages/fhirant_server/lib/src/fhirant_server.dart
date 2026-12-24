@@ -85,8 +85,8 @@ class FhirAntServer {
     DiskSpace? diskSpace,
     SyncJobs? syncJobs,
     this.auditForwardEvery = const Duration(minutes: 5),
-    this.uploadEvery = kRecordsUploadEvery,
     this.uploadClient,
+    this.uploadsByItself = true,
     this.passwordWatch,
     TrustedProxies? trustedProxies,
     this.syncPeerClient,
@@ -297,15 +297,15 @@ class FhirAntServer {
     ),
   );
 
-  /// How often the records are uploaded while the server runs, and once at
-  /// its start, when a receiving server is set ([kRecordsUploadEvery]).
-  final Duration uploadEvery;
-
   /// The HTTP client for the receiving server, given its pinned certificate
   /// fingerprint ([AuditForwarder.pinnedClient] when null).
   final http.Client Function(String? certificate)? uploadClient;
 
-  Timer? _uploadTimer;
+  /// Whether the records go to the receiving server by themselves while
+  /// the server runs ([RecordsUpload.start]). False for a test that runs
+  /// each upload itself ([RecordsUpload.run]).
+  final bool uploadsByItself;
+
   final SyncJobs _uploadJobs = SyncJobs();
 
   /// The `\$reindex` job of this process (one at a time).
@@ -361,8 +361,14 @@ class FhirAntServer {
     // bound websocket is visible to every write.
     final websockets = WebSocketSubscriptions();
     final live = _live = LiveUpdates(dbInterface);
-    final subscriptions =
-        SubscriptionService(dbInterface, websockets: websockets, live: live);
+    final subscriptions = SubscriptionService(
+      dbInterface,
+      websockets: websockets,
+      live: live,
+      // A record saved here goes to the receiving server at once, when one
+      // is set and the server runs (sync/records_upload.dart).
+      onChange: recordsUpload.changed,
+    );
     _subscriptions = subscriptions;
     final router = Router()
       // Auth routes
@@ -499,6 +505,7 @@ class FhirAntServer {
           dbInterface,
           active: false,
           watch: passwordWatch,
+          live: live,
         );
       })
       ..post('/admin/users/<userId>/activate', (Request req, String userId) {
@@ -506,7 +513,13 @@ class FhirAntServer {
         if (id == null) {
           return Response(400, body: '{"error": "Invalid user ID"}');
         }
-        return setActiveHandler(req, id, dbInterface, active: true);
+        return setActiveHandler(
+          req,
+          id,
+          dbInterface,
+          active: true,
+          live: live,
+        );
       })
       ..put('/admin/users/<userId>/role', (Request req, String userId) {
         final id = int.tryParse(userId);
@@ -542,7 +555,12 @@ class FhirAntServer {
       )
       ..put(
         '/admin/audit-forwarding',
-        (Request req) => putAuditForwardingHandler(req, dbInterface),
+        (Request req) async {
+          final answer = await putAuditForwardingHandler(req, dbInterface);
+          // Listen to the new receiving server, or to none.
+          if (answer.statusCode == 200) unawaited(recordsUpload.restart());
+          return answer;
+        },
       )
       ..post(
         '/admin/audit-forwarding/send',
@@ -556,11 +574,12 @@ class FhirAntServer {
       )
       ..post(
         '/admin/phone-people/approve',
-        (Request req) => approvePhonePersonHandler(req, dbInterface),
+        (Request req) =>
+            approvePhonePersonHandler(req, dbInterface, live: live),
       )
       ..post(
         '/admin/phone-people/refuse',
-        (Request req) => refusePhonePersonHandler(req, dbInterface),
+        (Request req) => refusePhonePersonHandler(req, dbInterface, live: live),
       )
       // The values that lost in a sync, for review (Grey 2026-12-18).
       ..get(
@@ -816,6 +835,8 @@ class FhirAntServer {
               LiveClose.storeRestored,
               'store restored',
             );
+            // And the receiving server is settled with what was restored.
+            unawaited(recordsUpload.run());
           }
           return restored;
         },
@@ -1347,8 +1368,7 @@ class FhirAntServer {
     _cleanupTimer = null;
     _auditForwardTimer?.cancel();
     _auditForwardTimer = null;
-    _uploadTimer?.cancel();
-    _uploadTimer = null;
+    await recordsUpload.stop();
     _heartbeatTimer?.cancel();
     _heartbeatTimer = null;
     // Each phone syncs when the server is back.
@@ -1406,14 +1426,15 @@ class FhirAntServer {
     unawaited(_reconcileExports(atStart: true));
     _cleanupTimer =
         Timer.periodic(const Duration(hours: 1), (_) => hourlyCleanup());
-    void upload() => unawaited(
-          recordsUpload.run().catchError((Object e, StackTrace st) {
-            FhirantLogging().logError('Records upload failed', e, st);
-            return RecordsUploadResult()..error = '$e';
-          }),
-        );
-    upload();
-    _uploadTimer = Timer.periodic(uploadEvery, (_) => upload());
+    // Once now, then as records change here or there
+    // (sync/records_upload.dart).
+    if (uploadsByItself) {
+      unawaited(
+        recordsUpload.start().catchError((Object e, StackTrace st) {
+          FhirantLogging().logError('Records upload did not start', e, st);
+        }),
+      );
+    }
     _heartbeatTimer = Timer.periodic(
       const Duration(seconds: LiveUpdates.heartbeatSeconds),
       (_) => unawaited(
