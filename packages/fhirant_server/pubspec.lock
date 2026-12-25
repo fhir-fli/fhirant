@@ -198,10 +198,10 @@ packages:
     dependency: transitive
     description:
       name: fhir_path
-      sha256: "63b73c23e9898d2ce1f4139d9426acfbb2fe8d1b2a89ebeb71b4cedcf0a0c5fe"
+      sha256: bf84ed38696df3eac3e3f7515520d8383264eefbab7f9db4a46edaaff6a5611a
       url: "https://pub.dev"
     source: hosted
-    version: "0.16.1"
+    version: "0.16.3"
   fhir_r4:
     dependency: "direct main"
     description:
