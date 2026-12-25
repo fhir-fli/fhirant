@@ -1845,7 +1845,11 @@ void main() {
       }
       expect(histories, greaterThanOrEqualTo(3));
       expect(logEntries, 0);
-      // The main server did keep its log: the runs were audited.
+      // The main server did keep its log: the runs were audited. Its log
+      // is written in batches (AuditQueue.tick); drain it before reading,
+      // or a fast run reads before the batch is written (CI 2026-12-25,
+      // fhirant #211: 1 run of 1 found none).
+      await mainServer.auditQueue.drain();
       final kept = await mainServerDb.search(
         resourceType: fhir.R4ResourceType.AuditEvent,
       );
