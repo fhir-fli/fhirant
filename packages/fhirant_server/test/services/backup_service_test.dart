@@ -29,13 +29,13 @@ void main() {
   Future<void> seed() async {
     await db.saveResource(
       fhir.Patient(
-        id: 'pat-1'.toFhirString,
+        id: 'pat-1'.toFhirId,
         name: [fhir.HumanName(family: 'Okello'.toFhirString)],
       ),
     );
     await db.saveResource(
       fhir.Observation(
-        id: 'obs-1'.toFhirString,
+        id: 'obs-1'.toFhirId,
         status: fhir.ObservationStatus.final_,
         code: fhir.CodeableConcept(text: 'weight'.toFhirString),
         subject: fhir.Reference(reference: 'Patient/pat-1'.toFhirString),
@@ -157,7 +157,7 @@ void main() {
         type: fhir.BundleType.collection,
         entry: [
           fhir.BundleEntry(
-            resource: fhir.Patient(id: 'imported'.toFhirString),
+            resource: fhir.Patient(id: 'imported'.toFhirId),
           ),
         ],
       ).toJson(),

@@ -25,7 +25,7 @@ void main() {
     for (final (id, patient) in [('o1', 'p1'), ('o2', 'p2')]) {
       await server.db.saveResource(
         fhir.Observation(
-          id: id.toFhirString,
+          id: id.toFhirId,
           status: fhir.ObservationStatus.final_,
           code: fhir.CodeableConcept(text: 'x'.toFhirString),
           subject: fhir.Reference(reference: 'Patient/$patient'.toFhirString),

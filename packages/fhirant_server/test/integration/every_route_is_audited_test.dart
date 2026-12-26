@@ -81,7 +81,7 @@ void main() {
       role: 'admin',
       scopes: ['system/*.*'],
     );
-    await db.saveResource(fhir.Patient(id: 'p1'.toFhirString));
+    await db.saveResource(fhir.Patient(id: 'p1'.toFhirId));
     targetUserId = await createTargetUser(db);
   });
 

@@ -76,7 +76,7 @@ void main() {
       () async {
     await db.saveResource(
       fhir.Patient(
-        id: 'p1'.toFhirString,
+        id: 'p1'.toFhirId,
         name: [fhir.HumanName(family: 'Okwonga'.toFhirString)],
       ),
     );
@@ -106,7 +106,7 @@ void main() {
   });
 
   test('a file changed on disk is refused, not served in part', () async {
-    await db.saveResource(fhir.Patient(id: 'p1'.toFhirString));
+    await db.saveResource(fhir.Patient(id: 'p1'.toFhirId));
     final (jobId, manifest) = await export();
     final url = (manifest['output'] as List).first['url'] as String;
     final onDisk = File('$exportDir/$jobId/Patient.ndjson');
@@ -120,7 +120,7 @@ void main() {
   });
 
   test('a file cut short on disk is refused, not served in part', () async {
-    await db.saveResource(fhir.Patient(id: 'p1'.toFhirString));
+    await db.saveResource(fhir.Patient(id: 'p1'.toFhirId));
     final (jobId, manifest) = await export();
     final url = (manifest['output'] as List).first['url'] as String;
     final onDisk = File('$exportDir/$jobId/Patient.ndjson');

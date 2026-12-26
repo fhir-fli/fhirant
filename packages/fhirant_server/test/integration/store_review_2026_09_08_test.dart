@@ -42,7 +42,7 @@ void main() {
     test('vread of a live version carrying the DELETED tag is 200', () async {
       await db.saveResource(
         fhir.Patient(
-          id: 'tagged'.toFhirString,
+          id: 'tagged'.toFhirId,
           meta: fhir.FhirMeta(
             tag: [
               fhir.Coding(
@@ -68,7 +68,7 @@ void main() {
 
     test('a real delete is a tombstone: vread 410, history DELETE entry',
         () async {
-      await db.saveResource(fhir.Patient(id: 'gone'.toFhirString));
+      await db.saveResource(fhir.Patient(id: 'gone'.toFhirId));
       await db.deleteResource(fhir.R4ResourceType.Patient, 'gone');
       final r = await handler(
         testRequest('GET', '/Patient/gone/_history/2', authToken: token),
@@ -103,7 +103,7 @@ void main() {
             await PasswordHasher.hashPassword('other-password-123', salt),
         salt: salt,
       );
-      await src.saveResource(fhir.Patient(id: 'from-backup'.toFhirString));
+      await src.saveResource(fhir.Patient(id: 'from-backup'.toFhirId));
       final file = await BackupService.createFile(
         src,
         'correct horse battery',

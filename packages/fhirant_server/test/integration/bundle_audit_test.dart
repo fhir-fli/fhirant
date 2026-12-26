@@ -89,9 +89,9 @@ void main() {
   test(
       'a transaction touching three patients leaves three patients in the '
       'trail, one event per entry, plus the transaction itself', () async {
-    await db.saveResource(fhir.Patient(id: 'p-a'.toFhirString));
-    await db.saveResource(fhir.Patient(id: 'p-b'.toFhirString));
-    await db.saveResource(fhir.Patient(id: 'p-c'.toFhirString));
+    await db.saveResource(fhir.Patient(id: 'p-a'.toFhirId));
+    await db.saveResource(fhir.Patient(id: 'p-b'.toFhirId));
+    await db.saveResource(fhir.Patient(id: 'p-c'.toFhirId));
     await db.saveResource(
       fhir.Observation.fromJson(observation('obs-c', 'p-c')),
     );
@@ -161,7 +161,7 @@ void main() {
   });
 
   test('a batch records each entry with its own outcome', () async {
-    await db.saveResource(fhir.Patient(id: 'p-d'.toFhirString));
+    await db.saveResource(fhir.Patient(id: 'p-d'.toFhirId));
     final r = await postBundle({
       'resourceType': 'Bundle',
       'type': 'batch',

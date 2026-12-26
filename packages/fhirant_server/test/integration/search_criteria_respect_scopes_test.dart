@@ -49,13 +49,13 @@ void main() {
     );
     await db.saveResource(
       fhir.Patient(
-        id: 'p1'.toFhirString,
+        id: 'p1'.toFhirId,
         name: [fhir.HumanName(family: 'Secretname'.toFhirString)],
       ),
     );
     await db.saveResource(
       fhir.Observation(
-        id: 'o1'.toFhirString,
+        id: 'o1'.toFhirId,
         status: fhir.ObservationStatus.final_,
         code: fhir.CodeableConcept(text: 'hiv'.toFhirString),
         subject: fhir.Reference(reference: 'Patient/p1'.toFhirString),
@@ -255,7 +255,7 @@ void main() {
       () async {
     await db.saveResource(
       fhir.FhirGroup(
-        id: 'g1'.toFhirString,
+        id: 'g1'.toFhirId,
         type: fhir.GroupType.person,
         actual: true.toFhirBoolean,
         member: [
@@ -301,7 +301,7 @@ void main() {
       'unsearchable type is 403', () async {
     await db.saveResource(
       fhir.Encounter(
-        id: 'e1'.toFhirString,
+        id: 'e1'.toFhirId,
         status: fhir.EncounterStatus.finished,
         class_: fhir.Coding(code: 'AMB'.toFhirCode),
         subject: fhir.Reference(reference: 'Patient/p1'.toFhirString),

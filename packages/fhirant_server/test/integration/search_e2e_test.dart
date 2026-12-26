@@ -27,7 +27,7 @@ void main() {
     test('Search by name returns matching Patients', () async {
       await testDb.saveResource(
         fhir.Patient(
-          id: 'search-name-1'.toFhirString,
+          id: 'search-name-1'.toFhirId,
           name: [
             fhir.HumanName(
               family: 'Johnson'.toFhirString,
@@ -38,7 +38,7 @@ void main() {
       );
       await testDb.saveResource(
         fhir.Patient(
-          id: 'search-name-2'.toFhirString,
+          id: 'search-name-2'.toFhirId,
           name: [
             fhir.HumanName(
               family: 'Williams'.toFhirString,
@@ -49,7 +49,7 @@ void main() {
       );
       await testDb.saveResource(
         fhir.Patient(
-          id: 'search-name-3'.toFhirString,
+          id: 'search-name-3'.toFhirId,
           name: [
             fhir.HumanName(
               family: 'Johnson'.toFhirString,
@@ -78,7 +78,7 @@ void main() {
     test('Search by identifier (token) returns matching Patient', () async {
       await testDb.saveResource(
         fhir.Patient(
-          id: 'search-token-1'.toFhirString,
+          id: 'search-token-1'.toFhirId,
           identifier: [
             fhir.Identifier(
               system: 'http://hospital.example/mrn'.toFhirUri,
@@ -90,7 +90,7 @@ void main() {
       );
       await testDb.saveResource(
         fhir.Patient(
-          id: 'search-token-2'.toFhirString,
+          id: 'search-token-2'.toFhirId,
           identifier: [
             fhir.Identifier(
               system: 'http://hospital.example/mrn'.toFhirUri,
@@ -121,7 +121,7 @@ void main() {
       for (var i = 1; i <= 3; i++) {
         await testDb.saveResource(
           fhir.Patient(
-            id: 'page-$i'.toFhirString,
+            id: 'page-$i'.toFhirId,
             name: [fhir.HumanName(family: 'PageTest'.toFhirString)],
           ),
         );
@@ -153,19 +153,19 @@ void main() {
     test('Search with _sort=family returns ordered results', () async {
       await testDb.saveResource(
         fhir.Patient(
-          id: 'sort-z'.toFhirString,
+          id: 'sort-z'.toFhirId,
           name: [fhir.HumanName(family: 'Zebra'.toFhirString)],
         ),
       );
       await testDb.saveResource(
         fhir.Patient(
-          id: 'sort-a'.toFhirString,
+          id: 'sort-a'.toFhirId,
           name: [fhir.HumanName(family: 'Apple'.toFhirString)],
         ),
       );
       await testDb.saveResource(
         fhir.Patient(
-          id: 'sort-m'.toFhirString,
+          id: 'sort-m'.toFhirId,
           name: [fhir.HumanName(family: 'Mango'.toFhirString)],
         ),
       );
@@ -211,14 +211,14 @@ void main() {
     test('Search by birthdate returns matching Patient', () async {
       await testDb.saveResource(
         fhir.Patient(
-          id: 'search-dob-1'.toFhirString,
+          id: 'search-dob-1'.toFhirId,
           name: [fhir.HumanName(family: 'DobTest'.toFhirString)],
           birthDate: fhir.FhirDate.fromString('1985-06-15'),
         ),
       );
       await testDb.saveResource(
         fhir.Patient(
-          id: 'search-dob-2'.toFhirString,
+          id: 'search-dob-2'.toFhirId,
           name: [fhir.HumanName(family: 'DobTest2'.toFhirString)],
           birthDate: fhir.FhirDate.fromString('2000-03-20'),
         ),
@@ -241,7 +241,7 @@ void main() {
     test('Search Observation by code returns matching resource', () async {
       await testDb.saveResource(
         fhir.Observation(
-          id: 'obs-bp'.toFhirString,
+          id: 'obs-bp'.toFhirId,
           status: fhir.ObservationStatus.final_,
           code: fhir.CodeableConcept(
             coding: [
@@ -256,7 +256,7 @@ void main() {
       );
       await testDb.saveResource(
         fhir.Observation(
-          id: 'obs-hr'.toFhirString,
+          id: 'obs-hr'.toFhirId,
           status: fhir.ObservationStatus.final_,
           code: fhir.CodeableConcept(
             coding: [
@@ -287,13 +287,13 @@ void main() {
     test('Search by _id returns specific resource', () async {
       await testDb.saveResource(
         fhir.Patient(
-          id: 'id-search-1'.toFhirString,
+          id: 'id-search-1'.toFhirId,
           name: [fhir.HumanName(family: 'IdSearch'.toFhirString)],
         ),
       );
       await testDb.saveResource(
         fhir.Patient(
-          id: 'id-search-2'.toFhirString,
+          id: 'id-search-2'.toFhirId,
           name: [fhir.HumanName(family: 'IdSearch'.toFhirString)],
         ),
       );
@@ -322,7 +322,7 @@ void main() {
       // Create an Organization first
       await testDb.saveResource(
         fhir.Organization(
-          id: 'include-org-1'.toFhirString,
+          id: 'include-org-1'.toFhirId,
           name: 'Test Hospital'.toFhirString,
         ),
       );
@@ -330,7 +330,7 @@ void main() {
       // Create a Patient that references the Organization
       await testDb.saveResource(
         fhir.Patient(
-          id: 'include-pat-1'.toFhirString,
+          id: 'include-pat-1'.toFhirId,
           name: [fhir.HumanName(family: 'IncludeTest'.toFhirString)],
           managingOrganization: fhir.Reference(
             reference: 'Organization/include-org-1'.toFhirString,
@@ -383,13 +383,13 @@ void main() {
         () async {
       await testDb.saveResource(
         fhir.Organization(
-          id: 'mode-org-1'.toFhirString,
+          id: 'mode-org-1'.toFhirId,
           name: 'Mode Hospital'.toFhirString,
         ),
       );
       await testDb.saveResource(
         fhir.Patient(
-          id: 'mode-pat-1'.toFhirString,
+          id: 'mode-pat-1'.toFhirId,
           name: [fhir.HumanName(family: 'ModeTest'.toFhirString)],
           managingOrganization: fhir.Reference(
             reference: 'Organization/mode-org-1'.toFhirString,
@@ -427,13 +427,13 @@ void main() {
     test('_revinclude sets search.mode correctly', () async {
       await testDb.saveResource(
         fhir.Patient(
-          id: 'rev-mode-pat-1'.toFhirString,
+          id: 'rev-mode-pat-1'.toFhirId,
           name: [fhir.HumanName(family: 'RevModeTest'.toFhirString)],
         ),
       );
       await testDb.saveResource(
         fhir.Observation(
-          id: 'rev-mode-obs-1'.toFhirString,
+          id: 'rev-mode-obs-1'.toFhirId,
           status: fhir.ObservationStatus.final_,
           code: fhir.CodeableConcept(
             coding: [
@@ -474,14 +474,14 @@ void main() {
       // Parent org
       await testDb.saveResource(
         fhir.Organization(
-          id: 'iter-parent-org'.toFhirString,
+          id: 'iter-parent-org'.toFhirId,
           name: 'Parent Hospital'.toFhirString,
         ),
       );
       // Child org that references parent
       await testDb.saveResource(
         fhir.Organization(
-          id: 'iter-child-org'.toFhirString,
+          id: 'iter-child-org'.toFhirId,
           name: 'Child Clinic'.toFhirString,
           partOf: fhir.Reference(
             reference: 'Organization/iter-parent-org'.toFhirString,
@@ -491,7 +491,7 @@ void main() {
       // Patient referencing child org
       await testDb.saveResource(
         fhir.Patient(
-          id: 'iter-pat-1'.toFhirString,
+          id: 'iter-pat-1'.toFhirId,
           name: [fhir.HumanName(family: 'IterTest'.toFhirString)],
           managingOrganization: fhir.Reference(
             reference: 'Organization/iter-child-org'.toFhirString,
@@ -523,7 +523,7 @@ void main() {
     test('search bundle has self link matching request URL', () async {
       await testDb.saveResource(
         fhir.Patient(
-          id: 'self-link-1'.toFhirString,
+          id: 'self-link-1'.toFhirId,
           name: [fhir.HumanName(family: 'SelfLinkTest'.toFhirString)],
         ),
       );
@@ -579,19 +579,19 @@ void main() {
         () async {
       await testDb.saveResource(
         fhir.Organization(
-          id: 'wild-org-1'.toFhirString,
+          id: 'wild-org-1'.toFhirId,
           name: 'Wild Hospital'.toFhirString,
         ),
       );
       await testDb.saveResource(
         fhir.Practitioner(
-          id: 'wild-prac-1'.toFhirString,
+          id: 'wild-prac-1'.toFhirId,
           name: [fhir.HumanName(family: 'WildDoc'.toFhirString)],
         ),
       );
       await testDb.saveResource(
         fhir.Patient(
-          id: 'wild-pat-1'.toFhirString,
+          id: 'wild-pat-1'.toFhirId,
           name: [fhir.HumanName(family: 'WildTest'.toFhirString)],
           managingOrganization: fhir.Reference(
             reference: 'Organization/wild-org-1'.toFhirString,

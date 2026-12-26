@@ -42,7 +42,7 @@ Future<String> _once(int rows, {required bool waitForJob}) async {
   final exportDir = await Directory.systemTemp.createTemp('authz-export');
   final server = await createTestServer(exportDir: exportDir.path);
   final db = server.db;
-  await db.saveResource(fhir.Patient(id: 'p1'.toFhirString));
+  await db.saveResource(fhir.Patient(id: 'p1'.toFhirId));
   for (var i = 0; i < rows; i++) {
     await db.saveResource(
       fhir.Resource.fromJson({

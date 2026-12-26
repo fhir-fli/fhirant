@@ -1346,7 +1346,7 @@ Future<_BundleOperation?> _processBundleEntry(
       final resourceToSave = await _activated(
         assignedId == null
             ? withId.newId()
-            : withId.copyWith(id: assignedId.toFhirString),
+            : withId.copyWith(id: assignedId.toFhirId),
         subscriptions,
         principal,
         entryIndex,

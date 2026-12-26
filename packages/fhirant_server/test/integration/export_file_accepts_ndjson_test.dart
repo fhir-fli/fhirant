@@ -30,7 +30,7 @@ void main() {
     db = server.db;
     handler = server.handler;
     stopExports = server.server.exportJobs.stop;
-    await db.saveResource(fhir.Patient(id: 'p1'.toFhirString));
+    await db.saveResource(fhir.Patient(id: 'p1'.toFhirId));
     final kick = await handler(
       testRequest(
         'GET',

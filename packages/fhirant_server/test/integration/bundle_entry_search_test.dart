@@ -37,14 +37,14 @@ void main() {
     );
     await db.saveResource(
       fhir.Patient(
-        id: 'p1'.toFhirString,
+        id: 'p1'.toFhirId,
         gender: fhir.AdministrativeGender.female,
         name: [fhir.HumanName(family: 'One'.toFhirString)],
       ),
     );
     await db.saveResource(
       fhir.Patient(
-        id: 'p2'.toFhirString,
+        id: 'p2'.toFhirId,
         gender: fhir.AdministrativeGender.female,
         name: [fhir.HumanName(family: 'Two'.toFhirString)],
       ),

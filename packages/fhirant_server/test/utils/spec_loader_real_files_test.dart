@@ -40,7 +40,7 @@ void main() {
     final lines = file.readAsLinesSync().where((l) => l.trim().isNotEmpty);
     // An earlier save has loaded the uploaded-parameter registry, as any
     // earlier file of the load has by the time this one is reached.
-    await db.saveResource(fhir.Patient(id: 'p'.toFhirString));
+    await db.saveResource(fhir.Patient(id: 'p'.toFhirId));
 
     final (loaded, errors) = await loadSpecLines(
       db,
@@ -60,7 +60,7 @@ void main() {
   });
 
   test("a client's upload is still checked", () async {
-    await db.saveResource(fhir.Patient(id: 'p'.toFhirString));
+    await db.saveResource(fhir.Patient(id: 'p'.toFhirId));
     expect(
       () => db.saveResource(
         fhir.SearchParameter.fromJson({

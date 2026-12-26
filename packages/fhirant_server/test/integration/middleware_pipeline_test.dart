@@ -47,7 +47,7 @@ void main() {
     test('GET response has application/fhir+json Content-Type', () async {
       await testDb.saveResource(
         fhir.Patient(
-          id: 'ct-test-1'.toFhirString,
+          id: 'ct-test-1'.toFhirId,
           name: [fhir.HumanName(family: 'ContentType'.toFhirString)],
         ),
       );
@@ -70,7 +70,7 @@ void main() {
 
     test('POST /Patient creates AuditEvent in DB', () async {
       final patient = fhir.Patient(
-        id: 'audit-test-1'.toFhirString,
+        id: 'audit-test-1'.toFhirId,
         name: [fhir.HumanName(family: 'AuditTest'.toFhirString)],
       );
 

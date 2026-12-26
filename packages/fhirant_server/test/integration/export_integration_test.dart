@@ -131,13 +131,13 @@ void main() {
       // 1. Create some test resources
       await saveResource(
         fhir.Patient(
-          id: 'p1'.toFhirString,
+          id: 'p1'.toFhirId,
           name: [fhir.HumanName(family: 'Smith'.toFhirString)],
         ),
       );
       await saveResource(
         fhir.Observation(
-          id: 'obs1'.toFhirString,
+          id: 'obs1'.toFhirId,
           status: fhir.ObservationStatus.final_,
           code: fhir.CodeableConcept(
             coding: [fhir.Coding(code: '85354-9'.toFhirCode)],
@@ -206,13 +206,13 @@ void main() {
     test('with _type filter', () async {
       await saveResource(
         fhir.Patient(
-          id: 'p2'.toFhirString,
+          id: 'p2'.toFhirId,
           name: [fhir.HumanName(family: 'Jones'.toFhirString)],
         ),
       );
       await saveResource(
         fhir.Observation(
-          id: 'obs2'.toFhirString,
+          id: 'obs2'.toFhirId,
           status: fhir.ObservationStatus.final_,
           code: fhir.CodeableConcept(
             coding: [fhir.Coding(code: '85354-9'.toFhirCode)],
@@ -316,18 +316,18 @@ void main() {
       // instance of the parameter." The kick-off used to read the last
       // `_type` only.
       await saveResource(
-        fhir.Patient(id: 'p-rep'.toFhirString),
+        fhir.Patient(id: 'p-rep'.toFhirId),
       );
       await saveResource(
         fhir.Observation(
-          id: 'obs-rep'.toFhirString,
+          id: 'obs-rep'.toFhirId,
           status: fhir.ObservationStatus.final_,
           code: fhir.CodeableConcept(text: 'x'.toFhirString),
         ),
       );
       await saveResource(
         fhir.Condition(
-          id: 'cond-rep'.toFhirString,
+          id: 'cond-rep'.toFhirId,
           subject: fhir.Reference(reference: 'Patient/p-rep'.toFhirString),
         ),
       );
@@ -349,7 +349,7 @@ void main() {
     test('with _since filter', () async {
       await saveResource(
         fhir.Patient(
-          id: 'p3'.toFhirString,
+          id: 'p3'.toFhirId,
           name: [fhir.HumanName(family: 'OldPatient'.toFhirString)],
         ),
       );
@@ -361,7 +361,7 @@ void main() {
 
       await saveResource(
         fhir.Patient(
-          id: 'p4'.toFhirString,
+          id: 'p4'.toFhirId,
           name: [fhir.HumanName(family: 'NewPatient'.toFhirString)],
         ),
       );
@@ -404,13 +404,13 @@ void main() {
     test('exports only patient-compartment resource types', () async {
       await saveResource(
         fhir.Patient(
-          id: 'pp1'.toFhirString,
+          id: 'pp1'.toFhirId,
           name: [fhir.HumanName(family: 'PatExport'.toFhirString)],
         ),
       );
       await saveResource(
         fhir.Observation(
-          id: 'pobs1'.toFhirString,
+          id: 'pobs1'.toFhirId,
           status: fhir.ObservationStatus.final_,
           code: fhir.CodeableConcept(
             coding: [fhir.Coding(code: '85354-9'.toFhirCode)],
@@ -454,7 +454,7 @@ void main() {
       // 1. Create Patient member
       await saveResource(
         fhir.Patient(
-          id: 'gp1'.toFhirString,
+          id: 'gp1'.toFhirId,
           name: [fhir.HumanName(family: 'GroupMember1'.toFhirString)],
         ),
       );
@@ -462,7 +462,7 @@ void main() {
       // 2. Create Observation linked to group member
       await saveResource(
         fhir.Observation(
-          id: 'gobs1'.toFhirString,
+          id: 'gobs1'.toFhirId,
           status: fhir.ObservationStatus.final_,
           code: fhir.CodeableConcept(
             coding: [fhir.Coding(code: '85354-9'.toFhirCode)],
@@ -474,7 +474,7 @@ void main() {
       // 3. Create the Group resource
       await saveResource(
         fhir.FhirGroup(
-          id: 'test-group'.toFhirString,
+          id: 'test-group'.toFhirId,
           active: true.toFhirBoolean,
           type: fhir.GroupType.person,
           actual: true.toFhirBoolean,
@@ -534,13 +534,13 @@ void main() {
       // Create members and observations
       await saveResource(
         fhir.Patient(
-          id: 'gtp1'.toFhirString,
+          id: 'gtp1'.toFhirId,
           name: [fhir.HumanName(family: 'TypeFilter'.toFhirString)],
         ),
       );
       await saveResource(
         fhir.Observation(
-          id: 'gtobs1'.toFhirString,
+          id: 'gtobs1'.toFhirId,
           status: fhir.ObservationStatus.final_,
           code: fhir.CodeableConcept(
             coding: [fhir.Coding(code: '85354-9'.toFhirCode)],
@@ -551,7 +551,7 @@ void main() {
 
       await saveResource(
         fhir.FhirGroup(
-          id: 'filter-group'.toFhirString,
+          id: 'filter-group'.toFhirId,
           active: true.toFhirBoolean,
           type: fhir.GroupType.person,
           actual: true.toFhirBoolean,
@@ -588,7 +588,7 @@ void main() {
       // Create a Group with no members
       await saveResource(
         fhir.FhirGroup(
-          id: 'empty-group'.toFhirString,
+          id: 'empty-group'.toFhirId,
           active: true.toFhirBoolean,
           type: fhir.GroupType.person,
           actual: true.toFhirBoolean,
@@ -622,7 +622,7 @@ void main() {
       // Create Observations with different codes
       await saveResource(
         fhir.Observation(
-          id: 'tf-obs1'.toFhirString,
+          id: 'tf-obs1'.toFhirId,
           status: fhir.ObservationStatus.final_,
           code: fhir.CodeableConcept(
             coding: [
@@ -636,7 +636,7 @@ void main() {
       );
       await saveResource(
         fhir.Observation(
-          id: 'tf-obs2'.toFhirString,
+          id: 'tf-obs2'.toFhirId,
           status: fhir.ObservationStatus.final_,
           code: fhir.CodeableConcept(
             coding: [
@@ -681,13 +681,13 @@ void main() {
     test('_typeFilter for type not in _type is ignored', () async {
       await saveResource(
         fhir.Patient(
-          id: 'tf-p1'.toFhirString,
+          id: 'tf-p1'.toFhirId,
           name: [fhir.HumanName(family: 'TypeFilterPatient'.toFhirString)],
         ),
       );
       await saveResource(
         fhir.Observation(
-          id: 'tf-obs3'.toFhirString,
+          id: 'tf-obs3'.toFhirId,
           status: fhir.ObservationStatus.final_,
           code: fhir.CodeableConcept(
             coding: [fhir.Coding(code: '85354-9'.toFhirCode)],
@@ -720,7 +720,7 @@ void main() {
     test('_typeFilter combined with _since', () async {
       await saveResource(
         fhir.Observation(
-          id: 'tf-obs-old'.toFhirString,
+          id: 'tf-obs-old'.toFhirId,
           status: fhir.ObservationStatus.final_,
           code: fhir.CodeableConcept(
             coding: [
@@ -739,7 +739,7 @@ void main() {
 
       await saveResource(
         fhir.Observation(
-          id: 'tf-obs-new'.toFhirString,
+          id: 'tf-obs-new'.toFhirId,
           status: fhir.ObservationStatus.final_,
           code: fhir.CodeableConcept(
             coding: [
@@ -789,7 +789,7 @@ void main() {
     test('DELETE cancels and cleans up', () async {
       await saveResource(
         fhir.Patient(
-          id: 'cp1'.toFhirString,
+          id: 'cp1'.toFhirId,
           name: [fhir.HumanName(family: 'CancelTest'.toFhirString)],
         ),
       );

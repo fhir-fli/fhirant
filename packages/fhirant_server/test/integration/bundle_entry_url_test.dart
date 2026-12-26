@@ -34,7 +34,7 @@ void main() {
       role: 'admin',
       scopes: ['system/*.*'],
     );
-    await db.saveResource(fhir.Patient(id: 'p1'.toFhirString));
+    await db.saveResource(fhir.Patient(id: 'p1'.toFhirId));
   });
 
   tearDown(() async {
@@ -96,7 +96,7 @@ void main() {
   test("a resource's history is answered as GET [type]/[id]/_history is",
       () async {
     await db.saveResource(
-      fhir.Patient(id: 'p1'.toFhirString, active: true.toFhirBoolean),
+      fhir.Patient(id: 'p1'.toFhirId, active: true.toFhirBoolean),
     );
     final entries = await batch([
       'Patient/p1/_history',
@@ -132,7 +132,7 @@ void main() {
 
   test("a patient's token reads no other patient's history in a batch",
       () async {
-    await db.saveResource(fhir.Patient(id: 'p2'.toFhirString));
+    await db.saveResource(fhir.Patient(id: 'p2'.toFhirId));
     token = await issueTestToken(
       db,
       username: 'patient-p2',

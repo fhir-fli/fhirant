@@ -29,8 +29,8 @@ void main() {
     final server = await createTestServer(exportDir: exportDir.path);
     db = server.db;
     handler = server.handler;
-    await db.saveResource(fhir.Patient(id: 'p1'.toFhirString));
-    await db.saveResource(fhir.Patient(id: 'p2'.toFhirString));
+    await db.saveResource(fhir.Patient(id: 'p1'.toFhirId));
+    await db.saveResource(fhir.Patient(id: 'p2'.toFhirId));
     await db.saveResource(
       fhir.Observation.fromJson({
         'resourceType': 'Observation',

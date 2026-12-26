@@ -126,7 +126,7 @@ Future<Response> metadataHandler(
           // (read from the published StructureDefinition, not from memory).
           extension_: [
             FhirExtension(
-              url: FhirString(
+              url: FhirUri(
                 'http://hl7.org/fhir/StructureDefinition/'
                 'capabilitystatement-websocket',
               ),
@@ -168,14 +168,14 @@ Future<Response> metadataHandler(
               FhirExtension(
                 url:
                     'http://fhir-registry.smarthealthit.org/StructureDefinition/oauth-uris'
-                        .toFhirString,
+                        .toFhirUri,
                 extension_: [
                   FhirExtension(
-                    url: 'authorize'.toFhirString,
+                    url: 'authorize'.toFhirUri,
                     valueUri: FhirUri('$host/auth/authorize'),
                   ),
                   FhirExtension(
-                    url: 'token'.toFhirString,
+                    url: 'token'.toFhirUri,
                     valueUri: FhirUri('$host/auth/token'),
                   ),
                   // No `register`: in oauth-uris that is the dynamic CLIENT

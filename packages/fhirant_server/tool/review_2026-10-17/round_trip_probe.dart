@@ -20,7 +20,7 @@ import 'package:fhirant_db/fhirant_db.dart';
 List<fhir.Observation> _observations(String prefix) => [
       for (var i = 0; i < 2000; i++)
         fhir.Observation(
-          id: fhir.FhirString('$prefix$i'),
+          id: fhir.FhirId('$prefix$i'),
           status: fhir.ObservationStatus.final_,
           code: fhir.CodeableConcept(text: fhir.FhirString('probe $i')),
         ),

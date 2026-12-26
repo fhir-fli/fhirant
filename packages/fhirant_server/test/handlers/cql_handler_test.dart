@@ -219,7 +219,7 @@ void main() {
 
     test('loads patient from DB via subject param', () async {
       final patient = fhir.Patient(
-        id: 'pat-1'.toFhirString,
+        id: 'pat-1'.toFhirId,
         name: [fhir.HumanName(family: 'Doe'.toFhirString)],
       );
       when(() => mockDb.getResource(fhir.R4ResourceType.Patient, 'pat-1'))
@@ -254,7 +254,7 @@ void main() {
     test('a failed read of the patient record is a 500, not a partial run',
         () async {
       when(() => mockDb.getResource(fhir.R4ResourceType.Patient, 'pat-1'))
-          .thenAnswer((_) async => fhir.Patient(id: 'pat-1'.toFhirString));
+          .thenAnswer((_) async => fhir.Patient(id: 'pat-1'.toFhirId));
       when(
         () => mockDb.search(
           resourceType: any(named: 'resourceType'),
@@ -342,7 +342,7 @@ void main() {
       String contentType = 'text/cql',
     }) {
       return fhir.Library(
-        id: id.toFhirString,
+        id: id.toFhirId,
         status: fhir.PublicationStatus.active,
         type: fhir.CodeableConcept(
           coding: [
@@ -429,7 +429,7 @@ void main() {
 
     test('returns 422 when Library has no evaluable content', () async {
       final emptyLibrary = fhir.Library(
-        id: 'empty'.toFhirString,
+        id: 'empty'.toFhirId,
         status: fhir.PublicationStatus.active,
         type: fhir.CodeableConcept(
           coding: [
@@ -458,7 +458,7 @@ void main() {
       final library = makeLibrary('lib-subj', cql);
 
       final patient = fhir.Patient(
-        id: 'pat-2'.toFhirString,
+        id: 'pat-2'.toFhirId,
         name: [fhir.HumanName(family: 'Test'.toFhirString)],
       );
 
@@ -500,7 +500,7 @@ void main() {
     test('evaluates Library found by canonical URL', () async {
       const cql = "library ByUrl version '1.0.0'\ndefine Found: true";
       final library = fhir.Library(
-        id: 'lib-url'.toFhirString,
+        id: 'lib-url'.toFhirId,
         url: 'http://example.org/Library/ByUrl'.toFhirUri,
         status: fhir.PublicationStatus.active,
         type: fhir.CodeableConcept(

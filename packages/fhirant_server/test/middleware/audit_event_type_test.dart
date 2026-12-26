@@ -55,7 +55,7 @@ void main() {
       scopes: ['system/*.*'],
     );
     await db.saveResource(
-      fhir.Patient(id: fhir.FhirString('p1'), active: fhir.FhirBoolean(true)),
+      fhir.Patient(id: fhir.FhirId('p1'), active: fhir.FhirBoolean(true)),
     );
     seen.clear();
   });

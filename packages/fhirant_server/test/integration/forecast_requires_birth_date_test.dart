@@ -23,10 +23,10 @@ void main() {
     db = server.db;
     handler = server.handler;
     token = await issueTestToken(db, scopes: ['user/*.*']);
-    await db.saveResource(fhir.Patient(id: 'nobd'.toFhirString));
+    await db.saveResource(fhir.Patient(id: 'nobd'.toFhirId));
     await db.saveResource(
       fhir.Patient(
-        id: 'bd'.toFhirString,
+        id: 'bd'.toFhirId,
         birthDate: fhir.FhirDate.fromString('2025-01-01'),
       ),
     );

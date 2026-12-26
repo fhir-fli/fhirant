@@ -31,7 +31,7 @@ void main() {
       // Patient
       await testDb.saveResource(
         fhir.Patient(
-          id: 'pat-1'.toFhirString,
+          id: 'pat-1'.toFhirId,
           name: [fhir.HumanName(family: 'Smith'.toFhirString)],
         ),
       );
@@ -39,7 +39,7 @@ void main() {
       // Organization (not in patient compartment directly)
       await testDb.saveResource(
         fhir.Organization(
-          id: 'org-1'.toFhirString,
+          id: 'org-1'.toFhirId,
           name: 'Test Hospital'.toFhirString,
         ),
       );
@@ -47,7 +47,7 @@ void main() {
       // Two Observations for pat-1
       await testDb.saveResource(
         fhir.Observation(
-          id: 'obs-1'.toFhirString,
+          id: 'obs-1'.toFhirId,
           status: fhir.ObservationStatus.final_,
           code: fhir.CodeableConcept(
             coding: [
@@ -62,7 +62,7 @@ void main() {
       );
       await testDb.saveResource(
         fhir.Observation(
-          id: 'obs-2'.toFhirString,
+          id: 'obs-2'.toFhirId,
           status: fhir.ObservationStatus.final_,
           code: fhir.CodeableConcept(
             coding: [
@@ -79,7 +79,7 @@ void main() {
       // One Condition for pat-1
       await testDb.saveResource(
         fhir.Condition(
-          id: 'cond-1'.toFhirString,
+          id: 'cond-1'.toFhirId,
           subject: fhir.Reference(reference: 'Patient/pat-1'.toFhirString),
           code: fhir.CodeableConcept(
             coding: [fhir.Coding(code: 'J06.9'.toFhirCode)],
@@ -90,7 +90,7 @@ void main() {
       // Encounter referencing pat-1
       await testDb.saveResource(
         fhir.Encounter(
-          id: 'enc-1'.toFhirString,
+          id: 'enc-1'.toFhirId,
           status: fhir.EncounterStatus.finished,
           class_: fhir.Coding(code: 'AMB'.toFhirCode),
           subject: fhir.Reference(reference: 'Patient/pat-1'.toFhirString),
@@ -100,13 +100,13 @@ void main() {
       // Different patient + their observation
       await testDb.saveResource(
         fhir.Patient(
-          id: 'pat-2'.toFhirString,
+          id: 'pat-2'.toFhirId,
           name: [fhir.HumanName(family: 'Jones'.toFhirString)],
         ),
       );
       await testDb.saveResource(
         fhir.Observation(
-          id: 'obs-other'.toFhirString,
+          id: 'obs-other'.toFhirId,
           status: fhir.ObservationStatus.final_,
           code: fhir.CodeableConcept(
             coding: [fhir.Coding(code: '12345-6'.toFhirCode)],
@@ -224,13 +224,13 @@ void main() {
     Future<void> seedCompartmentData() async {
       await testDb.saveResource(
         fhir.Patient(
-          id: 'pat-1'.toFhirString,
+          id: 'pat-1'.toFhirId,
           name: [fhir.HumanName(family: 'Smith'.toFhirString)],
         ),
       );
       await testDb.saveResource(
         fhir.Observation(
-          id: 'obs-1'.toFhirString,
+          id: 'obs-1'.toFhirId,
           status: fhir.ObservationStatus.final_,
           code: fhir.CodeableConcept(
             coding: [
@@ -245,7 +245,7 @@ void main() {
       );
       await testDb.saveResource(
         fhir.Observation(
-          id: 'obs-2'.toFhirString,
+          id: 'obs-2'.toFhirId,
           status: fhir.ObservationStatus.final_,
           code: fhir.CodeableConcept(
             coding: [
@@ -260,7 +260,7 @@ void main() {
       );
       await testDb.saveResource(
         fhir.Observation(
-          id: 'obs-other'.toFhirString,
+          id: 'obs-other'.toFhirId,
           status: fhir.ObservationStatus.final_,
           code: fhir.CodeableConcept(
             coding: [fhir.Coding(code: '99999'.toFhirCode)],
@@ -270,7 +270,7 @@ void main() {
       );
       await testDb.saveResource(
         fhir.Condition(
-          id: 'cond-1'.toFhirString,
+          id: 'cond-1'.toFhirId,
           subject: fhir.Reference(reference: 'Patient/pat-1'.toFhirString),
           code: fhir.CodeableConcept(
             coding: [fhir.Coding(code: 'J06.9'.toFhirCode)],
@@ -279,7 +279,7 @@ void main() {
       );
       await testDb.saveResource(
         fhir.Encounter(
-          id: 'enc-1'.toFhirString,
+          id: 'enc-1'.toFhirId,
           status: fhir.EncounterStatus.finished,
           class_: fhir.Coding(code: 'AMB'.toFhirCode),
           subject: fhir.Reference(reference: 'Patient/pat-1'.toFhirString),
@@ -365,7 +365,7 @@ void main() {
       // Add an Observation linked to the encounter
       await testDb.saveResource(
         fhir.Observation(
-          id: 'obs-enc'.toFhirString,
+          id: 'obs-enc'.toFhirId,
           status: fhir.ObservationStatus.final_,
           code: fhir.CodeableConcept(
             coding: [fhir.Coding(code: '12345'.toFhirCode)],
@@ -398,11 +398,11 @@ void main() {
     // its own data. The mocked test in resource_handler_test.dart could not
     // catch it, because it asserted the broken shape and then answered it.
     setUp(() async {
-      await testDb.saveResource(fhir.Patient(id: 'pat-1'.toFhirString));
+      await testDb.saveResource(fhir.Patient(id: 'pat-1'.toFhirId));
       for (final id in ['obs-1', 'obs-2', 'obs-3']) {
         await testDb.saveResource(
           fhir.Observation(
-            id: id.toFhirString,
+            id: id.toFhirId,
             status: fhir.ObservationStatus.final_,
             code: fhir.CodeableConcept(text: 'weight'.toFhirString),
             subject: fhir.Reference(reference: 'Patient/pat-1'.toFhirString),
@@ -410,10 +410,10 @@ void main() {
         );
       }
       // A second patient's observation, which must never appear.
-      await testDb.saveResource(fhir.Patient(id: 'pat-2'.toFhirString));
+      await testDb.saveResource(fhir.Patient(id: 'pat-2'.toFhirId));
       await testDb.saveResource(
         fhir.Observation(
-          id: 'obs-other'.toFhirString,
+          id: 'obs-other'.toFhirId,
           status: fhir.ObservationStatus.final_,
           code: fhir.CodeableConcept(text: 'weight'.toFhirString),
           subject: fhir.Reference(reference: 'Patient/pat-2'.toFhirString),

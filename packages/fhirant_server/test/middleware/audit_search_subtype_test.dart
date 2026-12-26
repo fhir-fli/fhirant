@@ -81,7 +81,7 @@ void main() {
   });
 
   test('a compartment search is search', () async {
-    await db.saveResource(fhir.Patient(id: fhir.FhirString('p1')));
+    await db.saveResource(fhir.Patient(id: fhir.FhirId('p1')));
     expect(
       await auditedAs('GET', '/Patient/p1/Observation'),
       [('search', 'E')],

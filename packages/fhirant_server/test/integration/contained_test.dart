@@ -21,7 +21,7 @@ void main() {
   test('_contained=false is answered, being the default behaviour', () async {
     final server = await createTestServer();
     final token = await issueTestToken(server.db, scopes: ['user/*.cruds']);
-    await server.db.saveResource(fhir.Patient(id: 'p-1'.toFhirString));
+    await server.db.saveResource(fhir.Patient(id: 'p-1'.toFhirId));
 
     for (final headers in [
       <String, String>{},
@@ -45,7 +45,7 @@ void main() {
   test('_contained=true and both are refused, under any Prefer', () async {
     final server = await createTestServer();
     final token = await issueTestToken(server.db, scopes: ['user/*.cruds']);
-    await server.db.saveResource(fhir.Patient(id: 'p-1'.toFhirString));
+    await server.db.saveResource(fhir.Patient(id: 'p-1'.toFhirId));
 
     for (final value in ['true', 'both']) {
       for (final headers in [
@@ -91,7 +91,7 @@ void main() {
   test('_containedType is checked, and cannot change a false answer', () async {
     final server = await createTestServer();
     final token = await issueTestToken(server.db, scopes: ['user/*.cruds']);
-    await server.db.saveResource(fhir.Patient(id: 'p-1'.toFhirString));
+    await server.db.saveResource(fhir.Patient(id: 'p-1'.toFhirId));
 
     final bad = await server.handler(
       testRequest(

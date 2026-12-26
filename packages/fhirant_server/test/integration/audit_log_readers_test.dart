@@ -63,7 +63,7 @@ void main() {
     db = server.db;
     handler = server.handler;
     stopExports = server.server.exportJobs.stop;
-    await db.saveResource(fhir.Patient(id: 'p1'.toFhirString));
+    await db.saveResource(fhir.Patient(id: 'p1'.toFhirId));
     await db.saveResource(fhir.AuditEvent.fromJson(auditEvent('a1')));
     await db.saveResource(
       fhir.Observation.fromJson({

@@ -26,11 +26,11 @@ void main() {
     handler = server.handler;
     // One call, so most share a millisecond; and an update.
     await db.saveResources([
-      for (var i = 0; i < 7; i++) fhir.Patient(id: 'p$i'.toFhirString),
-      for (var i = 0; i < 3; i++) fhir.Organization(id: 'o$i'.toFhirString),
+      for (var i = 0; i < 7; i++) fhir.Patient(id: 'p$i'.toFhirId),
+      for (var i = 0; i < 3; i++) fhir.Organization(id: 'o$i'.toFhirId),
     ]);
     await db.saveResource(
-      fhir.Patient(id: 'p2'.toFhirString, active: true.toFhirBoolean),
+      fhir.Patient(id: 'p2'.toFhirId, active: true.toFhirBoolean),
     );
   });
 

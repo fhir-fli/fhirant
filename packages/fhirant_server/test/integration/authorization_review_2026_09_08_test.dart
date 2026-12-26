@@ -34,19 +34,19 @@ void main() {
     stopExports = server.server.exportJobs.stop;
     await db.saveResource(
       fhir.Patient(
-        id: 'p1'.toFhirString,
+        id: 'p1'.toFhirId,
         name: [fhir.HumanName(family: 'One'.toFhirString)],
       ),
     );
     await db.saveResource(
       fhir.Patient(
-        id: 'p2'.toFhirString,
+        id: 'p2'.toFhirId,
         name: [fhir.HumanName(family: 'Two'.toFhirString)],
       ),
     );
     await db.saveResource(
       fhir.Observation(
-        id: 'o1'.toFhirString,
+        id: 'o1'.toFhirId,
         status: fhir.ObservationStatus.final_,
         code: fhir.CodeableConcept(text: 'weight'.toFhirString),
         subject: fhir.Reference(reference: 'Patient/p1'.toFhirString),
@@ -57,7 +57,7 @@ void main() {
     );
     await db.saveResource(
       fhir.Observation(
-        id: 'o2'.toFhirString,
+        id: 'o2'.toFhirId,
         status: fhir.ObservationStatus.final_,
         code: fhir.CodeableConcept(text: 'weight'.toFhirString),
         subject: fhir.Reference(reference: 'Patient/p2'.toFhirString),
@@ -65,7 +65,7 @@ void main() {
     );
     await db.saveResource(
       fhir.Composition(
-        id: 'c2'.toFhirString,
+        id: 'c2'.toFhirId,
         status: fhir.CompositionStatus.final_,
         type: fhir.CodeableConcept(text: 'note'.toFhirString),
         date: fhir.FhirDateTime.fromString('2026-01-01'),
@@ -199,7 +199,7 @@ void main() {
       expect(entryIds(b), ['Observation/o1']);
     });
     test('and lifts it from the user-scoped type', () async {
-      await db.saveResource(fhir.Practitioner(id: 'dr'.toFhirString));
+      await db.saveResource(fhir.Practitioner(id: 'dr'.toFhirId));
       final tok = await issueTestToken(
         db,
         username: 'mixed',
@@ -216,7 +216,7 @@ void main() {
     test(r'Group/<id>/$export needs read on the exported types', () async {
       await db.saveResource(
         fhir.FhirGroup(
-          id: 'g1'.toFhirString,
+          id: 'g1'.toFhirId,
           type: fhir.GroupType.person,
           actual: fhir.FhirBoolean(true),
           member: [

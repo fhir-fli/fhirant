@@ -53,11 +53,11 @@ void main() {
   group('backupHandler', () {
     test('returns a collection Bundle with resources', () async {
       final patient = fhir.Patient(
-        id: 'p1'.toFhirString,
+        id: 'p1'.toFhirId,
         name: [fhir.HumanName(family: 'Smith'.toFhirString)],
       );
       final observation = fhir.Observation(
-        id: 'o1'.toFhirString,
+        id: 'o1'.toFhirId,
         status: fhir.ObservationStatus.final_,
         code: fhir.CodeableConcept(
           text: 'Test'.toFhirString,
@@ -139,11 +139,11 @@ void main() {
   group('restoreHandler', () {
     test('saves resources and returns OperationOutcome', () async {
       final patient = fhir.Patient(
-        id: 'p1'.toFhirString,
+        id: 'p1'.toFhirId,
         name: [fhir.HumanName(family: 'Smith'.toFhirString)],
       );
       final observation = fhir.Observation(
-        id: 'o1'.toFhirString,
+        id: 'o1'.toFhirId,
         status: fhir.ObservationStatus.final_,
         code: fhir.CodeableConcept(
           text: 'Test'.toFhirString,
@@ -272,7 +272,7 @@ void main() {
     });
 
     test('returns 400 for non-Bundle resource', () async {
-      final patient = fhir.Patient(id: 'p1'.toFhirString);
+      final patient = fhir.Patient(id: 'p1'.toFhirId);
 
       final request = Request(
         'POST',
@@ -297,8 +297,8 @@ void main() {
     });
 
     test('reports errors for entries that fail to save', () async {
-      final patient1 = fhir.Patient(id: 'p1'.toFhirString);
-      final patient2 = fhir.Patient(id: 'p2'.toFhirString);
+      final patient1 = fhir.Patient(id: 'p1'.toFhirId);
+      final patient2 = fhir.Patient(id: 'p2'.toFhirId);
 
       final bundle = fhir.Bundle(
         type: fhir.BundleType.collection,
@@ -380,7 +380,7 @@ void main() {
           .thenAnswer(
         (_) async => [
           fhir.Patient(
-            id: 'p1'.toFhirString,
+            id: 'p1'.toFhirId,
             name: [fhir.HumanName(family: 'Faulkenberry'.toFhirString)],
           ),
         ],
@@ -439,7 +439,7 @@ void main() {
           .thenAnswer((_) async => [fhir.R4ResourceType.Patient]);
       when(() => mockDb.getResourcesByType(fhir.R4ResourceType.Patient))
           .thenAnswer(
-        (_) async => [fhir.Patient(id: 'p1'.toFhirString)],
+        (_) async => [fhir.Patient(id: 'p1'.toFhirId)],
       );
       when(() => mockDb.saveResource(any())).thenAnswer(
         (i) async => i.positionalArguments.first as fhir.Resource,

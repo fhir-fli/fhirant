@@ -45,7 +45,7 @@ void main() {
     for (final v in ['1', '2']) {
       await db.saveResource(
         fhir.CodeSystem(
-          id: 'cs$v'.toFhirString,
+          id: 'cs$v'.toFhirId,
           url: system.toFhirUri,
           version: v.toFhirString,
           status: fhir.PublicationStatus.active,
@@ -60,7 +60,7 @@ void main() {
       );
       await db.saveResource(
         fhir.ValueSet(
-          id: 'vs$v'.toFhirString,
+          id: 'vs$v'.toFhirId,
           url: url.toFhirUri,
           version: v.toFhirString,
           status: fhir.PublicationStatus.active,

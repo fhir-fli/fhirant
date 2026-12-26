@@ -178,7 +178,7 @@ void main() {
 
     test('loads patient data from DB via patientId', () async {
       final patient = fhir.Patient(
-        id: 'db-pat'.toFhirString,
+        id: 'db-pat'.toFhirId,
         birthDate: fhir.FhirDate.fromString('2020-01-01'),
         gender: fhir.AdministrativeGender.male,
       );
@@ -220,7 +220,7 @@ void main() {
       'patientId sends every record type cicada reads, and the maker',
       () async {
         final patient = fhir.Patient(
-          id: 'db-pat'.toFhirString,
+          id: 'db-pat'.toFhirId,
           birthDate: fhir.FhirDate.fromString('2020-01-01'),
           gender: fhir.AdministrativeGender.female,
         );
@@ -305,7 +305,7 @@ void main() {
 
     test('patientId in Parameters triggers DB lookup', () async {
       final patient = fhir.Patient(
-        id: 'params-pat'.toFhirString,
+        id: 'params-pat'.toFhirId,
         birthDate: fhir.FhirDate.fromString('2019-03-10'),
         gender: fhir.AdministrativeGender.female,
       );
@@ -362,7 +362,7 @@ void main() {
           when(() => mockDb.getResource(fhir.R4ResourceType.Patient, 'db-pat'))
               .thenAnswer(
             (_) async => fhir.Patient(
-              id: 'db-pat'.toFhirString,
+              id: 'db-pat'.toFhirId,
               birthDate: fhir.FhirDate.fromString('2020-01-01'),
               gender: fhir.AdministrativeGender.male,
             ),

@@ -20,7 +20,7 @@ void main() {
     db = server.db;
     handler = server.handler;
     token = await issueTestToken(db, scopes: ['user/*.*']);
-    await db.saveResource(fhir.Patient(id: 'p1'.toFhirString));
+    await db.saveResource(fhir.Patient(id: 'p1'.toFhirId));
   });
 
   tearDown(() => db.close());
