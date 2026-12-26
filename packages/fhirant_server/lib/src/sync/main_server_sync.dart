@@ -615,6 +615,51 @@ class MainServerSync {
     return run.stream;
   }
 
+  /// What another part of the app needs to reach [mainServer] as [person],
+  /// the person signed in on this phone now: its address, an HTTP client
+  /// and a socket client pinned to [certificate] as this phone's syncs
+  /// are, and [MainServerAccess.token], their access token there.
+  ///
+  /// The token is the one this phone's syncs and live updates use
+  /// ([_personToken]: auth/person_grant.dart on the main server, RFC 7523
+  /// section 2.1), kept in memory while it has [keepUntilLeft] to run and
+  /// fetched again after; no password and no new secret. Once [forget]
+  /// signs [person] out, the token is refused with
+  /// [PersonSignInReason.signedOut]: a person reaches the main server only
+  /// while signed in (Grey 2026-12-18). Made for Tremulator's messaging
+  /// (tremulator docs/F01-PLAN.md, Grey 2026-12-25: "yes"). Close it when
+  /// done.
+  ///
+  /// It notes sign-outs from when it is made, so pass the person signed in
+  /// now, as [startAsPeople]'s callers do: one signed out before the call
+  /// is not caught by it. Throws [ArgumentError] for an address that is
+  /// not a main server's.
+  MainServerAccess access({
+    required String mainServer,
+    String? certificate,
+    required PhonePerson person,
+  }) {
+    final peer = _peerOf(mainServer);
+    final mark = _forgets;
+    final base = Uri.parse(peer.toString().endsWith('/') ? '$peer' : '$peer/');
+    final client = _client(certificate);
+    final socketClient = _socketClient(certificate);
+    return MainServerAccess._(
+      base: base,
+      client: client,
+      socketClient: socketClient,
+      token: ({fresh = false}) async => _personToken(
+        peer,
+        certificate,
+        await DeviceIdentity.load(db),
+        person,
+        client,
+        mark,
+        fresh: fresh,
+      ),
+    );
+  }
+
   /// This phone, signed in as itself at [mainServer], listening for any
   /// change to who may sign in on it there: an administrator approving or
   /// refusing a person on it, or activating or deactivating the account of
@@ -724,13 +769,21 @@ class MainServerSync {
     final at = _now();
     try {
       final grant = await personGrantAt(client, base, identity, person);
-      if (!_forgottenSince(mark, person.id)) {
-        _kept[key] = (
-          token: grant.token,
-          scopes: grant.scopes,
-          until: at.add(grant.lifetime),
+      // A sign-out that came while the grant was on its way: the token is
+      // neither kept nor handed on (fhirant session review of #212: a
+      // caller of [access] would otherwise get a token for someone just
+      // signed out).
+      if (_forgottenSince(mark, person.id)) {
+        throw PersonSignInFailure(
+          '${person.name} signed out of this phone',
+          reason: PersonSignInReason.signedOut,
         );
       }
+      _kept[key] = (
+        token: grant.token,
+        scopes: grant.scopes,
+        until: at.add(grant.lifetime),
+      );
       return grant.token;
     } on PersonSignInFailure {
       _kept.remove(key);
@@ -1007,6 +1060,41 @@ class PersonSignInFailure implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// A way for another part of the app to reach the main server as the
+/// person signed in on this phone ([MainServerSync.access]).
+class MainServerAccess {
+  MainServerAccess._({
+    required this.base,
+    required this.client,
+    required this.socketClient,
+    required Future<String> Function({bool fresh}) token,
+  }) : _token = token;
+
+  /// The main server's address, ending in `/`.
+  final Uri base;
+
+  /// An HTTP client pinned to the main server's certificate.
+  final http.Client client;
+
+  /// A client for the main server's websocket, pinned the same way.
+  final HttpClient socketClient;
+
+  final Future<String> Function({bool fresh}) _token;
+
+  /// The person's access token at the main server, for an
+  /// `Authorization: Bearer` header. Kept while it has
+  /// [MainServerSync.keepUntilLeft] to run; [fresh] fetches a new one (after
+  /// a 401). Throws [PersonSignInFailure]: refused there (waiting, refused,
+  /// deactivated, the phone unknown), or the person signed out of the phone.
+  Future<String> token({bool fresh = false}) => _token(fresh: fresh);
+
+  /// Closes both clients.
+  void close() {
+    client.close();
+    socketClient.close(force: true);
+  }
 }
 
 /// Signs [person] in at the main server at [base], the phone vouching for
