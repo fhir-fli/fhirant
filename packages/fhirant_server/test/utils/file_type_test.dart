@@ -1,3 +1,6 @@
+// Markup split across string literals: no space belongs between them.
+// ignore_for_file: missing_whitespace_between_adjacent_strings
+
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -170,8 +173,6 @@ void main() {
   test('types not on the list are refused, whatever the bytes', () {
     for (final type in const [
       'text/html',
-      'application/xhtml+xml',
-      'application/xhtml',
       'image/svg+xml',
       'application/zip',
       'application/octet-stream',
@@ -181,6 +182,49 @@ void main() {
     ]) {
       refuses(type, text('x'), 'which this server does not store');
     }
+  });
+
+  test('XHTML is stored when it keeps to the narrative rules', () {
+    // Grey 2026-12-26 (rich-text notes); the rules are safe_xhtml.dart's.
+    const safe = '<div xmlns="http://www.w3.org/1999/xhtml"><b>x</b></div>';
+    const script =
+        '<div xmlns="http://www.w3.org/1999/xhtml"><script>x</script></div>';
+    for (final type in const [
+      'application/xhtml+xml',
+      'application/xhtml',
+      'application/xhtml+xml; charset=utf-8',
+    ]) {
+      accepts(type, text(safe));
+      refuses(type, text(script), 'is XHTML this server does not store');
+      refuses(type, text('x'), 'not XML');
+    }
+    refuses('application/xhtml+xml; charset=iso-8859-1', text(safe), 'UTF-8');
+    refuses('application/xhtml+xml', bytes([0x3C, 0x00]), 'is not');
+    // Markup a browser draws is stored only as XHTML, under its rules
+    // (review 2026-12-26: a script ran from application/xml).
+    const page = '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/'
+        'xhtml"><body><script>x()</script></body></html>';
+    for (final type in const [
+      'application/xml',
+      'application/elm+xml',
+      'application/signature+xml',
+      null,
+    ]) {
+      refuses(type, text(page), 'stores only as application/xhtml+xml');
+    }
+    refuses(
+      'application/xml',
+      text('<svg xmlns="http://www.w3.org/2000/svg"><script>x</script></svg>'),
+      'stores only as application/xhtml+xml',
+    );
+    refuses(
+      'application/xml',
+      text('<?xml-stylesheet href="https://x/y.xsl"?><a/>'),
+      'processing instruction',
+    );
+    accepts('application/xml', text('<?xml version="1.0"?><library/>'));
+    // HTML stays off the list: it is not XML, and can carry script.
+    refuses('text/html', text(safe), 'which this server does not store');
   });
 
   test('an undeclared file is judged by what its bytes show', () {

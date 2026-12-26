@@ -6,6 +6,7 @@ import 'package:fhirant_server/src/services/file_scanner.dart';
 import 'package:fhirant_server/src/utils/file_data.dart';
 import 'package:fhirant_server/src/utils/file_type.dart';
 import 'package:fhirant_server/src/utils/operation_outcomes.dart';
+import 'package:fhirant_server/src/utils/safe_xhtml.dart';
 import 'package:shelf/shelf.dart';
 
 /// Why a resource's files keep it out of the store: the status, issue code
@@ -37,6 +38,15 @@ typedef FileRefusal = ({int status, fhir.IssueType code, String message});
 ///   underlying issue is resolved."
 /// - With no [scanner] (the phone, or a server started without one) nothing
 ///   is scanned; the types are still checked.
+/// - Every narrative in it (Narrative.div, the only element of type xhtml
+///   in R4B: profiles-types.json and profiles-resources.json, read
+///   2026-12-26), in the resource, its contained resources and anything
+///   else that holds one, must pass [xhtmlProblem] (Grey 2026-12-26).
+///   txt-1 and txt-2 are the parser's already (fhir_r4's FhirXhtml throws
+///   on a narrative that breaks them, so the request is a 400 before it
+///   gets here); what this adds is a narrative that reaches outside the
+///   resource, 422 `business-rule`, this server's own rule. Refused,
+///   never cleaned.
 ///
 /// Call it before a database transaction opens where the stored resource is
 /// already known: a scan is a network round trip, and the store has one
@@ -45,6 +55,8 @@ Future<FileRefusal?> fileRefusal(
   FileScanner? scanner,
   fhir.Resource resource,
 ) async {
+  final narrative = _narrativeRefusal(resource.toJson(), r'$');
+  if (narrative != null) return narrative;
   final files = <({String path, Uint8List bytes})>[];
   for (final file in fileData(resource)) {
     final bytes = file.bytes;
@@ -132,6 +144,35 @@ String _foundMessage(String path, String signature) {
   }
   return 'The file at $path matched the malware signature $signature; it '
       'was not stored';
+}
+
+/// The refusal of the first narrative under [node] (at [path]) that
+/// [xhtmlProblem] refuses, or null.
+FileRefusal? _narrativeRefusal(Object? node, String path) {
+  if (node is Map) {
+    final div = node['div'];
+    if (div is String && node.containsKey('status')) {
+      final problem = xhtmlProblem(div, narrative: true);
+      if (problem != null) {
+        return (
+          status: 422,
+          code: fhir.IssueType.businessRule,
+          message: 'The narrative at ${path.substring(2)}.div is not one '
+              'this server stores: $problem; it was not stored',
+        );
+      }
+    }
+    for (final e in node.entries) {
+      final refused = _narrativeRefusal(e.value, '$path.${e.key}');
+      if (refused != null) return refused;
+    }
+  } else if (node is List) {
+    for (var i = 0; i < node.length; i++) {
+      final refused = _narrativeRefusal(node[i], '$path[$i]');
+      if (refused != null) return refused;
+    }
+  }
+  return null;
 }
 
 /// [refusal] as the reply to a REST interaction.

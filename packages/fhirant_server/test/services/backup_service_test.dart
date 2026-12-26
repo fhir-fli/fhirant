@@ -1,3 +1,6 @@
+// Markup split across string literals: no space belongs between them.
+// ignore_for_file: missing_whitespace_between_adjacent_strings
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -232,6 +235,45 @@ void main() {
         reason: 'a sibling entry failing must not discard $id',
       );
     }
+  });
+
+  test('a restore with no scanner still holds narratives to the rules',
+      () async {
+    // Review 2026-12-26: the phone's restore passes no scanner, and the
+    // narrative and file-type rules used to run only with one.
+    final bundle = jsonEncode({
+      'resourceType': 'Bundle',
+      'type': 'collection',
+      'entry': [
+        {
+          'resource': {
+            'resourceType': 'Observation',
+            'id': 'tracked',
+            'status': 'final',
+            'code': {'text': 'BP'},
+            'text': {
+              'status': 'additional',
+              'div': '<div xmlns="http://www.w3.org/1999/xhtml">'
+                  '<img src="https://tracker.example/p.gif" alt="x"/></div>',
+            },
+          },
+        },
+        {
+          'resource': {'resourceType': 'Patient', 'id': 'kept'},
+        },
+      ],
+    });
+    final result = await BackupService.restore(
+      db,
+      BackupCrypto.encrypt(bundle, 'correct horse battery'),
+      passphrase: 'correct horse battery',
+    );
+    expect(result.saved, 1);
+    expect(result.failures.single, contains('outside the resource'));
+    expect(
+      await db.getResource(fhir.R4ResourceType.Observation, 'tracked'),
+      isNull,
+    );
   });
 
   test('two exports of the same data differ', () async {

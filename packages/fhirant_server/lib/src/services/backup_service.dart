@@ -117,24 +117,22 @@ class BackupService {
         path,
         passphrase,
         withServerState: withServerState,
-        admit: scanner == null
-            ? null
-            : (table, json) async {
-                final fhir.Resource resource;
-                try {
-                  resource = fhir.Resource.fromJsonString(json);
-                } catch (e) {
-                  // Never restored unscanned: a row that does not parse
-                  // cannot have its files found.
-                  failures.add('Left out a $table row that is not a '
-                      'readable resource: $e');
-                  return false;
-                }
-                final why = await _refusal(scanner, resource);
-                if (why == null) return true;
-                failures.add('Left out ${_key(resource)} ($table): $why');
-                return false;
-              },
+        admit: (table, json) async {
+          final fhir.Resource resource;
+          try {
+            resource = fhir.Resource.fromJsonString(json);
+          } catch (e) {
+            // Never restored unscanned: a row that does not parse
+            // cannot have its files found.
+            failures.add('Left out a $table row that is not a '
+                'readable resource: $e');
+            return false;
+          }
+          final why = await _refusal(scanner, resource);
+          if (why == null) return true;
+          failures.add('Left out ${_key(resource)} ($table): $why');
+          return false;
+        },
       );
       return BackupRestoreResult(saved: restored, failures: failures);
     } on BackupUnreadable catch (e) {
@@ -298,15 +296,16 @@ class BackupService {
     var saved = 0;
     final failures = <String>[];
     final refused = <fhir.BundleEntry>{};
-    if (scanner != null) {
-      for (final entry in entries) {
-        final resource = entry.resource;
-        if (resource == null) continue;
-        final why = await _refusal(scanner, resource);
-        if (why == null) continue;
-        refused.add(entry);
-        failures.add('Left out ${_key(resource)}: $why');
-      }
+    // Every record, scanner or none: a restore stores what a save would,
+    // and the narrative and file-type rules need no scanner (review
+    // 2026-12-26: with none, an outside image was restored).
+    for (final entry in entries) {
+      final resource = entry.resource;
+      if (resource == null) continue;
+      final why = await _refusal(scanner, resource);
+      if (why == null) continue;
+      refused.add(entry);
+      failures.add('Left out ${_key(resource)}: $why');
     }
 
     // On a server, each record comes back with who saved it, as the
@@ -347,7 +346,7 @@ class BackupService {
 /// Why [resource]'s files keep it out of a restore, or null when they do
 /// not. Throws [BackupScanUnavailable] when the scanner cannot answer: the
 /// file would otherwise be restored unscanned.
-Future<String?> _refusal(FileScanner scanner, fhir.Resource resource) async {
+Future<String?> _refusal(FileScanner? scanner, fhir.Resource resource) async {
   final refusal = await fileRefusal(scanner, resource);
   if (refusal == null) return null;
   if (refusal.code == fhir.IssueType.transient) {
