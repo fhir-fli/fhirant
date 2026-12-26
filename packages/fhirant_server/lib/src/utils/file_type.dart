@@ -26,7 +26,7 @@ String? fileTypeRefusal(String? declared, Uint8List bytes) {
           'stores (${_listed()})';
     }
     if (!_checks[sniffed]!(bytes)) return _mismatch(sniffed);
-    return _imageRefusal(sniffed, bytes);
+    return _renderedXmlRefusal(sniffed, bytes) ?? _imageRefusal(sniffed, bytes);
   }
   final type = _MediaType.parse(declared);
   final check = type == null ? null : _checks[type.essence];
@@ -44,8 +44,45 @@ String? fileTypeRefusal(String? declared, Uint8List bytes) {
     return _xhtmlRefusal(bytes);
   }
   if (!check(bytes)) return _mismatch(type.essence);
-  return _imageRefusal(type.essence, bytes);
+  return _renderedXmlRefusal(type.essence, bytes) ??
+      _imageRefusal(type.essence, bytes);
 }
+
+/// The namespaces a browser draws, and runs the script of, when it opens
+/// XML: XHTML with a `<script>` ran in Brave from a file served as
+/// application/xml (review 2026-12-26). Markup in them is stored only as
+/// XHTML, under the rules of [xhtmlProblem], never under another XML type.
+const _renderedNamespaces = {
+  'http://www.w3.org/1999/xhtml',
+  'http://www.w3.org/2000/svg',
+  'http://www.w3.org/1998/Math/MathML',
+};
+
+/// Why XML declared (or sniffed) as [type] may not be stored: it holds
+/// markup a browser draws, or a processing instruction, which can load a
+/// stylesheet or a transform from outside. Null for any type but the XML
+/// ones.
+String? _renderedXmlRefusal(String type, Uint8List bytes) {
+  if (!_xmlTypes.contains(type)) return null;
+  final document = XmlDocument.parse(utf8.decode(bytes));
+  for (final node in document.descendants) {
+    if (node is XmlProcessing) {
+      return 'is $type holding the processing instruction '
+          '<?${node.target}?>, which this server does not store';
+    }
+    if (node is XmlElement && _renderedNamespaces.contains(node.namespaceUri)) {
+      return 'is $type holding <${node.name.local}> in ${node.namespaceUri}, '
+          'which this server stores only as application/xhtml+xml';
+    }
+  }
+  return null;
+}
+
+const _xmlTypes = {
+  'application/xml',
+  'application/elm+xml',
+  'application/signature+xml',
+};
 
 const _xhtml = 'application/xhtml+xml';
 

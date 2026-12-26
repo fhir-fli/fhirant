@@ -1,3 +1,6 @@
+// Markup split across string literals: no space belongs between them.
+// ignore_for_file: missing_whitespace_between_adjacent_strings
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -102,6 +105,67 @@ void main() {
             'x</td>'),
       );
       stores(div('<p style="background: url(\'tbl_bck1.png\')">x</p>'));
+    });
+  });
+
+  group("the review's ways round (2026-12-26, each fetched or ran in Brave)",
+      () {
+    test('an address a browser reads differently from RFC 3986', () {
+      for (final src in [
+        r'\\evil.example/x.png',
+        r'/\evil.example/x.png',
+        '/&#9;/evil.example/x.png',
+        'ht&#10;tps://evil.example/x.png',
+        '&#1;//evil.example/x.png',
+        ' //evil.example/x.png',
+      ]) {
+        refuses(div('<img src="$src" alt="x"/>'), 'outside the resource');
+      }
+    });
+
+    test('a processing instruction before the root', () {
+      const pi = '<?xml-stylesheet type="text/css" href="http://evil/x.css"?>';
+      refuses('$pi${div('x')}', 'processing instruction');
+      refuses(
+        '$pi<html xmlns="http://www.w3.org/1999/xhtml"><body>x</body></html>',
+        'processing instruction',
+      );
+      stores('<?xml version="1.0" encoding="UTF-8"?>${div('x')}');
+    });
+
+    test('a quoted url() holding a closing bracket', () {
+      refuses(
+        div('<p style="background:url(\'//evil.example/a)\')">x</p>'),
+        'outside the resource',
+      );
+      refuses(
+        div('<p style=\'background:url("https://evil.example/a)")\'>x</p>'),
+        'outside the resource',
+      );
+      refuses(
+        div('<p style="background:url(/*x*/https://evil.example/a)">x</p>'),
+        'CSS comment',
+      );
+    });
+
+    test('a script link spelled with a tab, or on an area', () {
+      refuses(
+        div('<a href="java&#9;script:alert(1)">x</a>'),
+        'runs something',
+      );
+      refuses(
+        div('<map name="m"><area href="javascript:alert(1)"/></map>'),
+        'runs something',
+      );
+      refuses(
+        div('<a href="data:text/html,&lt;b&gt;">x</a>'),
+        'runs something',
+      );
+      stores(div('<a href="ftp://ftp.ihe.net/x.xml">IHE</a>'));
+      stores(
+        div('<a href="urn:uuid:0d9e4b17-55aa-4f0c-8e6b-a1c2d3e4f5a6">x</a>'),
+      );
+      stores(div('<a href="mailto:ward@example.org">ward</a>'));
     });
   });
 

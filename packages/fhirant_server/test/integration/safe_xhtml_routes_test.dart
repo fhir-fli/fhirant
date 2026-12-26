@@ -1,3 +1,5 @@
+// Markup split across string literals: no space belongs between them.
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -215,6 +217,32 @@ void main() {
       expect(status, 422);
       expect(await kept('Observation', 'o3'), isFalse);
       expect(await kept('Observation', 'o4'), isFalse);
+    });
+
+    test('a create or a batch entry is held to them too', () async {
+      final (created, _) = await send(
+        'POST',
+        '/Observation',
+        observation(div('<img src="https://t.example/p.gif" alt="x"/>')),
+      );
+      expect(created, 422);
+      final (status, body) = await send('POST', '/', {
+        'resourceType': 'Bundle',
+        'type': 'batch',
+        'entry': [
+          {
+            'resource': observation(
+              div('<img src="https://t.example/p.gif" alt="x"/>'),
+              id: 'o6',
+            ),
+            'request': {'method': 'PUT', 'url': 'Observation/o6'},
+          },
+        ],
+      });
+      expect(status, 200, reason: '$body');
+      final entry = (body['entry'] as List).single as Map;
+      expect((entry['response'] as Map)['status'], startsWith('422'));
+      expect(await kept('Observation', 'o6'), isFalse);
     });
 
     test('a PATCH cannot write one in', () async {

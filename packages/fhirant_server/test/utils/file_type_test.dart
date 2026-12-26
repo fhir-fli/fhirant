@@ -1,3 +1,6 @@
+// Markup split across string literals: no space belongs between them.
+// ignore_for_file: missing_whitespace_between_adjacent_strings
+
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -197,6 +200,29 @@ void main() {
     }
     refuses('application/xhtml+xml; charset=iso-8859-1', text(safe), 'UTF-8');
     refuses('application/xhtml+xml', bytes([0x3C, 0x00]), 'is not');
+    // Markup a browser draws is stored only as XHTML, under its rules
+    // (review 2026-12-26: a script ran from application/xml).
+    const page = '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/'
+        'xhtml"><body><script>x()</script></body></html>';
+    for (final type in const [
+      'application/xml',
+      'application/elm+xml',
+      'application/signature+xml',
+      null,
+    ]) {
+      refuses(type, text(page), 'stores only as application/xhtml+xml');
+    }
+    refuses(
+      'application/xml',
+      text('<svg xmlns="http://www.w3.org/2000/svg"><script>x</script></svg>'),
+      'stores only as application/xhtml+xml',
+    );
+    refuses(
+      'application/xml',
+      text('<?xml-stylesheet href="https://x/y.xsl"?><a/>'),
+      'processing instruction',
+    );
+    accepts('application/xml', text('<?xml version="1.0"?><library/>'));
     // HTML stays off the list: it is not XML, and can carry script.
     refuses('text/html', text(safe), 'which this server does not store');
   });

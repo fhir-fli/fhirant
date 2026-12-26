@@ -203,8 +203,17 @@ Future<Response> _processTransaction(
     // a round trip to clamd, and the store has one connection. A refusal
     // fails the whole Bundle, as any failing entry does.
     for (var i = 0; i < bundle.entry!.length; i++) {
-      final resource = bundle.entry![i].resource;
-      if (resource == null) continue;
+      final sent = bundle.entry![i].resource;
+      if (sent == null) continue;
+      // Checked as it will be stored: a narrative's link or image to
+      // another entry by its urn:uuid becomes that entry's reference first
+      // (_resolveNarrativeLinks), so `<img src="urn:uuid:...">` of a Binary
+      // in the Bundle is an image inside the record, not outside it.
+      final resource = urnMap.isEmpty
+          ? sent
+          : fhir.Resource.fromJson(
+              _resolveUrnReferences(sent.toJson(), urnMap),
+            );
       final refused = await fileRefusal(fileScanner, resource);
       if (refused != null) {
         failedIndex = i;
