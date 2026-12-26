@@ -11,12 +11,20 @@ void main() {
   late FhirAntDb testDb;
   late Handler handler;
   late String authToken;
+  // Deleting a patient and adding an organization are an
+  // administrator's (auth/role_scopes.dart, Grey 2026-12-26).
+  late String adminToken;
 
   setUp(() async {
     final server = await createTestServer();
     testDb = server.db;
     handler = server.handler;
     authToken = await issueTestToken(testDb);
+    adminToken = await issueTestToken(
+      testDb,
+      username: 'admin',
+      role: 'admin',
+    );
   });
 
   tearDown(() async {
@@ -179,7 +187,7 @@ void main() {
         testRequest(
           'DELETE',
           '/Patient/test-delete-abc',
-          authToken: authToken,
+          authToken: adminToken,
         ),
       );
 
@@ -259,7 +267,7 @@ void main() {
         testRequest(
           'DELETE',
           '/Patient?name=CondDelUnique',
-          authToken: authToken,
+          authToken: adminToken,
         ),
       );
 
@@ -294,7 +302,7 @@ void main() {
         testRequest(
           'DELETE',
           '/Patient?name=CondDelMulti',
-          authToken: authToken,
+          authToken: adminToken,
         ),
       );
 
@@ -324,7 +332,7 @@ void main() {
         testRequest(
           'DELETE',
           '/Patient',
-          authToken: authToken,
+          authToken: adminToken,
         ),
       );
 

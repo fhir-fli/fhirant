@@ -1,7 +1,7 @@
 import 'package:fhirant_server/src/utils/smart_scopes.dart';
 
 /// The roles an account can hold.
-const validRoles = {'admin', 'clinician', 'readonly'};
+const validRoles = {'admin', 'clinician', 'registration', 'readonly'};
 
 /// Why [rawScopes] is not a list of SMART scopes, or null when it is.
 /// Shared by registration and the scope change (REVIEW-2026-09-17 A14).

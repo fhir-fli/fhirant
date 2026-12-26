@@ -109,7 +109,11 @@ Future<Response> patchResourceHandler(
         );
       }
 
-      final storeRefused = storeRefusal(Principal.of(request), patchedResource);
+      final storeRefused = await storeRefusal(
+        Principal.of(request),
+        patchedResource,
+        db: dbInterface,
+      );
       if (storeRefused != null) return storeRefused;
       // The patched resource, not the patch: a JSON Patch carries a file as
       // a base64 string inside JSON, which no scanner reads as the file.

@@ -194,7 +194,7 @@ void main() {
       expect(still.statusCode, 200, reason: still.body);
     });
 
-    test("an app's token, which owns none, makes none", () {
+    test("an app's token, which owns none, makes none", () async {
       final app = Principal(
         userId: -1,
         username: 'app',
@@ -203,13 +203,56 @@ void main() {
         clientId: 'app',
       );
       expect(
-        storeRefusal(
+        (await storeRefusal(
           app,
           Subscription.fromJson(liveSubscription()),
+          db: db,
           creating: true,
-        )?.statusCode,
+        ))
+            ?.statusCode,
         403,
       );
+    });
+
+    test("deletes its own and no one else's", () async {
+      // A phone deletes a person's live Subscription when they sign out
+      // (sync/live_client.dart), whatever their role: a clinician holds no
+      // d on Subscription (auth/role_scopes.dart).
+      final nurses = await create(nurse, liveSubscription());
+      final mine = await create(reader, liveSubscription());
+      final theirs = await http.delete(
+        at('Subscription/${nurses['id']}'),
+        headers: as(reader),
+      );
+      expect(theirs.statusCode, 403, reason: theirs.body);
+      final own = await http.delete(
+        at('Subscription/${mine['id']}'),
+        headers: as(reader),
+      );
+      expect(own.statusCode, 204, reason: own.body);
+      // Nor as a Bundle entry, which the owner check covers too.
+      final entry = await http.post(
+        at(''),
+        headers: as(reader),
+        body: jsonEncode({
+          'resourceType': 'Bundle',
+          'type': 'transaction',
+          'entry': [
+            {
+              'request': {
+                'method': 'DELETE',
+                'url': 'Subscription/${nurses['id']}',
+              },
+            },
+          ],
+        }),
+      );
+      expect(entry.statusCode, 403, reason: entry.body);
+      final still = await http.get(
+        at('Subscription/${nurses['id']}'),
+        headers: as(nurse),
+      );
+      expect(still.statusCode, 200, reason: still.body);
     });
 
     test('changes no Subscription, its own included', () async {

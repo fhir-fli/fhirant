@@ -427,7 +427,9 @@ void main() {
           clientId: 'my-app',
           userId: 1,
           redirectUri: 'http://app/cb',
-          scope: 'user/*.*',
+          // A clinician asking for every type is given their list
+          // (auth/role_scopes.dart, Grey 2026-12-26).
+          scope: any(named: 'scope', that: clinicianAskingForAll),
           codeChallenge: pkceFields['code_challenge'],
           codeChallengeMethod: 'S256',
           expiresAt: any(named: 'expiresAt'),
@@ -520,7 +522,9 @@ void main() {
           clientId: 'my-app',
           userId: 1,
           redirectUri: 'http://app/cb',
-          scope: 'user/*.*',
+          // A clinician asking for every type is given their list
+          // (auth/role_scopes.dart, Grey 2026-12-26).
+          scope: any(named: 'scope', that: clinicianAskingForAll),
           codeChallenge: 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
           codeChallengeMethod: 'S256',
           expiresAt: any(named: 'expiresAt'),
@@ -653,3 +657,18 @@ void main() {
     verify(() => mockDb.lockAccount(1, any())).called(1);
   });
 }
+
+/// What a clinician asking for `user/*.*` is given: reads of every type
+/// and changes to their list, never changes to every type
+/// (auth/role_scopes.dart, Grey 2026-12-26).
+final Matcher clinicianAskingForAll = predicate<String>(
+  (scope) {
+    final granted = scope.split(' ');
+    return granted.contains('user/*.rs') &&
+        granted.contains('user/Observation.cud') &&
+        granted.contains('user/Patient.cu') &&
+        !granted.contains('user/*.*') &&
+        !granted.any((s) => s.startsWith('user/Organization.'));
+  },
+  'the clinician list',
+);

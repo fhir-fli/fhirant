@@ -1,3 +1,4 @@
+import 'package:fhirant_server/src/auth/role_scopes.dart';
 import 'package:fhirant_server/src/utils/smart_scopes.dart';
 import 'package:test/test.dart';
 
@@ -64,9 +65,12 @@ void main() {
       expect(scopes, equals(['system/*.*']));
     });
 
-    test('clinician gets user/*.*', () {
+    // Grey 2026-12-26: a clinician holds a list, not user/*.*
+    // (auth/role_scopes.dart; test/auth/role_scopes_test.dart).
+    test('clinician gets the clinician list', () {
       final scopes = SmartScopeEnforcer.defaultScopesForRole('clinician');
-      expect(scopes, equals(['user/*.*']));
+      expect(scopes, equals(clinicianScopes));
+      expect(scopes, isNot(contains('user/*.*')));
     });
 
     test('readonly gets user/*.rs', () {

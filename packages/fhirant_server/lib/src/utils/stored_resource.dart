@@ -1,6 +1,7 @@
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart';
+import 'package:fhirant_server/src/live/live_updates.dart';
 import 'package:fhirant_server/src/utils/operation_outcomes.dart';
 import 'package:fhirant_server/src/utils/patient_scope.dart';
 import 'package:shelf/shelf.dart';
@@ -54,6 +55,15 @@ final class StoredOutsideCompartment extends StoredLookup {
   final String permission;
 }
 
+/// The resource is a live-update Subscription another person or phone
+/// owns, and the caller, who may not delete Subscriptions, may delete only
+/// their own ([lookupStoredFor]).
+final class StoredNotOwned extends StoredLookup {
+  const StoredNotOwned(this.resourceType, this.id);
+  final String resourceType;
+  final String id;
+}
+
 /// Looks up `[resourceType]/[id]` for the caller of [request]:
 /// [lookupStoredFor] with the request's principal.
 Future<StoredLookup> lookupStored(
@@ -102,6 +112,18 @@ Future<StoredLookup> lookupStoredFor(
         )) {
       return StoredOutsideCompartment(resourceType, id, patientId, permission);
     }
+    // A person who may not delete Subscriptions still deletes the live
+    // one they made (mayDeleteOwnLiveSubscription), when they sign out on
+    // a phone: theirs, recorded at its making, and no one else's.
+    if (permission == 'd' &&
+        resource is fhir.Subscription &&
+        principal != null &&
+        !principal.may('Subscription', 'd')) {
+      final owner = await LiveUpdates.ownerKey(dbInterface, principal);
+      if (owner == null || await dbInterface.liveOwnerOf(id) != owner) {
+        return StoredNotOwned(resourceType, id);
+      }
+    }
   }
   return StoredFound(type, resource);
 }
@@ -115,6 +137,10 @@ Response lookupRefusal(StoredLookup lookup) => switch (lookup) {
         invalidTypeOutcome(resourceType),
       StoredAbsent(:final resourceType, :final id) =>
         notFoundOutcome('$resourceType/$id'),
+      StoredNotOwned(:final resourceType, :final id) => forbidden(
+          '$resourceType/$id is not your own live-update Subscription; '
+          'deleting it requires d on Subscription.',
+        ),
       StoredOutsideCompartment(
         :final resourceType,
         :final id,

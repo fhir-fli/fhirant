@@ -251,19 +251,8 @@ class LiveUpdates {
     String topic = topicUrl,
   }) async {
     if (principal == null) return;
-    final String owner;
-    if (principal.userId < 0) {
-      final clientId = principal.clientId;
-      if (clientId == null || principal.role != deviceRole) return;
-      owner = deviceOwner(clientId, topic);
-    } else {
-      final account = await db.getUserById(principal.userId);
-      if (account == null) return;
-      owner = jsonEncode({
-        'sub': account.accountKey,
-        if (principal.clientId != null) 'client_id': principal.clientId,
-      });
-    }
+    final owner = await ownerKey(db, principal, topic: topic);
+    if (owner == null) return;
     await db.setLiveOwner(subscriptionId, owner);
     if (await db.liveOwnerOf(subscriptionId) != owner) return;
     // One per person per phone: the one made last stands, and any made
@@ -278,6 +267,27 @@ class LiveUpdates {
       await db.deleteResource(fhir.R4ResourceType.Subscription, other);
       await forget(other);
     }
+  }
+
+  /// The owner [principal] is recorded as ([recordOwner]): the person's
+  /// account and the phone they signed in on, or a device signed in as
+  /// itself on [topic]; null for any other caller, who owns none.
+  static Future<String?> ownerKey(
+    FhirAntDb db,
+    Principal principal, {
+    String topic = topicUrl,
+  }) async {
+    if (principal.userId < 0) {
+      final clientId = principal.clientId;
+      if (clientId == null || principal.role != deviceRole) return null;
+      return deviceOwner(clientId, topic);
+    }
+    final account = await db.getUserById(principal.userId);
+    if (account == null) return null;
+    return jsonEncode({
+      'sub': account.accountKey,
+      if (principal.clientId != null) 'client_id': principal.clientId,
+    });
   }
 
   /// The owner recorded for a device, [clientId], on [topic]: one

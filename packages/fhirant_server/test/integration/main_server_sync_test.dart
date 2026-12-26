@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:drift/native.dart';
@@ -8,6 +9,8 @@ import 'package:fhirant_crypto/fhirant_crypto.dart'
     show certificateDer, generateTlsIdentity;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/device_identity.dart';
+import 'package:fhirant_server/src/auth/request_authorization.dart'
+    show personIdSystem;
 import 'package:fhirant_server/src/fhirant_server.dart';
 import 'package:fhirant_server/src/sync/audit_forwarder.dart';
 import 'package:fhirant_server/src/sync/decide.dart';
@@ -230,11 +233,15 @@ void main() {
 
   /// Registers [phone], lets it ask for its people (a sync that stops at
   /// the sign-in), and approves [approved] of them (all when null).
-  Future<void> enrol(_Phone phone, {List<PhonePerson>? approved}) async {
+  Future<void> enrol(
+    _Phone phone, {
+    List<PhonePerson>? approved,
+    String role = 'clinician',
+  }) async {
     await register(phone);
     await expectLater(startSync(phone), throwsA(isA<PersonSignInFailure>()));
     for (final p in approved ?? phone.people) {
-      await approve(phone, p);
+      await approve(phone, p, role: role);
     }
   }
 
@@ -297,6 +304,96 @@ void main() {
     expect((await read(b.db, 'p1'))!['name'], [
       {'family': 'Okello'},
     ]);
+  });
+
+  test(
+      "a clinician's phone syncs up every record Scarab writes, and their "
+      'own staff records', () async {
+    // Scarab's demo records (test/fixtures/README.md) and the Practitioner
+    // and PractitionerRole a phone writes when someone joins it
+    // (Scarab session.dart, _practitionerFor and _saveRole). A clinician
+    // holds a list, not user/*.* (auth/role_scopes.dart, Grey
+    // 2026-12-26): every one of these must still go up.
+    final records = <fhir.Resource>[
+      for (final file in [
+        'test/fixtures/scarab_demo_patient.json',
+        'test/fixtures/scarab_demo_patients.json',
+      ])
+        for (final e in (jsonDecode(File(file).readAsStringSync())
+            as Map<String, dynamic>)['entry'] as List)
+          fhir.Resource.fromJson(
+            (e as Map<String, dynamic>)['resource'] as Map<String, dynamic>,
+          ),
+      fhir.Practitioner.fromJson({
+        'resourceType': 'Practitioner',
+        'id': 'amina',
+        'identifier': [
+          {'system': personIdSystem, 'value': _amina.id},
+        ],
+        'active': true,
+        'name': [
+          {'text': _amina.name},
+        ],
+      }),
+      fhir.PractitionerRole.fromJson({
+        'resourceType': 'PractitionerRole',
+        'id': 'amina-role',
+        'practitioner': {'reference': 'Practitioner/amina'},
+        'code': [
+          {'text': 'Nurse'},
+        ],
+      }),
+    ];
+    final types = {for (final r in records) r.resourceTypeString};
+    // The 15 types in Scarab's demo patient and the two in its patient
+    // list (Patient, RelatedPerson; Patient is in both), and the two
+    // staff records.
+    expect(types, hasLength(18));
+    expect(types, containsAll(['Observation', 'Practitioner', 'Task']));
+    final a = await newPhone();
+    await enrol(a);
+    for (final r in records) {
+      await runZoned(
+        () => a.db.saveResource(r),
+        zoneValues: {savedByZoneKey: _amina.id},
+      );
+    }
+    final job = await syncNow(a);
+    expect(job.error, isNull);
+    // Five of Scarab's radiology reports carry their text as a text/html
+    // file (DiagnosticReport.presentedForm), a type this server does not
+    // store (utils/file_type.dart): they wait on the phone, refused, and
+    // are reported. Nothing else is held back. Found 2026-12-26; not a
+    // matter of who may write what.
+    final html = {
+      for (final r in records)
+        if (r is fhir.DiagnosticReport &&
+            (r.presentedForm ?? const <fhir.Attachment>[])
+                .any((f) => f.contentType?.valueString == 'text/html'))
+          'DiagnosticReport/${r.id}',
+    };
+    expect(html, hasLength(5));
+    expect(job.report.failures, isEmpty);
+    expect(job.report.retryLater, isEmpty);
+    expect(
+      {for (final w in job.report.waiting) w.split(':').first},
+      html,
+    );
+    expect(
+      job.report.waiting,
+      everyElement(endsWith('the level above refused it (422)')),
+    );
+    final missing = [
+      for (final r in records)
+        if (await mainServerDb.getResource(
+              fhir.R4ResourceType.fromString(r.resourceTypeString)!,
+              r.id!.valueString!,
+            ) ==
+            null)
+          '${r.resourceTypeString}/${r.id}',
+    ];
+    expect(missing.toSet(), html);
+    expect(job.report.writtenToPeer, records.length - html.length);
   });
 
   test('when a sync with the main server last completed, read offline',
@@ -638,7 +735,8 @@ void main() {
 
     test('kept on a delete', () async {
       final a = await newPhone();
-      await enrol(a);
+      // Deleting a patient is an administrator's (auth/role_scopes.dart).
+      await enrol(a, role: 'admin');
       await save(a.db, {'id': 'ld'});
       await syncNow(a);
       await runZoned(

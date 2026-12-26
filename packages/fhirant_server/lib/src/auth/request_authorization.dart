@@ -36,6 +36,7 @@ class Principal {
     this.patientId,
     this.clientId,
     this.forwardsAuditTo,
+    this.personId,
   }) : _parsed = scopes.map(SmartScope.parse).whereType<SmartScope>().toList();
 
   /// The caller the middleware put on the request, or null when nothing
@@ -66,6 +67,9 @@ class Principal {
       forwardsAuditTo: authUser[auditForwarderReceiverKey] is String
           ? authUser[auditForwarderReceiverKey] as String
           : null,
+      personId: authUser['person_id'] is String
+          ? authUser['person_id'] as String
+          : null,
     );
   }
 
@@ -88,6 +92,11 @@ class Principal {
   /// logs (OAuthClient.auditForwarder), this server's own device id, which
   /// no AuditEvent it sends may name; null for every other caller.
   final String? forwardsAuditTo;
+
+  /// The person this caller is, their one id on every phone
+  /// (`urn:uuid:...`, auth/person_grant.dart), when the account is a
+  /// person's; null for every other caller.
+  final String? personId;
 
   final List<SmartScope> _parsed;
 
@@ -280,6 +289,7 @@ Response? authorizeRequest(
         resourceType != '_search') {
       if (!principal.may(resourceType, permission) &&
           !mayCreateOwnLiveSubscription(principal, method, path) &&
+          !mayDeleteOwnLiveSubscription(principal, method, path) &&
           !mayWatchAsDevice(principal, method, path)) {
         return forbidden('Insufficient scope for $permission on $resourceType');
       }
@@ -312,6 +322,28 @@ bool mayCreateOwnLiveSubscription(
   final bare = path.startsWith('/') ? path.substring(1) : path;
   return method.toUpperCase() == 'POST' &&
       bare.replaceFirst(RegExp(r'/+$'), '') == 'Subscription' &&
+      principal.may('Subscription', 'r');
+}
+
+/// Whether [principal], who may not delete Subscriptions, may still ask to
+/// delete one by `DELETE [base]/Subscription/[id]` ([method], [path]): a
+/// person who may read Subscriptions, for the live-update one they made,
+/// which a phone deletes when the person signs out on it
+/// (sync/live_client.dart). Which one is theirs is checked against the
+/// owner recorded at its making ([lookupStoredFor], StoredNotOwned).
+bool mayDeleteOwnLiveSubscription(
+  Principal principal,
+  String method,
+  String path,
+) {
+  final parts = (path.startsWith('/') ? path.substring(1) : path)
+      .replaceFirst(RegExp(r'/+$'), '')
+      .split('/');
+  return method.toUpperCase() == 'DELETE' &&
+      parts.length == 2 &&
+      parts[0] == 'Subscription' &&
+      parts[1].isNotEmpty &&
+      principal.userId >= 0 &&
       principal.may('Subscription', 'r');
 }
 
@@ -348,12 +380,16 @@ bool mayWatchAsDevice(Principal principal, String method, String path) {
 /// [creating] is true for a create: an account that may not create
 /// Subscriptions creates its own live-update one and nothing else
 /// ([mayCreateOwnLiveSubscription]).
-Response? storeRefusal(
+Future<Response?> storeRefusal(
   Principal? principal,
   fhir.Resource resource, {
+  required FhirAntDb db,
   bool creating = false,
-}) {
+}) async {
   if (principal == null) return null;
+  final records =
+      await _recordRefusal(principal, resource, db, creating: creating);
+  if (records != null) return forbidden(records);
   if (resource is fhir.AuditEvent) {
     final refused = auditFeedRefusal(principal, resource);
     if (refused != null) return forbidden(refused);
@@ -404,6 +440,145 @@ Response? storeRefusal(
     );
   }
   return null;
+}
+
+/// The identifier system of a person's id (`urn:uuid:...`) on their
+/// Practitioner. R4B Identifier.value, comment (profiles-types.json): "If
+/// the value is a full URI, then the system SHALL be urn:ietf:rfc:3986."
+/// Scarab writes it so (PersonId.identifier).
+const personIdSystem = 'urn:ietf:rfc:3986';
+
+/// Why [principal], who is not system authority, may not store [resource]
+/// as it is, or null (role_scopes.dart, Grey 2026-12-26). [creating]: a
+/// create, whose id the server assigns, so nothing stored is replaced.
+/// - a Patient whose links to other Patient records differ in any way
+///   from the stored one's. R4B Patient.link (profiles-resources.json):
+///   "Link to another patient resource that concerns the same actual
+///   patient." Linking or unlinking merges or splits patients, a data
+///   manager's or supervisor's act (OpenEvidence 2026-12-26; HL7 RBAC R2
+///   Table 8, master patient index, PAD-021);
+/// - a Practitioner that is not the caller's own (carrying their person
+///   id and no one else's), that was someone else's, or that is a second
+///   one carrying their id;
+/// - a PractitionerRole whose practitioner is not the caller's own
+///   Practitioner, or that was someone else's.
+Future<String?> _recordRefusal(
+  Principal principal,
+  fhir.Resource resource,
+  FhirAntDb db, {
+  required bool creating,
+}) async {
+  if (principal.isSystem) return null;
+  final id = resource.id?.valueString;
+  Future<fhir.Resource?> stored(fhir.R4ResourceType type) async =>
+      creating || id == null ? null : db.getResource(type, id);
+  switch (resource) {
+    case fhir.Patient():
+      final before = await stored(fhir.R4ResourceType.Patient);
+      final was = before is fhir.Patient ? _linksOf(before) : <String>[];
+      if (!_sameLinks(_linksOf(resource), was)) {
+        return 'Linking or unlinking patient records (Patient.link) merges '
+            "or splits patients; it is an administrator's to do.";
+      }
+    case fhir.Practitioner():
+      final before = await stored(fhir.R4ResourceType.Practitioner);
+      if (!_isOwnPractitioner(resource, principal) ||
+          (before is fhir.Practitioner &&
+              !_isOwnPractitioner(before, principal))) {
+        return 'A person writes only their own Practitioner record, the one '
+            "carrying their person id ($personIdSystem) and no one else's; "
+            "anyone else's is an administrator's to change.";
+      }
+      final person = principal.personId!;
+      final carrying = await db.search(
+        resourceType: fhir.R4ResourceType.Practitioner,
+        searchParameters: {
+          'identifier': ['$personIdSystem|$person'],
+        },
+      );
+      if (carrying.any((p) => creating || p.id?.valueString != id)) {
+        return 'A person has one Practitioner record, and one carrying '
+            'their person id is kept already; change that one.';
+      }
+    case fhir.PractitionerRole():
+      final before = await stored(fhir.R4ResourceType.PractitionerRole);
+      if (!await _namesOwnPractitioner(resource, principal, db) ||
+          (before is fhir.PractitionerRole &&
+              !await _namesOwnPractitioner(before, principal, db))) {
+        return 'A person writes only their own PractitionerRole, the one '
+            "whose practitioner is their own Practitioner; anyone else's is "
+            "an administrator's to change.";
+      }
+    default:
+      return null;
+  }
+  return null;
+}
+
+/// Each of [patient]'s links, whole, as canonical JSON: every element and
+/// extension a link holds counts (other.reference or other.identifier,
+/// type, modifierExtension).
+List<String> _linksOf(fhir.Patient patient) => [
+      for (final link in patient.link ?? <fhir.PatientLink>[])
+        jsonEncode(_canonical(link.toJson())),
+    ]..sort();
+
+/// [value] with every map's keys in order, so equal content encodes alike.
+Object? _canonical(Object? value) => switch (value) {
+      final Map<dynamic, dynamic> map => {
+          for (final key in map.keys.map((k) => '$k').toList()..sort())
+            key: _canonical(map[key]),
+        },
+      final List<dynamic> list => [for (final v in list) _canonical(v)],
+      _ => value,
+    };
+
+bool _sameLinks(List<String> a, List<String> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+/// Whether [practitioner] carries [principal]'s person id and no other
+/// value under [personIdSystem]: one person's record, theirs.
+bool _isOwnPractitioner(fhir.Practitioner practitioner, Principal principal) {
+  final person = principal.personId;
+  if (person == null) return false;
+  final ids = [
+    for (final i in practitioner.identifier ?? <fhir.Identifier>[])
+      if (i.system?.valueString == personIdSystem) i.value?.valueString,
+  ];
+  return ids.isNotEmpty && ids.every((v) => v == person);
+}
+
+/// The id a reference to a Practitioner names: `Practitioner/[id]`, with
+/// or without a base before it and a `/_history/[vid]` after it; null for
+/// anything else.
+String? _practitionerIdOf(String reference) {
+  final parts = reference.split('/');
+  final at = parts.lastIndexOf('Practitioner');
+  if (at < 0 || at + 1 >= parts.length) return null;
+  final rest = parts.sublist(at + 2);
+  if (rest.isNotEmpty && !(rest.length == 2 && rest[0] == '_history')) {
+    return null;
+  }
+  return parts[at + 1].isEmpty ? null : parts[at + 1];
+}
+
+Future<bool> _namesOwnPractitioner(
+  fhir.PractitionerRole role,
+  Principal principal,
+  FhirAntDb db,
+) async {
+  final reference = role.practitioner?.reference?.valueString;
+  final id = reference == null ? null : _practitionerIdOf(reference);
+  if (id == null) return false;
+  final practitioner =
+      await db.getResource(fhir.R4ResourceType.Practitioner, id);
+  return practitioner is fhir.Practitioner &&
+      _isOwnPractitioner(practitioner, principal);
 }
 
 /// A 403 with an OperationOutcome, `application/fhir+json`.
