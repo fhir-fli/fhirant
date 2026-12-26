@@ -196,7 +196,8 @@ class FhirAntDb extends FhirDb {
     final id = saved.id?.valueString;
     final version = saved.meta?.versionId?.valueString;
     if (id == null || version == null) return;
-    await setVersionSaver('${saved.resourceType.name}/$id', version, person);
+    await setVersionSaver(
+        '${saved.resourceType.toString()}/$id', version, person);
   }
 
   /// Records [personId] as the saver of version [versionId] of
@@ -2068,7 +2069,7 @@ class FhirAntDb extends FhirDb {
     final wanted = [
       for (final r in resourcesList)
         if (r.id?.valueString != null)
-          (r.resourceType.name, r.id!.valueString!),
+          (r.resourceType.toString(), r.id!.valueString!),
     ];
     if (wanted.isEmpty) return {};
     // Row values against the primary key (resource_type, id): a lookup per
@@ -2113,7 +2114,7 @@ class FhirAntDb extends FhirDb {
     Map<String, dynamic>? tombstoneMeta,
   }) =>
       transaction(() async {
-        final type = resourceType.name;
+        final type = resourceType.toString();
         final present = await customSelect(
           'SELECT 1 FROM resources WHERE resource_type = ? AND id = ?',
           variables: [Variable.withString(type), Variable.withString(id)],
@@ -2200,9 +2201,10 @@ class FhirAntDb extends FhirDb {
     return transaction(() async {
       final deleted = await delete();
       if (deleted) {
-        final version = await latestVersionId(resourceType.name, id);
+        final version = await latestVersionId(resourceType.toString(), id);
         if (version != null) {
-          await setVersionSaver('${resourceType.name}/$id', version, person);
+          await setVersionSaver(
+              '${resourceType.toString()}/$id', version, person);
         }
       }
       return deleted;

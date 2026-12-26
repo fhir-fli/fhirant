@@ -297,7 +297,7 @@ Future<Response> _processTransaction(
                 when op.method != fhir.HTTPVerb.gET &&
                     op.method != fhir.HTTPVerb.hEAD)
               (
-                key: '${op.resourceType.name}/${op.resourceId}',
+                key: '${op.resourceType.toString()}/${op.resourceId}',
                 versionId:
                     op.notifiableResource?.meta?.versionId?.valueString ??
                         op.tombstoneVersionId,
