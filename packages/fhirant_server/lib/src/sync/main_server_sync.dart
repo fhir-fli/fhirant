@@ -628,8 +628,12 @@ class MainServerSync {
   /// [PersonSignInReason.signedOut]: a person reaches the main server only
   /// while signed in (Grey 2026-12-18). Made for Tremulator's messaging
   /// (tremulator docs/F01-PLAN.md, Grey 2026-12-25: "yes"). Close it when
-  /// done. Throws [ArgumentError] for an address that is not a main
-  /// server's.
+  /// done.
+  ///
+  /// It notes sign-outs from when it is made, so pass the person signed in
+  /// now, as [startAsPeople]'s callers do: one signed out before the call
+  /// is not caught by it. Throws [ArgumentError] for an address that is
+  /// not a main server's.
   MainServerAccess access({
     required String mainServer,
     String? certificate,
@@ -765,13 +769,21 @@ class MainServerSync {
     final at = _now();
     try {
       final grant = await personGrantAt(client, base, identity, person);
-      if (!_forgottenSince(mark, person.id)) {
-        _kept[key] = (
-          token: grant.token,
-          scopes: grant.scopes,
-          until: at.add(grant.lifetime),
+      // A sign-out that came while the grant was on its way: the token is
+      // neither kept nor handed on (fhirant session review of #212: a
+      // caller of [access] would otherwise get a token for someone just
+      // signed out).
+      if (_forgottenSince(mark, person.id)) {
+        throw PersonSignInFailure(
+          '${person.name} signed out of this phone',
+          reason: PersonSignInReason.signedOut,
         );
       }
+      _kept[key] = (
+        token: grant.token,
+        scopes: grant.scopes,
+        until: at.add(grant.lifetime),
+      );
       return grant.token;
     } on PersonSignInFailure {
       _kept.remove(key);

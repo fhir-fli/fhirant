@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -30,20 +31,35 @@ const _okot = PhonePerson(
   name: 'Okot Ojok',
 );
 
-/// Counts the phone's requests to the main server's token endpoint.
+/// Counts the phone's requests to the main server's token endpoint, and
+/// holds each token answer until [gate], when set, completes.
 class _Counting extends http.BaseClient {
-  _Counting(this.inner, this.paths);
+  _Counting(this.inner, this.paths, this.gates);
   final http.Client inner;
   final List<String> paths;
+  final _Gates gates;
 
   @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) {
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
     paths.add(request.url.path);
-    return inner.send(request);
+    final answer = await inner.send(request);
+    final gate = gates.token;
+    if (gate != null && request.url.path.endsWith('/token')) {
+      gates.held.complete();
+      await gate.future;
+    }
+    return answer;
   }
 
   @override
   void close() => inner.close();
+}
+
+/// A hold on the main server's token answers: set [token] to hold the next
+/// one; [held] completes once one is held.
+class _Gates {
+  Completer<void>? token;
+  Completer<void> held = Completer<void>();
 }
 
 void main() {
@@ -94,6 +110,7 @@ void main() {
   Future<(MainServerSync, FhirAntDb)> newPhone({
     List<String>? paths,
     DateTime Function()? now,
+    _Gates? gates,
   }) async {
     final db = FhirAntDb(NativeDatabase.memory());
     await db.initialize();
@@ -111,6 +128,7 @@ void main() {
       client: (certificate) => _Counting(
         AuditForwarder.pinnedClient(certificate),
         paths ?? [],
+        gates ?? _Gates(),
       ),
       now: now,
     );
@@ -267,6 +285,30 @@ void main() {
     final again = accessFor(sync, _amina);
     addTearDown(again.close);
     expect(await again.token(), isNotEmpty);
+  });
+
+  test('a sign-out while the token is on its way: the token is not handed on',
+      () async {
+    final gates = _Gates();
+    final (sync, db) = await newPhone(gates: gates);
+    await enrol(sync, db, _amina);
+    final access = accessFor(sync, _amina);
+    addTearDown(access.close);
+    gates.token = Completer<void>();
+    final asked = access.token();
+    await gates.held.future;
+    sync.forget(_amina.id);
+    gates.token!.complete();
+    await expectLater(
+      asked,
+      throwsA(
+        isA<PersonSignInFailure>().having(
+          (f) => f.reason,
+          'reason',
+          PersonSignInReason.signedOut,
+        ),
+      ),
+    );
   });
 
   test('the socket client is pinned to the main server certificate', () async {
