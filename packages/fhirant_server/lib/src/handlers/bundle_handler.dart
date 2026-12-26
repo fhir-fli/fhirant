@@ -1043,6 +1043,11 @@ BundleEntryException _entryRefusal(StoredLookup lookup, int entryIndex) =>
           404,
           'Bundle entry $entryIndex: Resource not found',
         ),
+      StoredNotOwned(:final resourceType, :final id) => BundleEntryException(
+          403,
+          'Bundle entry $entryIndex: $resourceType/$id is not your own '
+          'live-update Subscription',
+        ),
       StoredOutsideCompartment(
         :final resourceType,
         :final id,
@@ -1256,14 +1261,19 @@ Future<_BundleOperation?> _processBundleEntry(
       // saved with the others in one call ([_HeldCreates]). Every read a
       // create can make has one of these causes: the ifNoneExist search,
       // the patient-compartment check, a conditional reference's search,
-      // a Subscription's activation. A SearchParameter is not held either:
-      // its save changes how every later save is indexed. Anything else
-      // first saves what is held, so its reads see every earlier write.
+      // a Subscription's activation, the staff-record checks (a
+      // Practitioner's or PractitionerRole's store check reads the
+      // Practitioners kept: request_authorization.dart, storeRefusal). A
+      // SearchParameter is not held either: its save changes how every
+      // later save is indexed. Anything else first saves what is held, so
+      // its reads see every earlier write.
       final holdable = held != null &&
           (ifNoneExist == null || ifNoneExist.isEmpty) &&
           createPatient == null &&
           entry.resource is! fhir.Subscription &&
           entry.resource is! fhir.SearchParameter &&
+          entry.resource is! fhir.Practitioner &&
+          entry.resource is! fhir.PractitionerRole &&
           !_hasConditionalReference(entry.resource!.toJson());
       if (!holdable) await held?.save();
       if (ifNoneExist != null && ifNoneExist.isNotEmpty) {
@@ -2012,7 +2022,12 @@ Future<fhir.Resource> _activated(
   FhirAntDb dbInterface, {
   bool creating = false,
 }) async {
-  final refused = storeRefusal(principal, resource, creating: creating);
+  final refused = await storeRefusal(
+    principal,
+    resource,
+    db: dbInterface,
+    creating: creating,
+  );
   if (refused != null) {
     throw await _refusalOf(refused, entryIndex);
   }

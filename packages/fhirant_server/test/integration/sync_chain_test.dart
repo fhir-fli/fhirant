@@ -211,7 +211,11 @@ void main() {
         people: [phone.person],
       );
 
-  Future<_Phone> newPhone(String name) async {
+  /// A phone with one person on it, approved at the ground server as
+  /// [role]. A phone that deletes a patient's record is an
+  /// administrator's: a clinician deletes no Patient (auth/role_scopes.dart,
+  /// Grey 2026-12-26).
+  Future<_Phone> newPhone(String name, {String role = 'clinician'}) async {
     final db = FhirAntDb(NativeDatabase.memory());
     await db.initialize();
     final server = FhirAntServer(
@@ -263,6 +267,7 @@ void main() {
         body: jsonEncode({
           'person_id': phone.person.id,
           'client_id': (await DeviceIdentity.load(db)).clientId,
+          'role': role,
         }),
       );
       expect(r.statusCode, 200, reason: r.body);
@@ -408,7 +413,7 @@ void main() {
         (await db.getHistory(fhir.R4ResourceType.Patient, 'p1')).first;
 
     test('a phone\'s delete reaches the cloud with who deleted it', () async {
-      final a = await newPhone('A');
+      final a = await newPhone('A', role: 'admin');
       await savePatient(a.db, {'gender': 'female'});
       await syncPhone(a);
       await runZoned(
@@ -808,7 +813,7 @@ void main() {
       'a delete on one phone that removes a correction it never saw keeps '
       'the correction for review', () async {
     final a = await newPhone('A');
-    final d = await newPhone('D');
+    final d = await newPhone('D', role: 'admin');
     await savePatient(a.db, {'birthDate': '1990-01-01'});
     await syncPhone(a);
     await syncPhone(d);
@@ -829,7 +834,7 @@ void main() {
 
   test('a phone that deletes what it had seen leaves no row', () async {
     final a = await newPhone('A');
-    final d = await newPhone('D');
+    final d = await newPhone('D', role: 'admin');
     await savePatient(a.db, {'birthDate': '1990-01-01'});
     await syncPhone(a);
     await syncPhone(d);
@@ -974,7 +979,7 @@ void main() {
   test(
       'a delete on a phone later than an edit on the cloud: deleted '
       'everywhere', () async {
-    final a = await newPhone('A');
+    final a = await newPhone('A', role: 'admin');
     await savePatient(a.db, {'gender': 'female'});
     await syncPhone(a);
     expect(await syncGround(), isNull);
@@ -995,7 +1000,7 @@ void main() {
   test(
       'an edit on the cloud later than a delete on a phone: kept '
       'everywhere', () async {
-    final a = await newPhone('A');
+    final a = await newPhone('A', role: 'admin');
     await savePatient(a.db, {'gender': 'female'});
     await syncPhone(a);
     expect(await syncGround(), isNull);
@@ -1184,7 +1189,7 @@ void main() {
     test(
         "a ground server that sends a phone delete up holds the cloud's "
         'later edit after it, with the same times', () async {
-      final d = await newPhone('D');
+      final d = await newPhone('D', role: 'admin');
       await savePatient(groundDb, {'birthDate': '1990-01-01'});
       expect(await syncGround(), isNull);
       await syncPhone(d);
@@ -1427,7 +1432,7 @@ void main() {
         'its take-down failing, the phone still takes the record kept at the '
         'next sync', () async {
       final a = await newPhone('A');
-      final d = await newPhone('D');
+      final d = await newPhone('D', role: 'admin');
       await savePatient(a.db, {'gender': 'female', 'birthDate': '1990-01-01'});
       await syncPhone(a);
       await syncPhone(d);
@@ -1448,7 +1453,7 @@ void main() {
         "the ground's copy of the delete is history at the cloud, listed "
         'once, at the ground', () async {
       final a = await newPhone('A');
-      final d = await newPhone('D');
+      final d = await newPhone('D', role: 'admin');
       await savePatient(a.db, {'gender': 'female', 'birthDate': '1990-01-01'});
       await syncPhone(a);
       expect(await syncGround(), isNull);
@@ -1471,7 +1476,7 @@ void main() {
     test(
         "the ground's copy of the delete reaching a cloud that deleted it "
         'too: nothing refused, and the edit kept above', () async {
-      final d = await newPhone('D');
+      final d = await newPhone('D', role: 'admin');
       await savePatient(groundDb, {'birthDate': '1990-01-01'});
       expect(await syncGround(), isNull);
       await syncPhone(d);

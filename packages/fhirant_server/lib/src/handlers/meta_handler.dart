@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
+import 'package:fhirant_server/src/auth/request_authorization.dart';
 import 'package:fhirant_server/src/services/subscription_service.dart';
 import 'package:fhirant_server/src/utils/operation_outcomes.dart';
 import 'package:fhirant_server/src/utils/parameters_body.dart';
@@ -96,6 +97,14 @@ Future<Response> metaAddHandler(
 
     // Update the resource with new meta (via JSON round-trip)
     final updatedResource = _setMeta(resource, mergedMeta);
+    // The same store checks as any change (request_authorization.dart):
+    // a label on another person's staff record is a change to it.
+    final refused = await storeRefusal(
+      Principal.of(request),
+      updatedResource,
+      db: dbInterface,
+    );
+    if (refused != null) return refused;
     final saved = await dbInterface.saveResource(updatedResource);
     await subs.onResourceChanged(saved);
 
@@ -164,6 +173,12 @@ Future<Response> metaDeleteHandler(
     // merges stored tags and security labels into a save by default
     // (resource.html 2.26.3.9); this save must write exactly what is left.
     final updatedResource = _setMeta(resource, reducedMeta);
+    final refused = await storeRefusal(
+      Principal.of(request),
+      updatedResource,
+      db: dbInterface,
+    );
+    if (refused != null) return refused;
     final saved = await dbInterface.saveResource(
       updatedResource,
       mergeTags: false,

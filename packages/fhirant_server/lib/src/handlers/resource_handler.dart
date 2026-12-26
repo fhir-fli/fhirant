@@ -1335,8 +1335,12 @@ Future<Response> postResourceHandler(
           );
         }
       }
-      final storeRefused =
-          storeRefusal(Principal.of(request), resource, creating: true);
+      final storeRefused = await storeRefusal(
+        Principal.of(request),
+        resource,
+        db: dbInterface,
+        creating: true,
+      );
       if (storeRefused != null) return storeRefused;
       // A device's log entry (auth/audit_feed.dart): IHE ITI-20 "shall
       // validate".
@@ -1520,7 +1524,11 @@ Future<Response> putResourceHandler(
       }
     }
 
-    final storeRefused = storeRefusal(Principal.of(request), updatedResource);
+    final storeRefused = await storeRefusal(
+      Principal.of(request),
+      updatedResource,
+      db: dbInterface,
+    );
     if (storeRefused != null) return storeRefused;
     // A conditional update scanned the body before its transaction opened,
     // and calls this with no scanner (_resolveAndPut).

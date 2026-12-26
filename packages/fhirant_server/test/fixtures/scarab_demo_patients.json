@@ -1,0 +1,681 @@
+{
+ "resourceType": "Bundle",
+ "type": "collection",
+ "entry": [
+  {
+   "fullUrl": "https://fhir-fli.dev/scarab/demo/Patient/1a08072b-5429-5d96-9b64-94518c80b4ae",
+   "resource": {
+    "resourceType": "Patient",
+    "id": "1a08072b-5429-5d96-9b64-94518c80b4ae",
+    "meta": {
+     "profile": [
+      "http://fhir-fli.dev/bumblebee/StructureDefinition/bumblebee-patient"
+     ],
+     "security": [
+      {
+       "system": "http://terminology.hl7.org/CodeSystem/v3-ActReason",
+       "code": "HTEST",
+       "display": "test health data"
+      }
+     ]
+    },
+    "extension": [
+     {
+      "url": "http://fhir-fli.dev/bumblebee/StructureDefinition/deployment-tag",
+      "valueIdentifier": {
+       "system": "http://fhir-fli.dev/bumblebee/deployment",
+       "value": "DEMO"
+      }
+     }
+    ],
+    "identifier": [
+     {
+      "system": "http://fhir-fli.dev/bumblebee/mrn",
+      "value": "00-731-9689-8"
+     }
+    ],
+    "name": [
+     {
+      "use": "official",
+      "family": "Jean-Baptiste",
+      "given": [
+       "Marie"
+      ]
+     },
+     {
+      "use": "nickname",
+      "text": "Manou"
+     }
+    ],
+    "gender": "female",
+    "birthDate": "1984-03-12",
+    "telecom": [
+     {
+      "system": "phone",
+      "value": "3712 4410"
+     }
+    ],
+    "address": [
+     {
+      "text": "Delmas 33"
+     }
+    ]
+   }
+  },
+  {
+   "fullUrl": "https://fhir-fli.dev/scarab/demo/Patient/99c8c7b4-c41a-5058-8162-74085ffe16f6",
+   "resource": {
+    "resourceType": "Patient",
+    "id": "99c8c7b4-c41a-5058-8162-74085ffe16f6",
+    "meta": {
+     "profile": [
+      "http://fhir-fli.dev/bumblebee/StructureDefinition/bumblebee-patient"
+     ],
+     "security": [
+      {
+       "system": "http://terminology.hl7.org/CodeSystem/v3-ActReason",
+       "code": "HTEST",
+       "display": "test health data"
+      }
+     ]
+    },
+    "extension": [
+     {
+      "url": "http://fhir-fli.dev/bumblebee/StructureDefinition/birth-date-estimated",
+      "valueBoolean": true
+     },
+     {
+      "url": "http://fhir-fli.dev/bumblebee/StructureDefinition/deployment-tag",
+      "valueIdentifier": {
+       "system": "http://fhir-fli.dev/bumblebee/deployment",
+       "value": "DEMO"
+      }
+     }
+    ],
+    "identifier": [
+     {
+      "system": "http://fhir-fli.dev/bumblebee/mrn",
+      "value": "00-301-5522-8"
+     }
+    ],
+    "name": [
+     {
+      "use": "official",
+      "family": "Jean Baptiste",
+      "given": [
+       "Mari"
+      ]
+     }
+    ],
+    "gender": "female",
+    "birthDate": "1964",
+    "address": [
+     {
+      "text": "Carrefour"
+     }
+    ]
+   }
+  },
+  {
+   "fullUrl": "https://fhir-fli.dev/scarab/demo/Patient/f6062fa9-f963-5452-aff9-0121176eed58",
+   "resource": {
+    "resourceType": "Patient",
+    "id": "f6062fa9-f963-5452-aff9-0121176eed58",
+    "meta": {
+     "profile": [
+      "http://fhir-fli.dev/bumblebee/StructureDefinition/bumblebee-patient"
+     ],
+     "security": [
+      {
+       "system": "http://terminology.hl7.org/CodeSystem/v3-ActReason",
+       "code": "HTEST",
+       "display": "test health data"
+      }
+     ]
+    },
+    "extension": [
+     {
+      "url": "http://fhir-fli.dev/bumblebee/StructureDefinition/deployment-tag",
+      "valueIdentifier": {
+       "system": "http://fhir-fli.dev/bumblebee/deployment",
+       "value": "DEMO"
+      }
+     }
+    ],
+    "identifier": [
+     {
+      "system": "http://fhir-fli.dev/bumblebee/mrn",
+      "value": "00-112-3457-1"
+     }
+    ],
+    "name": [
+     {
+      "use": "official",
+      "family": "Pierre",
+      "given": [
+       "Jean"
+      ]
+     }
+    ],
+    "gender": "male",
+    "birthDate": "1991-11-02",
+    "telecom": [
+     {
+      "system": "phone",
+      "value": "4890 1123"
+     }
+    ],
+    "address": [
+     {
+      "text": "Delmas 33"
+     }
+    ]
+   }
+  },
+  {
+   "fullUrl": "https://fhir-fli.dev/scarab/demo/Patient/fe8b1de7-4cb2-5d29-84f8-283ac6657a97",
+   "resource": {
+    "resourceType": "Patient",
+    "id": "fe8b1de7-4cb2-5d29-84f8-283ac6657a97",
+    "meta": {
+     "profile": [
+      "http://fhir-fli.dev/bumblebee/StructureDefinition/bumblebee-patient"
+     ],
+     "security": [
+      {
+       "system": "http://terminology.hl7.org/CodeSystem/v3-ActReason",
+       "code": "HTEST",
+       "display": "test health data"
+      }
+     ]
+    },
+    "extension": [
+     {
+      "url": "http://fhir-fli.dev/bumblebee/StructureDefinition/deployment-tag",
+      "valueIdentifier": {
+       "system": "http://fhir-fli.dev/bumblebee/deployment",
+       "value": "DEMO"
+      }
+     }
+    ],
+    "identifier": [
+     {
+      "system": "http://fhir-fli.dev/bumblebee/mrn",
+      "value": "00-359-1609-0"
+     }
+    ],
+    "name": [
+     {
+      "use": "official",
+      "family": "Pierre",
+      "given": [
+       "Jeanne"
+      ]
+     }
+    ],
+    "gender": "female",
+    "birthDate": "2019-06-20",
+    "telecom": [
+     {
+      "system": "phone",
+      "value": "4890 1123"
+     }
+    ],
+    "address": [
+     {
+      "text": "Delmas 33"
+     }
+    ],
+    "multipleBirthBoolean": true
+   }
+  },
+  {
+   "fullUrl": "https://fhir-fli.dev/scarab/demo/RelatedPerson/18636a68-1618-5c32-960d-a4f4f98fdd9e",
+   "resource": {
+    "resourceType": "RelatedPerson",
+    "id": "18636a68-1618-5c32-960d-a4f4f98fdd9e",
+    "meta": {
+     "profile": [
+      "http://fhir-fli.dev/bumblebee/StructureDefinition/bumblebee-related-person"
+     ],
+     "security": [
+      {
+       "system": "http://terminology.hl7.org/CodeSystem/v3-ActReason",
+       "code": "HTEST",
+       "display": "test health data"
+      }
+     ]
+    },
+    "patient": {
+     "reference": "Patient/fe8b1de7-4cb2-5d29-84f8-283ac6657a97"
+    },
+    "name": [
+     {
+      "family": "Pierre",
+      "given": [
+       "Jean"
+      ]
+     }
+    ],
+    "extension": [
+     {
+      "url": "http://fhir-fli.dev/bumblebee/StructureDefinition/deployment-tag",
+      "valueIdentifier": {
+       "system": "http://fhir-fli.dev/bumblebee/deployment",
+       "value": "DEMO"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "fullUrl": "https://fhir-fli.dev/scarab/demo/Patient/75631ac6-c10a-5176-8bd7-7ec40695a793",
+   "resource": {
+    "resourceType": "Patient",
+    "id": "75631ac6-c10a-5176-8bd7-7ec40695a793",
+    "meta": {
+     "profile": [
+      "http://fhir-fli.dev/bumblebee/StructureDefinition/bumblebee-patient"
+     ],
+     "security": [
+      {
+       "system": "http://terminology.hl7.org/CodeSystem/v3-ActReason",
+       "code": "HTEST",
+       "display": "test health data"
+      }
+     ]
+    },
+    "extension": [
+     {
+      "url": "http://fhir-fli.dev/bumblebee/StructureDefinition/deployment-tag",
+      "valueIdentifier": {
+       "system": "http://fhir-fli.dev/bumblebee/deployment",
+       "value": "DEMO"
+      }
+     }
+    ],
+    "identifier": [
+     {
+      "system": "http://fhir-fli.dev/bumblebee/mrn",
+      "value": "00-773-5052-B"
+     }
+    ],
+    "name": [
+     {
+      "use": "official",
+      "family": "Pierre",
+      "given": [
+       "Wisline"
+      ]
+     }
+    ],
+    "gender": "female",
+    "birthDate": "2019-06-20",
+    "telecom": [
+     {
+      "system": "phone",
+      "value": "4890 1123"
+     }
+    ],
+    "address": [
+     {
+      "text": "Delmas 33"
+     }
+    ],
+    "multipleBirthBoolean": true
+   }
+  },
+  {
+   "fullUrl": "https://fhir-fli.dev/scarab/demo/RelatedPerson/6493a327-5dfb-5745-9fff-49a67b9be4da",
+   "resource": {
+    "resourceType": "RelatedPerson",
+    "id": "6493a327-5dfb-5745-9fff-49a67b9be4da",
+    "meta": {
+     "profile": [
+      "http://fhir-fli.dev/bumblebee/StructureDefinition/bumblebee-related-person"
+     ],
+     "security": [
+      {
+       "system": "http://terminology.hl7.org/CodeSystem/v3-ActReason",
+       "code": "HTEST",
+       "display": "test health data"
+      }
+     ]
+    },
+    "patient": {
+     "reference": "Patient/75631ac6-c10a-5176-8bd7-7ec40695a793"
+    },
+    "name": [
+     {
+      "family": "Pierre",
+      "given": [
+       "Jean"
+      ]
+     }
+    ],
+    "extension": [
+     {
+      "url": "http://fhir-fli.dev/bumblebee/StructureDefinition/deployment-tag",
+      "valueIdentifier": {
+       "system": "http://fhir-fli.dev/bumblebee/deployment",
+       "value": "DEMO"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "fullUrl": "https://fhir-fli.dev/scarab/demo/Patient/be50c2a3-425f-51a9-b0de-72a71fe07557",
+   "resource": {
+    "resourceType": "Patient",
+    "id": "be50c2a3-425f-51a9-b0de-72a71fe07557",
+    "meta": {
+     "profile": [
+      "http://fhir-fli.dev/bumblebee/StructureDefinition/bumblebee-patient"
+     ],
+     "security": [
+      {
+       "system": "http://terminology.hl7.org/CodeSystem/v3-ActReason",
+       "code": "HTEST",
+       "display": "test health data"
+      }
+     ]
+    },
+    "extension": [
+     {
+      "url": "http://fhir-fli.dev/bumblebee/StructureDefinition/birth-date-estimated",
+      "valueBoolean": true
+     },
+     {
+      "url": "http://fhir-fli.dev/bumblebee/StructureDefinition/deployment-tag",
+      "valueIdentifier": {
+       "system": "http://fhir-fli.dev/bumblebee/deployment",
+       "value": "DEMO"
+      }
+     }
+    ],
+    "identifier": [
+     {
+      "system": "http://fhir-fli.dev/bumblebee/mrn",
+      "value": "00-107-9824-H"
+     }
+    ],
+    "name": [
+     {
+      "use": "temp",
+      "given": [
+       "Heron"
+      ]
+     }
+    ],
+    "gender": "male",
+    "birthDate": "1996"
+   }
+  },
+  {
+   "fullUrl": "https://fhir-fli.dev/scarab/demo/Patient/17936561-f042-598d-9b5f-3337eca59737",
+   "resource": {
+    "resourceType": "Patient",
+    "id": "17936561-f042-598d-9b5f-3337eca59737",
+    "meta": {
+     "profile": [
+      "http://fhir-fli.dev/bumblebee/StructureDefinition/bumblebee-patient"
+     ],
+     "security": [
+      {
+       "system": "http://terminology.hl7.org/CodeSystem/v3-ActReason",
+       "code": "HTEST",
+       "display": "test health data"
+      }
+     ]
+    },
+    "extension": [
+     {
+      "url": "http://fhir-fli.dev/bumblebee/StructureDefinition/deployment-tag",
+      "valueIdentifier": {
+       "system": "http://fhir-fli.dev/bumblebee/deployment",
+       "value": "DEMO"
+      }
+     }
+    ],
+    "identifier": [
+     {
+      "system": "http://fhir-fli.dev/bumblebee/mrn",
+      "value": "00-173-8015-1"
+     }
+    ],
+    "name": [
+     {
+      "use": "official",
+      "family": "Louis",
+      "given": [
+       "Esther"
+      ]
+     }
+    ],
+    "gender": "female",
+    "birthDate": "1957-01-30",
+    "telecom": [
+     {
+      "system": "phone",
+      "value": "3301 7781"
+     }
+    ],
+    "address": [
+     {
+      "text": "Petion-Ville"
+     }
+    ]
+   }
+  },
+  {
+   "fullUrl": "https://fhir-fli.dev/scarab/demo/Patient/b8d12654-cd63-5e1a-8b94-83160b1922a6",
+   "resource": {
+    "resourceType": "Patient",
+    "id": "b8d12654-cd63-5e1a-8b94-83160b1922a6",
+    "meta": {
+     "profile": [
+      "http://fhir-fli.dev/bumblebee/StructureDefinition/bumblebee-patient"
+     ],
+     "security": [
+      {
+       "system": "http://terminology.hl7.org/CodeSystem/v3-ActReason",
+       "code": "HTEST",
+       "display": "test health data"
+      }
+     ]
+    },
+    "extension": [
+     {
+      "url": "http://fhir-fli.dev/bumblebee/StructureDefinition/deployment-tag",
+      "valueIdentifier": {
+       "system": "http://fhir-fli.dev/bumblebee/deployment",
+       "value": "DEMO"
+      }
+     }
+    ],
+    "identifier": [
+     {
+      "system": "http://fhir-fli.dev/bumblebee/mrn",
+      "value": "00-570-3263-3"
+     }
+    ],
+    "name": [
+     {
+      "use": "official",
+      "family": "Charles",
+      "given": [
+       "Ronald"
+      ]
+     },
+     {
+      "use": "nickname",
+      "text": "Ti Ronnie"
+     }
+    ],
+    "gender": "male",
+    "birthDate": "2001-08-14",
+    "telecom": [
+     {
+      "system": "phone",
+      "value": "4412 0093"
+     }
+    ],
+    "address": [
+     {
+      "text": "Carrefour"
+     }
+    ]
+   }
+  },
+  {
+   "fullUrl": "https://fhir-fli.dev/scarab/demo/Patient/2b19748d-c0b5-5ac8-9f83-a2dd82b38332",
+   "resource": {
+    "resourceType": "Patient",
+    "id": "2b19748d-c0b5-5ac8-9f83-a2dd82b38332",
+    "meta": {
+     "profile": [
+      "http://fhir-fli.dev/bumblebee/StructureDefinition/bumblebee-patient"
+     ],
+     "security": [
+      {
+       "system": "http://terminology.hl7.org/CodeSystem/v3-ActReason",
+       "code": "HTEST",
+       "display": "test health data"
+      }
+     ]
+    },
+    "extension": [
+     {
+      "url": "http://fhir-fli.dev/bumblebee/StructureDefinition/birth-date-estimated",
+      "valueBoolean": true
+     },
+     {
+      "url": "http://fhir-fli.dev/bumblebee/StructureDefinition/deployment-tag",
+      "valueIdentifier": {
+       "system": "http://fhir-fli.dev/bumblebee/deployment",
+       "value": "DEMO"
+      }
+     }
+    ],
+    "identifier": [
+     {
+      "system": "http://fhir-fli.dev/bumblebee/mrn",
+      "value": "00-827-1871-W"
+     }
+    ],
+    "name": [
+     {
+      "use": "official",
+      "family": "Augustin",
+      "given": [
+       "Nadège"
+      ]
+     }
+    ],
+    "gender": "female",
+    "birthDate": "2001",
+    "address": [
+     {
+      "text": "Cité Soleil"
+     }
+    ]
+   }
+  },
+  {
+   "fullUrl": "https://fhir-fli.dev/scarab/demo/Patient/3222af48-bf4e-5bfb-a495-e965317cddce",
+   "resource": {
+    "resourceType": "Patient",
+    "id": "3222af48-bf4e-5bfb-a495-e965317cddce",
+    "meta": {
+     "profile": [
+      "http://fhir-fli.dev/bumblebee/StructureDefinition/bumblebee-patient"
+     ],
+     "security": [
+      {
+       "system": "http://terminology.hl7.org/CodeSystem/v3-ActReason",
+       "code": "HTEST",
+       "display": "test health data"
+      }
+     ]
+    },
+    "extension": [
+     {
+      "url": "http://fhir-fli.dev/bumblebee/StructureDefinition/deployment-tag",
+      "valueIdentifier": {
+       "system": "http://fhir-fli.dev/bumblebee/deployment",
+       "value": "DEMO"
+      }
+     }
+    ],
+    "identifier": [
+     {
+      "system": "http://fhir-fli.dev/bumblebee/mrn",
+      "value": "00-979-6614-T"
+     }
+    ],
+    "name": [
+     {
+      "use": "official",
+      "family": "Joseph",
+      "given": [
+       "Samuel"
+      ]
+     }
+    ],
+    "gender": "male",
+    "birthDate": "2025-02-03",
+    "telecom": [
+     {
+      "system": "phone",
+      "value": "3876 2210"
+     }
+    ],
+    "address": [
+     {
+      "text": "Delmas 75"
+     }
+    ]
+   }
+  },
+  {
+   "fullUrl": "https://fhir-fli.dev/scarab/demo/RelatedPerson/4f54c0ec-fa45-584e-a6a0-a92da14ab886",
+   "resource": {
+    "resourceType": "RelatedPerson",
+    "id": "4f54c0ec-fa45-584e-a6a0-a92da14ab886",
+    "meta": {
+     "profile": [
+      "http://fhir-fli.dev/bumblebee/StructureDefinition/bumblebee-related-person"
+     ],
+     "security": [
+      {
+       "system": "http://terminology.hl7.org/CodeSystem/v3-ActReason",
+       "code": "HTEST",
+       "display": "test health data"
+      }
+     ]
+    },
+    "patient": {
+     "reference": "Patient/3222af48-bf4e-5bfb-a495-e965317cddce"
+    },
+    "name": [
+     {
+      "family": "Joseph",
+      "given": [
+       "Rose-Marie"
+      ]
+     }
+    ],
+    "extension": [
+     {
+      "url": "http://fhir-fli.dev/bumblebee/StructureDefinition/deployment-tag",
+      "valueIdentifier": {
+       "system": "http://fhir-fli.dev/bumblebee/deployment",
+       "value": "DEMO"
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

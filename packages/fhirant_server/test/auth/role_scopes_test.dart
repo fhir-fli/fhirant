@@ -1,0 +1,637 @@
+import 'dart:convert';
+
+import 'package:fhir_r4/fhir_r4.dart' as fhir;
+import 'package:fhirant_db/fhirant_db.dart';
+import 'package:fhirant_server/src/auth/request_authorization.dart';
+import 'package:fhirant_server/src/auth/role_scopes.dart';
+import 'package:fhirant_server/src/utils/smart_scopes.dart';
+import 'package:shelf/shelf.dart';
+import 'package:test/test.dart';
+
+import '../integration/test_helpers.dart';
+
+/// What a clinician and registration may change (auth/role_scopes.dart,
+/// Grey 2026-12-26), on both sides of the line, for every R4B resource
+/// type and one that is none.
+void main() {
+  // The decided list, written out here on its own so that a change to
+  // role_scopes.dart has to change this too.
+  const clinicianWrites = {
+    'AdverseEvent', 'AllergyIntolerance', 'BodyStructure', 'CarePlan', //
+    'CareTeam', 'ClinicalImpression', 'Communication',
+    'CommunicationRequest', 'Composition', 'Condition', 'Consent',
+    'DetectedIssue', 'DeviceRequest', 'DeviceUseStatement',
+    'DiagnosticReport', 'DocumentManifest', 'DocumentReference',
+    'Encounter', 'EpisodeOfCare', 'FamilyMemberHistory', 'Flag', 'Goal',
+    'ImagingStudy', 'Immunization', 'ImmunizationEvaluation',
+    'ImmunizationRecommendation', 'List', 'Media',
+    'MedicationAdministration', 'MedicationDispense', 'MedicationRequest',
+    'MedicationStatement', 'MolecularSequence', 'NutritionOrder',
+    'Observation', 'Procedure', 'QuestionnaireResponse', 'RelatedPerson',
+    'RequestGroup', 'RiskAssessment', 'ServiceRequest', 'Specimen',
+    'SupplyDelivery', 'SupplyRequest', 'Task', 'VisionPrescription',
+  };
+
+  Principal as(String role, {String? personId}) => Principal(
+        userId: 7,
+        username: role,
+        role: role,
+        scopes: SmartScopeEnforcer.defaultScopesForRole(role),
+        personId: personId,
+      );
+
+  group('a clinician, by record type', () {
+    final clinician = as('clinician');
+    final types = [for (final t in fhir.R4ResourceType.values) t.toString()];
+
+    test('there are 46 record types a clinician writes in full', () {
+      expect(clinicianWriteTypes.toSet(), clinicianWrites);
+      expect(clinicianWriteTypes, hasLength(46));
+      // Proof the loop below runs over every type: R4B has 141.
+      expect(types, hasLength(141));
+      expect(types, contains('Observation'));
+    });
+
+    test('creates, changes and deletes exactly those', () {
+      for (final type in types) {
+        final full = clinicianWrites.contains(type);
+        for (final p in ['c', 'u', 'd']) {
+          final expected = full ||
+              (type == 'Patient' && p != 'd') ||
+              ((type == 'Practitioner' || type == 'PractitionerRole') &&
+                  p != 'd');
+          expect(
+            clinician.may(type, p),
+            expected,
+            reason: '$p on $type',
+          );
+        }
+      }
+    });
+
+    test('reads and searches every type but the access log', () {
+      for (final type in types) {
+        for (final p in ['r', 's']) {
+          expect(clinician.may(type, p), type != 'AuditEvent', reason: type);
+        }
+      }
+    });
+
+    test('changes nothing of a type R4B does not have', () {
+      for (final p in ['c', 'u', 'd']) {
+        expect(clinician.may('NoSuchType', p), isFalse);
+      }
+    });
+
+    test('billing, setup, scheduling and linking records are refused', () {
+      for (final type in [
+        'Account', 'ChargeItem', 'Claim', 'ClaimResponse', 'Coverage', //
+        'CoverageEligibilityRequest', 'CoverageEligibilityResponse',
+        'EnrollmentRequest', 'ExplanationOfBenefit', 'Invoice',
+        'Provenance', 'Person', 'Appointment', 'AppointmentResponse',
+        'Schedule', 'Group', 'MeasureReport', 'ResearchSubject', 'Basic',
+        'Organization', 'Location', 'Device', 'Endpoint',
+        'HealthcareService', 'Medication', 'Questionnaire',
+        'PlanDefinition', 'ActivityDefinition', 'Library', 'ValueSet',
+        'CodeSystem', 'StructureDefinition', 'SearchParameter',
+        'Subscription',
+      ]) {
+        expect(clinician.may(type, 'c'), isFalse, reason: type);
+      }
+    });
+  });
+
+  group('registration', () {
+    final clerk = as('registration');
+
+    test('registers patients and relatives, keeps lists, nothing clinical', () {
+      expect(clerk.may('Patient', 'c'), isTrue);
+      expect(clerk.may('Patient', 'u'), isTrue);
+      expect(clerk.may('Patient', 'd'), isFalse);
+      expect(clerk.may('RelatedPerson', 'c'), isTrue);
+      expect(clerk.may('List', 'd'), isTrue);
+      for (final type in ['Observation', 'Condition', 'Encounter']) {
+        expect(clerk.may(type, 'r'), isFalse, reason: type);
+        expect(clerk.may(type, 'c'), isFalse, reason: type);
+      }
+    });
+
+    test('is a role an account can be given', () {
+      expect(SmartScopeEnforcer.defaultScopesForRole('registration'),
+          registrationScopes);
+    });
+  });
+
+  group('what an app asking for every type is given', () {
+    test('a clinician asking for user/*.* gets their list, not only reads', () {
+      final granted = SmartScopeEnforcer.grantScopes(
+        ['user/*.*'],
+        SmartScopeEnforcer.defaultScopesForRole('clinician'),
+      );
+      expect(granted, contains('user/*.rs'));
+      expect(granted, contains('user/Observation.cud'));
+      expect(granted, contains('user/Patient.cu'));
+      expect(granted, isNot(contains('user/Organization.cud')));
+      expect(
+        SmartScopeEnforcer.isAuthorized(granted, 'Organization', 'c'),
+        isFalse,
+      );
+    });
+
+    test('a narrower request stays narrow', () {
+      expect(
+        SmartScopeEnforcer.grantScopes(
+          ['user/*.rs'],
+          SmartScopeEnforcer.defaultScopesForRole('clinician'),
+        ),
+        ['user/*.rs'],
+      );
+      expect(
+        SmartScopeEnforcer.grantScopes(
+          ['user/Observation.c'],
+          SmartScopeEnforcer.defaultScopesForRole('clinician'),
+        ),
+        ['user/Observation.c'],
+      );
+    });
+  });
+
+  group('over HTTP', () {
+    late FhirAntDb db;
+    late Handler handler;
+    late String clinician;
+    late String admin;
+    late String clerk;
+    late String other;
+    const nursePerson = 'urn:uuid:00000000-0000-4000-8000-00000000000a';
+    const otherPerson = 'urn:uuid:00000000-0000-4000-8000-00000000000b';
+
+    Future<String> person(String username, String personId) async {
+      final token = await issueTestToken(db, username: username);
+      final account = (await db.getUserByUsername(username))!;
+      await db.customStatement(
+        'UPDATE users SET person_id = ? WHERE id = ?',
+        [personId, account.id],
+      );
+      return token;
+    }
+
+    setUp(() async {
+      final server = await createTestServer();
+      db = server.db;
+      handler = server.handler;
+      clinician = await person('nurse', nursePerson);
+      other = await person('other', otherPerson);
+      admin = await issueTestToken(db, username: 'admin', role: 'admin');
+      clerk = await issueTestToken(db, username: 'clerk', role: 'registration');
+    });
+
+    tearDown(() async => db.close());
+
+    Future<(int, Map<String, dynamic>)> send(
+      String method,
+      String path,
+      String token, [
+      Map<String, dynamic>? body,
+    ]) async {
+      final r = await handler(
+        testRequest(
+          method,
+          path,
+          body: body == null ? null : jsonEncode(body),
+          headers: {'content-type': 'application/fhir+json'},
+          authToken: token,
+        ),
+      );
+      final text = await r.readAsString();
+      return (
+        r.statusCode,
+        text.isEmpty
+            ? <String, dynamic>{}
+            : jsonDecode(text) as Map<String, dynamic>,
+      );
+    }
+
+    Map<String, dynamic> patient(String id, {List<String>? links}) => {
+          'resourceType': 'Patient',
+          'id': id,
+          'name': [
+            {'family': 'Achieng'},
+          ],
+          if (links != null)
+            'link': [
+              for (final l in links)
+                {
+                  'other': {'reference': 'Patient/$l'},
+                  'type': 'replaced-by',
+                },
+            ],
+        };
+
+    Map<String, dynamic> practitioner(String id, String personId) => {
+          'resourceType': 'Practitioner',
+          'id': id,
+          'identifier': [
+            {'system': personIdSystem, 'value': personId},
+          ],
+        };
+
+    Map<String, dynamic> role(String id, String practitionerId) => {
+          'resourceType': 'PractitionerRole',
+          'id': id,
+          'practitioner': {'reference': 'Practitioner/$practitionerId'},
+        };
+
+    test('a clinician writes an Observation and no Organization', () async {
+      final (obs, _) = await send('PUT', '/Observation/o1', clinician, {
+        'resourceType': 'Observation',
+        'id': 'o1',
+        'status': 'final',
+        'code': {'text': 'weight'},
+      });
+      expect(obs, 201);
+      final (org, body) = await send('PUT', '/Organization/g1', clinician, {
+        'resourceType': 'Organization',
+        'id': 'g1',
+        'name': 'Clinic',
+      });
+      expect(org, 403, reason: '$body');
+    });
+
+    test('a clinician registers and corrects a patient', () async {
+      expect(
+          (await send('PUT', '/Patient/p1', clinician, patient('p1'))).$1, 201);
+      final changed = {
+        ...patient('p1'),
+        'birthDate': '1990-01-01',
+      };
+      expect((await send('PUT', '/Patient/p1', clinician, changed)).$1, 200);
+    });
+
+    test('a clinician deletes no patient, the administrator does', () async {
+      await send('PUT', '/Patient/p1', admin, patient('p1'));
+      expect((await send('DELETE', '/Patient/p1', clinician)).$1, 403);
+      expect(
+          (await send('DELETE', '/Patient?name=Achieng', clinician)).$1, 403);
+      expect((await send('DELETE', '/Patient/p1', admin)).$1, 204);
+    });
+
+    test('a clinician links or unlinks no patients, the administrator does',
+        () async {
+      await send('PUT', '/Patient/p1', admin, patient('p1'));
+      await send('PUT', '/Patient/p2', admin, patient('p2'));
+      final (linked, body) = await send(
+          'PUT', '/Patient/p1', clinician, patient('p1', links: ['p2']));
+      expect(linked, 403, reason: '$body');
+      expect(
+        (await send('PUT', '/Patient/p1', admin, patient('p1', links: ['p2'])))
+            .$1,
+        200,
+      );
+      // Unlinking is refused too, and so is a change that keeps the link
+      // but points it elsewhere.
+      expect(
+          (await send('PUT', '/Patient/p1', clinician, patient('p1'))).$1, 403);
+      expect(
+        (await send(
+          'PUT',
+          '/Patient/p1',
+          clinician,
+          patient('p1', links: ['p3']),
+        ))
+            .$1,
+        403,
+      );
+      // A change that leaves the link as it was goes through.
+      expect(
+        (await send('PUT', '/Patient/p1', clinician, {
+          ...patient('p1', links: ['p2']),
+          'gender': 'female',
+        }))
+            .$1,
+        200,
+      );
+    });
+
+    test('the same rules hold inside a Bundle', () async {
+      await send('PUT', '/Patient/p1', admin, patient('p1'));
+      Map<String, dynamic> bundle(Map<String, dynamic> request,
+              [Map<String, dynamic>? resource]) =>
+          {
+            'resourceType': 'Bundle',
+            'type': 'transaction',
+            'entry': [
+              {
+                if (resource != null) 'resource': resource,
+                'request': request,
+              },
+            ],
+          };
+      expect(
+        (await send(
+          'POST',
+          '/',
+          clinician,
+          bundle({'method': 'DELETE', 'url': 'Patient/p1'}),
+        ))
+            .$1,
+        403,
+      );
+      expect(
+        (await send(
+          'POST',
+          '/',
+          clinician,
+          bundle(
+            {'method': 'PUT', 'url': 'Patient/p1'},
+            patient('p1', links: ['p2']),
+          ),
+        ))
+            .$1,
+        403,
+      );
+      expect(
+        (await send(
+          'POST',
+          '/',
+          clinician,
+          bundle(
+            {'method': 'PUT', 'url': 'Practitioner/x'},
+            practitioner('x', otherPerson),
+          ),
+        ))
+            .$1,
+        403,
+      );
+    });
+
+    test("a person writes their own staff records and no one else's", () async {
+      expect(
+        (await send('PUT', '/Practitioner/me', clinician,
+                practitioner('me', nursePerson)))
+            .$1,
+        201,
+      );
+      expect(
+        (await send('PUT', '/PractitionerRole/r1', clinician, role('r1', 'me')))
+            .$1,
+        201,
+      );
+      // Someone else's.
+      expect(
+        (await send('PUT', '/Practitioner/them', clinician,
+                practitioner('them', otherPerson)))
+            .$1,
+        403,
+      );
+      await send('PUT', '/Practitioner/them', other,
+          practitioner('them', otherPerson));
+      expect(
+        (await send(
+                'PUT', '/PractitionerRole/r2', clinician, role('r2', 'them')))
+            .$1,
+        403,
+      );
+      // Taking over another's record by writing one's own id into it.
+      expect(
+        (await send('PUT', '/Practitioner/them', clinician,
+                practitioner('them', nursePerson)))
+            .$1,
+        403,
+      );
+      // Moving one's role onto another's Practitioner, or another's role
+      // onto one's own.
+      expect(
+        (await send(
+                'PUT', '/PractitionerRole/r1', clinician, role('r1', 'them')))
+            .$1,
+        403,
+      );
+      await send('PUT', '/PractitionerRole/r3', other, role('r3', 'them'));
+      expect(
+        (await send('PUT', '/PractitionerRole/r3', clinician, role('r3', 'me')))
+            .$1,
+        403,
+      );
+      // An account that is no phone person's has no staff record to write.
+      expect(
+        (await send('PUT', '/Practitioner/x', clerk,
+                practitioner('x', nursePerson)))
+            .$1,
+        403,
+      );
+      // The administrator writes anyone's.
+      expect(
+        (await send('PUT', '/Practitioner/them', admin,
+                practitioner('them', otherPerson)))
+            .$1,
+        200,
+      );
+    });
+
+    test('a clinician creates no linked patient, whatever id the body names',
+        () async {
+      await send('PUT', '/Patient/p2', admin, patient('p2'));
+      await send('PUT', '/Patient/p1', admin, patient('p1', links: ['p2']));
+      // Review 2026-12-26: a POST whose body named a linked patient's id
+      // was compared with that patient, and its link kept.
+      expect(
+        (await send(
+                'POST', '/Patient', clinician, patient('p1', links: ['p2'])))
+            .$1,
+        403,
+      );
+      expect(
+        (await send(
+                'POST', '/Patient', clinician, patient('new', links: ['p2'])))
+            .$1,
+        403,
+      );
+      expect(
+        (await send('POST', '/Patient', clinician, patient('p1'))).$1,
+        201,
+      );
+    });
+
+    test('every part of a link counts', () async {
+      Map<String, dynamic> byIdentifier(String value,
+              {bool modifier = false}) =>
+          {
+            ...patient('p1'),
+            'link': [
+              {
+                'other': {
+                  'identifier': {'system': 'urn:x', 'value': value},
+                },
+                'type': 'seealso',
+                if (modifier)
+                  'modifierExtension': [
+                    {'url': 'http://example.org/x', 'valueBoolean': true},
+                  ],
+              },
+            ],
+          };
+      await send('PUT', '/Patient/p1', admin, byIdentifier('A'));
+      expect(
+          (await send('PUT', '/Patient/p1', clinician, byIdentifier('B'))).$1,
+          403);
+      expect(
+        (await send('PUT', '/Patient/p1', clinician,
+                byIdentifier('A', modifier: true)))
+            .$1,
+        403,
+      );
+      expect(
+        (await send('PUT', '/Patient/p1', clinician, {
+          ...byIdentifier('A'),
+          'gender': 'male',
+        }))
+            .$1,
+        200,
+      );
+    });
+
+    test("a label on another person's staff record is a change to it",
+        () async {
+      await send('PUT', '/Practitioner/them', other,
+          practitioner('them', otherPerson));
+      final meta = {
+        'resourceType': 'Parameters',
+        'parameter': [
+          {
+            'name': 'meta',
+            'valueMeta': {
+              'tag': [
+                {'system': 'urn:x', 'code': 'y'},
+              ],
+            },
+          },
+        ],
+      };
+      expect(
+        (await send('POST', r'/Practitioner/them/$meta-add', clinician, meta))
+            .$1,
+        403,
+      );
+      expect(
+        (await send(
+          'POST',
+          r'/Practitioner/them/$meta-delete',
+          clinician,
+          meta,
+        ))
+            .$1,
+        403,
+      );
+      await send('PUT', '/Practitioner/me', clinician,
+          practitioner('me', nursePerson));
+      expect(
+        (await send('POST', r'/Practitioner/me/$meta-add', clinician, meta)).$1,
+        200,
+      );
+    });
+
+    test('a person has one Practitioner, carrying their id alone', () async {
+      final both = {
+        ...practitioner('me', nursePerson),
+        'identifier': [
+          {'system': personIdSystem, 'value': nursePerson},
+          {'system': personIdSystem, 'value': otherPerson},
+        ],
+      };
+      expect((await send('PUT', '/Practitioner/me', clinician, both)).$1, 403);
+      expect(
+        (await send('PUT', '/Practitioner/me', clinician,
+                practitioner('me', nursePerson)))
+            .$1,
+        201,
+      );
+      expect(
+        (await send('PUT', '/Practitioner/me2', clinician,
+                practitioner('me2', nursePerson)))
+            .$1,
+        403,
+      );
+      expect(
+        (await send('POST', '/Practitioner', clinician,
+                practitioner('x', nursePerson)))
+            .$1,
+        403,
+      );
+      // Changing the one kept goes through.
+      expect(
+        (await send('PUT', '/Practitioner/me', clinician, {
+          ...practitioner('me', nursePerson),
+          'active': true,
+        }))
+            .$1,
+        200,
+      );
+    });
+
+    test('a role names its Practitioner in any form of reference', () async {
+      await send('PUT', '/Practitioner/me', clinician,
+          practitioner('me', nursePerson));
+      for (final (id, ref) in [
+        ('r1', 'http://localhost:8080/Practitioner/me'),
+        ('r2', 'Practitioner/me/_history/1'),
+      ]) {
+        expect(
+          (await send('PUT', '/PractitionerRole/$id', clinician, {
+            'resourceType': 'PractitionerRole',
+            'id': id,
+            'practitioner': {'reference': ref},
+          }))
+              .$1,
+          201,
+          reason: ref,
+        );
+      }
+    });
+
+    test('a transaction makes one\'s own Practitioner and role together',
+        () async {
+      final (status, body) = await send('POST', '/', clinician, {
+        'resourceType': 'Bundle',
+        'type': 'transaction',
+        'entry': [
+          {
+            'fullUrl': 'urn:uuid:11111111-1111-4111-8111-111111111111',
+            'resource': {
+              'resourceType': 'Practitioner',
+              'identifier': [
+                {'system': personIdSystem, 'value': nursePerson},
+              ],
+            },
+            'request': {'method': 'POST', 'url': 'Practitioner'},
+          },
+          {
+            'resource': {
+              'resourceType': 'PractitionerRole',
+              'practitioner': {
+                'reference': 'urn:uuid:11111111-1111-4111-8111-111111111111',
+              },
+            },
+            'request': {'method': 'POST', 'url': 'PractitionerRole'},
+          },
+        ],
+      });
+      expect(status, 200, reason: '$body');
+    });
+
+    test('registration registers a patient and writes no Observation',
+        () async {
+      expect((await send('PUT', '/Patient/p9', clerk, patient('p9'))).$1, 201);
+      expect(
+        (await send('PUT', '/Observation/o9', clerk, {
+          'resourceType': 'Observation',
+          'id': 'o9',
+          'status': 'final',
+          'code': {'text': 'weight'},
+        }))
+            .$1,
+        403,
+      );
+    });
+  });
+}

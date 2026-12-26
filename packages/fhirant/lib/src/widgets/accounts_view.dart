@@ -500,6 +500,7 @@ enum _Action { approve, reset, unlock, off, on, role, scopes }
 String _roleName(String role) => switch (role) {
       'admin' => 'Administrator',
       'clinician' => 'Clinician',
+      'registration' => 'Registration',
       'readonly' => 'Read only',
       _ => role,
     };

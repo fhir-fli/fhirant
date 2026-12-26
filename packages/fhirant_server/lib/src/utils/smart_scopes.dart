@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:fhirant_db/fhirant_db.dart' show User;
+import 'package:fhirant_server/src/auth/role_scopes.dart';
 
 /// SMART on FHIR scope parsing and enforcement.
 ///
@@ -85,8 +86,13 @@ class SmartScopeEnforcer {
     switch (role) {
       case 'admin':
         return ['system/*.*'];
+      // role_scopes.dart: what a clinician and registration may change
+      // (Grey 2026-12-26). A clinician held user/*.* before, so any of
+      // them could change any record, staff and setup records included.
       case 'clinician':
-        return ['user/*.*'];
+        return List.of(clinicianScopes);
+      case 'registration':
+        return List.of(registrationScopes);
       case 'readonly':
         return ['user/*.rs'];
       default:
@@ -383,19 +389,35 @@ class SmartScopeEnforcer {
       final r = SmartScope.parse(wanted);
       if (r == null) continue;
       if (r.context == 'patient' && !patientContext) continue;
-      final permissions = <String>{};
+      // Per resource type the request covers: its own type, or, for a
+      // request on every type (`*`), `*` and each type a grant names. A
+      // clinician holds a list of types (role_scopes.dart), and asking
+      // for `user/*.*` gets that list, not only what `user/*.rs` covers.
+      final byType = <String, Set<String>>{};
       for (final g in held) {
         if (_contextRank[g.context]! < _contextRank[r.context]!) continue;
-        if (g.resourceType != '*' && g.resourceType != r.resourceType) {
+        final String type;
+        if (r.resourceType == '*') {
+          type = g.resourceType;
+        } else if (g.resourceType == '*' || g.resourceType == r.resourceType) {
+          type = r.resourceType;
+        } else {
           continue;
         }
-        permissions.addAll(r.permissions.intersection(g.permissions));
+        final shared = r.permissions.intersection(g.permissions);
+        if (shared.isEmpty) continue;
+        (byType[type] ??= <String>{}).addAll(shared);
       }
-      if (permissions.isEmpty) continue;
-      final letters = ['c', 'r', 'u', 'd', 's'].where(permissions.contains);
-      final suffix = permissions.length == 5 ? '*' : letters.join();
-      final scope = '${r.context}/${r.resourceType}.$suffix';
-      if (!out.contains(scope)) out.add(scope);
+      // A type whose permissions the `*` entry already holds says nothing
+      // more.
+      final every = byType['*'] ?? const <String>{};
+      for (final MapEntry(key: type, value: permissions) in byType.entries) {
+        if (type != '*' && every.containsAll(permissions)) continue;
+        final letters = ['c', 'r', 'u', 'd', 's'].where(permissions.contains);
+        final suffix = permissions.length == 5 ? '*' : letters.join();
+        final scope = '${r.context}/$type.$suffix';
+        if (!out.contains(scope)) out.add(scope);
+      }
     }
     return out;
   }
