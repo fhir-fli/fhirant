@@ -187,18 +187,21 @@ Future<Response> metadataHandler(
               ),
             ],
           ),
+          // CapabilityStatement.rest.interaction.code is bound to
+          // SystemRestfulInteraction (R4B profiles-resources.json); its
+          // class is CapabilityStatementInteraction1 from fhir_r4 0.19.0.
           interaction: [
-            const CapabilityStatementInteraction(
-              code: TypeRestfulInteraction.transaction,
+            const CapabilityStatementInteraction1(
+              code: SystemRestfulInteraction.transaction,
             ),
-            const CapabilityStatementInteraction(
-              code: TypeRestfulInteraction.batch,
+            const CapabilityStatementInteraction1(
+              code: SystemRestfulInteraction.batch,
             ),
-            const CapabilityStatementInteraction(
-              code: TypeRestfulInteraction.historySystem,
+            const CapabilityStatementInteraction1(
+              code: SystemRestfulInteraction.historySystem,
             ),
-            const CapabilityStatementInteraction(
-              code: TypeRestfulInteraction.searchSystem,
+            const CapabilityStatementInteraction1(
+              code: SystemRestfulInteraction.searchSystem,
             ),
           ],
           operation: [
