@@ -71,6 +71,7 @@ void main() {
     ('POST', '/admin/users/<userId>/activate', 'c', 'admin', '-'),
     ('PUT', '/admin/users/<userId>/role', 'u', 'admin', '-'),
     ('PUT', '/admin/users/<userId>/scopes', 'u', 'admin', '-'),
+    ('PUT', '/admin/users/<userId>/can-add-people', 'u', 'admin', '-'),
     ('GET', '/admin/clients', 'r', 'admin', '-'),
     ('PUT', '/admin/clients/<clientId>', 'u', 'admin', '-'),
     ('DELETE', '/admin/clients/<clientId>', 'd', 'admin', '-'),
@@ -225,7 +226,7 @@ void main() {
     final rows = table.map((r) => '${r.$1} ${r.$2}').toSet();
     expect(routes.difference(rows), isEmpty, reason: 'routes with no row');
     expect(rows.difference(routes), isEmpty, reason: 'rows with no route');
-    expect(table, hasLength(114));
+    expect(table, hasLength(115));
   });
 
   test('each row says what authorizeRequest derives for its route', () {

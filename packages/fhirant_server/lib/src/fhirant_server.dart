@@ -535,6 +535,16 @@ class FhirAntServer {
         }
         return setScopesHandler(req, id, dbInterface);
       })
+      ..put('/admin/users/<userId>/can-add-people', (
+        Request req,
+        String userId,
+      ) {
+        final id = int.tryParse(userId);
+        if (id == null) {
+          return Response(400, body: '{"error": "Invalid user ID"}');
+        }
+        return setCanAddPeopleHandler(req, id, dbInterface);
+      })
       // Registered apps (OWASP ASVS 5.0.0 V10.4.1; REVIEW-2026-10-17 M1)
       ..get(
         '/admin/clients',

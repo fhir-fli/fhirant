@@ -37,6 +37,7 @@ class Principal {
     this.clientId,
     this.forwardsAuditTo,
     this.personId,
+    this.canAddPeople = false,
   }) : _parsed = scopes.map(SmartScope.parse).whereType<SmartScope>().toList();
 
   /// The caller the middleware put on the request, or null when nothing
@@ -70,6 +71,7 @@ class Principal {
       personId: authUser['person_id'] is String
           ? authUser['person_id'] as String
           : null,
+      canAddPeople: authUser['can_add_people'] == true,
     );
   }
 
@@ -97,6 +99,11 @@ class Principal {
   /// (`urn:uuid:...`, auth/person_grant.dart), when the account is a
   /// person's; null for every other caller.
   final String? personId;
+
+  /// Whether the account may add people (`User.canAddPeople`): create
+  /// and change other people's Practitioner and PractitionerRole. Its
+  /// scopes still decide whether it writes those types at all.
+  final bool canAddPeople;
 
   final List<SmartScope> _parsed;
 
@@ -462,6 +469,15 @@ const personIdSystem = 'urn:ietf:rfc:3986';
 ///   one carrying their id;
 /// - a PractitionerRole whose practitioner is not the caller's own
 ///   Practitioner, or that was someone else's.
+///
+/// A caller who may add people ([Principal.canAddPeople]) writes anyone's
+/// Practitioner and PractitionerRole, as Scarab's person who can add
+/// people does on a phone (Grey 2026-12-26). OpenMRS keeps "Add Users",
+/// "Edit Users" and "Manage Providers" apart from its administrator
+/// (PrivilegeConstants), and DHIS2 has F_USER_ADD_WITHIN_MANAGED_GROUP.
+/// Two things stay: a Practitioner carries at most one person id and no
+/// other Practitioner carries it, and the person id on a stored one does
+/// not change, so no one's record is handed to someone else.
 Future<String?> _recordRefusal(
   Principal principal,
   fhir.Resource resource,
@@ -480,6 +496,28 @@ Future<String?> _recordRefusal(
         return 'Linking or unlinking patient records (Patient.link) merges '
             "or splits patients; it is an administrator's to do.";
       }
+    case fhir.Practitioner() when principal.canAddPeople:
+      final before = await stored(fhir.R4ResourceType.Practitioner);
+      final people = _personIdsOf(resource);
+      if (people.length > 1) {
+        return 'A Practitioner record is one person: it carries at most one '
+            'person id ($personIdSystem).';
+      }
+      if (before is fhir.Practitioner) {
+        final was = _personIdsOf(before);
+        if (was.isNotEmpty &&
+            (people.length != was.length || !people.containsAll(was))) {
+          return "The person id on a Practitioner record does not change; it "
+              "is an administrator's to change.";
+        }
+      }
+      if (people.isNotEmpty &&
+          await _anotherCarries(db, people.single, id, creating: creating)) {
+        return 'A person has one Practitioner record, and one carrying '
+            'their person id is kept already; change that one.';
+      }
+    case fhir.PractitionerRole() when principal.canAddPeople:
+      return null;
     case fhir.Practitioner():
       final before = await stored(fhir.R4ResourceType.Practitioner);
       if (!_isOwnPractitioner(resource, principal) ||
@@ -489,14 +527,12 @@ Future<String?> _recordRefusal(
             "carrying their person id ($personIdSystem) and no one else's; "
             "anyone else's is an administrator's to change.";
       }
-      final person = principal.personId!;
-      final carrying = await db.search(
-        resourceType: fhir.R4ResourceType.Practitioner,
-        searchParameters: {
-          'identifier': ['$personIdSystem|$person'],
-        },
-      );
-      if (carrying.any((p) => creating || p.id?.valueString != id)) {
+      if (await _anotherCarries(
+        db,
+        principal.personId!,
+        id,
+        creating: creating,
+      )) {
         return 'A person has one Practitioner record, and one carrying '
             'their person id is kept already; change that one.';
       }
@@ -539,6 +575,30 @@ bool _sameLinks(List<String> a, List<String> b) {
     if (a[i] != b[i]) return false;
   }
   return true;
+}
+
+/// The values [practitioner] carries under [personIdSystem].
+Set<String> _personIdsOf(fhir.Practitioner practitioner) => {
+      for (final i in practitioner.identifier ?? <fhir.Identifier>[])
+        if (i.system?.valueString == personIdSystem)
+          if (i.value?.valueString case final v?) v,
+    };
+
+/// Whether a Practitioner other than [id] (any, when [creating]) carries
+/// [person] under [personIdSystem].
+Future<bool> _anotherCarries(
+  FhirAntDb db,
+  String person,
+  String? id, {
+  required bool creating,
+}) async {
+  final carrying = await db.search(
+    resourceType: fhir.R4ResourceType.Practitioner,
+    searchParameters: {
+      'identifier': ['$personIdSystem|$person'],
+    },
+  );
+  return carrying.any((p) => creating || p.id?.valueString != id);
 }
 
 /// Whether [practitioner] carries [principal]'s person id and no other

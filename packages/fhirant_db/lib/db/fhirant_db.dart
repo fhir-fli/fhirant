@@ -43,7 +43,7 @@ class FhirAntDb extends FhirDb {
   bool savesSaverInVersion = false;
 
   @override
-  int get schemaVersion => 49;
+  int get schemaVersion => 50;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -523,7 +523,8 @@ class FhirAntDb extends FhirDb {
   /// returns the person's account. The first approval makes the account:
   /// its username is the name the phone gave (with " 2", " 3" and so on
   /// when another account has it, or when the name is shorter than a
-  /// username may be), its role [role], its password [passwordHash] and
+  /// username may be), its role [role], [canAddPeople] as given, its
+  /// password [passwordHash] and
   /// [salt] (one nobody knows: syncing needs none, and the person sets
   /// their own with a claim code to use this server's screens). A later
   /// approval, for another phone, leaves the account as it is. Throws
@@ -534,6 +535,7 @@ class FhirAntDb extends FhirDb {
     required String passwordHash,
     required String salt,
     String role = 'clinician',
+    bool canAddPeople = false,
   }) =>
       transaction(() async {
         final ask = await personPhone(personId, clientId);
@@ -554,8 +556,9 @@ class FhirAntDb extends FhirDb {
                 role: role,
               );
               await customStatement(
-                'UPDATE users SET person_id = ? WHERE id = ?',
-                [personId, id],
+                'UPDATE users SET person_id = ?, can_add_people = ? '
+                'WHERE id = ?',
+                [personId, canAddPeople, id],
               );
               user = await getUserById(id);
             } on UsernameTaken {
@@ -683,7 +686,8 @@ class FhirAntDb extends FhirDb {
         claim_salt TEXT,
         claim_code TEXT,
         account_key TEXT NOT NULL DEFAULT ($_newAccountKeySql),
-        person_id TEXT
+        person_id TEXT,
+        can_add_people INTEGER NOT NULL DEFAULT 0
       )
     ''');
     await _createAccountKeyIndex();
@@ -1859,7 +1863,7 @@ class FhirAntDb extends FhirDb {
     const columns = 'username, password_hash, salt, role, active, '
         'created_at, last_login, scopes, failed_login_count, locked_until, '
         'patient_id, awaiting_owner_until, claim_password_hash, claim_salt, '
-        'claim_code, account_key, person_id';
+        'claim_code, account_key, person_id, can_add_people';
     // New usernames whose id is free keep it.
     await customStatement(
       'INSERT INTO main.users (id, $columns) '
@@ -3183,6 +3187,15 @@ class FhirAntDb extends FhirDb {
     await customStatement(
       'UPDATE users SET role = ? WHERE id = ?',
       [role, id],
+    );
+  }
+
+  /// Whether the account may add people: write other people's staff
+  /// records ([User.canAddPeople]).
+  Future<void> setCanAddPeople(int id, bool canAddPeople) async {
+    await customStatement(
+      'UPDATE users SET can_add_people = ? WHERE id = ?',
+      [canAddPeople, id],
     );
   }
 

@@ -27,6 +27,7 @@ class User {
     this.awaitingOwnerUntil,
     this.claimSent = false,
     this.personId,
+    this.canAddPeople = false,
   });
 
   factory User.fromRow(QueryRow row) {
@@ -48,6 +49,7 @@ class User {
       awaitingOwnerUntil: row.readNullable<DateTime>('awaiting_owner_until'),
       claimSent: row.readNullable<String>('claim_code') != null,
       personId: row.readNullable<String>('person_id'),
+      canAddPeople: row.readNullable<bool>('can_add_people') ?? false,
     );
   }
   final int id;
@@ -97,6 +99,15 @@ class User {
   /// on every phone (a `urn:uuid`; `FhirAntDb.approvePersonPhone`). Null
   /// for an account made here.
   final String? personId;
+
+  /// May add people: create and change other people's staff records
+  /// (Practitioner, PractitionerRole), as a phone's person who can add
+  /// people and set PINs does there (Grey 2026-12-14, 2026-12-26). Only an
+  /// administrator sets it; the main server never takes a phone's word for
+  /// it. It gives no deleting: whether an account deletes is its
+  /// permissions' (scopes), and no role but the administrator's deletes
+  /// staff records (schema 50).
+  final bool canAddPeople;
 
   @override
   String toString() =>

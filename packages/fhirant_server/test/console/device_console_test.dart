@@ -115,6 +115,17 @@ void main() {
       isTrue,
     );
     expect((await account('nurse-a')).scopes, ['user/Patient.rs']);
+    expect((await account('nurse-a')).canAddPeople, isFalse);
+    expect(
+      (await console.setCanAddPeople(admin, id, canAddPeople: true)).ok,
+      isTrue,
+    );
+    expect((await account('nurse-a')).canAddPeople, isTrue);
+    expect(
+      (await console.setCanAddPeople(admin, id, canAddPeople: false)).ok,
+      isTrue,
+    );
+    expect((await account('nurse-a')).canAddPeople, isFalse);
     expect((await console.setScopes(admin, id, null)).ok, isTrue);
     expect(
       (await account('nurse-a')).scopes,

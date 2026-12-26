@@ -175,6 +175,8 @@ void main() {
     await tester.tap(find.byKey(const Key('phone-person-$amina-$ward3')));
     await tester.pumpAndSettle();
     expect(find.text('Let Amina Okello sync from Ward 3 phone?'), findsOne);
+    await tester.tap(find.byKey(const Key('phone-person-can-add-people')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('phone-person-approve')));
     await until(tester, find.byKey(const Key('account-Amina Okello')));
     expect(find.byKey(const Key('phone-person-$amina-$ward3')), findsNothing);
@@ -187,6 +189,7 @@ void main() {
     final made = await fromStore(tester, () => db.getUserByPersonId(amina));
     expect(made!.username, 'Amina Okello');
     expect(made.role, 'clinician');
+    expect(made.canAddPeople, isTrue);
     expect(await fromStore(tester, () => db.getUserByPersonId(okot)), isNull);
 
     // A refusal is changed by approving.
@@ -196,6 +199,10 @@ void main() {
     await tester.tap(find.byKey(const Key('phone-person-approve')));
     await until(tester, find.byKey(const Key('account-Okot Ojok')));
     expect(find.byKey(const Key('phone-person-$okot-$ward3')), findsNothing);
+    expect(
+      (await fromStore(tester, () => db.getUserByPersonId(okot)))!.canAddPeople,
+      isFalse,
+    );
     await finish(tester);
   });
 
@@ -278,6 +285,48 @@ void main() {
     expect(find.text('Switch off nurse-b?'), findsOneWidget);
     await tester.tap(find.byKey(const Key('confirm-ok')));
     await until(tester, find.textContaining('switched off'));
+    await finish(tester);
+  });
+
+  testWidgets(
+      'letting someone add people asks first, the list says so, and it can '
+      'be undone', (tester) async {
+    final console = await tester.runAsync(open);
+    await tester.runAsync(() async {
+      final s = (await console!.signIn(adminName, adminPassword)).value!;
+      await console.create(s, username: 'nurse-c', role: 'clinician');
+      await console.close();
+    });
+    await pumpScreen(tester);
+    await signIn(tester, adminName, adminPassword);
+    await until(tester, find.byKey(const Key('account-nurse-c')));
+    expect(find.textContaining('can add people'), findsNothing);
+    await tester.tap(find.byKey(const Key('account-nurse-c')));
+    await tester.pumpAndSettle();
+    expect(find.text('Let them add people'), findsOne);
+    await tester.tap(find.byKey(const Key('action-addPeople')));
+    await tester.pumpAndSettle();
+    expect(find.text('Let nurse-c add people?'), findsOne);
+    await tester.tap(find.byKey(const Key('confirm-ok')));
+    await until(tester, find.text('nurse-c can add people.'));
+    await until(tester, find.textContaining('Clinician · can add people'));
+    expect(
+      (await fromStore(tester, () => db.getUserByUsername('nurse-c')))!
+          .canAddPeople,
+      isTrue,
+    );
+    await tester.tap(find.byKey(const Key('account-nurse-c')));
+    await tester.pumpAndSettle();
+    expect(find.text('Stop them adding people'), findsOne);
+    await tester.tap(find.byKey(const Key('action-addPeople')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('confirm-ok')));
+    await until(tester, find.text('nurse-c can no longer add people.'));
+    expect(
+      (await fromStore(tester, () => db.getUserByUsername('nurse-c')))!
+          .canAddPeople,
+      isFalse,
+    );
     await finish(tester);
   });
 

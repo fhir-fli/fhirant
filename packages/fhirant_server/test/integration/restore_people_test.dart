@@ -118,6 +118,12 @@ void main() {
     expect(await to.syncWaiting('https://main'), {'Patient/p1'});
   });
 
+  test('a restored account keeps whether it may add people', () async {
+    await from.setCanAddPeople((await from.getUserByPersonId(amina))!.id, true);
+    await to.restoreEncrypted(await backup(), 'correct horse');
+    expect((await to.getUserByPersonId(amina))!.canAddPeople, isTrue);
+  });
+
   test(
       "a backup's account for a person who has one here is left out, and "
       'the rest of the restore goes on', () async {
