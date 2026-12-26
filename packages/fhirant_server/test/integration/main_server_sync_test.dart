@@ -283,6 +283,42 @@ void main() {
       (await mainServerDb.versionSavers(['Patient/$id']))['Patient/$id'] ??
       const {};
 
+  test('a List goes up and comes down by its FHIR name', () async {
+    // Its enum member is FhirList (so are FhirGroup and FhirEndpoint, which
+    // a clinician may not write); a key built from that named no record
+    // that was sent (Scarab security, 2026-12-26: a List's versions had no
+    // saver).
+    final a = await newPhone();
+    final b = await newPhone([_okot]);
+    await enrol(a);
+    await enrol(b);
+    await runZoned(
+      () => a.db.saveResource(
+        fhir.Resource.fromJson({
+          'resourceType': 'List',
+          'id': 'l1',
+          'status': 'current',
+          'mode': 'working',
+        }),
+      ),
+      zoneValues: {savedByZoneKey: _amina.id},
+    );
+    final up = await syncNow(a);
+    expect(up.error, isNull);
+    expect(up.report.waiting, isEmpty);
+    expect(up.report.writtenToPeer, 1);
+    expect(
+      await mainServerDb.getResource(fhir.R4ResourceType.FhirList, 'l1'),
+      isNotNull,
+    );
+    final down = await syncNow(b);
+    expect(down.error, isNull);
+    expect(
+      await b.db.getResource(fhir.R4ResourceType.FhirList, 'l1'),
+      isNotNull,
+    );
+  });
+
   test(
       'a record saved on one phone reaches the main server and the other phone',
       () async {

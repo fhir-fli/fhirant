@@ -721,7 +721,7 @@ Future<void> _loadPatientData(
       },
     );
     if (results.isNotEmpty) {
-      context[type.name] = results.map((r) => r.toJson()).toList();
+      context[type.toString()] = results.map((r) => r.toJson()).toList();
     }
   }
 }

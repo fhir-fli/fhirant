@@ -685,7 +685,7 @@ class SubscriptionService {
       } else {
         // "the server forwards a copy of any matching resource ... as an
         // Update operation using the nominated URL as the service base".
-        final type = changed.resourceType.name;
+        final type = changed.resourceType.toString();
         final id = changed.id?.valueString ?? '';
         response = await _http
             .put(
