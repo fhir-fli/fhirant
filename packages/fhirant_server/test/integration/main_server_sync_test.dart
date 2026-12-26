@@ -214,6 +214,7 @@ void main() {
     _Phone phone,
     PhonePerson person, {
     String role = 'clinician',
+    bool canAddPeople = false,
   }) async {
     final identity = await DeviceIdentity.load(phone.db);
     final r = await toMainServer.post(
@@ -226,6 +227,7 @@ void main() {
         'person_id': person.id,
         'client_id': identity.clientId,
         'role': role,
+        'can_add_people': canAddPeople,
       }),
     );
     expect(r.statusCode, 200, reason: r.body);
@@ -237,11 +239,12 @@ void main() {
     _Phone phone, {
     List<PhonePerson>? approved,
     String role = 'clinician',
+    bool canAddPeople = false,
   }) async {
     await register(phone);
     await expectLater(startSync(phone), throwsA(isA<PersonSignInFailure>()));
     for (final p in approved ?? phone.people) {
-      await approve(phone, p, role: role);
+      await approve(phone, p, role: role, canAddPeople: canAddPeople);
     }
   }
 
@@ -395,6 +398,72 @@ void main() {
     expect(missing.toSet(), html);
     expect(job.report.writtenToPeer, records.length - html.length);
   });
+
+  for (final canAddPeople in [true, false]) {
+    test(
+        'a person who ${canAddPeople ? 'may' : 'may not'} add people adds '
+        "someone on the phone: the new person's staff records "
+        '${canAddPeople ? 'go up' : 'wait, refused'}', () async {
+      // Scarab writes a new person's Practitioner and role as the person
+      // adding them (session.dart, savedBy the current account), and an
+      // occupation change to someone else's role the same way
+      // (setOccupation). Grey 2026-12-26: the main server lets a person
+      // who may add people do so; only its administrator gives that.
+      final staff = <fhir.Resource>[
+        fhir.Practitioner.fromJson({
+          'resourceType': 'Practitioner',
+          'id': 'okot',
+          'identifier': [
+            {'system': personIdSystem, 'value': _okot.id},
+          ],
+          'name': [
+            {'text': _okot.name},
+          ],
+        }),
+        fhir.PractitionerRole.fromJson({
+          'resourceType': 'PractitionerRole',
+          'id': 'okot-role',
+          'practitioner': {'reference': 'Practitioner/okot'},
+          'code': [
+            {'text': 'Nurse'},
+          ],
+        }),
+      ];
+      final a = await newPhone();
+      await enrol(a, canAddPeople: canAddPeople);
+      for (final r in staff) {
+        await runZoned(
+          () => a.db.saveResource(r),
+          zoneValues: {savedByZoneKey: _amina.id},
+        );
+      }
+      final job = await syncNow(a);
+      expect(job.error, isNull);
+      final arrived = [
+        for (final r in staff)
+          if (await mainServerDb.getResource(
+                fhir.R4ResourceType.fromString(r.resourceTypeString)!,
+                r.id!.valueString!,
+              ) !=
+              null)
+            '${r.resourceTypeString}/${r.id}',
+      ];
+      if (canAddPeople) {
+        expect(arrived, ['Practitioner/okot', 'PractitionerRole/okot-role']);
+        expect(job.report.waiting, isEmpty);
+      } else {
+        expect(arrived, isEmpty);
+        expect(
+          {for (final w in job.report.waiting) w.split(':').first},
+          {'Practitioner/okot', 'PractitionerRole/okot-role'},
+        );
+        expect(
+          job.report.waiting,
+          everyElement(contains('Amina Okello may not write it there')),
+        );
+      }
+    });
+  }
 
   test('when a sync with the main server last completed, read offline',
       () async {
@@ -633,14 +702,18 @@ void main() {
     await enrol(a);
     await syncNow(a);
     await save(
-        a.db, {'id': 'r', 'gender': 'not-a-gender', 'birthDate': '1980-01-01'});
+      a.db,
+      {'id': 'r', 'gender': 'not-a-gender', 'birthDate': '1980-01-01'},
+    );
     await save(
       mainServerDb,
       {'id': 'r', 'gender': 'male', 'birthDate': '1991-01-01'},
       by: null,
     );
     await save(
-        a.db, {'id': 'r', 'gender': 'female', 'birthDate': '1980-01-01'});
+      a.db,
+      {'id': 'r', 'gender': 'female', 'birthDate': '1980-01-01'},
+    );
     final job = await syncNow(a);
     expect(job.report.failures, isEmpty);
     // The phone's 1980, saved after the main server's 1991, is kept, and
@@ -782,7 +855,9 @@ void main() {
           'lp',
         )) {
           expect(
-              localSave(v.toJson()['meta'] as Map<String, dynamic>?), isEmpty);
+            localSave(v.toJson()['meta'] as Map<String, dynamic>?),
+            isEmpty,
+          );
         }
       }
     });
@@ -987,11 +1062,12 @@ void main() {
         expect(above['birthDate'], '1990-01-01', reason: id);
         expect(above['telecom'], isNull, reason: id);
         expect(
-            above['address'],
-            [
-              {'city': id},
-            ],
-            reason: id);
+          above['address'],
+          [
+            {'city': id},
+          ],
+          reason: id,
+        );
         expect(
           (await historyAbove(id)).where(isSentCopy),
           hasLength(2),

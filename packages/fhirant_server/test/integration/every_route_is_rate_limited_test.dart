@@ -83,8 +83,9 @@ void main() {
     // `/admin/phone-people` routes (2026-12-16); 110 with the two
     // `/admin/sync-clashes` routes (2026-12-18); 114 with
     // `$get-ws-binding-token` and `$status` on a Subscription, each GET and
-    // POST (2026-12-21).
-    expect(routes, hasLength(114));
+    // POST (2026-12-21); 115 with `PUT /admin/users/<userId>/can-add-people`
+    // (2026-12-26).
+    expect(routes, hasLength(115));
     expect(
       routes.where((r) => r.path.contains(r'$')),
       hasLength(59),

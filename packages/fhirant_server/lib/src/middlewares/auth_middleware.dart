@@ -94,6 +94,9 @@ Map<String, dynamic> _authUser(
       // A person a phone signed in as (auth/person_grant.dart): their one
       // id on every phone, for the record of who saved what.
       if (account.personId != null) 'person_id': account.personId,
+      // Whether the account may write other people's staff records
+      // (User.canAddPeople): always the account's, never the token's.
+      'can_add_people': account.canAddPeople,
     };
 
 /// [requested] narrowed to what [account] holds now; with no scope claim,
@@ -152,6 +155,9 @@ Map<String, dynamic> _appAuthUser(
       'scopes': scopes,
       'client_id': app.clientId,
       if (receiver != null) auditForwarderReceiverKey: receiver,
+      // An app is no person and adds no one (User.canAddPeople), whatever
+      // its token says.
+      'can_add_people': false,
     };
 
 /// The role an app signed in as itself is given; no account holds it

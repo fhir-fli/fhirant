@@ -51,6 +51,7 @@ const _expected = <String, StorageNeed>{
   'POST /admin/users/<userId>/activate': StorageNeed.none,
   'PUT /admin/users/<userId>/role': StorageNeed.none,
   'PUT /admin/users/<userId>/scopes': StorageNeed.none,
+  'PUT /admin/users/<userId>/can-add-people': StorageNeed.none,
   'GET /admin/clients': StorageNeed.none,
   'PUT /admin/clients/<clientId>': StorageNeed.none,
   'DELETE /admin/clients/<clientId>': StorageNeed.none,
@@ -201,8 +202,9 @@ void main() {
       // the three `/admin/phone-people` routes (2026-12-16); 110 with the
       // two `/admin/sync-clashes` routes (2026-12-18); 114 with
       // `$get-ws-binding-token` and `$status` on a Subscription, each GET
-      // and POST (2026-12-21).
-      expect(registered.length, 114);
+      // and POST (2026-12-21); 115 with
+      // `PUT /admin/users/<userId>/can-add-people` (2026-12-26).
+      expect(registered.length, 115);
       expect(
         registered.difference(_expected.keys.toSet()),
         isEmpty,

@@ -139,40 +139,54 @@ class _AccountsViewState extends State<AccountsView> {
   }
 
   /// Approves or refuses [ask]: the first approval of a person makes
-  /// their account, with the role chosen here.
+  /// their account, with the role chosen here and whether they may add
+  /// people.
   Future<void> _decide(PhonePersonAsk ask) async {
     widget.session.touch();
     var role = 'clinician';
+    var canAddPeople = false;
     final approve = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setState) => AlertDialog(
           title: Text('Let ${ask.name} sync from ${ask.phone}?'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                ask.username == null
-                    ? 'Approving makes their account here, named '
-                        '"${ask.name}". They sync with their phone PIN; '
-                        "to use this server's own screens they set a "
-                        'password with a new-account code.'
-                    : 'Their account here is "${ask.username}"; approving '
-                        'lets this phone sync as them too.',
-              ),
-              if (ask.username == null)
-                DropdownButtonFormField<String>(
-                  key: const Key('phone-person-role'),
-                  initialValue: role,
-                  decoration: const InputDecoration(labelText: 'Role'),
-                  items: [
-                    for (final r in DeviceConsole.roles)
-                      DropdownMenuItem(value: r, child: Text(_roleName(r))),
-                  ],
-                  onChanged: (r) => setState(() => role = r ?? role),
+          // Scrolls on a small phone, or with large text.
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  ask.username == null
+                      ? 'Approving makes their account here, named '
+                          '"${ask.name}". They sync with their phone PIN; '
+                          "to use this server's own screens they set a "
+                          'password with a new-account code.'
+                      : 'Their account here is "${ask.username}"; approving '
+                          'lets this phone sync as them too.',
                 ),
-            ],
+                if (ask.username == null)
+                  DropdownButtonFormField<String>(
+                    key: const Key('phone-person-role'),
+                    initialValue: role,
+                    decoration: const InputDecoration(labelText: 'Role'),
+                    items: [
+                      for (final r in DeviceConsole.roles)
+                        DropdownMenuItem(value: r, child: Text(_roleName(r))),
+                    ],
+                    onChanged: (r) => setState(() => role = r ?? role),
+                  ),
+                if (ask.username == null)
+                  SwitchListTile(
+                    key: const Key('phone-person-can-add-people'),
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text(_canAddPeople),
+                    subtitle: const Text(_canAddPeopleMeans),
+                    value: canAddPeople,
+                    onChanged: (v) => setState(() => canAddPeople = v),
+                  ),
+              ],
+            ),
           ),
           actions: [
             TextButton(
@@ -201,6 +215,7 @@ class _AccountsViewState extends State<AccountsView> {
               ask.personId,
               ask.clientId,
               role: role,
+              canAddPeople: canAddPeople,
             )
           : c.refusePhonePerson(session, ask.personId, ask.clientId),
       approve
@@ -322,6 +337,14 @@ class _AccountsViewState extends State<AccountsView> {
             _actionTile(context, _Action.role, Icons.badge, 'Change the role'),
             _actionTile(
               context,
+              _Action.addPeople,
+              Icons.group_add,
+              a.canAddPeople
+                  ? 'Stop them adding people'
+                  : 'Let them add people',
+            ),
+            _actionTile(
+              context,
               _Action.scopes,
               Icons.tune,
               'Change the permissions',
@@ -377,6 +400,24 @@ class _AccountsViewState extends State<AccountsView> {
         await _act(
           (c) => c.setRole(session, a.id, role),
           '${a.username} is now ${_roleName(role)}.',
+        );
+      case _Action.addPeople:
+        final allow = !a.canAddPeople;
+        if (!await confirmAction(
+          context,
+          allow
+              ? 'Let ${a.username} add people?'
+              : 'Stop ${a.username} adding people?',
+          '$_canAddPeopleMeans. Their sessions end; their phone signs in '
+          'again by itself.',
+        )) {
+          return;
+        }
+        await _act(
+          (c) => c.setCanAddPeople(session, a.id, canAddPeople: allow),
+          allow
+              ? '${a.username} can add people.'
+              : '${a.username} can no longer add people.',
         );
       case _Action.scopes:
         await _editScopes(a);
@@ -495,7 +536,17 @@ class _AccountsViewState extends State<AccountsView> {
   }
 }
 
-enum _Action { approve, reset, unlock, off, on, role, scopes }
+enum _Action { approve, reset, unlock, off, on, role, addPeople, scopes }
+
+/// The ability's name, as Scarab names it on the phone (Grey 2026-12-14:
+/// "Can add people and set PINs"; PINs are the phone's own).
+const _canAddPeople = 'Can add people';
+
+/// What the ability lets them do here (Grey 2026-12-26).
+const _canAddPeopleMeans =
+    "Adds other people's staff records and changes their occupation and "
+    'specialty, from their phone. It does not let them remove a staff '
+    'record';
 
 String _roleName(String role) => switch (role) {
       'admin' => 'Administrator',
@@ -509,6 +560,7 @@ String _roleName(String role) => switch (role) {
 /// on the phone's clock (clinical apps use the 24-hour clock everywhere).
 String _status(Account a) {
   final parts = <String>[_roleName(a.role)];
+  if (a.canAddPeople) parts.add('can add people');
   if (!a.active) parts.add('switched off');
   if (a.locked) parts.add('locked');
   if (a.awaitingOwner) {

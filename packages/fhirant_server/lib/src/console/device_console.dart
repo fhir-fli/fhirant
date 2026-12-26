@@ -190,13 +190,19 @@ class DeviceConsole {
     String personId,
     String clientId, {
     required String role,
+    bool canAddPeople = false,
   }) =>
       _done(
         send(
           'POST',
           '/admin/phone-people/approve',
           token: session.token,
-          body: {'person_id': personId, 'client_id': clientId, 'role': role},
+          body: {
+            'person_id': personId,
+            'client_id': clientId,
+            'role': role,
+            'can_add_people': canAddPeople,
+          },
         ),
       );
 
@@ -316,6 +322,22 @@ class DeviceConsole {
           '/admin/users/$userId/role',
           token: session.token,
           body: {'role': role},
+        ),
+      );
+
+  /// Whether an account may add people: write other people's staff
+  /// records (`PUT /admin/users/<id>/can-add-people`).
+  Future<ConsoleResult<void>> setCanAddPeople(
+    DeviceSession session,
+    int userId, {
+    required bool canAddPeople,
+  }) =>
+      _done(
+        send(
+          'PUT',
+          '/admin/users/$userId/can-add-people',
+          token: session.token,
+          body: {'can_add_people': canAddPeople},
         ),
       );
 
@@ -796,6 +818,7 @@ class Account {
     this.awaitingOwnerUntil,
     this.passwordSent = false,
     this.lastLogin,
+    this.canAddPeople = false,
   });
 
   factory Account.fromJson(Map<String, dynamic> j) => Account(
@@ -811,6 +834,7 @@ class Account {
         ),
         passwordSent: j['password_sent'] as bool? ?? false,
         lastLogin: DateTime.tryParse(j['last_login'] as String? ?? ''),
+        canAddPeople: j['can_add_people'] as bool? ?? false,
       );
 
   final int id;
@@ -823,6 +847,9 @@ class Account {
   final DateTime? awaitingOwnerUntil;
   final bool passwordSent;
   final DateTime? lastLogin;
+
+  /// May write other people's staff records (`User.canAddPeople`).
+  final bool canAddPeople;
 
   /// Waiting for its owner, and the wait has not run out.
   bool get awaitingOwner =>

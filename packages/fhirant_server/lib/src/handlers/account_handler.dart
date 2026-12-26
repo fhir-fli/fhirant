@@ -371,6 +371,33 @@ Future<Response> setScopesHandler(
   );
 }
 
+/// `PUT /admin/users/<id>/can-add-people`. Body: `can_add_people`, true
+/// or false: whether the account may write other people's staff records
+/// (`User.canAddPeople`). Its sessions end, as for a role change.
+Future<Response> setCanAddPeopleHandler(
+  Request request,
+  int userId,
+  FhirAntDb dbInterface,
+) async {
+  final refused = requireAdmin(request);
+  if (refused != null) return refused;
+  final user = await dbInterface.getUserById(userId);
+  if (user == null) return _json(404, {'error': 'User not found'});
+  final body = await _body(request);
+  final value = body?['can_add_people'];
+  if (value is! bool) {
+    return _json(400, {'error': 'can_add_people is required (true or false)'});
+  }
+  await dbInterface.setCanAddPeople(userId, value);
+  await dbInterface.bumpTokenGeneration(userId);
+  FhirantLogging().logInfo(
+    'User $userId ${value ? 'may' : 'may not'} add people, set by admin',
+  );
+  return Response.ok(
+    jsonEncode(_publicUser(await _fresh(dbInterface, userId))),
+  );
+}
+
 /// The 403 for a caller who is not an administrator, or null for one.
 Response? requireAdmin(Request request) {
   final authUser = request.context['auth_user'] as Map<String, dynamic>?;
@@ -410,6 +437,7 @@ Map<String, dynamic> _publicUser(User u) => {
       'role': u.role,
       'active': u.active,
       'scopes': SmartScopeEnforcer.heldScopes(u),
+      'can_add_people': u.canAddPeople,
       if (u.patientId != null) 'patient': u.patientId,
       'locked': u.lockedUntil != null && u.lockedUntil!.isAfter(DateTime.now()),
       if (u.awaitingOwnerUntil != null)

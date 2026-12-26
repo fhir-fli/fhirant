@@ -4,7 +4,9 @@
 /// `GET /admin/phone-people`: every ask, those waiting first.
 /// `POST /admin/phone-people/approve`: `person_id`, `client_id`, and the
 /// `role` the person's account gets when this approval makes it (one of
-/// [validRoles]; `clinician` when none is given).
+/// [validRoles]; `clinician` when none is given) and, optionally,
+/// `can_add_people` (true or false; false when none is given).
+/// Both apply only when the approval makes the account.
 /// `POST /admin/phone-people/refuse`: `person_id`, `client_id`.
 library;
 
@@ -87,6 +89,10 @@ Future<Response> approvePhonePersonHandler(
       'error': 'Invalid role. Must be one of: ${validRoles.join(', ')}',
     });
   }
+  final canAddPeople = body['can_add_people'] ?? false;
+  if (canAddPeople is! bool) {
+    return _json(400, {'error': 'can_add_people must be true or false'});
+  }
   if (await db.personPhone(person, client) == null) {
     return _json(404, {'error': 'No phone asked for this person'});
   }
@@ -97,6 +103,7 @@ Future<Response> approvePhonePersonHandler(
     passwordHash: password.hash,
     salt: password.salt,
     role: role,
+    canAddPeople: canAddPeople,
   );
   await live?.nudge(LiveUpdates.phonePeopleTopicUrl, client);
   return _json(200, {
@@ -104,6 +111,7 @@ Future<Response> approvePhonePersonHandler(
     'client_id': client,
     'username': account.username,
     'role': account.role,
+    'can_add_people': account.canAddPeople,
   });
 }
 
