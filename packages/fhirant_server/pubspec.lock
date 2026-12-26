@@ -70,7 +70,7 @@ packages:
     description:
       path: cicada
       ref: main
-      resolved-ref: "791bb52072f91d52f7b68a484798a89533c21df2"
+      resolved-ref: c7d75c0d193dccc30a4a55783061c941169dbf36
       url: "https://github.com/fhir-fli/cicada.git"
     source: git
     version: "0.0.1"
@@ -206,58 +206,58 @@ packages:
     dependency: "direct main"
     description:
       name: fhir_r4
-      sha256: e1b1f2ae9dcdeb373098b27e23de438976023d43ac19adf9263a4e82c59b4c5b
+      sha256: "0b5252915933b841897204cfaf10e3338ff174b5f60b1af554f91af49690e79b"
       url: "https://pub.dev"
     source: hosted
-    version: "0.18.0"
+    version: "0.19.0"
   fhir_r4_bulk:
     dependency: "direct main"
     description:
       name: fhir_r4_bulk
-      sha256: "5b0b3533b2c01afbf0e7d11a6c4dd95b6b13794ed8c01c80b4ef57cfd1380083"
+      sha256: "5a7c9a483221de8292518ed48b1fc753622a5d1d80738ff876e0a061a114731d"
       url: "https://pub.dev"
     source: hosted
-    version: "0.18.0"
+    version: "0.19.0"
   fhir_r4_cql:
     dependency: "direct main"
     description:
       name: fhir_r4_cql
-      sha256: ea2926cb76f4dd508cc64d90c14fe7da550723ef62bee44cae71c0f3f9ff7eaf
+      sha256: f4d7aeda3277ce3a93af16395a11694b945d95246d840adcd789923d2a00f68a
       url: "https://pub.dev"
     source: hosted
-    version: "0.19.0"
+    version: "0.20.0"
   fhir_r4_db:
     dependency: transitive
     description:
       name: fhir_r4_db
-      sha256: "688438c1b4222bde07d24a6ed0c60cdc5cf9d46668d4605944a8bf6387616b4f"
+      sha256: b68b2a99b94a0253c62cff49e884bb4ac44b880baa601d6146b81d3e2d5343ec
       url: "https://pub.dev"
     source: hosted
-    version: "0.18.0"
+    version: "0.19.0"
   fhir_r4_mapping:
     dependency: "direct main"
     description:
       name: fhir_r4_mapping
-      sha256: "117597c2a3ca0a0cccf6dcf6d2fced2fbd04744757d7f7c539a11262bbad180a"
+      sha256: "61c7f29ddaef0f37bd42450edc31bc46be8402d01864a94b62d5d80e4bf24972"
       url: "https://pub.dev"
     source: hosted
-    version: "0.18.0"
+    version: "0.19.0"
   fhir_r4_path:
     dependency: "direct main"
     description:
       name: fhir_r4_path
-      sha256: "1a0f3ff96cb6025b432d4cc3fef960a1bdb3be27478f41bff61670d442194674"
+      sha256: "5f3b2ce9e1655bde312b84d0fcf672685f3829f1b39b5ef2ddf7bf33809818b0"
       url: "https://pub.dev"
     source: hosted
-    version: "0.18.0"
+    version: "0.19.0"
   fhir_r4_validation:
     dependency: "direct main"
     description:
       name: fhir_r4_validation
-      sha256: "7a5450577828abd4f1bf18f61f2f5b76ef01f907d1abab17a94dba2e6982d976"
+      sha256: "30ebc77ef78c8add654dc9d7c284ef6a03493e572ca3aec2593eabf9bcf32a18"
       url: "https://pub.dev"
     source: hosted
-    version: "0.18.0"
+    version: "0.19.0"
   fhir_validation:
     dependency: transitive
     description:
