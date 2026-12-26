@@ -42,7 +42,7 @@ void main() {
     );
     handler = server.createHandler(server.createRouter());
     token = await issueTestToken(db, role: 'admin', scopes: ['system/*.*']);
-    await db.saveResource(fhir.Patient(id: 'fp'.toFhirString));
+    await db.saveResource(fhir.Patient(id: 'fp'.toFhirId));
   });
   tearDown(() => db.close());
 

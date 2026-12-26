@@ -30,7 +30,7 @@ void main() {
       'ending one session leaves a second session of the same account '
       'working', () async {
     final server = await createTestServer();
-    await server.db.saveResource(fhir.Patient(id: 'p1'.toFhirString));
+    await server.db.saveResource(fhir.Patient(id: 'p1'.toFhirId));
     final phone = await issueTestToken(
       server.db,
       username: 'nurse',

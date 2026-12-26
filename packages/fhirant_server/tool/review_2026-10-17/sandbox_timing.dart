@@ -25,7 +25,7 @@ Future<void> main() async {
   );
   final handler = server.createHandler(server.createRouter());
   final token = await issueTestToken(db, role: 'admin', scopes: ['system/*.*']);
-  await db.saveResource(fhir.Patient(id: 'fp'.toFhirString));
+  await db.saveResource(fhir.Patient(id: 'fp'.toFhirId));
 
   String nested(int depth) {
     const d = '(0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9)';

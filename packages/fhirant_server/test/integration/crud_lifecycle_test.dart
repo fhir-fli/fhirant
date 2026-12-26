@@ -26,7 +26,7 @@ void main() {
   group('CRUD Lifecycle Integration Tests', () {
     test('POST /Patient creates resource with id and meta', () async {
       final patient = fhir.Patient(
-        id: 'test-create-001'.toFhirString,
+        id: 'test-create-001'.toFhirId,
         name: [
           fhir.HumanName(
             family: 'Smith'.toFhirString,
@@ -93,7 +93,7 @@ void main() {
 
     test('GET /Patient/{id} reads created resource', () async {
       final patient = fhir.Patient(
-        id: 'test-read-123'.toFhirString,
+        id: 'test-read-123'.toFhirId,
         name: [fhir.HumanName(family: 'ReadTest'.toFhirString)],
       );
       await testDb.saveResource(patient);
@@ -115,13 +115,13 @@ void main() {
 
     test('PUT /Patient/{id} updates resource with new version', () async {
       final patient = fhir.Patient(
-        id: 'test-put-456'.toFhirString,
+        id: 'test-put-456'.toFhirId,
         name: [fhir.HumanName(family: 'Original'.toFhirString)],
       );
       await testDb.saveResource(patient);
 
       final updated = fhir.Patient(
-        id: 'test-put-456'.toFhirString,
+        id: 'test-put-456'.toFhirId,
         name: [fhir.HumanName(family: 'Updated'.toFhirString)],
       );
 
@@ -143,7 +143,7 @@ void main() {
 
     test('PATCH /Patient/{id} applies JSON Patch', () async {
       final patient = fhir.Patient(
-        id: 'test-patch-789'.toFhirString,
+        id: 'test-patch-789'.toFhirId,
         name: [fhir.HumanName(family: 'BeforePatch'.toFhirString)],
         active: fhir.FhirBoolean(true),
       );
@@ -170,7 +170,7 @@ void main() {
 
     test('DELETE /Patient/{id} removes resource', () async {
       final patient = fhir.Patient(
-        id: 'test-delete-abc'.toFhirString,
+        id: 'test-delete-abc'.toFhirId,
         name: [fhir.HumanName(family: 'ToDelete'.toFhirString)],
       );
       await testDb.saveResource(patient);
@@ -188,7 +188,7 @@ void main() {
 
     test('GET deleted Patient returns 410 Gone', () async {
       final patient = fhir.Patient(
-        id: 'test-gone-def'.toFhirString,
+        id: 'test-gone-def'.toFhirId,
         name: [fhir.HumanName(family: 'WillBeGone'.toFhirString)],
       );
       await testDb.saveResource(patient);
@@ -207,7 +207,7 @@ void main() {
 
     test('GET /Patient/{id}/_history/{vid} returns specific version', () async {
       final patient = fhir.Patient(
-        id: 'test-vread-ghi'.toFhirString,
+        id: 'test-vread-ghi'.toFhirId,
         name: [fhir.HumanName(family: 'Version1'.toFhirString)],
       );
       await testDb.saveResource(patient);
@@ -223,7 +223,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 1100));
 
       final updated = fhir.Patient(
-        id: 'test-vread-ghi'.toFhirString,
+        id: 'test-vread-ghi'.toFhirId,
         name: [fhir.HumanName(family: 'Version2'.toFhirString)],
       );
       await testDb.saveResource(updated);
@@ -246,7 +246,7 @@ void main() {
         () async {
       await testDb.saveResource(
         fhir.Patient(
-          id: 'cond-del-e2e-1'.toFhirString,
+          id: 'cond-del-e2e-1'.toFhirId,
           name: [
             fhir.HumanName(
               family: 'CondDelUnique'.toFhirString,
@@ -279,13 +279,13 @@ void main() {
     test('DELETE /Patient?name=X deletes all multiple matches', () async {
       await testDb.saveResource(
         fhir.Patient(
-          id: 'cond-del-multi-1'.toFhirString,
+          id: 'cond-del-multi-1'.toFhirId,
           name: [fhir.HumanName(family: 'CondDelMulti'.toFhirString)],
         ),
       );
       await testDb.saveResource(
         fhir.Patient(
-          id: 'cond-del-multi-2'.toFhirString,
+          id: 'cond-del-multi-2'.toFhirId,
           name: [fhir.HumanName(family: 'CondDelMulti'.toFhirString)],
         ),
       );
@@ -333,7 +333,7 @@ void main() {
 
     test('GET /Patient/{id}/_history returns all versions', () async {
       final patient = fhir.Patient(
-        id: 'test-history-jkl'.toFhirString,
+        id: 'test-history-jkl'.toFhirId,
         name: [fhir.HumanName(family: 'HistV1'.toFhirString)],
       );
       await testDb.saveResource(patient);
@@ -343,7 +343,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 1100));
 
       final updated = fhir.Patient(
-        id: 'test-history-jkl'.toFhirString,
+        id: 'test-history-jkl'.toFhirId,
         name: [fhir.HumanName(family: 'HistV2'.toFhirString)],
       );
       await testDb.saveResource(updated);

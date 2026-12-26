@@ -207,7 +207,7 @@ void main() {
 
   group('row 32: a parameter that does not parse is 400, not ignored', () {
     setUp(() async {
-      await db.saveResource(fhir.Patient(id: 'p32'.toFhirString));
+      await db.saveResource(fhir.Patient(id: 'p32'.toFhirId));
     });
 
     test(r'$everything _since', () async {
@@ -385,14 +385,14 @@ void main() {
     }
 
     setUp(() async {
-      await db.saveResource(fhir.Patient(id: 'pp1'.toFhirString));
-      await db.saveResource(fhir.Patient(id: 'pp2'.toFhirString));
+      await db.saveResource(fhir.Patient(id: 'pp1'.toFhirId));
+      await db.saveResource(fhir.Patient(id: 'pp2'.toFhirId));
       final code = fhir.CodeableConcept(
         coding: [fhir.Coding(code: '8480-6'.toFhirCode)],
       );
       await db.saveResource(
         fhir.Observation(
-          id: 'obs-of-pp1'.toFhirString,
+          id: 'obs-of-pp1'.toFhirId,
           status: fhir.ObservationStatus.final_,
           code: code,
           subject: fhir.Reference(reference: 'Patient/pp1'.toFhirString),
@@ -400,7 +400,7 @@ void main() {
       );
       await db.saveResource(
         fhir.Observation(
-          id: 'obs-performed-by-pp2'.toFhirString,
+          id: 'obs-performed-by-pp2'.toFhirId,
           status: fhir.ObservationStatus.final_,
           code: code,
           performer: [
@@ -411,7 +411,7 @@ void main() {
       // No subject, no performer: in no patient's compartment.
       await db.saveResource(
         fhir.Observation(
-          id: 'obs-of-nobody'.toFhirString,
+          id: 'obs-of-nobody'.toFhirId,
           status: fhir.ObservationStatus.final_,
           code: code,
         ),
@@ -419,7 +419,7 @@ void main() {
       // A compartment type with a subject that is not a Patient.
       await db.saveResource(
         fhir.Observation(
-          id: 'obs-of-a-device'.toFhirString,
+          id: 'obs-of-a-device'.toFhirId,
           status: fhir.ObservationStatus.final_,
           code: code,
           subject: fhir.Reference(reference: 'Device/d1'.toFhirString),
@@ -474,14 +474,14 @@ void main() {
 
   test(r'row 43: $everything pages, read per type, cover the compartment once',
       () async {
-    await db.saveResource(fhir.Patient(id: 'pe'.toFhirString));
+    await db.saveResource(fhir.Patient(id: 'pe'.toFhirId));
     final code = fhir.CodeableConcept(
       coding: [fhir.Coding(code: '8480-6'.toFhirCode)],
     );
     for (var i = 0; i < 5; i++) {
       await db.saveResource(
         fhir.Observation(
-          id: 'pe-obs-$i'.toFhirString,
+          id: 'pe-obs-$i'.toFhirId,
           status: fhir.ObservationStatus.final_,
           code: code,
           subject: fhir.Reference(reference: 'Patient/pe'.toFhirString),
@@ -489,7 +489,7 @@ void main() {
       );
       await db.saveResource(
         fhir.Condition(
-          id: 'pe-cond-$i'.toFhirString,
+          id: 'pe-cond-$i'.toFhirId,
           subject: fhir.Reference(reference: 'Patient/pe'.toFhirString),
         ),
       );
@@ -530,7 +530,7 @@ void main() {
 
   group('rows 45 and 46: what the audit trail records', () {
     test('GET /health is not audited; a read after it is', () async {
-      await db.saveResource(fhir.Patient(id: 'pa'.toFhirString));
+      await db.saveResource(fhir.Patient(id: 'pa'.toFhirId));
       expect((await send('GET', '/health')).statusCode, 200);
       expect((await send('GET', '/Patient/pa', token: admin)).statusCode, 200);
       // Writes are queued in order: once the read's event is there, a
@@ -547,7 +547,7 @@ void main() {
 
     test('POST _search is search-type, an operation is operation, both E',
         () async {
-      await db.saveResource(fhir.Patient(id: 'pb'.toFhirString));
+      await db.saveResource(fhir.Patient(id: 'pb'.toFhirId));
       expect(
         (await send(
           'POST',

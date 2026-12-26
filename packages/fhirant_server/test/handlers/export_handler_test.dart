@@ -348,7 +348,7 @@ void main() {
       );
 
       final group = fhir.FhirGroup(
-        id: 'g1'.toFhirString,
+        id: 'g1'.toFhirId,
         type: fhir.GroupType.person,
         actual: true.toFhirBoolean,
         member: [
@@ -388,7 +388,7 @@ void main() {
       );
 
       final group = fhir.FhirGroup(
-        id: 'g1'.toFhirString,
+        id: 'g1'.toFhirId,
         type: fhir.GroupType.person,
         actual: true.toFhirBoolean,
       );
@@ -602,7 +602,7 @@ void main() {
       await jobDir.create(recursive: true);
       final file = File('${jobDir.path}/Patient.ndjson');
       final patient = fhir.Patient(
-        id: 'p1'.toFhirString,
+        id: 'p1'.toFhirId,
         name: [fhir.HumanName(family: 'Test'.toFhirString)],
       );
       // Written as the job writes it: encrypted under the job's key

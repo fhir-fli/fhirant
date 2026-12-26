@@ -30,7 +30,7 @@ void main() {
         entry: [
           fhir.BundleEntry(
             resource: fhir.Patient(
-              id: 'txn-pat-1'.toFhirString,
+              id: 'txn-pat-1'.toFhirId,
               name: [fhir.HumanName(family: 'TxnPatient1'.toFhirString)],
             ),
             request: fhir.BundleRequest(
@@ -40,7 +40,7 @@ void main() {
           ),
           fhir.BundleEntry(
             resource: fhir.Patient(
-              id: 'txn-pat-2'.toFhirString,
+              id: 'txn-pat-2'.toFhirId,
               name: [fhir.HumanName(family: 'TxnPatient2'.toFhirString)],
             ),
             request: fhir.BundleRequest(
@@ -90,7 +90,7 @@ void main() {
           fhir.BundleEntry(
             fullUrl: fhir.FhirUri('urn:uuid:org-uuid-1'),
             resource: fhir.Organization(
-              id: 'urn-org-1'.toFhirString,
+              id: 'urn-org-1'.toFhirId,
               name: 'Referenced Org'.toFhirString,
             ),
             request: fhir.BundleRequest(
@@ -101,7 +101,7 @@ void main() {
           fhir.BundleEntry(
             fullUrl: fhir.FhirUri('urn:uuid:pat-uuid-1'),
             resource: fhir.Patient(
-              id: 'urn-pat-1'.toFhirString,
+              id: 'urn-pat-1'.toFhirId,
               name: [fhir.HumanName(family: 'UrnPatient'.toFhirString)],
               managingOrganization: fhir.Reference(
                 reference: 'urn:uuid:org-uuid-1'.toFhirString,
@@ -145,7 +145,7 @@ void main() {
       // Create a patient first so the GET succeeds
       await testDb.saveResource(
         fhir.Patient(
-          id: 'batch-existing'.toFhirString,
+          id: 'batch-existing'.toFhirId,
           name: [fhir.HumanName(family: 'Existing'.toFhirString)],
         ),
       );
@@ -163,7 +163,7 @@ void main() {
           // This should succeed: POST new patient
           fhir.BundleEntry(
             resource: fhir.Patient(
-              id: 'batch-new'.toFhirString,
+              id: 'batch-new'.toFhirId,
               name: [fhir.HumanName(family: 'NewBatch'.toFhirString)],
             ),
             request: fhir.BundleRequest(
@@ -215,7 +215,7 @@ void main() {
         entry: [
           fhir.BundleEntry(
             resource: fhir.Patient(
-              id: 'rollback-pat'.toFhirString,
+              id: 'rollback-pat'.toFhirId,
               name: [fhir.HumanName(family: 'RollbackTest'.toFhirString)],
             ),
             request: fhir.BundleRequest(
@@ -226,7 +226,7 @@ void main() {
           // PUT with mismatched resource type/URL to cause a failure
           fhir.BundleEntry(
             resource: fhir.Patient(
-              id: 'rollback-wrong'.toFhirString,
+              id: 'rollback-wrong'.toFhirId,
               name: [fhir.HumanName(family: 'WrongType'.toFhirString)],
             ),
             request: fhir.BundleRequest(

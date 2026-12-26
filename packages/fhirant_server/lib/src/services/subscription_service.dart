@@ -258,7 +258,7 @@ class SubscriptionService {
         ...others,
         if (scope != null)
           fhir.FhirExtension(
-            url: fhir.FhirString(compartmentExtensionUrl),
+            url: fhir.FhirUri(compartmentExtensionUrl),
             valueX: fhir.Reference(
               reference: fhir.FhirString('${scope.type}/${scope.id}'),
             ),
@@ -767,7 +767,7 @@ class SubscriptionService {
         ...others,
         if (failures > 0)
           fhir.FhirExtension(
-            url: fhir.FhirString(failureCountExtensionUrl),
+            url: fhir.FhirUri(failureCountExtensionUrl),
             valueX: fhir.FhirInteger(failures),
           ),
       ],

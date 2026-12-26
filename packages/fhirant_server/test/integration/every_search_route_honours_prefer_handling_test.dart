@@ -38,10 +38,10 @@ void main() {
       role: 'admin',
       scopes: ['system/*.*'],
     );
-    await db.saveResource(fhir.Patient(id: 'p1'.toFhirString));
+    await db.saveResource(fhir.Patient(id: 'p1'.toFhirId));
     await db.saveResource(
       fhir.Observation(
-        id: 'o1'.toFhirString,
+        id: 'o1'.toFhirId,
         status: fhir.ObservationStatus.final_,
         code: fhir.CodeableConcept(text: 'obs'.toFhirString),
         subject: fhir.Reference(reference: 'Patient/p1'.toFhirString),

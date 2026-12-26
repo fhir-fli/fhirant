@@ -57,10 +57,10 @@ void main() {
     final server = await createTestServer();
     final token = await issueTestToken(server.db, scopes: ['user/*.cruds']);
 
-    await server.db.saveResource(fhir.Patient(id: 'pat-1'.toFhirString));
+    await server.db.saveResource(fhir.Patient(id: 'pat-1'.toFhirId));
     await server.db.saveResource(
       fhir.Observation(
-        id: 'obs-1'.toFhirString,
+        id: 'obs-1'.toFhirId,
         status: fhir.ObservationStatus.final_,
         code: fhir.CodeableConcept(text: 'weight'.toFhirString),
         subject: fhir.Reference(reference: 'Patient/pat-1'.toFhirString),
@@ -84,7 +84,7 @@ void main() {
     // added: a duplicate would make the same access look like two.
     final server = await createTestServer();
     final token = await issueTestToken(server.db, scopes: ['user/*.cruds']);
-    await server.db.saveResource(fhir.Patient(id: 'pat-2'.toFhirString));
+    await server.db.saveResource(fhir.Patient(id: 'pat-2'.toFhirId));
 
     await server.handler(
       testRequest('GET', '/Patient/pat-2', authToken: token),
@@ -109,7 +109,7 @@ void main() {
     final token = await issueTestToken(server.db, scopes: ['user/*.cruds']);
     await server.db.saveResource(
       fhir.Organization(
-        id: 'org-1'.toFhirString,
+        id: 'org-1'.toFhirId,
         name: 'Camp Clinic'.toFhirString,
       ),
     );
@@ -129,10 +129,10 @@ void main() {
     final server = await createTestServer();
     final token = await issueTestToken(server.db, scopes: ['user/*.cruds']);
 
-    await server.db.saveResource(fhir.Patient(id: 'pat-fp'.toFhirString));
+    await server.db.saveResource(fhir.Patient(id: 'pat-fp'.toFhirId));
     await server.db.saveResource(
       fhir.Observation(
-        id: 'obs-fp'.toFhirString,
+        id: 'obs-fp'.toFhirId,
         status: fhir.ObservationStatus.final_,
         code: fhir.CodeableConcept(text: 'weight'.toFhirString),
         subject: fhir.Reference(reference: 'Patient/pat-fp'.toFhirString),
@@ -192,7 +192,7 @@ void main() {
     // must not be indistinguishable in a record kept for legal purposes.
     final server = await createTestServer();
     final token = await issueTestToken(server.db, scopes: ['user/*.cruds']);
-    await server.db.saveResource(fhir.Patient(id: 'pat-who'.toFhirString));
+    await server.db.saveResource(fhir.Patient(id: 'pat-who'.toFhirId));
 
     await server.handler(
       testRequest('GET', '/Patient/pat-who', authToken: token),
@@ -230,7 +230,7 @@ void main() {
     // than from a header the caller controls.
     final server = await createTestServer();
     final token = await issueTestToken(server.db, scopes: ['user/*.cruds']);
-    await server.db.saveResource(fhir.Patient(id: 'pat-3'.toFhirString));
+    await server.db.saveResource(fhir.Patient(id: 'pat-3'.toFhirId));
 
     await server.handler(
       testRequest('GET', '/Patient/pat-3', authToken: token),

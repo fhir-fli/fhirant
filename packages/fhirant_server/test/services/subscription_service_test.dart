@@ -417,7 +417,7 @@ void main() {
         final sent = subscription().copyWith(
           extension_: [
             fhir.FhirExtension(
-              url: fhir.FhirString(
+              url: fhir.FhirUri(
                 SubscriptionService.failureCountExtensionUrl,
               ),
               valueX: fhir.FhirInteger(count),

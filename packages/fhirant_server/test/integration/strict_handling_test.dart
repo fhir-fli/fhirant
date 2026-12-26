@@ -28,7 +28,7 @@ import 'test_helpers.dart';
 void main() {
   Future<void> seed(dynamic db) async {
     for (final id in ['p-alpha', 'p-beta', 'p-gamma']) {
-      await db.saveResource(fhir.Patient(id: id.toFhirString));
+      await db.saveResource(fhir.Patient(id: id.toFhirId));
     }
   }
 

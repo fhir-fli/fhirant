@@ -37,7 +37,7 @@ void main() {
     final source = await createTestServer();
     addTearDown(source.db.close);
     await source.db.saveResource(
-      fhir.Patient(id: 'p1'.toFhirString),
+      fhir.Patient(id: 'p1'.toFhirId),
     );
     await source.db.createUser(
       username: 'planted',

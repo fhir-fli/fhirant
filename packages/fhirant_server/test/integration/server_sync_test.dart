@@ -368,7 +368,7 @@ void main() {
   test('records past 500 go up in more than one call',
       timeout: const Timeout(Duration(minutes: 3)), () async {
     await here.db.saveResources([
-      for (var i = 0; i < 501; i++) fhir.Patient(id: 'p$i'.toFhirString),
+      for (var i = 0; i < 501; i++) fhir.Patient(id: 'p$i'.toFhirId),
     ]);
 
     final r = await sync();

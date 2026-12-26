@@ -217,7 +217,7 @@ class LiveUpdates {
           ...?channel.extension_
               ?.where((e) => e.url.valueString != heartbeatPeriodUrl),
           fhir.FhirExtension(
-            url: fhir.FhirString(heartbeatPeriodUrl),
+            url: fhir.FhirUri(heartbeatPeriodUrl),
             valueX: fhir.FhirUnsignedInt(heartbeatSeconds),
           ),
         ],

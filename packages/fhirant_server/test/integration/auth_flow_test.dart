@@ -108,7 +108,7 @@ void main() {
       // Create a patient via DB directly
       await testDb.saveResource(
         fhir.Patient(
-          id: 'auth-test-1'.toFhirString,
+          id: 'auth-test-1'.toFhirId,
           name: [fhir.HumanName(family: 'AuthTest'.toFhirString)],
         ),
       );

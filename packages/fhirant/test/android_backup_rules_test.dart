@@ -22,14 +22,14 @@ void main() {
 
   test('cloud backup stays off', () {
     expect(
-      application().getAttribute('allowBackup', namespace: android),
+      application().getAttribute('allowBackup', namespaceUri: android),
       'false',
     );
   });
 
   test('the manifest names data extraction rules', () {
     expect(
-      application().getAttribute('dataExtractionRules', namespace: android),
+      application().getAttribute('dataExtractionRules', namespaceUri: android),
       '@xml/data_extraction_rules',
     );
   });

@@ -39,11 +39,11 @@ void main() {
       role: 'admin',
       scopes: ['system/*.*'],
     );
-    await db.saveResource(fhir.Patient(id: 'p1'.toFhirString));
+    await db.saveResource(fhir.Patient(id: 'p1'.toFhirId));
     for (final n in ['1', '2', '3']) {
       await db.saveResource(
         fhir.Observation(
-          id: 'o$n'.toFhirString,
+          id: 'o$n'.toFhirId,
           status: fhir.ObservationStatus.final_,
           code: fhir.CodeableConcept(text: 'obs $n'.toFhirString),
           subject: fhir.Reference(reference: 'Patient/p1'.toFhirString),

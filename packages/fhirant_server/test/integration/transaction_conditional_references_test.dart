@@ -33,7 +33,7 @@ void main() {
     for (final (id, mrn) in [('p1', 'm1'), ('p2', 'm2'), ('p3', 'dup')]) {
       await db.saveResource(
         fhir.Patient(
-          id: id.toFhirString,
+          id: id.toFhirId,
           identifier: [
             fhir.Identifier(
               system: 'urn:mrn'.toFhirUri,
@@ -45,7 +45,7 @@ void main() {
     }
     await db.saveResource(
       fhir.Patient(
-        id: 'p4'.toFhirString,
+        id: 'p4'.toFhirId,
         identifier: [
           fhir.Identifier(
             system: 'urn:mrn'.toFhirUri,

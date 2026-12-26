@@ -49,7 +49,7 @@ Future<void> main(List<String> args) async {
     final changes = [
       for (var i = 0; i < 2000; i++)
         fhir.Observation(
-          id: fhir.FhirString('o$i'),
+          id: fhir.FhirId('o$i'),
           status: fhir.ObservationStatus.final_,
           code: fhir.CodeableConcept(text: fhir.FhirString('probe $i')),
         ),

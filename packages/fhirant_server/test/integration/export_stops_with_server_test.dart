@@ -30,15 +30,15 @@ void main() {
     // Three types of 1,000 each, so the job is still writing when stop runs.
     final saved = await db.saveResources([
       for (var i = 0; i < 1000; i++) ...[
-        fhir.Patient(id: fhir.FhirString('p$i')),
+        fhir.Patient(id: fhir.FhirId('p$i')),
         fhir.Observation(
-          id: fhir.FhirString('o$i'),
+          id: fhir.FhirId('o$i'),
           status: fhir.ObservationStatus.final_,
           code: fhir.CodeableConcept(text: fhir.FhirString('probe $i')),
           subject: fhir.Reference(reference: fhir.FhirString('Patient/p$i')),
         ),
         fhir.Condition(
-          id: fhir.FhirString('c$i'),
+          id: fhir.FhirId('c$i'),
           subject: fhir.Reference(reference: fhir.FhirString('Patient/p$i')),
         ),
       ],

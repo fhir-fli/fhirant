@@ -70,7 +70,7 @@ packages:
     description:
       path: cicada
       ref: main
-      resolved-ref: "5cd66a00ea6e0e7396bab64ae548f888962243e2"
+      resolved-ref: "791bb52072f91d52f7b68a484798a89533c21df2"
       url: "https://github.com/fhir-fli/cicada.git"
     source: git
     version: "0.0.1"
@@ -206,66 +206,66 @@ packages:
     dependency: "direct main"
     description:
       name: fhir_r4
-      sha256: "4740d6908c80a6e2cf548defa65d1a500e7015434e63356fb09f2573b2fe4105"
+      sha256: e1b1f2ae9dcdeb373098b27e23de438976023d43ac19adf9263a4e82c59b4c5b
       url: "https://pub.dev"
     source: hosted
-    version: "0.17.0"
+    version: "0.18.0"
   fhir_r4_bulk:
     dependency: "direct main"
     description:
       name: fhir_r4_bulk
-      sha256: "6e5483437163bba81190f67938496ad47ed2f973751c389273bcf0ce1c932cca"
+      sha256: "5b0b3533b2c01afbf0e7d11a6c4dd95b6b13794ed8c01c80b4ef57cfd1380083"
       url: "https://pub.dev"
     source: hosted
-    version: "0.17.0"
+    version: "0.18.0"
   fhir_r4_cql:
     dependency: "direct main"
     description:
       name: fhir_r4_cql
-      sha256: f2b8e46ad4fbf19f1151d0ad4b7b9b10951d460a686f7f1987ddb66f4aa55dcd
+      sha256: ea2926cb76f4dd508cc64d90c14fe7da550723ef62bee44cae71c0f3f9ff7eaf
       url: "https://pub.dev"
     source: hosted
-    version: "0.18.0"
+    version: "0.19.0"
   fhir_r4_db:
     dependency: transitive
     description:
       name: fhir_r4_db
-      sha256: "14d8b5067582e28934e97e517763cf6add425ae07f9f21371f5990bd9c921c25"
+      sha256: "688438c1b4222bde07d24a6ed0c60cdc5cf9d46668d4605944a8bf6387616b4f"
       url: "https://pub.dev"
     source: hosted
-    version: "0.17.0"
+    version: "0.18.0"
   fhir_r4_mapping:
     dependency: "direct main"
     description:
       name: fhir_r4_mapping
-      sha256: "758ca5021462812e2cf70e24de41c7d84fa76d2cee6a2ebf59a86d7cd2b219d3"
+      sha256: "117597c2a3ca0a0cccf6dcf6d2fced2fbd04744757d7f7c539a11262bbad180a"
       url: "https://pub.dev"
     source: hosted
-    version: "0.17.0"
+    version: "0.18.0"
   fhir_r4_path:
     dependency: "direct main"
     description:
       name: fhir_r4_path
-      sha256: "2f7c1173a0d5886fc71bfd4b99093d915e3e699ecfb38bc591072ab2b8ff646f"
+      sha256: "1a0f3ff96cb6025b432d4cc3fef960a1bdb3be27478f41bff61670d442194674"
       url: "https://pub.dev"
     source: hosted
-    version: "0.17.2"
+    version: "0.18.0"
   fhir_r4_validation:
     dependency: "direct main"
     description:
       name: fhir_r4_validation
-      sha256: c63f7c9744de31c9b87eb23a7fe66af9fc318818effacb77403e9e9a01425bb6
+      sha256: "7a5450577828abd4f1bf18f61f2f5b76ef01f907d1abab17a94dba2e6982d976"
       url: "https://pub.dev"
     source: hosted
-    version: "0.17.0"
+    version: "0.18.0"
   fhir_validation:
     dependency: transitive
     description:
       name: fhir_validation
-      sha256: "2b5ae45145a6328e048819add28de11825170fd55a567bfc58a7b4ded620b39e"
+      sha256: "5edaac92d6b50fb14e002af561c4bb28b761a915aa96b6225cd7bdd6e0bb4244"
       url: "https://pub.dev"
     source: hosted
-    version: "0.13.30"
+    version: "0.13.31"
   fhirant_crypto:
     dependency: "direct main"
     description:
@@ -467,10 +467,10 @@ packages:
     dependency: transitive
     description:
       name: petitparser
-      sha256: "91bd59303e9f769f108f8df05e371341b15d59e995e6806aefab827b58336675"
+      sha256: "2f1564aadb14215e478563b5406cb80729d022158c01dc50c96013c2f7eb4790"
       url: "https://pub.dev"
     source: hosted
-    version: "7.0.2"
+    version: "7.1.0"
   platform:
     dependency: transitive
     description:
@@ -531,26 +531,26 @@ packages:
     dependency: transitive
     description:
       name: riverpod
-      sha256: "84351b3472a447f7b89f961f95c73287009d58c59d8cc1267425d995f78e50f1"
+      sha256: "24cbce92e87088cae0dd06caac3876c0b3abfd084901e7a93a3254d6daf4937d"
       url: "https://pub.dev"
     source: hosted
-    version: "3.4.2"
+    version: "3.5.0"
   riverpod_annotation:
     dependency: transitive
     description:
       name: riverpod_annotation
-      sha256: dd043c75eb3cea2654f5dca51234413ac04bd092ccc73e747fd73cae37ac5360
+      sha256: "61baad25ae2164778032a4dd1fabf97372eb314bcd81fd2645ed9ec7fadb0208"
       url: "https://pub.dev"
     source: hosted
-    version: "4.0.6"
+    version: "4.0.8"
   shelf:
     dependency: "direct main"
     description:
       name: shelf
-      sha256: e7dd780a7ffb623c57850b33f43309312fc863fb6aa3d276a754bb299839ef12
+      sha256: e75e9cf311d7fd712048038cc17c25199c38536c20330d53e7db058b543d5a48
       url: "https://pub.dev"
     source: hosted
-    version: "1.4.2"
+    version: "1.4.3"
   shelf_packages_handler:
     dependency: transitive
     description:
@@ -571,10 +571,10 @@ packages:
     dependency: "direct main"
     description:
       name: shelf_router
-      sha256: f5e5d492440a7fb165fe1e2e1a623f31f734d3370900070b2b1e0d0428d59864
+      sha256: "2b3eb66f2e7651c9f0af28538e0de53bc02dc102d965d55b13e6ffceafad10e3"
       url: "https://pub.dev"
     source: hosted
-    version: "1.1.4"
+    version: "1.1.5"
   shelf_static:
     dependency: transitive
     description:
@@ -779,18 +779,18 @@ packages:
     dependency: "direct main"
     description:
       name: xml
-      sha256: "971043b3a0d3da28727e40ed3e0b5d18b742fa5a68665cca88e74b7876d5e025"
+      sha256: "0fe8cc98946def31cbcbc8734aa4067031e6f65ea3a78a508060bfed2200bfeb"
       url: "https://pub.dev"
     source: hosted
-    version: "6.6.1"
+    version: "7.1.0"
   xml2json:
     dependency: transitive
     description:
       name: xml2json
-      sha256: "8a7ae63b76676f083d81287b61f03222952609c0507893bc62e60a4a588a9702"
+      sha256: d490a56ec553206a8c94bd06f97c7c4f5d2d08bd4be06f5d29f2eccb085f1f48
       url: "https://pub.dev"
     source: hosted
-    version: "6.2.7"
+    version: "6.3.0"
   yaml:
     dependency: "direct main"
     description:

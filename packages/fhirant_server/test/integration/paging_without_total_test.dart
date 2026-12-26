@@ -19,7 +19,7 @@ void main() {
     for (var i = 0; i < 5; i++) {
       await server.db.saveResource(
         fhir.Patient(
-          id: 'p$i'.toFhirString,
+          id: 'p$i'.toFhirId,
           gender: fhir.AdministrativeGender.female,
         ),
       );

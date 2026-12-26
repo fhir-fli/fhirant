@@ -216,7 +216,7 @@ void main() {
     tearDown(() async => db.close());
 
     test('a new store pages history with the history order indexes', () async {
-      await db.saveResource(fhir.Patient(id: 'a'.toFhirString));
+      await db.saveResource(fhir.Patient(id: 'a'.toFhirId));
       final plan = await db
           .customSelect(
             'EXPLAIN QUERY PLAN SELECT rowid FROM resources '
@@ -246,12 +246,12 @@ void main() {
       // One call, so most share a millisecond; each a first version.
       await db.saveResources([
         for (var i = 0; i < 12; i++)
-          fhir.Patient(id: 'p${i.toString().padLeft(2, '0')}'.toFhirString),
-        for (var i = 0; i < 8; i++) fhir.Organization(id: 'o$i'.toFhirString),
+          fhir.Patient(id: 'p${i.toString().padLeft(2, '0')}'.toFhirId),
+        for (var i = 0; i < 8; i++) fhir.Organization(id: 'o$i'.toFhirId),
       ]);
       // An update, so a page draws from both halves of the versions.
       await db.saveResource(
-        fhir.Patient(id: 'p03'.toFhirString, active: true.toFhirBoolean),
+        fhir.Patient(id: 'p03'.toFhirId, active: true.toFhirBoolean),
       );
 
       for (final type in [null, 'Patient']) {
@@ -306,11 +306,11 @@ void main() {
 
     test('a position pages with _since, and not with _at or an offset',
         () async {
-      await db.saveResource(fhir.Patient(id: 'old'.toFhirString));
+      await db.saveResource(fhir.Patient(id: 'old'.toFhirId));
       await Future<void>.delayed(const Duration(milliseconds: 20));
       final since = DateTime.now().toUtc();
       await db.saveResources([
-        for (var i = 0; i < 5; i++) fhir.Patient(id: 'new$i'.toFhirString),
+        for (var i = 0; i < 5; i++) fhir.Patient(id: 'new$i'.toFhirId),
       ]);
       final first = await db.getSystemHistory(since: since, count: 2);
       final rest = await db.getSystemHistory(

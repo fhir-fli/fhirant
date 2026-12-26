@@ -38,7 +38,7 @@ void main() {
     await db.initialize();
     await db.saveResource(
       fhir.Patient(
-        id: fhir.FhirString('p1'),
+        id: fhir.FhirId('p1'),
         name: [fhir.HumanName(family: fhir.FhirString('PLAINTEXTMARKER'))],
       ),
     );

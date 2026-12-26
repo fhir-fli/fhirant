@@ -63,8 +63,8 @@ void main() {
     setUp(() async {
       db = FhirAntDb(NativeDatabase.memory());
       service = SubscriptionService(db);
-      await db.saveResource(fhir.Patient(id: fhir.FhirString('pat1')));
-      await db.saveResource(fhir.Patient(id: fhir.FhirString('pat2')));
+      await db.saveResource(fhir.Patient(id: fhir.FhirId('pat1')));
+      await db.saveResource(fhir.Patient(id: fhir.FhirId('pat2')));
       await db.saveResource(observation('own', 'pat1'));
       await db.saveResource(observation('other', 'pat2'));
     });

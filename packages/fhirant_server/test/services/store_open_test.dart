@@ -68,7 +68,7 @@ void main() {
     await db.initialize();
     await db.saveResource(
       fhir.Patient(
-        id: fhir.FhirString('p1'),
+        id: fhir.FhirId('p1'),
         name: [fhir.HumanName(family: fhir.FhirString('PLAINTEXTMARKER'))],
       ),
     );
@@ -110,7 +110,7 @@ void main() {
     final clock = Stopwatch()..start();
     final third = FhirAntDb(openStoreFile(file, 'a-key'));
     final opened = third.initialize();
-    await second.saveResource(fhir.Patient(id: fhir.FhirString('p1')));
+    await second.saveResource(fhir.Patient(id: fhir.FhirId('p1')));
     final waited = clock.elapsedMilliseconds;
     await opened;
     await hold;
