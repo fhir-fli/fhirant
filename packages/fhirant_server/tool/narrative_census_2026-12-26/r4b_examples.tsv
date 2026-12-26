@@ -1,0 +1,6 @@
+source	where	problem
+/home/grey/dev/fhir/fhir_generator/fhir_r4/examples-json/media-example-dicom.json	$.text	an image's source "http://imaging.acme.com/wado/server?requestType=WADO&contentType=application%2Fdicom&studyUid=1.2.840.113619.2.21.848.34082.0.538976288.3&seriesUid=1.2.840.113619.2.21.3408.700.0.757923840.3.0&objectUid=1.2.840.11361907579238403408700.3.1.04.19970327150033" is outside the resource: use #id of a contained Binary or Media, a data: URL, or a relative address
+# documents	3022
+# narratives	4547	refused	1
+# xhtml files	0	refused	0
+# narrative: an image's source "…" is outside the resource	1

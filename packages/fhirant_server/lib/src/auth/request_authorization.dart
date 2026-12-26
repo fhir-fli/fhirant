@@ -507,7 +507,7 @@ Future<String?> _recordRefusal(
         final was = _personIdsOf(before);
         if (was.isNotEmpty &&
             (people.length != was.length || !people.containsAll(was))) {
-          return "The person id on a Practitioner record does not change; it "
+          return 'The person id on a Practitioner record does not change; it '
               "is an administrator's to change.";
         }
       }

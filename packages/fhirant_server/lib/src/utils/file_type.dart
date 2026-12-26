@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:fhirant_server/src/utils/safe_xhtml.dart';
 import 'package:xml/xml.dart';
 
 /// Why a file's bytes may not be stored under the type it declares, or
@@ -39,8 +40,36 @@ String? fileTypeRefusal(String? declared, Uint8List bytes) {
       !const {'utf-8', 'us-ascii'}.contains(charset)) {
     return 'is declared $declared; this server stores text only as UTF-8';
   }
+  if (type.essence == _xhtml || type.essence == _xhtmlAsUsCoreNamesIt) {
+    return _xhtmlRefusal(bytes);
+  }
   if (!check(bytes)) return _mismatch(type.essence);
   return _imageRefusal(type.essence, bytes);
+}
+
+const _xhtml = 'application/xhtml+xml';
+
+/// The name US Core gives XHTML in its one XHTML example, in every
+/// version from 3.0.0 to 10.0.0-ballot (DiagnosticReport-chest-xray-report,
+/// presentedForm.contentType "application/xhtml"; the 140 packages in
+/// ~/.fhir/packages, counted 2026-12-26, use no other). IANA registers
+/// application/xhtml+xml (RFC 3236); both are read and checked alike.
+const _xhtmlAsUsCoreNamesIt = 'application/xhtml';
+
+/// An XHTML file, such as a rich-text note, held to the narrative rules
+/// ([xhtmlProblem]; Grey 2026-12-26).
+String? _xhtmlRefusal(Uint8List bytes) {
+  if (bytes.any(_isBinaryDataByte)) return _mismatch(_xhtml);
+  final String text;
+  try {
+    text = utf8.decode(bytes);
+  } on FormatException {
+    return _mismatch(_xhtml);
+  }
+  final problem = xhtmlProblem(text);
+  return problem == null
+      ? null
+      : 'is XHTML this server does not store: $problem';
 }
 
 /// The most pixels an image may have here (OWASP ASVS 5.0.0 V5.2.6, level 3:
@@ -207,9 +236,11 @@ String _listed() => 'it stores ${_checks.keys.join(', ')}';
 /// "application/signature+xml for X ML DigSig, application/jose for JWS,
 /// and image/* for a graphical image of a signature"), and what fhirant
 /// itself reads (JSON Patch in a Bundle's Binary; CQL and ELM in
-/// Library.content). HTML and XHTML files are left off, as Grey decided
-/// 2026-10-21, because they can carry script; so are office documents and
-/// archives, until someone needs one.
+/// Library.content). HTML files are left off, as Grey decided 2026-10-21,
+/// because they can carry script. XHTML is on it since Grey 2026-12-26,
+/// for rich-text notes (US Core clinical notes: "systems use text, XHTML,
+/// PDF, and CDA"), held to the narrative rules ([xhtmlProblem]). Office
+/// documents and archives are left off, until someone needs one.
 /// `message/mls` (RFC 9420 §17.10) is what tremulator posts: its encrypted
 /// messages travel as Communication attachments.
 ///
@@ -234,10 +265,13 @@ final Map<String, bool Function(Uint8List)> _checks = {
   'application/signature+xml': _isXml,
   'application/jose': _isJwsCompact,
   'message/mls': _isMlsMessage,
+  // Checked by _xhtmlRefusal, for its reasons; listed here to be stored.
+  _xhtml: (b) => _xhtmlRefusal(b) == null,
+  _xhtmlAsUsCoreNamesIt: (b) => _xhtmlRefusal(b) == null,
 };
 
 /// The types whose bytes are text, for the charset rule.
-const _text = {
+const Set<String> _text = {
   'text/plain',
   'text/cql',
   'application/json',
@@ -247,6 +281,8 @@ const _text = {
   'application/elm+xml',
   'application/signature+xml',
   'application/jose',
+  _xhtml,
+  _xhtmlAsUsCoreNamesIt,
 };
 
 /// RFC 9420 §6 (rfc9420.txt, read 2026-11-02): an MLSMessage opens with

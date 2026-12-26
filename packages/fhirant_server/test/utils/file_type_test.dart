@@ -170,8 +170,6 @@ void main() {
   test('types not on the list are refused, whatever the bytes', () {
     for (final type in const [
       'text/html',
-      'application/xhtml+xml',
-      'application/xhtml',
       'image/svg+xml',
       'application/zip',
       'application/octet-stream',
@@ -181,6 +179,26 @@ void main() {
     ]) {
       refuses(type, text('x'), 'which this server does not store');
     }
+  });
+
+  test('XHTML is stored when it keeps to the narrative rules', () {
+    // Grey 2026-12-26 (rich-text notes); the rules are safe_xhtml.dart's.
+    const safe = '<div xmlns="http://www.w3.org/1999/xhtml"><b>x</b></div>';
+    const script =
+        '<div xmlns="http://www.w3.org/1999/xhtml"><script>x</script></div>';
+    for (final type in const [
+      'application/xhtml+xml',
+      'application/xhtml',
+      'application/xhtml+xml; charset=utf-8',
+    ]) {
+      accepts(type, text(safe));
+      refuses(type, text(script), 'is XHTML this server does not store');
+      refuses(type, text('x'), 'not XML');
+    }
+    refuses('application/xhtml+xml; charset=iso-8859-1', text(safe), 'UTF-8');
+    refuses('application/xhtml+xml', bytes([0x3C, 0x00]), 'is not');
+    // HTML stays off the list: it is not XML, and can carry script.
+    refuses('text/html', text(safe), 'which this server does not store');
   });
 
   test('an undeclared file is judged by what its bytes show', () {

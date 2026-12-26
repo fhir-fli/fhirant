@@ -168,7 +168,6 @@ void main() {
   test('a type not on the list is refused', () async {
     for (final type in const [
       'text/html',
-      'application/xhtml+xml',
       'application/zip',
       'application/octet-stream',
     ]) {
