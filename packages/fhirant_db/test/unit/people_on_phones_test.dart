@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:drift/native.dart';
+import 'package:fhir_r4/fhir_r4.dart' as fhir show Resource;
 import 'package:fhir_r4/fhir_r4.dart' show Patient, R4ResourceType;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:test/test.dart';
@@ -178,6 +179,42 @@ void main() {
         (await db.versionSavers(['Patient/a']))['Patient/a'],
         {'1': amina, '2': okello},
       );
+    });
+
+    test('List, Group and Endpoint are keyed by their FHIR names', () async {
+      // Their enum members are FhirList, FhirGroup and FhirEndpoint; the
+      // key is the resource type as FHIR writes it (Scarab security,
+      // 2026-12-26: a List's versions recorded no saver).
+      for (final type in const ['List', 'Group', 'Endpoint']) {
+        final r = fhir.Resource.fromJson({
+          'resourceType': type,
+          'id': 'x',
+          if (type == 'List') ...{'status': 'current', 'mode': 'working'},
+          if (type == 'Group') ...{'type': 'person', 'actual': true},
+          if (type == 'Endpoint') ...{
+            'status': 'active',
+            'connectionType': {'code': 'hl7-fhir-rest'},
+            'payloadType': [
+              {'text': 'any'},
+            ],
+            'address': 'https://example.org/fhir',
+          },
+        });
+        await runZoned(
+          () => db.saveResource(r),
+          zoneValues: {savedByZoneKey: amina},
+        );
+        expect(await db.heldKeys([r]), {'$type/x'}, reason: type);
+        await runZoned(
+          () => db.deleteResource(R4ResourceType.fromString(type)!, 'x'),
+          zoneValues: {savedByZoneKey: okello},
+        );
+        expect(
+          (await db.versionSavers(['$type/x']))['$type/x'],
+          {'1': amina, '2': okello},
+          reason: type,
+        );
+      }
     });
 
     test('a failed save records nobody', () async {
