@@ -1110,6 +1110,10 @@ class FhirAntDb extends FhirDb {
   /// replication.html, "Auto-purge on Channel Access Revocation", read
   /// 2026-12-26). Their index rows, and those of anything they contain,
   /// go with them, as a restore replaces them.
+  ///
+  /// Every table it empties is announced once it commits ([_announce]), so
+  /// a screen watching the records drops them (Scarab security, measured
+  /// 2026-12-27: an open chart kept showing them).
   Future<void> removeLocally(List<String> resourceKeys) async {
     if (resourceKeys.isEmpty) return;
     await transaction(() async {
@@ -1134,15 +1138,7 @@ class FhirAntDb extends FhirDb {
             [type, id],
           );
         }
-        for (final table in [
-          'version_savers',
-          'sync_waiting',
-          'sync_refused',
-          'sync_pairs',
-          // The values that lost to a later save hold the record's own
-          // fields (review of 2026-12-26).
-          'sync_clashes',
-        ]) {
+        for (final table in _bookkeepingByKey) {
           await customStatement(
             'DELETE FROM $table WHERE resource_key = ?',
             [key],
@@ -1150,7 +1146,38 @@ class FhirAntDb extends FhirDb {
         }
       }
     });
+    _announce(_removedLocallyFrom);
   }
+
+  /// The tables [removeLocally] deletes from.
+  static const List<String> _removedLocallyFrom = [
+    ...FhirDb.searchTableNames,
+    'resources',
+    'resources_history',
+    ..._bookkeepingByKey,
+  ];
+
+  /// The tables that hold a record's sync bookkeeping by its key.
+  static const List<String> _bookkeepingByKey = [
+    'version_savers',
+    'sync_waiting',
+    'sync_refused',
+    'sync_pairs',
+    // The values that lost to a later save hold the record's own fields
+    // (review of 2026-12-26).
+    'sync_clashes',
+  ];
+
+  /// Tells drift's watchers (stream queries, `tableUpdates`; Scarab's
+  /// change stream) that [tables] changed. A write through
+  /// `customStatement` does not: drift 2.36.0 connection_user.dart,
+  /// customStatement, verbatim: "This method does not update stream
+  /// queries on this drift database. ... You can also call
+  /// [markTablesUpdated] manually after awaiting [customStatement]." By
+  /// name, since most of these tables are not drift tables. Called after
+  /// the write commits.
+  void _announce(Iterable<String> tables) =>
+      notifyUpdates({for (final table in tables) TableUpdate(table)});
 
   /// Each live-update Subscription's owner and how many events it has had
   /// (schema 47). The owner is the server's statement of who created it,
@@ -1973,6 +2000,8 @@ class FhirAntDb extends FhirDb {
             .getSingle();
         return n.read<int>('c');
       });
+      // Every table it may have written, announced ([_announce]).
+      _announce(tables.intersection(backupTables));
       // Every row: the connection's analysis_limit would make this the
       // approximate refresh, and a restore rewrote every table.
       await analyzeFully();
@@ -2342,61 +2371,66 @@ class FhirAntDb extends FhirDb {
     fhir.R4ResourceType resourceType,
     String id, {
     Map<String, dynamic>? tombstoneMeta,
-  }) =>
-      transaction(() async {
-        final type = resourceType.toString();
-        final present = await customSelect(
-          'SELECT 1 FROM resources WHERE resource_type = ? AND id = ?',
-          variables: [Variable.withString(type), Variable.withString(id)],
-        ).getSingleOrNull();
-        if (present != null) return null;
-        final latest = await latestVersionId(type, id);
-        if (latest == null) return null;
-        final last = await customSelect(
-          'SELECT deleted FROM resources_history WHERE resource_type = ? '
-          'AND id = ? AND version_id = ?',
-          variables: [
-            Variable.withString(type),
-            Variable.withString(id),
-            Variable.withString(latest),
-          ],
-        ).getSingleOrNull();
-        if (last == null || last.read<bool>('deleted') != true) return null;
-        // The tombstone as fhir_db 0.16.7 deleteResource writes it
-        // (fhir_dao.dart): the next version, meta with the DELETED tag.
-        final next = '${BigInt.parse(latest) + BigInt.one}';
-        final now = await versionStamp();
-        final meta =
-            Zone.current[keepLocalSaveZoneKey] == true ? tombstoneMeta : null;
-        await customStatement(
-          'INSERT INTO resources_history (resource_type, id, version_id, '
-          'resource, last_updated, deleted) VALUES (?, ?, ?, ?, ?, 1)',
-          [
-            type,
-            id,
-            next,
-            jsonEncode({
-              'resourceType': type,
-              'id': id,
-              'meta': {
-                ...?meta,
-                'versionId': next,
-                'lastUpdated': now.toIso8601String(),
-                'tag': [
-                  ...?(meta?['tag'] as List?),
-                  {'system': HistoryEntry.deletedTagSystem, 'code': 'DELETED'},
-                ],
-              },
-            }),
-            now.millisecondsSinceEpoch,
-          ],
-        );
-        final person = _saver;
-        if (person != null && !savesSaverInVersion) {
-          await setVersionSaver('$type/$id', next, person);
-        }
-        return next;
-      });
+  }) async {
+    final version = await transaction(() async {
+      final type = resourceType.toString();
+      final present = await customSelect(
+        'SELECT 1 FROM resources WHERE resource_type = ? AND id = ?',
+        variables: [Variable.withString(type), Variable.withString(id)],
+      ).getSingleOrNull();
+      if (present != null) return null;
+      final latest = await latestVersionId(type, id);
+      if (latest == null) return null;
+      final last = await customSelect(
+        'SELECT deleted FROM resources_history WHERE resource_type = ? '
+        'AND id = ? AND version_id = ?',
+        variables: [
+          Variable.withString(type),
+          Variable.withString(id),
+          Variable.withString(latest),
+        ],
+      ).getSingleOrNull();
+      if (last == null || last.read<bool>('deleted') != true) return null;
+      // The tombstone as fhir_db 0.16.7 deleteResource writes it
+      // (fhir_dao.dart): the next version, meta with the DELETED tag.
+      final next = '${BigInt.parse(latest) + BigInt.one}';
+      final now = await versionStamp();
+      final meta =
+          Zone.current[keepLocalSaveZoneKey] == true ? tombstoneMeta : null;
+      await customStatement(
+        'INSERT INTO resources_history (resource_type, id, version_id, '
+        'resource, last_updated, deleted) VALUES (?, ?, ?, ?, ?, 1)',
+        [
+          type,
+          id,
+          next,
+          jsonEncode({
+            'resourceType': type,
+            'id': id,
+            'meta': {
+              ...?meta,
+              'versionId': next,
+              'lastUpdated': now.toIso8601String(),
+              'tag': [
+                ...?(meta?['tag'] as List?),
+                {'system': HistoryEntry.deletedTagSystem, 'code': 'DELETED'},
+              ],
+            },
+          }),
+          now.millisecondsSinceEpoch,
+        ],
+      );
+      final person = _saver;
+      if (person != null && !savesSaverInVersion) {
+        await setVersionSaver('$type/$id', next, person);
+      }
+      return next;
+    });
+    if (version != null) {
+      _announce(const ['resources_history', 'version_savers']);
+    }
+    return version;
+  }
 
   /// Inside a zone that carries [savedByZoneKey], records its person as
   /// the saver of the delete's version, in the same transaction: in the
