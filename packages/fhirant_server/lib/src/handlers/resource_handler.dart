@@ -123,10 +123,19 @@ Future<Response> systemSearchHandler(
   Map<String, List<String>> mergedParams,
 ) async {
   try {
-    // ASSUMPTION, not a spec citation: the AND/OR rule of R4 3.1.1.4.17 cannot
-    // apply to _type, because a resource has exactly one type and an AND of
-    // two of them matches nothing. So repetitions are unioned here, the same
-    // as commas.
+    // `_type` repeated is an AND, as every repeated parameter is: R4B
+    // search.html 3.1.1.4.17, read whole 2026-12-27, verbatim: "If a
+    // parameter repeats, such as /Patient?language=FR&language=NL , then
+    // this matches a patient who speaks both languages. This is known as an
+    // AND search parameter", and commas are the OR; 3.1.1.4.24, "Technically,
+    // the _type parameter is a token parameter on the Resource Types Value
+    // Set", so it is not an exception. A resource has one type, so the
+    // types searched are those in every repetition: `_type=Patient&_type=
+    // Observation` matches nothing. (This used to union the repetitions,
+    // an unchecked assumption. HAPI unions repetitions where it reads
+    // `_type` for `$everything` and includes, SearchBuilder
+    // extractTypeSourceResourcesFromParams; Medplum keeps only the last.) The parameters must still be common to every type
+    // named, and every type named must be one the token may search.
     // Authorization per type (REVIEW-2026-09-08 rows 1 and 5). The
     // middleware sees no type in `GET /?…` or `POST /_search`, so each type
     // searched is checked here as `GET /[type]?…` would be: a type named
@@ -134,21 +143,30 @@ Future<Response> systemSearchHandler(
     // search runs over the types the token may search; a type the token's
     // scopes confine runs inside the patient compartment.
     final principal = Principal.of(request);
-    final typeParam = mergedParams['_type'];
+    // Each `_type` repetition's comma list. An empty one is dropped: R4B
+    // search.html 3.1.1.3, verbatim: "Empty parameters are not an error -
+    // they are just ignored by the server." So `_type=` alone is a search
+    // with no `_type` (it used to fail with a 500), and `_type=Patient&
+    // _type=` is `_type=Patient` (review 2026-12-27).
+    final repetitions = [
+      for (final value in mergedParams['_type'] ?? const <String>[])
+        value
+            .split(',')
+            .map((s) => s.trim())
+            .where((s) => s.isNotEmpty)
+            .toSet(),
+    ]..removeWhere((r) => r.isEmpty);
+    final typeParam = repetitions.isEmpty ? null : repetitions;
     final List<fhir.R4ResourceType> types;
-    if (typeParam == null || typeParam.isEmpty) {
+    // Every type the request names, for the checks below.
+    var named = const <fhir.R4ResourceType>[];
+    if (typeParam == null) {
       types = (await dbInterface.getResourceTypes())
           .where((t) => principal == null || principal.may(t.toString(), 's'))
           .toList()
         ..sort((a, b) => a.toString().compareTo(b.toString()));
     } else {
-      final names = typeParam
-          .expand((value) => value.split(','))
-          .map((s) => s.trim())
-          .where((s) => s.isNotEmpty)
-          .toSet()
-          .toList()
-        ..sort();
+      final names = repetitions.expand((r) => r).toSet().toList()..sort();
       final resolved = <fhir.R4ResourceType>[];
       for (final name in names) {
         final type = fhir.R4ResourceType.fromString(name);
@@ -159,7 +177,11 @@ Future<Response> systemSearchHandler(
         }
         resolved.add(type);
       }
-      types = resolved;
+      named = resolved;
+      types = [
+        for (final type in resolved)
+          if (repetitions.every((r) => r.contains(type.toString()))) type,
+      ];
       if (principal != null) {
         final refusedTypes = principal.unauthorizedTypes(names, 's');
         if (refusedTypes.isNotEmpty) {
@@ -201,9 +223,9 @@ Future<Response> systemSearchHandler(
     // "all other search parameters SHALL be common to all provided types":
     // each parameter's name must have a definition on every type, or on
     // Resource/DomainResource, which every type inherits.
-    final commonScope = typeParam == null || typeParam.isEmpty
+    final commonScope = typeParam == null
         ? const <String>['Resource']
-        : types.map((t) => t.toString()).toList();
+        : named.map((t) => t.toString()).toList();
     // The store's definitions, uploads included ([storeLookup]).
     final lookup = await storeLookup(dbInterface);
     // A parameter no named type defines is not a search parameter here at
@@ -233,7 +255,7 @@ Future<Response> systemSearchHandler(
       }
       if (lacking.isNotEmpty) {
         return _searchRefusal(
-          typeParam == null || typeParam.isEmpty
+          typeParam == null
               ? 'A search across all resource types takes only the '
                   'parameters common to all types (_id, _lastUpdated, _tag, '
                   '_profile, _security, _source, _text, _content, _list); '
