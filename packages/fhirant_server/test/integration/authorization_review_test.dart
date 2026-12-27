@@ -479,8 +479,10 @@ void main() {
       expect(all, containsAll(['Patient/B', 'Observation/obsB']));
       final (_, empty, _) = await everything(token, '?_type=');
       expect(empty, all);
+      // Last value alone (what a single-valued read kept) would be the
+      // patient alone.
       final (_, both, _) =
-          await everything(token, '?_type=Patient&_type=Observation');
+          await everything(token, '?_type=Observation&_type=Patient');
       expect(both, all);
     });
   });

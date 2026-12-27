@@ -244,6 +244,17 @@ void main() {
         username: 'grouponly',
         scopes: ['user/Group.r', 'user/Patient.r'],
       );
+      // An Observation in the store, so a job that wrote unreadable types
+      // would show it.
+      await db.saveResource(
+        fhir.Observation.fromJson({
+          'resourceType': 'Observation',
+          'id': 'unreadable',
+          'status': 'final',
+          'code': {'text': 'x'},
+          'subject': {'reference': 'Patient/p1'},
+        }),
+      );
       final res = await handler(
         testRequest(
           'GET',
@@ -262,6 +273,7 @@ void main() {
             in (jsonDecode(body) as Map<String, dynamic>)['output'] as List)
           (o as Map<String, dynamic>)['type'] as String,
       };
+      expect(types, contains('Patient'));
       expect(types.difference({'Group', 'Patient'}), isEmpty);
       final named = await handler(
         testRequest(
