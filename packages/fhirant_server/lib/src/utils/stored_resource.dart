@@ -114,11 +114,13 @@ Future<StoredLookup> lookupStoredFor(
     }
     // A person who may not delete Subscriptions still deletes the live
     // one they made (mayDeleteOwnLiveSubscription), when they sign out on
-    // a phone: theirs, recorded at its making, and no one else's.
-    if (permission == 'd' &&
+    // a phone: theirs, recorded at its making, and no one else's. One who
+    // may not read them reads (binds to) only theirs the same way
+    // (mayBindOwnLiveSubscription).
+    if ((permission == 'd' || permission == 'r') &&
         resource is fhir.Subscription &&
         principal != null &&
-        !principal.may('Subscription', 'd')) {
+        !principal.may('Subscription', permission)) {
       final owner = await LiveUpdates.ownerKey(dbInterface, principal);
       if (owner == null || await dbInterface.liveOwnerOf(id) != owner) {
         return StoredNotOwned(resourceType, id);
@@ -139,7 +141,7 @@ Response lookupRefusal(StoredLookup lookup) => switch (lookup) {
         notFoundOutcome('$resourceType/$id'),
       StoredNotOwned(:final resourceType, :final id) => forbidden(
           '$resourceType/$id is not your own live-update Subscription; '
-          'deleting it requires d on Subscription.',
+          "anyone else's asks for a scope on Subscription.",
         ),
       StoredOutsideCompartment(
         :final resourceType,

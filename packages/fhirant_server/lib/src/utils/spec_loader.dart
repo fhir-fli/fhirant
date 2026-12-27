@@ -235,8 +235,7 @@ Future<(int, int)> loadSpecLines(
     final held = await db.heldKeys(chunk);
     chunk = [
       for (final r in chunk)
-        if (!held.contains('${r.resourceType.toString()}/${r.id?.valueString}'))
-          r,
+        if (!held.contains('${r.resourceType}/${r.id?.valueString}')) r,
     ];
     if (chunk.isEmpty) return;
     // asServer: the tag is the server's, and this is the one writer of it.

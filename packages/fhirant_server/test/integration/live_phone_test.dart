@@ -9,6 +9,8 @@ import 'package:fhirant_crypto/fhirant_crypto.dart'
     show certificateDer, generateTlsIdentity;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/device_identity.dart';
+import 'package:fhirant_server/src/auth/request_authorization.dart'
+    show personIdSystem;
 import 'package:fhirant_server/src/fhirant_server.dart';
 import 'package:fhirant_server/src/live/live_updates.dart';
 import 'package:fhirant_server/src/sync/audit_forwarder.dart';
@@ -842,6 +844,92 @@ void main() {
     final applied = await events.next<LiveApplied>((e) => true, seen);
     expect(applied.keys, ['Patient/p1']);
     expect(await family(b.db, 'p1'), 'Okello');
+  });
+
+  test(
+      'a registration clerk hears of patients and their own staff record, '
+      'nothing else', () async {
+    final b = await newPhone();
+    await enrol(b, _amina, role: 'registration');
+    final events = listen(b, _amina);
+    try {
+      await events.next<LiveSynced>();
+    } on TimeoutException {
+      fail('${events.all}');
+    }
+    Future<void> putResource(Map<String, dynamic> json) async {
+      final r = await toMainServer.put(
+        Uri.parse('$mainServerBase/${json['resourceType']}/${json['id']}'),
+        headers: {
+          'Authorization': 'Bearer $mainServerAdmin',
+          'Content-Type': 'application/fhir+json',
+        },
+        body: jsonEncode(json),
+      );
+      expect(r.statusCode, anyOf(200, 201), reason: r.body);
+    }
+
+    Map<String, dynamic> staff(PhonePerson p, String id) => {
+          'resourceType': 'Practitioner',
+          'id': id,
+          'identifier': [
+            {'system': personIdSystem, 'value': p.id},
+          ],
+        };
+    var seen = events.all.length;
+    // Written in this order: what she may not read comes first, so the
+    // one she hears next shows it was passed over.
+    await putResource({
+      'resourceType': 'Observation',
+      'id': 'o1',
+      'status': 'final',
+      'code': {'text': 'Weight'},
+    });
+    await putResource(staff(_okot, 'okot'));
+    await putResource(staff(_amina, 'amina'));
+    var applied = await events.next<LiveApplied>(
+      (e) => e.keys.isNotEmpty,
+      seen,
+    );
+    expect(applied.keys, ['Practitioner/amina']);
+    seen = events.all.indexOf(applied) + 1;
+    await putAbove('p1', 'Okello');
+    applied = await events.next<LiveApplied>((e) => e.keys.isNotEmpty, seen);
+    expect(applied.keys, ['Patient/p1']);
+    expect(
+      [
+        for (final e in events.all.whereType<LiveApplied>()) ...e.keys,
+      ],
+      isNot(anyOf(contains('Observation/o1'), contains('Practitioner/okot'))),
+    );
+    expect(
+      await b.db.getResource(fhir.R4ResourceType.Observation, 'o1'),
+      isNull,
+    );
+    expect(
+      await b.db.getResource(fhir.R4ResourceType.Practitioner, 'okot'),
+      isNull,
+    );
+    // Another clerk may not bind to Amina's Subscription.
+    final c = await newPhone();
+    await enrol(c, _okot, role: 'registration');
+    final okot = await personGrantAt(
+      toMainServer,
+      Uri.parse('$mainServerBase/'),
+      await DeviceIdentity.load(c.db),
+      _okot,
+    );
+    final subscriptions = await mainServerDb.search(
+      resourceType: fhir.R4ResourceType.Subscription,
+    );
+    expect(subscriptions, hasLength(1));
+    final id = subscriptions.single.id!.valueString;
+    final r = await toMainServer.post(
+      Uri.parse('$mainServerBase/Subscription/$id/\$get-ws-binding-token'),
+      headers: {'Authorization': 'Bearer ${okot.token}'},
+    );
+    expect(r.statusCode, 403, reason: r.body);
+    expect(r.body, contains('not your own'));
   });
 
   test('a main server that cannot be reached is not a refusal', () async {

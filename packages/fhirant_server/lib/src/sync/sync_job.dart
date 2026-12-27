@@ -177,6 +177,30 @@ class SyncJobs {
   SyncJob? get current => _current;
 
   /// Starts a sync unless one is running in this process or holds the
+  /// Runs [work] holding the store's sync lease for [peer], as a sync run
+  /// does, so no sync of this store, in this process or another, writes
+  /// meanwhile; false, with [work] not run, when one holds it.
+  Future<bool> whileHolding(
+    FhirAntDb db,
+    String peer,
+    Future<void> Function() work,
+  ) async {
+    if (_current?.running ?? false) return false;
+    final holder = List.generate(
+      16,
+      (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+    if (!await db.claimSyncLease(holder, peer, staleAfter: staleAfter)) {
+      return false;
+    }
+    try {
+      await work();
+    } finally {
+      await db.releaseSyncLease(holder);
+    }
+    return true;
+  }
+
   /// store's lease; returns it, or null when one is already running.
   Future<SyncJob?> start({
     required FhirAntDb db,
@@ -188,6 +212,8 @@ class SyncJobs {
     UpAs? upAs,
     bool Function()? shouldStop,
     void Function()? onDone,
+    Future<void> Function()? onCursorsMoved,
+    Future<void> Function()? onEnd,
   }) async {
     // Two starts at once in this process both reach the claim; the store
     // gives the lease to one.
@@ -220,6 +246,7 @@ class SyncJobs {
         alsoSkipped: alsoSkipped,
         upAs: upAs,
         report: job.report,
+        onCursorsMoved: onCursorsMoved,
         stillHeld: () {
           if (lost) throw const SyncLeaseLost();
           if (shouldStop?.call() ?? false) throw const SyncStopped();
@@ -231,6 +258,15 @@ class SyncJobs {
           FhirantLogging().logError('\$sync with $peer failed', e, st);
         },
       ).whenComplete(() async {
+        // Still holding the lease, as the store says now (the renewal
+        // timer may not have run since a freeze): whatever the run's end.
+        if (onEnd != null && !lost) {
+          try {
+            if (await db.renewSyncLease(holder)) await onEnd();
+          } on Object catch (e, st) {
+            FhirantLogging().logError(r'$sync end step failed', e, st);
+          }
+        }
         renew.cancel();
         try {
           await db.releaseSyncLease(holder);
@@ -474,6 +510,7 @@ class Synchronizer {
     this.stillHeld,
     this.alsoSkipped = const {},
     this.upAs,
+    this.onCursorsMoved,
   });
 
   /// This server's store, for the sync bookkeeping.
@@ -504,6 +541,11 @@ class Synchronizer {
   /// Called before each write to either side; throws when this run must
   /// not write any more ([SyncLeaseLost]).
   final void Function()? stillHeld;
+
+  /// Called, still holding the lease, once a run that went through moved
+  /// the cursors: a phone keeps each person's place and takes off what its
+  /// people may no longer read (main_server_sync.dart).
+  final Future<void> Function()? onCursorsMoved;
 
   /// Resource types this run leaves alone besides [syncSkippedTypes]
   /// ([deviceSkippedTypes] for a device's sync).
@@ -604,6 +646,7 @@ class Synchronizer {
         remoteSince: there.latest ?? cursor?.remoteSince,
         localSince: here.latest ?? cursor?.localSince,
       );
+      await onCursorsMoved?.call();
     }
   }
 
@@ -957,10 +1000,11 @@ class Synchronizer {
       // A whole call's answer says nothing about any one change (its body,
       // its sender, the level above busy or out of reach): nothing is kept
       // as refused, and the cursor stays for the next run.
-      // A person the level above lets in but not send up (`$sync-up`
-      // asks for a scope on every type), or no longer lets in (their kept
-      // sign-in ended and a new one was refused: MainServerSync): held
-      // back, not a failure every run, and the others' sync goes on.
+      // A person the level above lets in but refuses the whole call
+      // (403), or no longer lets in (their kept sign-in ended and a new
+      // one was refused: MainServerSync): held back, not a failure every
+      // run, and the others' sync goes on. A record they may not write is
+      // that record's refusal, inside an answer of 200 (upper_side.dart).
       final status = upAs == null ? null : _statusOf(e);
       if (status == 403 || status == 401) {
         final who = (await _senderFor(saver)).who;
@@ -1194,6 +1238,11 @@ class Synchronizer {
     for (final rec in records) {
       final key = rec.key;
       if (rec.status == 404) continue;
+      // A phone takes down only what the people syncing may read (Grey
+      // 2026-12-26): a record one of its other people saved here, who is
+      // not syncing now, is not theirs to take down. It stays as it is,
+      // and goes up when its person syncs.
+      if (rec.status == 403 && upAs != null) continue;
       if (rec.status != 200) {
         report.failures.add('$key: the level above answered ${rec.status}');
         _touched.add(key);

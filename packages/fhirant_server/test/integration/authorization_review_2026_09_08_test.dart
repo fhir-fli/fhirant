@@ -531,14 +531,48 @@ void main() {
       expect(s, 200, reason: b);
       expect(entryIds(b), unorderedEquals(['Observation/o1', 'Patient/p1']));
     });
-    test('system history needs a read on every type otherwise', () async {
+    for (final (name, scopes) in [
+      ('patient/*.rs and user/Patient.rs', ['patient/*.rs', 'user/Patient.rs']),
+      (
+        'user/Patient.rs and patient/Observation.rs',
+        ['user/Patient.rs', 'patient/Observation.rs'],
+      ),
+    ]) {
+      test(
+          'system history keeps a patient-context type to its patient: $name '
+          '(second review of 2026-12-26)', () async {
+        final tok = await issueTestToken(
+          db,
+          username: 'mixed${name.hashCode}',
+          role: 'readonly',
+          scopes: scopes,
+          patientId: 'p1',
+        );
+        final (s, b) = await call('GET', '/_history', token: tok);
+        expect(s, 200, reason: b);
+        expect(entryIds(b), isNot(contains('Observation/o2')));
+        final (s2, b2) = await call('GET', '/Observation', token: tok);
+        expect(s2, 200, reason: b2);
+        expect(entryIds(b2), isNot(contains('Observation/o2')));
+      });
+    }
+    test(
+        'system history otherwise holds only the types the token may read '
+        '(Grey 2026-12-26; FHIR Bulk Data STU2 export: "limit the data '
+        'returned to only those FHIR resources for which the client is '
+        'authorized")', () async {
       final tok = await issueTestToken(
         db,
         username: 'obsonly',
         scopes: ['user/Observation.rs'],
       );
       final (s, b) = await call('GET', '/_history', token: tok);
-      expect(s, 403, reason: b);
+      expect(s, 200, reason: b);
+      expect(
+        entryIds(b),
+        unorderedEquals(['Observation/o1', 'Observation/o2']),
+      );
+      expect((jsonDecode(b) as Map)['total'], 2);
       final (s2, b2) = await call('GET', '/_history', token: await clinician());
       expect(s2, 200, reason: b2);
       expect(entryIds(b2).length, 5);

@@ -104,6 +104,7 @@ void main() {
       when(() => mockUser.tokenGeneration).thenReturn(0);
       when(() => mockUser.scopes).thenReturn(null);
       when(() => mockUser.patientId).thenReturn(null);
+      when(() => mockUser.canAddPeople).thenReturn(false);
 
       when(() => mockDb.getUserByAccountKey('testuser'))
           .thenAnswer((_) async => mockUser);
@@ -164,6 +165,7 @@ void main() {
       when(() => mockUser.active).thenReturn(false);
       when(() => mockUser.tokenGeneration).thenReturn(0);
       when(() => mockUser.patientId).thenReturn(null);
+      when(() => mockUser.canAddPeople).thenReturn(false);
 
       when(() => mockDb.getUserByAccountKey('inactive'))
           .thenAnswer((_) async => mockUser);
@@ -196,6 +198,7 @@ void main() {
       when(() => mockUser.scopes)
           .thenReturn('["patient/Patient.r","patient/Observation.r"]');
       when(() => mockUser.patientId).thenReturn('pat-123');
+      when(() => mockUser.canAddPeople).thenReturn(false);
 
       when(() => mockDb.getUserByAccountKey('patientuser'))
           .thenAnswer((_) async => mockUser);
@@ -233,6 +236,7 @@ void main() {
       when(() => mockUser.tokenGeneration).thenReturn(0);
       when(() => mockUser.scopes).thenReturn(null);
       when(() => mockUser.patientId).thenReturn(null);
+      when(() => mockUser.canAddPeople).thenReturn(false);
 
       when(() => mockDb.getUserByAccountKey('testuser'))
           .thenAnswer((_) async => mockUser);
@@ -264,6 +268,7 @@ void main() {
       when(() => mockUser.tokenGeneration).thenReturn(0);
       when(() => mockUser.scopes).thenReturn(null);
       when(() => mockUser.patientId).thenReturn(null);
+      when(() => mockUser.canAddPeople).thenReturn(false);
 
       when(() => mockDb.getUserByAccountKey('testuser'))
           .thenAnswer((_) async => mockUser);
@@ -548,6 +553,7 @@ void main() {
       when(() => mockUser.tokenGeneration).thenReturn(0);
       when(() => mockUser.scopes).thenReturn(null);
       when(() => mockUser.patientId).thenReturn(null);
+      when(() => mockUser.canAddPeople).thenReturn(false);
 
       when(() => mockDb.getUserById(1)).thenAnswer((_) async => mockUser);
 
@@ -616,6 +622,7 @@ void main() {
       when(() => mockUser.tokenGeneration).thenReturn(0);
       when(() => mockUser.scopes).thenReturn(null);
       when(() => mockUser.patientId).thenReturn(null);
+      when(() => mockUser.canAddPeople).thenReturn(false);
 
       when(() => mockDb.getUserById(1)).thenAnswer((_) async => mockUser);
 

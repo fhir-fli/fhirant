@@ -76,11 +76,27 @@ class SmartScopeEnforcer {
   /// of which read an empty stored list as "none" rather than the defaults.
   static List<String> heldScopes(User user) {
     final stored = user.scopes;
-    if (stored != null && stored.isNotEmpty) {
-      return (jsonDecode(stored) as List<dynamic>).cast<String>();
-    }
-    return defaultScopesForRole(user.role);
+    final held = stored != null && stored.isNotEmpty
+        ? (jsonDecode(stored) as List<dynamic>).cast<String>()
+        : defaultScopesForRole(user.role);
+    return user.canAddPeople ? withStaffReads(held) : held;
   }
+
+  /// [scopes] with a read of each staff record type they create or change
+  /// and do not read (`user/Practitioner.rs`, `user/PractitionerRole.rs`):
+  /// what a person who may add people holds (User.canAddPeople). They write
+  /// anyone's staff records (request_authorization.dart, Grey 2026-12-26),
+  /// and the main server settles each one they send by reading its history
+  /// as them (sync/upper_side.dart), so a write they could not read back
+  /// waited on the phone, refused.
+  static List<String> withStaffReads(List<String> scopes) => [
+        ...scopes,
+        for (final type in ownStaffTypes)
+          if (!isAuthorized(scopes, type, 'r') &&
+              (isAuthorized(scopes, type, 'c') ||
+                  isAuthorized(scopes, type, 'u')))
+            'user/$type.rs',
+      ];
 
   static List<String> defaultScopesForRole(String role) {
     switch (role) {
@@ -175,6 +191,22 @@ class SmartScopeEnforcer {
   /// Whether [urlPath] is one of [_ownerCheckedOperations].
   static bool isOwnerCheckedOperation(String urlPath) =>
       _ownerCheckedOperations.contains(_firstSegment(urlPath));
+
+  /// Root-level operations that read and write record by record as the
+  /// caller (sync/upper_side.dart, through `syncLocalHandler`): each record
+  /// gets the caller's own refusal, so they need no scope on every type. A
+  /// person who may read only some records syncs those (FHIR Bulk Data
+  /// STU2 export.html, read 2026-12-26: "The FHIR server SHALL limit the
+  /// data returned to only those FHIR resources for which the client is
+  /// authorized"; Grey 2026-12-26).
+  static const _recordCheckedOperations = {
+    r'$sync-up',
+    r'$sync-down',
+  };
+
+  /// Whether [urlPath] is one of [_recordCheckedOperations].
+  static bool isRecordCheckedOperation(String urlPath) =>
+      _recordCheckedOperations.contains(_firstSegment(urlPath));
 
   /// Whether [urlPath] targets a privileged root-level system operation
   /// (see [_privilegedSystemOperations]).

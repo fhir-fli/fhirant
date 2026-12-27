@@ -41,6 +41,7 @@ MockUser activeUser(
   when(() => mockUser.failedLoginCount).thenReturn(0);
   when(() => mockUser.lockedUntil).thenReturn(null);
   when(() => mockUser.patientId).thenReturn(null);
+  when(() => mockUser.canAddPeople).thenReturn(false);
   return mockUser;
 }
 

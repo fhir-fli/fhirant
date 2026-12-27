@@ -43,7 +43,7 @@ class FhirAntDb extends FhirDb {
   bool savesSaverInVersion = false;
 
   @override
-  int get schemaVersion => 50;
+  int get schemaVersion => 51;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -196,8 +196,7 @@ class FhirAntDb extends FhirDb {
     final id = saved.id?.valueString;
     final version = saved.meta?.versionId?.valueString;
     if (id == null || version == null) return;
-    await setVersionSaver(
-        '${saved.resourceType.toString()}/$id', version, person);
+    await setVersionSaver('${saved.resourceType}/$id', version, person);
   }
 
   /// Records [personId] as the saver of version [versionId] of
@@ -924,6 +923,233 @@ class FhirAntDb extends FhirDb {
         PRIMARY KEY (peer, resource_key)
       )
     ''');
+    // Schema 51: what each person a phone synced as may do at a main
+    // server, and where their own take-down stopped ([personReach]).
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS sync_person_reach (
+        peer TEXT NOT NULL,
+        person_id TEXT NOT NULL,
+        scopes TEXT NOT NULL,
+        remote_since TEXT,
+        PRIMARY KEY (peer, person_id)
+      )
+    ''');
+    // Each time a person left this phone, or lost their access at a main
+    // server ([personLeft]); in the order they were recorded.
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS sync_person_left (
+        n INTEGER PRIMARY KEY AUTOINCREMENT,
+        person_id TEXT NOT NULL,
+        peer TEXT
+      )
+    ''');
+  }
+
+  /// What [personId] may do at [peer], as it last signed them in on this
+  /// phone (their granted scopes, sorted), and where the last take-down as
+  /// them that went through stopped in [peer]'s history; null when this
+  /// phone never synced as them there. A phone takes down only what the
+  /// person syncing may read (FHIR Bulk Data STU2 export.html, read
+  /// 2026-12-26: "The FHIR server SHALL limit the data returned to only
+  /// those FHIR resources for which the client is authorized"; Grey
+  /// 2026-12-26), so each person keeps their own place: one who may read
+  /// more than they did starts from the beginning again, and people
+  /// taking turns on one phone each go on from their own.
+  Future<({List<String> scopes, String? remoteSince})?> personReach(
+    String peer,
+    String personId,
+  ) async {
+    final row = await customSelect(
+      'SELECT scopes, remote_since FROM sync_person_reach '
+      'WHERE peer = ? AND person_id = ?',
+      variables: [Variable.withString(peer), Variable.withString(personId)],
+    ).getSingleOrNull();
+    if (row == null) return null;
+    return (
+      scopes: (jsonDecode(row.read<String>('scopes')) as List).cast<String>(),
+      remoteSince: row.read<String?>('remote_since'),
+    );
+  }
+
+  /// Every person's [personReach] at [peer], by person id.
+  Future<Map<String, List<String>>> peopleReach(String peer) async {
+    final rows = await customSelect(
+      'SELECT person_id, scopes FROM sync_person_reach WHERE peer = ?',
+      variables: [Variable.withString(peer)],
+    ).get();
+    return {
+      for (final r in rows)
+        r.read<String>('person_id'):
+            (jsonDecode(r.read<String>('scopes')) as List).cast<String>(),
+    };
+  }
+
+  /// Where the record of people leaving stands now ([personLeft]): a
+  /// sync run takes it as it starts, and records nobody who left after.
+  Future<int> leftMark() async {
+    final row = await customSelect(
+      'SELECT COALESCE(MAX(n), 0) AS n FROM sync_person_left',
+    ).getSingle();
+    return row.read<int>('n');
+  }
+
+  /// Records what [personId] may do at [peer] as their sign-in there
+  /// granted it ([scopes]): taken as their reach at once, whether or not
+  /// the run goes through, so a run that fails takes nothing off the phone
+  /// that its people may read. Scopes other than those kept start their
+  /// place from the beginning (null). Nothing is recorded, and false is
+  /// returned, when they left or lost their access after [since] (a
+  /// [leftMark] taken when the run began: a run in another process still
+  /// carrying them).
+  Future<bool> setPersonScopes(
+    String peer,
+    String personId, {
+    required List<String> scopes,
+    required int since,
+  }) =>
+      transaction(() async {
+        if (await _leftAfter(personId, peer, since)) return false;
+        final sorted = [...scopes]..sort();
+        final kept = await personReach(peer, personId);
+        if (kept != null && _same(kept.scopes, sorted)) return true;
+        await customStatement(
+          'INSERT INTO sync_person_reach (peer, person_id, scopes, '
+          'remote_since) VALUES (?, ?, ?, NULL) '
+          'ON CONFLICT(peer, person_id) DO UPDATE SET '
+          'scopes = excluded.scopes, remote_since = NULL',
+          [peer, personId, jsonEncode(sorted)],
+        );
+        return true;
+      });
+
+  /// Records where [personId]'s read of [peer]'s history stopped
+  /// ([remoteSince]), read under [readWith]; kept only when those are the
+  /// scopes recorded for them now ([setPersonScopes]), so a place read
+  /// before a role changed is never kept, and only when they have not left
+  /// since [since].
+  Future<void> setPersonPlace(
+    String peer,
+    String personId, {
+    required String? remoteSince,
+    required List<String> readWith,
+    required int since,
+  }) =>
+      transaction(() async {
+        if (await _leftAfter(personId, peer, since)) return;
+        final kept = await personReach(peer, personId);
+        if (kept == null || !_same(kept.scopes, readWith)) return;
+        await customStatement(
+          'UPDATE sync_person_reach SET remote_since = ? '
+          'WHERE peer = ? AND person_id = ?',
+          [remoteSince, peer, personId],
+        );
+      });
+
+  /// Records that [personId] left this phone (every main server: [peer]
+  /// null) or lost their access at [peer], and drops their reach there.
+  Future<void> personLeft(String personId, {String? peer}) =>
+      transaction(() async {
+        await customStatement(
+          'INSERT INTO sync_person_left (person_id, peer) VALUES (?, ?)',
+          [personId, peer],
+        );
+        await forgetPersonReach(personId, peer: peer);
+      });
+
+  /// Drops [personId]'s [personReach] at [peer], or at every main server
+  /// when null ([personLeft] records why).
+  Future<void> forgetPersonReach(String personId, {String? peer}) =>
+      peer == null
+          ? customStatement(
+              'DELETE FROM sync_person_reach WHERE person_id = ?',
+              [personId],
+            )
+          : customStatement(
+              'DELETE FROM sync_person_reach WHERE person_id = ? AND peer = ?',
+              [personId, peer],
+            );
+
+  Future<bool> _leftAfter(String personId, String peer, int since) async {
+    final row = await customSelect(
+      'SELECT 1 FROM sync_person_left WHERE person_id = ? AND n > ? '
+      'AND (peer IS NULL OR peer = ?) LIMIT 1',
+      variables: [
+        Variable.withString(personId),
+        Variable.withInt(since),
+        Variable.withString(peer),
+      ],
+    ).getSingleOrNull();
+    return row != null;
+  }
+
+  static bool _same(List<String> a, List<String> b) {
+    final x = a.toSet();
+    final y = b.toSet();
+    return x.length == y.length && x.containsAll(y);
+  }
+
+  /// The keys (`Type/id`) of every record of [types] this store holds, a
+  /// delete's tombstone included.
+  Future<Set<String>> keysOfTypes(Set<String> types) async {
+    if (types.isEmpty) return const {};
+    final names = _typesSql(const {}, types, const {})!;
+    final rows = await customSelect(
+      "SELECT resource_type || '/' || id AS k FROM resources WHERE $names "
+      "UNION SELECT resource_type || '/' || id FROM resources_history "
+      'WHERE $names',
+    ).get();
+    return {for (final r in rows) r.read<String>('k')};
+  }
+
+  /// Takes [resourceKeys] (`Type/id`) out of this store and out of every
+  /// sync's bookkeeping, with no delete recorded: nothing of them is left
+  /// to go up, and the level above keeps them as they are. For a phone
+  /// whose people may no longer read them (sync/main_server_sync.dart):
+  /// Couchbase Lite does the same by default when a user loses access to
+  /// a channel, "auto-purged from the local database" (Couchbase Lite 4.1
+  /// replication.html, "Auto-purge on Channel Access Revocation", read
+  /// 2026-12-26). Their index rows, and those of anything they contain,
+  /// go with them, as a restore replaces them.
+  Future<void> removeLocally(List<String> resourceKeys) async {
+    if (resourceKeys.isEmpty) return;
+    await transaction(() async {
+      for (final key in resourceKeys) {
+        final slash = key.indexOf('/');
+        final type = key.substring(0, slash);
+        final id = key.substring(slash + 1);
+        for (final table in FhirDb.searchTableNames) {
+          await customStatement(
+            'DELETE FROM "$table" WHERE resource_type = ? AND id = ?',
+            [type, id],
+          );
+          await customStatement(
+            'DELETE FROM "$table" WHERE resource_type LIKE ? '
+            'AND id >= ? AND id < ?',
+            ['#%', '$key#', '$key\$'],
+          );
+        }
+        for (final table in ['resources', 'resources_history']) {
+          await customStatement(
+            'DELETE FROM $table WHERE resource_type = ? AND id = ?',
+            [type, id],
+          );
+        }
+        for (final table in [
+          'version_savers',
+          'sync_waiting',
+          'sync_refused',
+          'sync_pairs',
+          // The values that lost to a later save hold the record's own
+          // fields (review of 2026-12-26).
+          'sync_clashes',
+        ]) {
+          await customStatement(
+            'DELETE FROM $table WHERE resource_key = ?',
+            [key],
+          );
+        }
+      }
+    });
   }
 
   /// Each live-update Subscription's owner and how many events it has had
@@ -1393,6 +1619,10 @@ class FhirAntDb extends FhirDb {
     'revoked_tokens',
     'sync_peers',
     'sync_pairs',
+    // What each person a phone synced as may do above, and their place;
+    // who left it.
+    'sync_person_reach',
+    'sync_person_left',
     // Who may sync from which phone, who saved each version, and what waits
     // for its person: a row planted by a restore nobody proved would
     // approve a person on a phone, or send records up as someone (review
@@ -2203,8 +2433,7 @@ class FhirAntDb extends FhirDb {
       if (deleted) {
         final version = await latestVersionId(resourceType.toString(), id);
         if (version != null) {
-          await setVersionSaver(
-              '${resourceType.toString()}/$id', version, person);
+          await setVersionSaver('$resourceType/$id', version, person);
         }
       }
       return deleted;
@@ -2325,7 +2554,9 @@ class FhirAntDb extends FhirDb {
   /// [without] leaves out every version of those resource types: the
   /// types the caller may not read (the server's access log for anyone
   /// but its administrators), so the page and the total hold what the
-  /// caller may see.
+  /// caller may see. [only], for a caller who may read some types alone,
+  /// keeps just those types, and the records [alsoKeys] (`Type/id`) they
+  /// may read in a type they may not (their own staff records).
   Future<List<HistoryEntry>> getSystemHistory({
     DateTime? since,
     DateTime? at,
@@ -2334,6 +2565,8 @@ class FhirAntDb extends FhirDb {
     HistoryPosition? after,
     CompartmentScope? compartment,
     Set<String> without = const {},
+    Set<String>? only,
+    Set<String> alsoKeys = const {},
   }) =>
       _historyPage(
         since: since,
@@ -2343,7 +2576,32 @@ class FhirAntDb extends FhirDb {
         after: after,
         compartment: compartment,
         without: without,
+        only: only,
+        alsoKeys: alsoKeys,
       );
+
+  /// The ids of [type] any version of which, deletes included, holds
+  /// [text] in its JSON: candidates a caller then reads and judges (a
+  /// person's own staff records, auth/own_staff_read.dart in
+  /// fhirant_server, by their person id and their Practitioner's id).
+  Future<Set<String>> idsHoldingText(
+    fhir.R4ResourceType type,
+    String text,
+  ) async {
+    final rows = await customSelect(
+      'SELECT id FROM resources WHERE resource_type = ? '
+      'AND instr(resource, ?) > 0 '
+      'UNION SELECT id FROM resources_history WHERE resource_type = ? '
+      'AND instr(resource, ?) > 0',
+      variables: [
+        Variable.withString('$type'),
+        Variable.withString(text),
+        Variable.withString('$type'),
+        Variable.withString(text),
+      ],
+    ).get();
+    return {for (final r in rows) r.read<String>('id')};
+  }
 
   /// The total [getSystemHistory] pages over.
   Future<int> countSystemHistory({
@@ -2351,26 +2609,50 @@ class FhirAntDb extends FhirDb {
     DateTime? at,
     CompartmentScope? compartment,
     Set<String> without = const {},
+    Set<String>? only,
+    Set<String> alsoKeys = const {},
   }) =>
       _historyCount(
         since: since,
         at: at,
         compartment: compartment,
         without: without,
+        only: only,
+        alsoKeys: alsoKeys,
       );
 
-  /// The SQL condition that leaves out the resource types [without], or
-  /// null for none. Each name is a resource type's (letters alone, checked)
+  /// The SQL condition on which versions a history keeps, or null for
+  /// all: none of the resource types [without]; with [only], just those
+  /// types and the records [alsoKeys] (`Type/id`) whatever their type. Each
+  /// name is checked (a type's letters; an id as R4B datatypes.html `id`)
   /// and goes into the SQL as a literal, as the compartment's types do.
-  static String? _withoutTypesSql(Set<String> without) {
-    if (without.isEmpty) return null;
-    for (final t in without) {
-      if (!RegExp(r'^[A-Za-z]+$').hasMatch(t)) {
-        throw ArgumentError.value(t, 'without', 'not a resource type name');
+  static String? _typesSql(
+    Set<String> without,
+    Set<String>? only,
+    Set<String> alsoKeys,
+  ) {
+    String names(Iterable<String> values, String what, RegExp form) {
+      for (final v in values) {
+        if (!form.hasMatch(v)) {
+          throw ArgumentError.value(v, what, 'not a resource type or key');
+        }
       }
+      return (values.toList()..sort()).map((v) => "'$v'").join(', ');
     }
-    final names = (without.toList()..sort()).map((t) => "'$t'").join(', ');
-    return 'resource_type NOT IN ($names)';
+
+    final type = RegExp(r'^[A-Za-z]+$');
+    final key = RegExp(r'^[A-Za-z]+/[A-Za-z0-9\-.]{1,64}$');
+    final keyList = '(${names(alsoKeys, 'alsoKeys', key)})';
+    final conditions = [
+      if (without.isNotEmpty)
+        'resource_type NOT IN (${names(without, 'without', type)})',
+      if (only != null)
+        '(${[
+          'resource_type IN (${names(only, 'only', type)})',
+          if (alsoKeys.isNotEmpty) "resource_type || '/' || id IN $keyList",
+        ].join(' OR ')})',
+    ];
+    return conditions.isEmpty ? null : conditions.join(' AND ');
   }
 
   /// The SQL that keeps a history row whose resource is a current member of
@@ -2422,10 +2704,12 @@ class FhirAntDb extends FhirDb {
     required DateTime? at,
     CompartmentScope? compartment,
     Set<String> without = const {},
+    Set<String>? only,
+    Set<String> alsoKeys = const {},
   }) {
     final member =
         compartment == null ? null : _historyCompartmentSql(compartment);
-    final notTypes = _withoutTypesSql(without);
+    final notTypes = _typesSql(without, only, alsoKeys);
     final typeCond = [
       if (resourceType != null) 'resource_type = ?',
       if (notTypes != null) notTypes,
@@ -2514,8 +2798,10 @@ class FhirAntDb extends FhirDb {
     required HistoryPosition? after,
     required String limit,
     Set<String> without = const {},
+    Set<String>? only,
+    Set<String> alsoKeys = const {},
   }) {
-    final notTypes = _withoutTypesSql(without);
+    final notTypes = _typesSql(without, only, alsoKeys);
     final where = [
       if (resourceType != null) 'resource_type = ?',
       if (notTypes != null) notTypes,
@@ -2552,6 +2838,8 @@ class FhirAntDb extends FhirDb {
     HistoryPosition? after,
     CompartmentScope? compartment,
     Set<String> without = const {},
+    Set<String>? only,
+    Set<String> alsoKeys = const {},
   }) async {
     final keyed = compartment == null && at == null;
     if (after != null && (!keyed || (offset ?? 0) != 0)) {
@@ -2571,6 +2859,8 @@ class FhirAntDb extends FhirDb {
         after: after,
         limit: limit,
         without: without,
+        only: only,
+        alsoKeys: alsoKeys,
       );
     } else {
       sql = '${_historySql(
@@ -2580,6 +2870,8 @@ class FhirAntDb extends FhirDb {
         at: at,
         compartment: compartment,
         without: without,
+        only: only,
+        alsoKeys: alsoKeys,
       )} ORDER BY $_historyOrder$limit';
     }
     final rows = await customSelect(
@@ -2605,6 +2897,8 @@ class FhirAntDb extends FhirDb {
     DateTime? at,
     CompartmentScope? compartment,
     Set<String> without = const {},
+    Set<String>? only,
+    Set<String> alsoKeys = const {},
   }) async {
     final row = await customSelect(
       _historySql(
@@ -2614,6 +2908,8 @@ class FhirAntDb extends FhirDb {
         at: at,
         compartment: compartment,
         without: without,
+        only: only,
+        alsoKeys: alsoKeys,
       ),
       variables: _historyVariables(
         resourceType: resourceType,

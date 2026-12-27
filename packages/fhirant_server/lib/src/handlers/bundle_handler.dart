@@ -5,6 +5,7 @@ import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/auth/audit_feed.dart';
+import 'package:fhirant_server/src/auth/own_staff_read.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart';
 import 'package:fhirant_server/src/auth/search_reach.dart';
 import 'package:fhirant_server/src/handlers/history_handler.dart'
@@ -297,7 +298,7 @@ Future<Response> _processTransaction(
                 when op.method != fhir.HTTPVerb.gET &&
                     op.method != fhir.HTTPVerb.hEAD)
               (
-                key: '${op.resourceType.toString()}/${op.resourceId}',
+                key: '${op.resourceType}/${op.resourceId}',
                 versionId:
                     op.notifiableResource?.meta?.versionId?.valueString ??
                         op.tombstoneVersionId,
@@ -946,7 +947,13 @@ Future<String> _resolveOneConditionalReference(
       'resource type',
     );
   }
-  _authorizeEntry(principal, fhir.HTTPVerb.gET, '/$typeName', entryIndex);
+  await _authorizeEntry(
+    principal,
+    fhir.HTTPVerb.gET,
+    '/$typeName',
+    entryIndex,
+    dbInterface,
+  );
   final query = Uri(query: match.group(2)).queryParametersAll;
   _refuseUnreachable(principal, dbInterface, typeName, query, entryIndex);
   final parsed = SearchParameterParser.parseQueryParameters(query);
@@ -1011,14 +1018,18 @@ Future<String> _resolveOneConditionalReference(
 /// Nothing inside a Bundle used to be authorized, so a read-only patient
 /// token rewrote another patient through a transaction, and with the root
 /// path public no token was needed at all (REVIEW-2026-09-08 rows 1, 2).
-void _authorizeEntry(
+/// A person's read of their own staff record goes through as it does
+/// alone ([authorizeRequestOf]).
+Future<void> _authorizeEntry(
   Principal? principal,
   fhir.HTTPVerb method,
   String path,
   int entryIndex,
-) {
+  FhirAntDb db,
+) async {
   if (principal == null) return;
-  final refused = authorizeRequest(principal, method.toString(), path);
+  final refused =
+      await authorizeRequestOf(principal, method.toString(), path, db);
   if (refused != null) {
     throw BundleEntryException(
       refused.statusCode,
@@ -1188,7 +1199,13 @@ Future<_BundleOperation?> _processBundleEntry(
       'Bundle entry $entryIndex: Invalid resource type: $resourceType',
     );
   }
-  _authorizeEntry(principal, method, entryUri.path, entryIndex);
+  await _authorizeEntry(
+    principal,
+    method,
+    entryUri.path,
+    entryIndex,
+    dbInterface,
+  );
 
   fhir.Resource? resultResource;
   fhir.Resource? previousResource;

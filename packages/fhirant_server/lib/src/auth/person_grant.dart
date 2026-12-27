@@ -45,6 +45,9 @@ final _personId = RegExp(
   r'^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
 );
 
+/// Whether [value] is a person id as an account carries it ([_personId]).
+bool isPersonId(String value) => _personId.hasMatch(value);
+
 /// The longest name a phone may give; the shortest is one character.
 const _maxName = 200;
 

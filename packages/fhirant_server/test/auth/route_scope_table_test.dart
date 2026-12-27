@@ -23,6 +23,9 @@ import 'package:test/test.dart';
 ///   system-context scope covering every type.
 /// - `owner`: the export status and file routes; authorized by the handler
 ///   against the job's owner.
+/// - `record`: $sync-up and $sync-down; each record read or written inside
+///   is checked against the caller's scopes, so a person who may read only
+///   some records syncs those (Grey 2026-12-26).
 /// - `-`: the ordinary scope check, or none.
 ///
 /// What the table makes visible, each a deliberate reading and not a gap:
@@ -126,8 +129,8 @@ void main() {
     ('GET', r'/$sync-status', 'r', '-', 'system'),
     // The level above's side of a sync (sync/upper_side.dart): each record
     // read or written inside is checked against the caller's scopes.
-    ('POST', r'/$sync-up', 'r', '-', 'rootData'),
-    ('POST', r'/$sync-down', 'r', '-', 'rootData'),
+    ('POST', r'/$sync-up', 'r', '-', 'record'),
+    ('POST', r'/$sync-down', 'r', '-', 'record'),
     ('POST', r'/$backup', 'r', '-', 'system'),
     ('POST', r'/$restore', 'r', '-', 'system'),
     ('GET', r'/$fhirpath', 'r', '-', 'rootData'),
@@ -217,6 +220,7 @@ void main() {
   String classOf(String path) {
     if (SmartScopeEnforcer.isPrivilegedSystemOperation(path)) return 'system';
     if (SmartScopeEnforcer.isOwnerCheckedOperation(path)) return 'owner';
+    if (SmartScopeEnforcer.isRecordCheckedOperation(path)) return 'record';
     if (SmartScopeEnforcer.isRootDataOperation(path)) return 'rootData';
     return '-';
   }

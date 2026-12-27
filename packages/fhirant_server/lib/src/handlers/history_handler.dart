@@ -1,6 +1,7 @@
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
+import 'package:fhirant_server/src/auth/own_staff_read.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart';
 import 'package:fhirant_server/src/utils/http_headers.dart';
 import 'package:fhirant_server/src/utils/operation_outcomes.dart';
@@ -275,17 +276,37 @@ Future<Response> systemHistoryHandler(
     // The page and the total come from SQL (REVIEW-2026-09-06 finding 36).
     // System history names no type, so the middleware checked no scope: a
     // caller with a patient context is confined to its compartment across
-    // every type, and any other caller needs a read on every type, as the
-    // root data operations do (REVIEW-2026-09-08 row 4).
+    // every type (REVIEW-2026-09-08 row 4), and one who may read only some
+    // types gets those and their own staff records (auth/own_staff_read.dart)
+    // and nothing else, as a phone's sync asks it for everything it may
+    // take down (Grey 2026-12-26). FHIR Bulk Data STU2 export.html (read
+    // 2026-12-26): "The FHIR server SHALL limit the data returned to only
+    // those FHIR resources for which the client is authorized"; SMART App
+    // Launch 2.2.0 scopes-and-launch-context.html (read 2026-12-19):
+    // "results have been omitted from the response Bundle". It used to
+    // refuse them whole, so a registration clerk's phone never synced.
     final principal = Principal.of(request);
     CompartmentScope? compartment;
+    Set<String>? only;
+    var alsoKeys = const <String>{};
     if (principal != null) {
       compartment = principal.compartmentFor('Patient', 'r');
-      if (compartment == null && !principal.mayReadUnscoped) {
-        return forbidden(
-          'System history returns every resource type, so it requires a '
-          'user- or system-context scope covering all resource types.',
-        );
+      if (!principal.mayReadUnscoped) {
+        // Only the types the caller may read; with no patient context, only
+        // those it may read outside one: a token holding `user/Patient.rs`
+        // and `patient/Observation.rs` read every patient's observations
+        // here (second review of 2026-12-26), where `GET /Observation`
+        // keeps it to its patient.
+        only = {
+          for (final type in fhir.R4ResourceType.values)
+            if (principal.may('$type', 'r') &&
+                (compartment != null ||
+                    principal.compartmentFor('$type', 'r') == null))
+              '$type',
+        };
+        if (compartment == null) {
+          alsoKeys = await ownStaffKeys(principal, dbInterface);
+        }
       }
     }
     // The access log is the one type a scope on every type does not
@@ -308,6 +329,8 @@ Future<Response> systemHistoryHandler(
             at: at,
             compartment: compartment,
             without: without,
+            only: only,
+            alsoKeys: alsoKeys,
           );
     final rows = await dbInterface.getSystemHistory(
       since: since,
@@ -317,6 +340,8 @@ Future<Response> systemHistoryHandler(
       after: after,
       compartment: compartment,
       without: without,
+      only: only,
+      alsoKeys: alsoKeys,
     );
     final more = keyed && rows.length > count;
     final paginatedHistory = more ? rows.sublist(0, count) : rows;
