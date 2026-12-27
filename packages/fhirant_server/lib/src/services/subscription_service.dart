@@ -148,8 +148,9 @@ class SubscriptionService {
   /// confined to is kept, as a `Patient/[id]` reference.
   ///
   /// R4B subscription.html 2.46.6, Managing Subscriptions and Errors (read
-  /// 2026-10-06, verbatim): "The criteria are subject to the same limitations as the
-  /// client that created it, such as access to patient compartments etc."
+  /// 2026-10-06, verbatim): "The criteria are subject to the same
+  /// limitations as the client that created it, such as access to patient
+  /// compartments etc."
   /// The criteria used to run against the whole store, so a token confined
   /// to one patient's Observations was pinged whenever ANOTHER patient's
   /// matching Observation was written: a ping carries no payload, but the

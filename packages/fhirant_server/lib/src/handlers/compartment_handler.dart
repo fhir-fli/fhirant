@@ -79,13 +79,22 @@ Future<Response> everythingHandler(
 
     // 3. Parse optional parameters
     final queryParams = request.url.queryParameters;
-    final typeFilterParam = queryParams['_type'];
     final sinceParam = queryParams['_since'];
     final countParam = queryParams['_count'];
     final offsetParam = queryParams['_offset'];
 
-    final typeFilter =
-        typeFilterParam?.split(',').map((s) => s.trim()).toList();
+    // `_type` is 0..* on the operation ("One or more parameters, each
+    // containing one or more comma-delimited FHIR resource types",
+    // OperationDefinition Patient-everything): every value counts, not the
+    // first. An empty one is ignored (R4B search.html 3.1.1.3: "Empty
+    // parameters are not an error - they are just ignored by the server");
+    // `_type=` used to return the patient alone.
+    final typeValues = [
+      for (final value
+          in request.url.queryParametersAll['_type'] ?? const <String>[])
+        ...value.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty),
+    ];
+    final typeFilter = typeValues.isEmpty ? null : typeValues.toSet().toList();
     DateTime? since;
     if (sinceParam != null) {
       since = DateTime.tryParse(sinceParam);
@@ -121,26 +130,24 @@ Future<Response> everythingHandler(
       since: since,
     );
 
-    // The token must be able to read every type it is about to be handed.
-    // Omitting the types it may not read would answer "$everything" with
-    // something less and say nothing; refusing names the types, and `_type`
-    // narrows the request. The access log is the exception: a clinician
-    // may read every other type, every compartment holds log entries about
-    // its patient, and a request without `_type` leaves it out
-    // ([Principal.mayReadAuditLog]). SMART App Launch 2.2.0
-    // scopes-and-launch-context.html (read 2026-12-19): a client may
-    // receive a "200 OK response to a search interaction that appears to
-    // be allowed by the granted scopes, but where results have been
-    // omitted from the response Bundle". Named in `_type`, it is refused
-    // as any other type is.
+    // What the token may not read is left out, as the operation defines:
+    // OperationDefinition Patient-everything (R4B
+    // patient-operation-everything.html, read 2026-12-27, verbatim): "At a
+    // minimum, the patient resource(s) itself is returned, along with any
+    // other resources that the server has that are related to the
+    // patient(s), and that are available for the given user." SMART App
+    // Launch 2.2.0 scopes-and-launch-context.html (read 2026-12-19): a
+    // client may receive a "200 OK response to a search interaction that
+    // appears to be allowed by the granted scopes, but where results have
+    // been omitted from the response Bundle". (This used to refuse the
+    // whole request with a 403 naming the types; a registration clerk, who
+    // reads patients and not their clinical records, could not use it:
+    // roles audit 2026-12-27.) The focal resource must be readable, and a
+    // type named in `_type` that the token may not read is refused, as a
+    // search refuses one.
     final principal = Principal.of(request);
-    final members = principal == null ||
-            typeFilter != null ||
-            principal.may('AuditEvent', 'r')
-        ? found
-        : ({...found}..remove('AuditEvent'));
     if (principal != null) {
-      final unreadable = {compartmentType, ...members.keys}
+      final unreadable = {compartmentType, ...?typeFilter}
           .where((t) => !principal.may(t, 'r'))
           .toList()
         ..sort();
@@ -148,11 +155,28 @@ Future<Response> everythingHandler(
         return outcome(
           403,
           fhir.IssueType.forbidden,
-          'Insufficient scope to read ${unreadable.join(', ')}; narrow the '
-          'request with _type or obtain a scope covering them.',
+          'Insufficient scope to read ${unreadable.join(', ')}.',
         );
       }
     }
+    // A type the token may read only inside one patient's compartment is
+    // kept only when this is that compartment: `user/Patient.rs
+    // patient/Observation.rs` for patient A used to be handed B's
+    // Observations here (review of 2026-12-27), as a search confines them
+    // (resource_handler.dart).
+    bool readableHere(String type) {
+      if (!principal!.may(type, 'r')) return false;
+      final confined = principal.compartmentFor(type, 'r');
+      return confined == null ||
+          (confined.type == compartmentType && confined.id == id);
+    }
+
+    final members = principal == null
+        ? found
+        : {
+            for (final MapEntry(:key, :value) in found.entries)
+              if (readableHere(key)) key: value,
+          };
 
     // 5. The page, cut from the ordered (type, id) list BEFORE anything is
     // read: the focal resource at position 0, then each type in name order

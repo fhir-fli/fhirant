@@ -286,6 +286,32 @@ void main() {
     expect(types, isNot(contains('AuditEvent')));
   });
 
+  // Bulk Data STU2 export.html (read 2026-12-27): with `_type` omitted,
+  // "the server SHALL return all supported resources within the scope of
+  // the client authorization". A registration clerk's Patient/$export was
+  // refused outright (roles audit 2026-12-27).
+  test(r"a registration clerk's Patient/$export holds what they may read",
+      () async {
+    final clerk = await issueTestToken(
+      db,
+      username: 'clerk',
+      role: 'registration',
+    );
+    final types = await exported(clerk, r'/Patient/$export');
+    expect(types, contains('Patient'));
+    expect(types, isNot(contains('Observation')));
+    expect(types, isNot(contains('AuditEvent')));
+    final named = await handler(
+      testRequest(
+        'GET',
+        r'/Patient/$export?_type=Observation',
+        authToken: clerk,
+        headers: {'prefer': 'respond-async'},
+      ),
+    );
+    expect(named.statusCode, 403, reason: await named.readAsString());
+  });
+
   test(r"a system app's $export holds the record, not the log", () async {
     final app = await issueTestToken(
       db,

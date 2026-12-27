@@ -57,9 +57,11 @@ Future<Response> documentHandler(
     final references = <String>{};
     _collectCompositionReferences(composition, references);
 
-    // The token must be able to read every type the document will carry:
-    // the same rule as `$everything` (REVIEW-2026-09-06 finding 4). Refusing
-    // names the types rather than handing back a document with holes.
+    // The token must be able to read every type the document will carry
+    // (REVIEW-2026-09-06 finding 4). Unlike `$everything`, which leaves out
+    // what the token may not read, a document is refused whole: a
+    // reader of a part-filled one could take it as complete. Refusing
+    // names the types.
     if (principal != null) {
       final unreadable = principal.unauthorizedTypes(
         references.map((r) => r.split('/').first),
