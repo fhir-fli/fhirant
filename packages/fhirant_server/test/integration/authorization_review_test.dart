@@ -374,15 +374,45 @@ void main() {
       expect(r.statusCode, 403, reason: await r.readAsString());
     });
 
-    test(r'$everything refuses a token that cannot read every type returned',
-        () async {
+    // R4B patient-operation-everything.html (read 2026-12-27): the
+    // resources returned are those "available for the given user". It used
+    // to refuse the whole request here (roles audit 2026-12-27).
+    test(r'$everything leaves out the types a token cannot read', () async {
       final token = await issueTestToken(db, scopes: ['user/Patient.rs']);
       final all = await handler(
         testRequest('GET', r'/Patient/B/$everything', authToken: token),
       );
-      expect(all.statusCode, 403);
-      expect(await all.readAsString(), contains('Observation'));
-      // Narrowed to the type it may read, it answers.
+      final text = await all.readAsString();
+      expect(all.statusCode, 200, reason: text);
+      final types =
+          ((jsonDecode(text) as Map<String, dynamic>)['entry'] as List)
+              .map((e) => (e as Map)['resource']['resourceType'])
+              .toSet();
+      expect(types, {'Patient'});
+    });
+
+    test(
+        r'$everything refuses a type named in _type the token cannot read, '
+        'and a focal resource it cannot read', () async {
+      final token = await issueTestToken(db, scopes: ['user/Patient.rs']);
+      final named = await handler(
+        testRequest(
+          'GET',
+          r'/Patient/B/$everything?_type=Observation',
+          authToken: token,
+        ),
+      );
+      expect(named.statusCode, 403);
+      expect(await named.readAsString(), contains('Observation'));
+      final noPatients = await issueTestToken(
+        db,
+        username: 'obs-only',
+        scopes: ['user/Observation.rs'],
+      );
+      final focal = await handler(
+        testRequest('GET', r'/Patient/B/$everything', authToken: noPatients),
+      );
+      expect(focal.statusCode, 403);
       final narrowed = await handler(
         testRequest(
           'GET',

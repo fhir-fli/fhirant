@@ -134,8 +134,9 @@ Future<Response> systemSearchHandler(
     // Observation` matches nothing. (This used to union the repetitions,
     // an unchecked assumption. HAPI unions repetitions where it reads
     // `_type` for `$everything` and includes, SearchBuilder
-    // extractTypeSourceResourcesFromParams; Medplum keeps only the last.) The parameters must still be common to every type
-    // named, and every type named must be one the token may search.
+    // extractTypeSourceResourcesFromParams; Medplum keeps only the last.)
+    // The parameters must still be common to every type named, and every
+    // type named must be one the token may search.
     // Authorization per type (REVIEW-2026-09-08 rows 1 and 5). The
     // middleware sees no type in `GET /?…` or `POST /_search`, so each type
     // searched is checked here as `GET /[type]?…` would be: a type named
