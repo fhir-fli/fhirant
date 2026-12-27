@@ -143,6 +143,50 @@ void main() {
       expect(await response.readAsString(), contains('Observation'));
     });
 
+    // R4B search.html 3.1.1.3: "Empty parameters are not an error - they
+    // are just ignored by the server."
+    test('an empty _type repetition is ignored', () async {
+      final b = await bundle(await get('/?_type=Patient&_type='));
+      expect(refs(b), ['Patient/p1', 'Patient/p2', 'Patient/p3']);
+      final commas = await bundle(await get('/?_type=Patient&_type=,'));
+      expect(b['total'], commas['total']);
+      final posted = await bundle(await post('_type=Patient&_type='));
+      expect(refs(posted), ['Patient/p1', 'Patient/p2', 'Patient/p3']);
+    });
+
+    test('_type= alone is a search with no _type', () async {
+      final b = await bundle(await get('/?_type=&_id=p1'));
+      expect(refs(b), ['Patient/p1']);
+    });
+
+    test(
+        'a type the token may not search is refused even when the AND '
+        'leaves it out', () async {
+      final patientsOnly =
+          await issueTestToken(db, scopes: ['user/Patient.rs']);
+      for (final path in [
+        '/?_type=Patient&_type=Observation',
+        '/?_type=Patient,Observation&_type=Patient',
+      ]) {
+        final r = await handler(
+          testRequest('GET', path, authToken: patientsOnly),
+        );
+        expect(r.statusCode, 403, reason: path);
+      }
+    });
+
+    test('the paging links keep each _type repetition', () async {
+      final b = await bundle(
+        await get('/?_type=Patient,Observation&_type=Patient&_count=1'),
+      );
+      expect(refs(b), ['Patient/p1']);
+      final next = Uri.parse(link(b, 'next')!);
+      expect(
+          next.queryParametersAll['_type'], ['Patient,Observation', 'Patient']);
+      final second = await bundle(await get('/?${next.query}'));
+      expect(refs(second), ['Patient/p2']);
+    });
+
     test('an unknown type in any repetition is 400', () async {
       expect(
         (await get('/?_type=Patient&_type=NotAType')).statusCode,
