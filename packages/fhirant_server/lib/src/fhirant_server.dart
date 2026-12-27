@@ -7,6 +7,7 @@ import 'package:fhir_r4/fhir_r4.dart' show R4ResourceType;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/auth/device_join.dart';
+import 'package:fhirant_server/src/auth/own_staff_read.dart';
 import 'package:fhirant_server/src/auth/password_watch.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart';
 import 'package:fhirant_server/src/handlers/handlers.dart';
@@ -1149,8 +1150,12 @@ class FhirAntServer {
               r'A $sync request here carried no caller.',
             );
           }
-          final refused =
-              authorizeRequest(principal, request.method, request.url.path);
+          final refused = await authorizeRequestOf(
+            principal,
+            request.method,
+            request.url.path,
+            dbInterface,
+          );
           // The person whose writes these are, when the caller is one
           // (`FhirAntDb.versionSavers`), and nobody's otherwise: a sync
           // started by a request runs in that request's zone, and what it

@@ -34,11 +34,14 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/auth/device_identity.dart';
 import 'package:fhirant_server/src/auth/device_join.dart';
 import 'package:fhirant_server/src/auth/person_grant.dart' show personGrantType;
+import 'package:fhirant_server/src/auth/request_authorization.dart'
+    show wholeHistoryIsOwnBy;
 import 'package:fhirant_server/src/handlers/sync_handler.dart'
     show syncPeerKey, syncPeerProblem;
 import 'package:fhirant_server/src/live/live_updates.dart' show LiveUpdates;
@@ -48,6 +51,7 @@ import 'package:fhirant_server/src/services/storage_floor.dart';
 import 'package:fhirant_server/src/sync/audit_forwarder.dart';
 import 'package:fhirant_server/src/sync/live_client.dart';
 import 'package:fhirant_server/src/sync/nudge_client.dart';
+import 'package:fhirant_server/src/sync/people_remote.dart';
 import 'package:fhirant_server/src/sync/person_sign_in_reason.dart';
 import 'package:fhirant_server/src/sync/sync_endpoint.dart';
 import 'package:fhirant_server/src/sync/sync_job.dart';
@@ -316,9 +320,18 @@ class MainServerSync {
       throw ArgumentError.value(people, 'people', 'name at least one person');
     }
     final mark = _forgets;
+    // Who had left this phone when this run began: it records nobody who
+    // left after (FhirAntDb.setPersonScopes), whichever process they left
+    // through.
+    final leftMark = await db.leftMark();
     final identity = await DeviceIdentity.load(db);
     String keyOf(String personId) =>
         _keptKey(peer, certificate, identity.clientId, personId);
+    // What each person's sign-in grants is their reach on this phone at
+    // once (FhirAntDb.setPersonScopes): a run that fails takes nothing off
+    // the phone that its people may read (fourth review of 2026-12-26).
+    Future<void> recordScopes(String personId, List<String> scopes) =>
+        db.setPersonScopes('$peer', personId, scopes: scopes, since: leftMark);
     // Only the people this sync is for keep a sign-in at this main server.
     final named = {for (final p in people) keyOf(p.id)};
     _kept.removeWhere(
@@ -334,6 +347,8 @@ class MainServerSync {
     final failures = <String, PersonSignInFailure>{};
     // Whose endpoint this run took from a kept sign-in, not a new one.
     final fromKept = <String>{};
+    // What each person's sign-in grants, as it stands now.
+    final granted = <String, List<String>>{};
     SyncReport? report;
 
     /// Signs [person] in and keeps the sign-in, unless they were
@@ -349,6 +364,8 @@ class MainServerSync {
           until: at.add(grant.lifetime),
         );
         if (!_forgottenSince(mark, person.id)) _kept[key] = kept;
+        granted[person.id] = grant.scopes;
+        await recordScopes(person.id, grant.scopes);
         return kept;
       } on PersonSignInFailure {
         _kept.remove(key);
@@ -393,6 +410,8 @@ class MainServerSync {
             held != null && held.until.difference(_now()) > keepUntilLeft;
         final kept = reuse ? held : await signIn(person);
         if (reuse) fromKept.add(person.id);
+        granted[person.id] = kept.scopes;
+        await recordScopes(person.id, kept.scopes);
         if (SmartScopeEnforcer.isUnscopedDataAccessAuthorized(
           kept.scopes,
           'r',
@@ -425,24 +444,28 @@ class MainServerSync {
     }
 
     /// The first of [people] who may read every record there.
-    Future<RemoteEndpoint?> firstReader() async {
-      RemoteEndpoint? first;
+    Future<PhonePerson?> firstReader() async {
+      PhonePerson? first;
       for (final p in people) {
         final e = await endpointFor(p);
-        if (first == null && e != null && readsAll.contains(p.id)) first = e;
+        if (first == null && e != null && readsAll.contains(p.id)) first = p;
       }
       return first;
     }
 
     // Every person named is signed in first, so the report says for each
-    // whether they could; records come down as the first who may read
-    // every record there: the level above's `_history` of every type asks
-    // that (history_handler.dart).
-    final RemoteEndpoint down;
+    // whether they could. Records come down as the first who may read
+    // every record there; when none may, as each who signed in, each taking
+    // what they may read (Grey 2026-12-26; FHIR Bulk Data STU2 export.html,
+    // read 2026-12-26: "The FHIR server SHALL limit the data returned to
+    // only those FHIR resources for which the client is authorized"). It
+    // used to stop here, so a registration clerk's phone never synced.
+    final List<PhonePerson> downPeople;
     try {
       var first = await firstReader();
       // What a kept sign-in granted may be out of date (a role widened
-      // since): before saying nobody may read, sign those in again.
+      // since): before taking down as people who may not read every
+      // record, sign those in again.
       if (first == null && fromKept.isNotEmpty) {
         for (final id in fromKept) {
           _kept.remove(keyOf(id));
@@ -452,24 +475,25 @@ class MainServerSync {
         fromKept.clear();
         first = await firstReader();
       }
-      if (first == null) {
+      final able = [
+        for (final p in people)
+          if (signedIn.containsKey(p.id) && !refused.containsKey(p.id)) p,
+      ];
+      if (able.isEmpty) {
+        // Those who lost their access there keep nothing on the phone,
+        // though nobody could sync.
+        await _forgetLostAccess('$peer', failures);
         // The reason of the whole: everyone's, when they all agree.
         final reasons = {for (final f in failures.values) f.reason};
         throw PersonSignInFailure(
-          signedIn.isEmpty
-              ? 'Nobody on this phone can sync with $peer yet: '
-                  '${[for (final p in people) refused[p.id]].join('; ')}.'
-              : 'Nobody on this phone who can sync with $peer may read all '
-                  'of its records, so none can be taken down.',
-          reason: signedIn.isNotEmpty
-              ? PersonSignInReason.cannotReadAll
-              : reasons.length == 1
-                  ? reasons.single
-                  : PersonSignInReason.other,
+          'Nobody on this phone can sync with $peer yet: '
+          '${[for (final p in people) refused[p.id]].join('; ')}.',
+          reason:
+              reasons.length == 1 ? reasons.single : PersonSignInReason.other,
           people: Map.unmodifiable(failures),
         );
       }
-      down = first;
+      downPeople = first != null ? [first] : able;
     } catch (_) {
       client.close();
       rethrow;
@@ -503,16 +527,69 @@ class MainServerSync {
       );
     }
 
+    // Each person's place in the main server's history, kept with what
+    // they could do there (FhirAntDb.personReach): one who may now read
+    // more than when they last synced starts from the beginning, so what
+    // they may newly read comes down whatever its age.
+    final syncing = [
+      for (final p in people)
+        if (signedIn.containsKey(p.id) && !refused.containsKey(p.id)) p,
+    ];
+    // Read after their scopes were recorded: a place kept under other
+    // scopes was set back to the beginning there.
+    final before = {
+      for (final p in syncing) p.id: await db.personReach('$peer', p.id),
+    };
+    DownAs downAs(PhonePerson p) => (
+          personId: p.id,
+          client: SyncClient(signedIn[p.id]!),
+          since: before[p.id]?.remoteSince,
+          scopes: List.of(granted[p.id] ?? const <String>[]),
+          scopesNow: () => granted[p.id] ?? const <String>[],
+        );
+    final remote = PeopleRemote(
+      [for (final p in downPeople) downAs(p)],
+      fallback: [for (final p in syncing) downAs(p)],
+      isRefused: refused.containsKey,
+    );
+    // Each person's place, kept with the scopes it was read under
+    // (FhirAntDb.setPersonPlace): one whose role changed after their
+    // history was read starts again from the beginning, so nothing they
+    // may now read is passed over.
+    Future<void> placesMoved() async {
+      for (final p in syncing) {
+        // Refused during the run (their sign-in made again and refused),
+        // or signed out or left the phone: their place stays as it was.
+        if (refused.containsKey(p.id) || _forgottenSince(mark, p.id)) {
+          continue;
+        }
+        if (!remote.latest.containsKey(p.id)) continue;
+        await db.setPersonPlace(
+          '$peer',
+          p.id,
+          remoteSince: remote.latest[p.id],
+          readWith: remote.readWith[p.id] ?? const [],
+          since: leftMark,
+        );
+      }
+    }
+
     final job = await jobs.start(
       db: db,
       peer: '$peer',
       local: _localAs(identity),
-      remote: SyncClient(down),
+      remote: remote,
       upAs: upAs,
       alsoSkipped: deviceSkippedTypes,
       floor: floor,
       shouldStop: shouldStop,
       onDone: client.close,
+      onCursorsMoved: placesMoved,
+      // Whether the run went through or not, holding the lease: one found
+      // refused for good during it keeps nothing on the phone, and what
+      // none of the people left may read is taken off, a take-off a
+      // person's leaving could not make while this ran included.
+      onEnd: () => _forgetLostAccess('$peer', failures, underLease: true),
     );
     if (job == null) {
       client.close();
@@ -528,6 +605,190 @@ class MainServerSync {
       );
     }
     return job;
+  }
+
+  /// Takes off this phone what none of its people may read at [peer]
+  /// (each as they last synced there, FhirAntDb.peopleReach), as Couchbase
+  /// Lite does by default when a user loses access to a channel (Couchbase
+  /// Lite 4.1 replication.html, "Auto-purge on Channel Access Revocation",
+  /// read 2026-12-26: "auto-purged from the local database"): a clinician
+  /// made a registration clerk keeps no clinical record on the phone. Not
+  /// what the phone keeps for itself (its access log, [syncSkippedTypes],
+  /// [deviceSkippedTypes]), not a person's own staff records, and not a
+  /// record whose newest version here has not gone up (saved here and
+  /// not sent, held back or refused): those stay, and are reported until
+  /// they go up. Nothing is recorded as deleted: the main server keeps
+  /// them as they are.
+  ///
+  /// Whether a staff record (Practitioner, PractitionerRole) is one of
+  /// the phone's people's own is judged on the versions the phone holds
+  /// ([_isOwnStaffOf]). Not by asking the main server: it answers a record
+  /// that is someone else's and one it does not hold alike (404), and a
+  /// clerk's only copy of their own record was taken off when the main
+  /// server had lost it (third review of 2026-12-26). A record that stops
+  /// being a person's own at the main server stays on the phone as it was
+  /// when theirs: nothing they could not read before.
+  Future<void> _takeOffUnreadable(String peer) async {
+    final reach = await db.peopleReach(peer);
+    bool readable(String type) => reach.values
+        .any((scopes) => SmartScopeEnforcer.isAuthorized(scopes, type, 'r'));
+    final types = {
+      for (final type in fhir.R4ResourceType.values)
+        if (!syncSkippedTypes.contains('$type') &&
+            !deviceSkippedTypes.contains('$type') &&
+            !readable('$type'))
+          '$type',
+    };
+    final keys = (await db.keysOfTypes(types)).toList()..sort();
+    if (keys.isEmpty) return;
+    // Whether a key's newest version here has gone up, as the store holds
+    // it now.
+    Future<Set<String>> sent(List<String> keys) async {
+      final pairs = await db.syncPairs(peer, keys);
+      final waiting = await db.syncWaiting(peer);
+      return {
+        for (final key in keys)
+          if (!waiting.contains(key) &&
+              pairs[key] != null &&
+              pairs[key]!.local ==
+                  await db.latestVersionId(
+                    key.substring(0, key.indexOf('/')),
+                    key.substring(key.indexOf('/') + 1),
+                  ))
+            key,
+      };
+    }
+
+    bool isStaff(String key) =>
+        key.startsWith('Practitioner/') || key.startsWith('PractitionerRole/');
+    // Staff records are settled first, outside the transaction.
+    final staffGone = <String>{};
+    for (final key in await sent(keys)) {
+      if (!isStaff(key)) continue;
+      final slash = key.indexOf('/');
+      if (!await _isOwnStaffOf(
+        key.substring(0, slash),
+        key.substring(slash + 1),
+        reach.keys.toSet(),
+      )) {
+        staffGone.add(key);
+      }
+    }
+    // Then, in one transaction, what has still gone up is taken off: a
+    // save made here since the look above stays (second review of
+    // 2026-12-26).
+    await db.transaction(() async {
+      final stillSent = await sent(keys);
+      final gone = [
+        for (final key in keys)
+          if (stillSent.contains(key) &&
+              (!isStaff(key) || staffGone.contains(key)))
+            key,
+      ];
+      await db.removeLocally(gone);
+    });
+  }
+
+  /// The people a main server refused at this sign-in for good, not for a
+  /// while: deactivated there, or refused on this phone. What they could
+  /// read no longer keeps anything on the phone ([_takeOffUnreadable]).
+  /// Not one waiting for approval, one who signed out, a phone the main
+  /// server does not know (the phone's own removal, which the app handles),
+  /// or an answer not understood.
+  static bool _lostAccess(PersonSignInFailure failure) =>
+      failure.reason == PersonSignInReason.deactivated ||
+      failure.reason == PersonSignInReason.refused;
+
+  /// Drops the place and reach at [peer] of each person [failures] says
+  /// lost their access there for good ([_lostAccess]), then takes off what
+  /// none of the people left may read: at once [underLease] (from inside a
+  /// sync run), else once any sync running has ended. (A deactivated
+  /// person's old reach kept every record they could read on the phone:
+  /// second review of 2026-12-26.)
+  Future<void> _forgetLostAccess(
+    String peer,
+    Map<String, PersonSignInFailure> failures, {
+    bool underLease = false,
+  }) async {
+    final lost = [
+      for (final MapEntry(:key, :value) in failures.entries)
+        if (_lostAccess(value)) key,
+    ];
+    for (final id in lost) {
+      await db.personLeft(id, peer: peer);
+    }
+    if (underLease) {
+      await _takeOffUnreadable(peer);
+    } else if (lost.isNotEmpty) {
+      await _takeOffOutsideRun(peer);
+    }
+  }
+
+  /// [personId] left this phone (their account taken off it, not a sign-out,
+  /// which is [forget]): what none of the people left may read at any main
+  /// server it synced with is taken off it ([_takeOffUnreadable]), as
+  /// Couchbase Lite does for a user who loses access (Couchbase Lite 4.1
+  /// replication.html, read 2026-12-26). Their saves not yet sent stay.
+  /// A phone with nobody left keeps only what has not gone up.
+  Future<void> personLeftPhone(String personId) async {
+    forget(personId);
+    await db.personLeft(personId);
+    for (final p in await db.syncPeers()) {
+      await _takeOffOutsideRun(p.peer);
+    }
+  }
+
+  /// [_takeOffUnreadable] for [peer] holding the store's sync lease, so no
+  /// sync, in this process or another, takes records down between the
+  /// look and the removal and then records its place past them (third
+  /// review of 2026-12-26). When a sync holds it, that sync's end makes
+  /// the take-off ([SyncJobs.start] onEnd), with the people's reach as it
+  /// stands then.
+  ///
+  /// When the lease cannot be had now (a sync of this store running, here
+  /// or in another process, or the lease of one killed not yet stale), it
+  /// is tried again each [SyncJobs.staleAfter] until it is made, so a phone
+  /// that does not sync again is not left holding them; any sync's end
+  /// makes it first.
+  Future<void> _takeOffOutsideRun(String peer) async {
+    if (await jobs.whileHolding(db, peer, () => _takeOffUnreadable(peer))) {
+      return;
+    }
+    _retryTakeOff[peer]?.cancel();
+    _retryTakeOff[peer] = Timer(jobs.staleAfter, () {
+      _retryTakeOff.remove(peer);
+      unawaited(
+        _takeOffOutsideRun(peer).catchError((Object e, StackTrace st) {
+          FhirantLogging().logWarning('take-off at $peer not made', e, st);
+        }),
+      );
+    });
+  }
+
+  // A take-off outside a run waiting for the lease, by main server.
+  final Map<String, Timer> _retryTakeOff = {};
+
+  /// Cancels any take-off waiting for the lease ([personLeftPhone]); call
+  /// before the store is closed. What it would have taken off is taken off
+  /// at the end of the next sync of this store.
+  void cancelWaitingTakeOffs() {
+    for (final t in _retryTakeOff.values) {
+      t.cancel();
+    }
+    _retryTakeOff.clear();
+  }
+
+  /// Whether [type]/[id], as this phone holds it, is the own staff record
+  /// of one of [people]: the main server's rule ([wholeHistoryIsOwnBy]) on
+  /// the versions this phone holds.
+  Future<bool> _isOwnStaffOf(String type, String id, Set<String> people) async {
+    for (final person in people) {
+      if (await wholeHistoryIsOwnBy(person, type, id, db, byTime: false) ??
+          false) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /// Live updates for [person], the person signed in on this phone now,

@@ -314,6 +314,7 @@ void main() {
       when(() => mockUser.failedLoginCount).thenReturn(failedLoginCount);
       when(() => mockUser.lockedUntil).thenReturn(lockedUntil);
       when(() => mockUser.patientId).thenReturn(null);
+      when(() => mockUser.canAddPeople).thenReturn(false);
       return mockUser;
     }
 

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/device_identity.dart';
+import 'package:fhirant_server/src/auth/own_staff_read.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart';
 import 'package:fhirant_server/src/auth/token_bound.dart';
 import 'package:fhirant_server/src/utils/jwt_service.dart';
@@ -358,8 +359,15 @@ Middleware authMiddleware(JwtService jwtService, FhirAntDb dbInterface) {
         clientId: payload['client_id'] is String
             ? payload['client_id'] as String
             : null,
+        personId: account.personId,
+        canAddPeople: account.canAddPeople,
       );
-      final refused = authorizeRequest(principal, request.method, path);
+      final refused = await authorizeRequestOf(
+        principal,
+        request.method,
+        path,
+        dbInterface,
+      );
       if (refused != null) return _withAgent(refused, known);
 
       final authUser = _authUser(payload, account, scopes);

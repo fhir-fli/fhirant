@@ -113,11 +113,10 @@ final List<String> clinicianScopes = List.unmodifiable([
 /// lib/core/security/access.dart); no clinical record. Writes their own
 /// staff records, as every person a phone joins does.
 ///
-/// Not yet for a person on a phone: a phone's sync sends and takes the
-/// whole record ($sync-up and $sync-down ask for reads of every type,
-/// SmartScopeEnforcer.isRootDataOperation), so a registration person's
-/// saves wait on the phone, refused (review of 2026-12-26). A sync of
-/// only what a person may read is work still to do.
+/// On a phone they sync as anyone does: up goes what they may write, each
+/// record checked (sync/upper_side.dart), and down comes what they may
+/// read, with their own staff records (auth/own_staff_read.dart; Grey
+/// 2026-12-26).
 final List<String> registrationScopes = List.unmodifiable([
   'user/Patient.crus',
   'user/RelatedPerson.crus',

@@ -1548,8 +1548,8 @@ void main() {
   });
 
   test(
-      'records come down as the first person who may read them all; what '
-      'one who may not saved waits, and says why', () async {
+      'records come down as the first person who may read them all; one who '
+      'may write only observations sends theirs up', () async {
     final a = await newPhone([_okot, _amina]);
     await enrol(a);
     // Okot may read and write observations alone.
@@ -1575,17 +1575,22 @@ void main() {
     expect(job.error, isNull);
     expect(job.report.failures, isEmpty);
     expect((await read(a.db, 'p2'))!['gender'], 'male');
-    // `$sync-up` asks for a scope on every type.
-    expect(job.report.waiting, [
-      allOf(contains('Observation/o1'), contains('Okot Ojok may not send')),
-    ]);
+    // `$sync-up` checks each record against what its sender may write
+    // (Grey 2026-12-26); it used to ask for a scope on every type, and
+    // Okot's observation waited.
+    expect(job.report.waiting, isEmpty);
     expect(
       await mainServerDb.getResource(fhir.R4ResourceType.Observation, 'o1'),
-      isNull,
+      isNotNull,
+    );
+    expect(
+      (await mainServerDb.versionSavers(['Observation/o1']))['Observation/o1'],
+      {'1': _okot.id},
     );
   });
 
-  test('with nobody who may read every record, the sync says so', () async {
+  test('with nobody who may read every record, each takes down what they may',
+      () async {
     final a = await newPhone([_okot]);
     await enrol(a);
     final okot = (await mainServerDb.getUserByPersonId(_okot.id))!;
@@ -1593,18 +1598,25 @@ void main() {
       okot.id,
       jsonEncode(['user/Observation.cruds']),
     );
-    await expectLater(
-      startSync(a),
-      throwsA(
-        isA<PersonSignInFailure>()
-            .having((e) => e.message, 'message', contains('read all'))
-            .having(
-              (e) => e.reason,
-              'reason',
-              PersonSignInReason.cannotReadAll,
-            ),
+    await save(mainServerDb, {'id': 'p2'});
+    await runZoned(
+      () => mainServerDb.saveResource(
+        fhir.Observation.fromJson({
+          'resourceType': 'Observation',
+          'id': 'o9',
+          'status': 'final',
+          'code': {'text': 'weight'},
+        }),
       ),
     );
+    final job = await syncNow(a);
+    expect(job.error, isNull);
+    expect(job.report.failures, isEmpty);
+    expect(
+      await a.db.getResource(fhir.R4ResourceType.Observation, 'o9'),
+      isNotNull,
+    );
+    expect(await read(a.db, 'p2'), isNull);
   });
 
   test(
@@ -1959,8 +1971,8 @@ void main() {
           ],
         }),
       );
-      // Refused outright: `$sync-up` and `$sync-down` ask for a scope on
-      // every type, and the phone holds AuditEvent alone.
+      // Refused outright: `$sync-up` and `$sync-down` ask for a read of
+      // some type, and the phone's own sign-in may only create AuditEvents.
       expect(r.statusCode, 403, reason: '$op: ${r.body}');
       expect(r.body, isNot(contains('female')), reason: op);
     }
@@ -2182,37 +2194,45 @@ void main() {
       },
     );
 
-    test('a person whose role now reads everything is used at once', () async {
+    test(
+        'a person whose role now reads everything takes down at once what '
+        'they could not read before', () async {
       final a = await newPhone([_okot]);
       await enrol(a);
+      await save(mainServerDb, {'id': 'p1'});
       await endSessions(_okot, scopes: jsonEncode(['user/Observation.cruds']));
-      await expectLater(startSync(a), throwsA(isA<PersonSignInFailure>()));
+      final first = await syncNow(a);
+      expect(first.error, isNull);
+      expect(await read(a.db, 'p1'), isNull);
       // Kept with what it granted then; the role back to its defaults.
       final account = (await mainServerDb.getUserByPersonId(_okot.id))!;
       await mainServerDb.updateUserScopes(account.id, null);
       await mainServerDb.bumpTokenGeneration(account.id);
       final job = await syncNow(a);
       expect(job.error, isNull);
+      expect(job.report.failures, isEmpty);
+      // Saved before the last sync's place: it comes down all the same.
+      expect(await read(a.db, 'p1'), isNotNull);
     });
 
     test(
-      'a reader whose role no longer reads everything: the next sync takes '
-      'another',
+      'a reader whose role no longer reads everything: the same sync goes on '
+      'with what they may read now',
       () async {
         final a = await newPhone([_amina, _okot]);
         await enrol(a);
         await syncNow(a);
         await endSessions(_amina, scopes: jsonEncode(['user/Patient.cruds']));
         await save(a.db, {'id': 'p1'}, by: _okot);
-        // This run takes Amina down from what her kept sign-in said; it
-        // learns her new role on the 401 and fails once. What went up
-        // stays up, and the old token reads nothing.
+        await save(mainServerDb, {'id': 'p2'});
+        // This run starts from what Amina's kept sign-in said; on the 401
+        // she is signed in again, and her history is read with what her
+        // new role reads. It used to fail once and go on at the next run.
         final once = await syncNow(a);
-        expect(once.error, isNotNull);
+        expect(once.error, isNull);
+        expect(once.report.failures, isEmpty);
         expect(await read(mainServerDb, 'p1'), isNotNull);
-        final next = await syncNow(a);
-        expect(next.error, isNull);
-        expect(next.report.failures, isEmpty);
+        expect(await read(a.db, 'p2'), isNotNull);
       },
     );
 
@@ -2430,6 +2450,915 @@ void main() {
     expect(await read(mainServerDb, 'p2'), isNotNull);
     expect(await a.sync.waitingToSend(mainServer: mainServerBase), isEmpty);
   });
+
+  // A person who may not read every record syncs what they may (Grey
+  // 2026-12-26): what goes up is what they saved, checked against what they
+  // may write; what comes down is what they may read. FHIR Bulk Data STU2
+  // export.html (read 2026-12-26): "The FHIR server SHALL limit the data
+  // returned to only those FHIR resources for which the client is
+  // authorized."
+  group('a person who may not read every record', () {
+    /// [person]'s own Practitioner, the one carrying their person id.
+    fhir.Practitioner staffOf(PhonePerson person, String id) =>
+        fhir.Practitioner.fromJson({
+          'resourceType': 'Practitioner',
+          'id': id,
+          'identifier': [
+            {'system': personIdSystem, 'value': person.id},
+          ],
+          'name': [
+            {'text': person.name},
+          ],
+        });
+    fhir.PractitionerRole roleOf(String id, String practitioner) =>
+        fhir.PractitionerRole.fromJson({
+          'resourceType': 'PractitionerRole',
+          'id': id,
+          'practitioner': {'reference': 'Practitioner/$practitioner'},
+          'code': [
+            {'text': 'Registration clerk'},
+          ],
+        });
+    Future<void> saveAs(FhirAntDb db, fhir.Resource r, PhonePerson? by) =>
+        by == null || identical(db, mainServerDb)
+            ? db.saveResource(r)
+            : runZoned(
+                () => db.saveResource(r),
+                zoneValues: {savedByZoneKey: by.id},
+              );
+    fhir.Observation observation(String id) => fhir.Observation.fromJson({
+          'resourceType': 'Observation',
+          'id': id,
+          'status': 'final',
+          'code': {'text': 'Weight'},
+          'subject': {'reference': 'Patient/p2'},
+        });
+    Future<fhir.Resource?> held(FhirAntDb db, String type, String id) =>
+        db.getResource(fhir.R4ResourceType.fromString(type)!, id);
+
+    /// Sets [person]'s role on the main server, as its administrator does.
+    Future<void> setRole(PhonePerson person, String role) async {
+      final user = await mainServerDb.getUserByPersonId(person.id);
+      final r = await toMainServer.put(
+        Uri.parse('$mainServerBase/admin/users/${user!.id}/role'),
+        headers: {
+          'Authorization': 'Bearer $mainServerAdmin',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({'role': role}),
+      );
+      expect(r.statusCode, 200, reason: r.body);
+    }
+
+    test(
+        "a registration clerk's patient goes up, and only what they may read "
+        'comes down', () async {
+      await save(mainServerDb, {'id': 'p2'}, by: null);
+      await saveAs(mainServerDb, observation('o1'), null);
+      await saveAs(mainServerDb, staffOf(_okot, 'okot'), null);
+      final a = await newPhone();
+      await enrol(a, role: 'registration');
+      await save(a.db, {'id': 'p1'});
+      final job = await syncNow(a);
+      expect(job.error, isNull);
+      expect(job.report.failures, isEmpty);
+      expect(job.report.waiting, isEmpty);
+      expect(await read(mainServerDb, 'p1'), isNotNull);
+      expect(await saversAbove('p1'), {'1': _amina.id});
+      expect(await read(a.db, 'p2'), isNotNull);
+      expect(await held(a.db, 'Observation', 'o1'), isNull);
+      expect(await held(a.db, 'Practitioner', 'okot'), isNull);
+    });
+
+    test("a clerk's own staff records go up, and come down when changed",
+        () async {
+      final a = await newPhone();
+      await enrol(a, role: 'registration');
+      await saveAs(a.db, staffOf(_amina, 'amina'), _amina);
+      await saveAs(a.db, roleOf('amina-role', 'amina'), _amina);
+      final up = await syncNow(a);
+      expect(up.error, isNull);
+      expect(up.report.failures, isEmpty);
+      expect(up.report.waiting, isEmpty);
+      expect(await held(mainServerDb, 'Practitioner', 'amina'), isNotNull);
+      expect(
+        await held(mainServerDb, 'PractitionerRole', 'amina-role'),
+        isNotNull,
+      );
+      // The main server's administrator corrects the clerk's name.
+      await saveAs(
+        mainServerDb,
+        fhir.Practitioner.fromJson({
+          ...staffOf(_amina, 'amina').toJson(),
+          'name': [
+            {'text': 'Amina N. Okello'},
+          ],
+        }),
+        null,
+      );
+      final down = await syncNow(a);
+      expect(down.error, isNull);
+      expect(down.report.failures, isEmpty);
+      expect(
+        (await held(a.db, 'Practitioner', 'amina'))!.toJson()['name'],
+        [
+          {'text': 'Amina N. Okello'},
+        ],
+      );
+    });
+
+    test('a clerk who may add people takes every staff record down', () async {
+      await saveAs(mainServerDb, staffOf(_okot, 'okot'), null);
+      await saveAs(mainServerDb, roleOf('okot-role', 'okot'), null);
+      await saveAs(mainServerDb, observation('o1'), null);
+      final a = await newPhone();
+      await enrol(a, role: 'registration', canAddPeople: true);
+      final job = await syncNow(a);
+      expect(job.error, isNull);
+      expect(job.report.failures, isEmpty);
+      expect(await held(a.db, 'Practitioner', 'okot'), isNotNull);
+      expect(await held(a.db, 'PractitionerRole', 'okot-role'), isNotNull);
+      expect(await held(a.db, 'Observation', 'o1'), isNull);
+    });
+
+    test('two clerks on one phone each take their own staff record down',
+        () async {
+      final a = await newPhone([_amina, _okot]);
+      await enrol(a, role: 'registration');
+      await saveAs(mainServerDb, staffOf(_amina, 'amina'), null);
+      await saveAs(mainServerDb, staffOf(_okot, 'okot'), null);
+      await saveAs(mainServerDb, staffOf(_akello, 'akello'), null);
+      final job = await syncNow(a);
+      expect(job.error, isNull);
+      expect(job.report.failures, isEmpty);
+      expect(await held(a.db, 'Practitioner', 'amina'), isNotNull);
+      expect(await held(a.db, 'Practitioner', 'okot'), isNotNull);
+      expect(await held(a.db, 'Practitioner', 'akello'), isNull);
+    });
+
+    test(
+        'when a clerk becomes a clinician, records older than the last sync '
+        'come down', () async {
+      await saveAs(mainServerDb, observation('o1'), null);
+      final a = await newPhone();
+      await enrol(a, role: 'registration');
+      expect((await syncNow(a)).error, isNull);
+      expect(await held(a.db, 'Observation', 'o1'), isNull);
+      await setRole(_amina, 'clinician');
+      final job = await syncNow(a);
+      expect(job.error, isNull);
+      expect(job.report.failures, isEmpty);
+      expect(await held(a.db, 'Observation', 'o1'), isNotNull);
+    });
+
+    test(
+        'when a clinician becomes a clerk, the records they may no longer '
+        'read leave the phone; patients and unsent saves stay', () async {
+      await saveAs(mainServerDb, observation('o1'), null);
+      await save(mainServerDb, {'id': 'p2'}, by: null);
+      final a = await newPhone();
+      await enrol(a);
+      expect((await syncNow(a)).error, isNull);
+      expect(await held(a.db, 'Observation', 'o1'), isNotNull);
+      // Saved on the phone and not yet sent when the role changes.
+      await saveAs(a.db, observation('o2'), _amina);
+      // An entry of the phone's own access log, which never syncs.
+      await a.db.saveResource(
+        fhir.AuditEvent.fromJson({
+          'resourceType': 'AuditEvent',
+          'id': 'log1',
+          'type': {
+            'system': 'http://terminology.hl7.org/CodeSystem/audit-event-type',
+            'code': 'rest',
+          },
+          'recorded': '2026-12-26T10:00:00Z',
+          'agent': [
+            {'requestor': true},
+          ],
+          'source': {
+            'observer': {'display': 'phone'},
+          },
+        }),
+      );
+      await setRole(_amina, 'registration');
+      final job = await syncNow(a);
+      expect(job.error, isNull);
+      expect(await held(a.db, 'Observation', 'o1'), isNull);
+      expect(await read(a.db, 'p2'), isNotNull);
+      expect(await held(a.db, 'Observation', 'o2'), isNotNull);
+      expect(
+        job.report.waiting,
+        contains(startsWith('Observation/o2')),
+      );
+      // Its own access log is the phone's, not the main server's: it stays.
+      expect(await held(a.db, 'AuditEvent', 'log1'), isNotNull);
+    });
+
+    test(
+        "when a clinician becomes a clerk, others' staff records leave the "
+        'phone and their own stays', () async {
+      await saveAs(mainServerDb, staffOf(_amina, 'amina'), null);
+      await saveAs(mainServerDb, staffOf(_okot, 'okot'), null);
+      await saveAs(mainServerDb, roleOf('okot-role', 'okot'), null);
+      final a = await newPhone();
+      await enrol(a);
+      expect((await syncNow(a)).error, isNull);
+      expect(await held(a.db, 'Practitioner', 'okot'), isNotNull);
+      await setRole(_amina, 'registration');
+      final job = await syncNow(a);
+      expect(job.error, isNull);
+      expect(job.report.failures, isEmpty);
+      expect(await held(a.db, 'Practitioner', 'amina'), isNotNull);
+      expect(await held(a.db, 'Practitioner', 'okot'), isNull);
+      expect(await held(a.db, 'PractitionerRole', 'okot-role'), isNull);
+    });
+
+    test(
+        'people taking turns on one phone each go on from their own place, '
+        'and what one of them may read stays', () async {
+      final a = await newPhone([_amina, _okot]);
+      await enrol(a, approved: [_amina], role: 'registration');
+      await approve(a, _okot);
+      await saveAs(mainServerDb, observation('o1'), null);
+      expect((await syncNow(a, people: [_okot])).error, isNull);
+      expect(await held(a.db, 'Observation', 'o1'), isNotNull);
+      // Amina, a clerk, signed in alone: Okot's observation stays.
+      final asAmina = await syncNow(a, people: [_amina]);
+      expect(asAmina.error, isNull);
+      expect(asAmina.report.failures, isEmpty);
+      expect(await held(a.db, 'Observation', 'o1'), isNotNull);
+      // Saved while Amina syncs: not hers to take; Okot's next sync takes
+      // it, though the phone's own cursor passed it.
+      await saveAs(mainServerDb, observation('o3'), null);
+      await save(mainServerDb, {'id': 'p3'}, by: null);
+      expect((await syncNow(a, people: [_amina])).error, isNull);
+      expect(await held(a.db, 'Observation', 'o3'), isNull);
+      expect(await read(a.db, 'p3'), isNotNull);
+      final asOkot = await syncNow(a, people: [_okot]);
+      expect(asOkot.error, isNull);
+      expect(asOkot.report.failures, isEmpty);
+      expect(await held(a.db, 'Observation', 'o3'), isNotNull);
+    });
+
+    test(
+        'a person who leaves the phone takes off it what only they could '
+        'read; their unsent saves stay', () async {
+      final a = await newPhone([_amina, _okot]);
+      await enrol(a, approved: [_amina], role: 'registration');
+      await approve(a, _okot);
+      await saveAs(mainServerDb, observation('o1'), null);
+      await save(mainServerDb, {'id': 'p2'}, by: null);
+      expect((await syncNow(a)).error, isNull);
+      expect(await held(a.db, 'Observation', 'o1'), isNotNull);
+      await saveAs(a.db, observation('o2'), _okot);
+      await a.sync.personLeftPhone(_okot.id);
+      expect(await held(a.db, 'Observation', 'o1'), isNull);
+      expect(await held(a.db, 'Observation', 'o2'), isNotNull);
+      expect(await read(a.db, 'p2'), isNotNull);
+      // Nothing of o1 is left to go up: the main server keeps it.
+      final job = await syncNow(a, people: [_amina]);
+      expect(job.error, isNull);
+      expect(
+        await held(mainServerDb, 'Observation', 'o1'),
+        isNotNull,
+      );
+      expect(await held(a.db, 'Observation', 'o1'), isNull);
+    });
+
+    test(
+        "two clerks taking turns on one phone keep each one's own staff "
+        'record', () async {
+      final a = await newPhone([_amina, _okot]);
+      await enrol(a, role: 'registration');
+      await saveAs(mainServerDb, staffOf(_amina, 'amina'), null);
+      await saveAs(mainServerDb, staffOf(_okot, 'okot'), null);
+      await save(mainServerDb, {'id': 'p8'}, by: null);
+      expect((await syncNow(a, people: [_okot])).error, isNull);
+      expect(await held(a.db, 'Practitioner', 'okot'), isNotNull);
+      // The main server refuses Amina Okot's record; it is his, and he is
+      // on this phone: it stays.
+      expect((await syncNow(a, people: [_amina])).error, isNull);
+      expect(await held(a.db, 'Practitioner', 'okot'), isNotNull);
+      expect(await held(a.db, 'Practitioner', 'amina'), isNotNull);
+      await save(mainServerDb, {'id': 'p9'}, by: null);
+      expect((await syncNow(a, people: [_okot])).error, isNull);
+      expect(await held(a.db, 'Practitioner', 'okot'), isNotNull);
+    });
+
+    test(
+        "a clerk cannot take over a deleted staff record's id, nor read its "
+        'history or its roles', () async {
+      final a = await newPhone();
+      await enrol(a, role: 'registration');
+      await saveAs(mainServerDb, staffOf(_okot, 'okot'), null);
+      await saveAs(mainServerDb, roleOf('okot-role', 'okot'), null);
+      final del = await toMainServer.delete(
+        Uri.parse('$mainServerBase/Practitioner/okot'),
+        headers: {'Authorization': 'Bearer $mainServerAdmin'},
+      );
+      expect(del.statusCode, anyOf(200, 204), reason: del.body);
+      final grant = await personGrantAt(
+        toMainServer,
+        Uri.parse('$mainServerBase/'),
+        await DeviceIdentity.load(a.db),
+        _amina,
+      );
+      final h = {'Authorization': 'Bearer ${grant.token}'};
+      final put = await toMainServer.put(
+        Uri.parse('$mainServerBase/Practitioner/okot'),
+        headers: {...h, 'Content-Type': 'application/fhir+json'},
+        body: jsonEncode(staffOf(_amina, 'okot').toJson()),
+      );
+      expect(put.statusCode, 403, reason: put.body);
+      for (final path in [
+        'Practitioner/okot',
+        'Practitioner/okot/_history',
+        'PractitionerRole/okot-role',
+      ]) {
+        final r = await toMainServer.get(
+          Uri.parse('$mainServerBase/$path'),
+          headers: h,
+        );
+        expect(r.statusCode, 404, reason: '$path: ${r.body}');
+        expect(r.body, isNot(contains(_okot.id)), reason: path);
+      }
+      final all = await toMainServer.get(
+        Uri.parse('$mainServerBase/_history?_count=100'),
+        headers: h,
+      );
+      expect(all.statusCode, 200, reason: all.body);
+      expect(all.body, isNot(contains(_okot.id)));
+      expect(all.body, isNot(contains('okot-role')));
+    });
+
+    test('a role saved before its Practitioner was theirs is not their own',
+        () async {
+      final a = await newPhone();
+      await enrol(a, role: 'registration');
+      await saveAs(mainServerDb, roleOf('early-role', 'amina'), null);
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      await saveAs(mainServerDb, staffOf(_amina, 'amina'), null);
+      final job = await syncNow(a);
+      expect(job.error, isNull);
+      expect(await held(a.db, 'Practitioner', 'amina'), isNotNull);
+      expect(await held(a.db, 'PractitionerRole', 'early-role'), isNull);
+      final grant = await personGrantAt(
+        toMainServer,
+        Uri.parse('$mainServerBase/'),
+        await DeviceIdentity.load(a.db),
+        _amina,
+      );
+      final r = await toMainServer.get(
+        Uri.parse('$mainServerBase/PractitionerRole/early-role'),
+        headers: {'Authorization': 'Bearer ${grant.token}'},
+      );
+      expect(r.statusCode, 404, reason: r.body);
+    });
+
+    test(
+        'a role widened while records come down: the next sync takes what '
+        'they may now read, older included', () async {
+      var arm = false;
+      final a = await newPhone(
+        [_amina],
+        (c) => _BeforeEach(c, (request) async {
+          if (arm && request.url.path.endsWith(r'$sync-down')) {
+            arm = false;
+            final account = (await mainServerDb.getUserByPersonId(_amina.id))!;
+            await mainServerDb.updateUserScopes(account.id, null);
+            await mainServerDb.updateUserRole(account.id, 'clinician');
+            await mainServerDb.bumpTokenGeneration(account.id);
+          }
+        }),
+      );
+      await enrol(a, role: 'registration');
+      await saveAs(mainServerDb, observation('o1'), null);
+      await save(mainServerDb, {'id': 'p2'}, by: null);
+      expect((await syncNow(a)).error, isNull);
+      expect(await held(a.db, 'Observation', 'o1'), isNull);
+      await save(mainServerDb, {'id': 'p3'}, by: null);
+      arm = true;
+      expect((await syncNow(a)).error, isNull);
+      expect(arm, isFalse);
+      await save(mainServerDb, {'id': 'p4'}, by: null);
+      final three = await syncNow(a);
+      expect(three.error, isNull);
+      expect(three.report.failures, isEmpty);
+      expect(await held(a.db, 'Observation', 'o1'), isNotNull);
+    });
+
+    test(
+        'a person deactivated at the main server no longer keeps what they '
+        'could read on the phone', () async {
+      final a = await newPhone([_amina, _okot]);
+      await enrol(a, approved: [_amina], role: 'registration');
+      await approve(a, _okot);
+      await saveAs(mainServerDb, observation('o1'), null);
+      await save(mainServerDb, {'id': 'p2'}, by: null);
+      expect((await syncNow(a)).error, isNull);
+      expect(await held(a.db, 'Observation', 'o1'), isNotNull);
+      final okot = (await mainServerDb.getUserByPersonId(_okot.id))!;
+      await mainServerDb.deactivateUser(okot.id);
+      await mainServerDb.bumpTokenGeneration(okot.id);
+      final job = await syncNow(a);
+      expect(job.error, isNull);
+      expect(job.report.people[_okot.id]!.signedIn, isFalse);
+      expect(await held(a.db, 'Observation', 'o1'), isNull);
+      expect(await read(a.db, 'p2'), isNotNull);
+      expect(await a.db.peopleReach(mainServerBase), {
+        _amina.id: isNotEmpty,
+      });
+    });
+
+    test(
+        'a person alone on a phone, deactivated: nothing they could read '
+        'stays, though nobody can sync', () async {
+      final a = await newPhone([_okot]);
+      await enrol(a);
+      await saveAs(mainServerDb, observation('o1'), null);
+      expect((await syncNow(a)).error, isNull);
+      expect(await held(a.db, 'Observation', 'o1'), isNotNull);
+      await saveAs(a.db, observation('o2'), _okot);
+      final okot = (await mainServerDb.getUserByPersonId(_okot.id))!;
+      await mainServerDb.deactivateUser(okot.id);
+      await mainServerDb.bumpTokenGeneration(okot.id);
+      // The run starts on his kept sign-in, learns at its first call that
+      // he is deactivated, and fails; what he could read is taken off at
+      // its end all the same.
+      final job = await syncNow(a);
+      expect(job.error, isNotNull);
+      expect(job.report.people[_okot.id]!.signedIn, isFalse);
+      expect(await held(a.db, 'Observation', 'o1'), isNull);
+      expect(await held(a.db, 'Observation', 'o2'), isNotNull);
+      // The next is refused before it starts.
+      await expectLater(
+        startSync(a),
+        throwsA(
+          isA<PersonSignInFailure>().having(
+            (e) => e.reason,
+            'reason',
+            PersonSignInReason.deactivated,
+          ),
+        ),
+      );
+      // Not yet sent: it stays.
+      expect(await held(a.db, 'Observation', 'o2'), isNotNull);
+    });
+
+    test(
+        'a role widened between pages of a first read of the history: what '
+        'they may now read comes down, older included', () async {
+      var armed = false;
+      var pages = 0;
+      final a = await newPhone(
+        [_amina],
+        (c) => _BeforeEach(c, (request) async {
+          final path = request.url.path;
+          if (armed &&
+              request.method == 'GET' &&
+              RegExp(r'(^|/)_history$').hasMatch(path) &&
+              !RegExp(r'[A-Z][a-zA-Z]+/[^/]+/_history$').hasMatch(path) &&
+              ++pages == 2) {
+            armed = false;
+            final account = (await mainServerDb.getUserByPersonId(_amina.id))!;
+            await mainServerDb.updateUserScopes(account.id, null);
+            await mainServerDb.updateUserRole(account.id, 'clinician');
+            await mainServerDb.bumpTokenGeneration(account.id);
+          }
+        }),
+      );
+      await enrol(a, role: 'registration');
+      for (var i = 0; i < 500; i++) {
+        await save(mainServerDb, {'id': 'old$i'}, by: null);
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      await saveAs(mainServerDb, observation('o1'), null);
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      await save(mainServerDb, {'id': 'pnew'}, by: null);
+      armed = true;
+      final one = await syncNow(a);
+      expect(one.error, isNull);
+      expect(pages, greaterThanOrEqualTo(2));
+      expect(armed, isFalse);
+      final two = await syncNow(a);
+      expect(two.error, isNull);
+      expect(two.report.failures, isEmpty);
+      expect(await held(a.db, 'Observation', 'o1'), isNotNull);
+      expect(await read(a.db, 'old0'), isNotNull);
+    });
+
+    test("a clerk's write answers alike for a staff id held and one not held",
+        () async {
+      final a = await newPhone();
+      await enrol(a, role: 'registration');
+      await saveAs(mainServerDb, staffOf(_amina, 'amina'), null);
+      await saveAs(mainServerDb, staffOf(_okot, 'okot'), null);
+      final grant = await personGrantAt(
+        toMainServer,
+        Uri.parse('$mainServerBase/'),
+        await DeviceIdentity.load(a.db),
+        _amina,
+      );
+      final h = {
+        'Authorization': 'Bearer ${grant.token}',
+        'Content-Type': 'application/fhir+json',
+      };
+      final answers = <String>[];
+      for (final id in ['okot', 'nosuch']) {
+        final r = await toMainServer.put(
+          Uri.parse('$mainServerBase/Practitioner/$id'),
+          headers: h,
+          body: jsonEncode(staffOf(_amina, id).toJson()),
+        );
+        expect(r.statusCode, 403, reason: r.body);
+        answers.add(
+          (jsonDecode(r.body)['issue'] as List).first['diagnostics'] as String,
+        );
+        final g = await toMainServer.get(
+          Uri.parse('$mainServerBase/Practitioner/$id'),
+          headers: h,
+        );
+        expect(g.statusCode, 404, reason: g.body);
+      }
+      expect(answers.toSet(), hasLength(1));
+    });
+
+    test(
+        "a clerk's own staff record the main server no longer holds stays on "
+        'the phone', () async {
+      final a = await newPhone();
+      await enrol(a, role: 'registration');
+      await saveAs(a.db, staffOf(_amina, 'amina'), _amina);
+      expect((await syncNow(a)).error, isNull);
+      expect(await held(mainServerDb, 'Practitioner', 'amina'), isNotNull);
+      // The main server restored from a backup made before it arrived.
+      await mainServerDb.removeLocally(['Practitioner/amina']);
+      final again = await syncNow(a);
+      expect(again.error, isNull);
+      expect(again.report.failures, isEmpty);
+      expect(await held(a.db, 'Practitioner', 'amina'), isNotNull);
+    });
+
+    test(
+        'an administrator adding another URI identifier leaves a staff record '
+        "its person's own", () async {
+      final a = await newPhone();
+      await enrol(a, role: 'registration');
+      // Okot has an account at the main server.
+      await enrol(await newPhone([_okot]));
+      await saveAs(mainServerDb, staffOf(_amina, 'amina'), null);
+      expect((await syncNow(a)).error, isNull);
+      expect(await held(a.db, 'Practitioner', 'amina'), isNotNull);
+      await saveAs(
+        mainServerDb,
+        fhir.Practitioner.fromJson({
+          ...staffOf(_amina, 'amina').toJson(),
+          'identifier': [
+            {'system': personIdSystem, 'value': _amina.id},
+            {'system': personIdSystem, 'value': 'https://example.org/staff/7'},
+          ],
+        }),
+        null,
+      );
+      final job = await syncNow(a);
+      expect(job.error, isNull);
+      expect(
+        (await held(a.db, 'Practitioner', 'amina'))!.toJson()['identifier'],
+        hasLength(2),
+      );
+      final grant = await personGrantAt(
+        toMainServer,
+        Uri.parse('$mainServerBase/'),
+        await DeviceIdentity.load(a.db),
+        _amina,
+      );
+      final r = await toMainServer.get(
+        Uri.parse('$mainServerBase/Practitioner/amina/_history'),
+        headers: {'Authorization': 'Bearer ${grant.token}'},
+      );
+      expect(r.statusCode, 200, reason: r.body);
+      // Another person's id on it ends it being hers.
+      await saveAs(
+        mainServerDb,
+        fhir.Practitioner.fromJson({
+          ...staffOf(_amina, 'amina').toJson(),
+          'identifier': [
+            {'system': personIdSystem, 'value': _amina.id},
+            {'system': personIdSystem, 'value': _okot.id},
+          ],
+        }),
+        null,
+      );
+      final r2 = await toMainServer.get(
+        Uri.parse('$mainServerBase/Practitioner/amina'),
+        headers: {'Authorization': 'Bearer ${grant.token}'},
+      );
+      expect(r2.statusCode, 404, reason: r2.body);
+    });
+
+    test(
+        'a person who leaves while another process syncs the phone: what the '
+        'one syncing may read stays', () async {
+      await saveAs(mainServerDb, observation('o1'), null);
+      final a = await newPhone([_amina, _okot]);
+      await enrol(a);
+      await saveAs(mainServerDb, observation('o0'), null);
+      expect((await syncNow(a, people: [_amina])).error, isNull);
+      expect(await held(a.db, 'Observation', 'o0'), isNotNull);
+      await saveAs(mainServerDb, observation('o2'), null);
+      var fired = false;
+      final inner = a.server.createRouter().call;
+      // Amina leaves, through this process, while the other process's
+      // sync as Okot is writing.
+      Future<Response> wrapped(Request r) async {
+        final res = await inner(r);
+        if (!fired && await held(a.db, 'Observation', 'o2') != null) {
+          fired = true;
+          await a.sync.personLeftPhone(_amina.id);
+        }
+        return res;
+      }
+
+      final other = MainServerSync(
+        a.db,
+        router: wrapped,
+        localBase: Uri.parse('http://127.0.0.1'),
+        client: AuditForwarder.pinnedClient,
+      );
+      Future<SyncJob> run() async {
+        final job = await other.startAsPeople(
+          mainServer: mainServerBase,
+          certificate: mainServerCertificate,
+          people: [_okot],
+        );
+        await job!.done;
+        return job;
+      }
+
+      expect((await run()).error, isNull);
+      expect(fired, isTrue);
+      for (final id in ['o0', 'o1', 'o2']) {
+        expect(await held(a.db, 'Observation', id), isNotNull, reason: id);
+      }
+      expect(await a.db.peopleReach(mainServerBase), {_okot.id: isNotEmpty});
+    });
+
+    test(
+        "a clerk's first sync that fails after sending keeps on the phone "
+        'what it sent', () async {
+      var fail = false;
+      final a = await newPhone(
+        [_amina],
+        (c) => _BeforeEach(c, (request) async {
+          if (fail &&
+              request.method == 'GET' &&
+              RegExp(r'(^|/)_history$').hasMatch(request.url.path)) {
+            throw const SocketException('dropped');
+          }
+        }),
+      );
+      await enrol(a, role: 'registration');
+      await save(a.db, {'id': 'p1'});
+      expect(await a.db.peopleReach(mainServerBase), isEmpty);
+      fail = true;
+      final job = await syncNow(a);
+      expect(job.error ?? job.report.failures, isNotEmpty);
+      expect(await read(mainServerDb, 'p1'), isNotNull);
+      expect(await read(a.db, 'p1'), isNotNull);
+    });
+
+    test(
+        'a person who leaves while another process syncs the phone as them is '
+        'not recorded again', () async {
+      final a = await newPhone([_amina, _okot]);
+      await enrol(a);
+      expect((await syncNow(a)).error, isNull);
+      await save(mainServerDb, {'id': 'p7'}, by: null);
+      var fired = false;
+      final inner = a.server.createRouter().call;
+      Future<Response> wrapped(Request r) async {
+        final res = await inner(r);
+        if (!fired && await read(a.db, 'p7') != null) {
+          fired = true;
+          await a.sync.personLeftPhone(_amina.id);
+        }
+        return res;
+      }
+
+      final other = MainServerSync(
+        a.db,
+        router: wrapped,
+        localBase: Uri.parse('http://127.0.0.1'),
+        client: AuditForwarder.pinnedClient,
+      );
+      final job = await other.startAsPeople(
+        mainServer: mainServerBase,
+        certificate: mainServerCertificate,
+        people: [_amina, _okot],
+      );
+      await job!.done;
+      expect(fired, isTrue);
+      expect(
+        (await a.db.peopleReach(mainServerBase)).keys,
+        isNot(contains(_amina.id)),
+      );
+    });
+
+    test(
+        "a clerk cannot put another person's id on their own staff record, "
+        'whether or not that person has an account yet', () async {
+      final a = await newPhone();
+      await enrol(a, role: 'registration');
+      await saveAs(mainServerDb, staffOf(_amina, 'amina'), null);
+      final grant = await personGrantAt(
+        toMainServer,
+        Uri.parse('$mainServerBase/'),
+        await DeviceIdentity.load(a.db),
+        _amina,
+      );
+      expect(await mainServerDb.getUserByPersonId(_okot.id), isNull);
+      Future<http.Response> put(String id, List<String> ids) =>
+          toMainServer.put(
+            Uri.parse('$mainServerBase/Practitioner/$id'),
+            headers: {
+              'Authorization': 'Bearer ${grant.token}',
+              'Content-Type': 'application/fhir+json',
+            },
+            body: jsonEncode({
+              'resourceType': 'Practitioner',
+              'id': id,
+              'identifier': [
+                for (final v in ids) {'system': personIdSystem, 'value': v},
+              ],
+            }),
+          );
+      expect((await put('amina', [_amina.id, _okot.id])).statusCode, 403);
+      expect((await put('amina-2', [_amina.id, _okot.id])).statusCode, 403);
+      expect(
+        (await put('amina', [_amina.id, 'https://example.org/x'])).statusCode,
+        403,
+      );
+      // Their own record unchanged stays theirs to write.
+      expect((await put('amina', [_amina.id])).statusCode, 200);
+    });
+
+    test(
+        'one who may add people edits a staff record carrying an '
+        "administrator's URI identifier, and cannot take it off", () async {
+      final a = await newPhone();
+      await enrol(a, role: 'registration', canAddPeople: true);
+      await enrol(await newPhone([_okot]));
+      await saveAs(
+        mainServerDb,
+        fhir.Practitioner.fromJson({
+          'resourceType': 'Practitioner',
+          'id': 'okot',
+          'identifier': [
+            {'system': personIdSystem, 'value': _okot.id},
+            {'system': personIdSystem, 'value': 'https://example.org/staff/7'},
+          ],
+        }),
+        null,
+      );
+      final grant = await personGrantAt(
+        toMainServer,
+        Uri.parse('$mainServerBase/'),
+        await DeviceIdentity.load(a.db),
+        _amina,
+      );
+      Future<http.Response> put(String id, List<String> ids) =>
+          toMainServer.put(
+            Uri.parse('$mainServerBase/Practitioner/$id'),
+            headers: {
+              'Authorization': 'Bearer ${grant.token}',
+              'Content-Type': 'application/fhir+json',
+            },
+            body: jsonEncode({
+              'resourceType': 'Practitioner',
+              'id': id,
+              'identifier': [
+                for (final v in ids) {'system': personIdSystem, 'value': v},
+              ],
+              'name': [
+                {'text': 'Okot Ojok'},
+              ],
+            }),
+          );
+      expect(
+        (await put('okot', [_okot.id, 'https://example.org/staff/7']))
+            .statusCode,
+        200,
+      );
+      expect((await put('okot', [_okot.id])).statusCode, 403);
+      // A record that is no one's yet gets one person id, not two.
+      expect(
+        (await put('new-1', [_akello.id, 'https://example.org/y'])).statusCode,
+        403,
+      );
+      expect((await put('new-2', [_akello.id])).statusCode, 201);
+      // Nor a second one later, whether or not the first has an account:
+      // Akello has none here.
+      expect(await mainServerDb.getUserByPersonId(_akello.id), isNull);
+      expect(
+        (await put('new-2', [_akello.id, _okot.id])).statusCode,
+        403,
+      );
+      const another = 'urn:uuid:00000000-0000-4000-8000-000000000000';
+      expect((await put('new-2', [_akello.id, another])).statusCode, 403);
+    });
+
+    test(
+        'a take-off the lease blocks is made once the lease is free, and not '
+        'once cancelled', () async {
+      Future<(_Phone, MainServerSync)> phoneWithShortLease() async {
+        final a = await newPhone([_amina, _okot]);
+        await enrol(a);
+        await saveAs(mainServerDb, observation('o1'), null);
+        expect((await syncNow(a, people: [_amina])).error, isNull);
+        expect(await held(a.db, 'Observation', 'o1'), isNotNull);
+        // Okot, the one left, reads only patients.
+        await a.db.setPersonScopes(
+          mainServerBase,
+          _okot.id,
+          scopes: ['user/Patient.crus'],
+          since: await a.db.leftMark(),
+        );
+        final short = MainServerSync(
+          a.db,
+          router: a.server.createRouter().call,
+          localBase: Uri.parse('http://127.0.0.1'),
+          jobs: SyncJobs(staleAfter: const Duration(milliseconds: 300)),
+          client: AuditForwarder.pinnedClient,
+        );
+        // Another process's sync holds the lease, and stops beating.
+        expect(
+          await a.db.claimSyncLease(
+            'other',
+            mainServerBase,
+            staleAfter: const Duration(milliseconds: 300),
+          ),
+          isTrue,
+        );
+        await short.personLeftPhone(_amina.id);
+        expect(await held(a.db, 'Observation', 'o1'), isNotNull);
+        return (a, short);
+      }
+
+      final (a, _) = await phoneWithShortLease();
+      await Future<void>.delayed(const Duration(milliseconds: 900));
+      expect(await held(a.db, 'Observation', 'o1'), isNull);
+
+      final (b, short) = await phoneWithShortLease();
+      short.cancelWaitingTakeOffs();
+      await Future<void>.delayed(const Duration(milliseconds: 900));
+      expect(await held(b.db, 'Observation', 'o1'), isNotNull);
+    });
+
+    test(
+        "the main server's history and reads give a clerk only what they may "
+        'read, and their own staff record', () async {
+      final a = await newPhone();
+      await enrol(a, role: 'registration');
+      await save(mainServerDb, {'id': 'p2'}, by: null);
+      await saveAs(mainServerDb, observation('o1'), null);
+      await saveAs(mainServerDb, staffOf(_amina, 'amina'), null);
+      await saveAs(mainServerDb, staffOf(_okot, 'okot'), null);
+      final grant = await personGrantAt(
+        toMainServer,
+        Uri.parse('$mainServerBase/'),
+        await DeviceIdentity.load(a.db),
+        _amina,
+      );
+      Future<http.Response> get(String path) => toMainServer.get(
+            Uri.parse('$mainServerBase/$path'),
+            headers: {'Authorization': 'Bearer ${grant.token}'},
+          );
+      final history = await get('_history?_count=100');
+      expect(history.statusCode, 200, reason: history.body);
+      final keys = {
+        for (final e in (jsonDecode(history.body)['entry'] as List? ?? []))
+          '${e['resource']?['resourceType']}/${e['resource']?['id']}',
+      };
+      expect(keys, containsAll(['Patient/p2', 'Practitioner/amina']));
+      expect(
+        keys.where(
+          (k) =>
+              !k.startsWith('Patient/') &&
+              !k.startsWith('RelatedPerson/') &&
+              !k.startsWith('List/') &&
+              k != 'Practitioner/amina',
+        ),
+        isEmpty,
+      );
+      expect((await get('Practitioner/amina')).statusCode, 200);
+      expect((await get('Practitioner/amina/_history')).statusCode, 200);
+      // Someone else's staff record reads as one not held (R4B
+      // security.html, read 2026-12-26).
+      expect((await get('Practitioner/okot')).statusCode, 404);
+      expect((await get('Observation/o1')).statusCode, 403);
+      expect((await get('Practitioner?_id=okot')).statusCode, 403);
+    });
+  });
 }
 
 /// Calls [onSignIn] at each sign-in (a post to the token endpoint)
@@ -2477,6 +3406,22 @@ class _Watching extends http.BaseClient {
       reply.statusCode,
       headers: reply.headers,
     );
+  }
+
+  @override
+  void close() => inner.close();
+}
+
+/// Runs [before] ahead of each request sent through it.
+class _BeforeEach extends http.BaseClient {
+  _BeforeEach(this.inner, this.before);
+  final http.Client inner;
+  final Future<void> Function(http.BaseRequest request) before;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    await before(request);
+    return inner.send(request);
   }
 
   @override

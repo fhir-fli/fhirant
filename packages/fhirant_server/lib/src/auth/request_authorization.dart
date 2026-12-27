@@ -172,6 +172,9 @@ class Principal {
   bool get mayReadUnscoped =>
       SmartScopeEnforcer.isUnscopedDataAccessAuthorized(scopes, 'r');
 
+  /// Whether this caller may read records of some type.
+  bool get readsSomeType => _parsed.any((s) => s.permissions.contains('r'));
+
   /// Whether the caller holds system-level authority: the admin role or a
   /// `system/` scope.
   bool get isSystem => SmartScopeEnforcer.isSystemAuthorized(scopes, role);
@@ -272,9 +275,21 @@ Response? authorizeRequest(
   // Root-level operations that read stored data the request does not name
   // ($fhirpath, $cql, $immds-forecast): a user- or system-context scope
   // covering all resource types, deny-by-default. The export status and
-  // file routes are authorized by their handlers against the job's owner.
+  // file routes are authorized by their handlers against the job's owner;
+  // $sync-up and $sync-down record by record as the caller.
+  // $sync-up and $sync-down still ask for a read of some type: a sign-in
+  // that reads nothing (a phone's own, for its access log alone) has no
+  // record to sync.
+  if (SmartScopeEnforcer.isRecordCheckedOperation(path) &&
+      !principal.readsSomeType) {
+    return forbidden(
+      'A sync sends and takes records the caller may read; this sign-in may '
+      'read none.',
+    );
+  }
   if (SmartScopeEnforcer.isRootDataOperation(path) &&
-      !SmartScopeEnforcer.isOwnerCheckedOperation(path)) {
+      !SmartScopeEnforcer.isOwnerCheckedOperation(path) &&
+      !SmartScopeEnforcer.isRecordCheckedOperation(path)) {
     if (!SmartScopeEnforcer.isUnscopedDataAccessAuthorized(
       scopes,
       permission ?? 'r',
@@ -297,6 +312,7 @@ Response? authorizeRequest(
       if (!principal.may(resourceType, permission) &&
           !mayCreateOwnLiveSubscription(principal, method, path) &&
           !mayDeleteOwnLiveSubscription(principal, method, path) &&
+          !mayBindOwnLiveSubscription(principal, method, path) &&
           !mayWatchAsDevice(principal, method, path)) {
         return forbidden('Insufficient scope for $permission on $resourceType');
       }
@@ -307,9 +323,11 @@ Response? authorizeRequest(
 
 /// Whether [principal], who may not create Subscriptions, may still ask to
 /// create one by `POST [base]/Subscription` ([method], [path]): anyone who
-/// may read Subscriptions, as every account may, for their own live
-/// updates alone. Grey 2026-12-22: "If you can read something, they
-/// should be able to see updates". The resource itself is checked when it
+/// may read records of some type ([Principal.readsSomeType]), a
+/// registration clerk too, for their own live updates alone. Grey
+/// 2026-12-22: "If you can read something, they should be able to see
+/// updates". (It asked for a read of Subscriptions, which every role had
+/// until a clerk's did not, 2026-12-26.) The resource itself is checked when it
 /// is stored ([storeRefusal] with `creating`): a websocket Subscription
 /// on the live topic ([LiveUpdates.topicUrl]) and nothing else, made by a
 /// person (an app's token owns none, so it may not). Medplum's
@@ -329,12 +347,13 @@ bool mayCreateOwnLiveSubscription(
   final bare = path.startsWith('/') ? path.substring(1) : path;
   return method.toUpperCase() == 'POST' &&
       bare.replaceFirst(RegExp(r'/+$'), '') == 'Subscription' &&
-      principal.may('Subscription', 'r');
+      principal.readsSomeType;
 }
 
 /// Whether [principal], who may not delete Subscriptions, may still ask to
 /// delete one by `DELETE [base]/Subscription/[id]` ([method], [path]): a
-/// person who may read Subscriptions, for the live-update one they made,
+/// person who may read records of some type, for the live-update one they
+/// made,
 /// which a phone deletes when the person signs out on it
 /// (sync/live_client.dart). Which one is theirs is checked against the
 /// owner recorded at its making ([lookupStoredFor], StoredNotOwned).
@@ -351,7 +370,28 @@ bool mayDeleteOwnLiveSubscription(
       parts[0] == 'Subscription' &&
       parts[1].isNotEmpty &&
       principal.userId >= 0 &&
-      principal.may('Subscription', 'r');
+      principal.readsSomeType;
+}
+
+/// Whether [principal], a person who may not read Subscriptions, may still
+/// ask for a binding token (`$get-ws-binding-token`, [method] GET or POST
+/// on [path]) to hear their own live updates: one who may read records of
+/// some type, as [mayCreateOwnLiveSubscription]. That it is theirs is
+/// checked against the owner recorded at its making ([lookupStoredFor],
+/// StoredNotOwned).
+bool mayBindOwnLiveSubscription(
+  Principal principal,
+  String method,
+  String path,
+) {
+  final bare = (path.startsWith('/') ? path.substring(1) : path)
+      .replaceFirst(RegExp(r'/+$'), '');
+  final verb = method.toUpperCase();
+  return principal.userId >= 0 &&
+      principal.readsSomeType &&
+      (verb == 'POST' || verb == 'GET') &&
+      RegExp(r'^Subscription/[A-Za-z0-9\-.]{1,64}/\$get-ws-binding-token$')
+          .hasMatch(bare);
 }
 
 /// Whether [principal], a phone or server signed in as itself
@@ -465,10 +505,12 @@ const personIdSystem = 'urn:ietf:rfc:3986';
 ///   manager's or supervisor's act (OpenEvidence 2026-12-26; HL7 RBAC R2
 ///   Table 8, master patient index, PAD-021);
 /// - a Practitioner that is not the caller's own (carrying their person
-///   id and no one else's), that was someone else's, or that is a second
-///   one carrying their id;
+///   id and no one else's), that was ever someone else's or no one's
+///   ([wholeHistoryIsOwn]: a delete does not end what a record was, so
+///   no one takes over a deleted record's id and with it its history), or
+///   that is a second one carrying their id;
 /// - a PractitionerRole whose practitioner is not the caller's own
-///   Practitioner, or that was someone else's.
+///   Practitioner, or that was ever not theirs.
 ///
 /// A caller who may add people ([Principal.canAddPeople]) writes anyone's
 /// Practitioner and PractitionerRole, as Scarab's person who can add
@@ -497,36 +539,51 @@ Future<String?> _recordRefusal(
             "or splits patients; it is an administrator's to do.";
       }
     case fhir.Practitioner() when principal.canAddPeople:
-      final before = await stored(fhir.R4ResourceType.Practitioner);
-      final people = _personIdsOf(resource);
-      if (people.length > 1) {
+      // As it last stood, a delete looked through: the person id on a
+      // record does not change by deleting and making it again.
+      final before = id == null || creating
+          ? null
+          : await lastStoodAs(db, fhir.R4ResourceType.Practitioner, id);
+      // Values under [personIdSystem] are compared with the record as it
+      // stood: those it carried stay (a person id, or any other URI an
+      // administrator gave it: R4B identifier-registry.html, read
+      // 2026-12-26, gives that system "when the identifier is a URI"), and
+      // at most one is added, a person id for a record that is no one's
+      // yet. It counted every value as a person id, so a record carrying
+      // an administrator's URI could not be edited (fourth review of
+      // 2026-12-26).
+      final was =
+          before is fhir.Practitioner ? _personIdsOf(before) : const <String>{};
+      final now = _personIdsOf(resource);
+      final added = now.difference(was);
+      if (was.difference(now).isNotEmpty) {
+        return 'The person id on a Practitioner record does not change, nor '
+            'any other identifier under $personIdSystem it carries; it is '
+            "an administrator's to change.";
+      }
+      if (added.length > 1 ||
+          (added.any(isPersonIdValue) && was.any(isPersonIdValue))) {
         return 'A Practitioner record is one person: it carries at most one '
             'person id ($personIdSystem).';
       }
-      if (before is fhir.Practitioner) {
-        final was = _personIdsOf(before);
-        if (was.isNotEmpty &&
-            (people.length != was.length || !people.containsAll(was))) {
-          return 'The person id on a Practitioner record does not change; it '
-              "is an administrator's to change.";
+      if (added.isNotEmpty) {
+        if (await _anotherCarries(db, added.single, id, creating: creating)) {
+          return 'A person has one Practitioner record, and one carrying '
+              'their person id is kept already; change that one.';
         }
-      }
-      if (people.isNotEmpty &&
-          await _anotherCarries(db, people.single, id, creating: creating)) {
-        return 'A person has one Practitioner record, and one carrying '
-            'their person id is kept already; change that one.';
       }
     case fhir.PractitionerRole() when principal.canAddPeople:
       return null;
     case fhir.Practitioner():
-      final before = await stored(fhir.R4ResourceType.Practitioner);
-      if (!_isOwnPractitioner(resource, principal) ||
-          (before is fhir.Practitioner &&
-              !_isOwnPractitioner(before, principal))) {
+      if (!await _isOwnPractitioner(resource, principal, db)) {
         return 'A person writes only their own Practitioner record, the one '
             "carrying their person id ($personIdSystem) and no one else's; "
             "anyone else's is an administrator's to change.";
       }
+      // Before whether [id] is someone else's: one who has their record
+      // gets the same answer for an id held and one not held, so a write
+      // does not tell them which staff records exist (second review of
+      // 2026-12-26).
       if (await _anotherCarries(
         db,
         principal.personId!,
@@ -536,11 +593,33 @@ Future<String?> _recordRefusal(
         return 'A person has one Practitioner record, and one carrying '
             'their person id is kept already; change that one.';
       }
+      // Against the record as it stood: they add no value under
+      // [personIdSystem] but their own id and take none away, so no one
+      // writes another person's id onto their record (fourth review of
+      // 2026-12-26: one not yet an account was let on, and later blocked
+      // that person's own record); and it was always theirs.
+      final stood = id == null || creating
+          ? null
+          : await lastStoodAs(db, fhir.R4ResourceType.Practitioner, id);
+      final was =
+          stood is fhir.Practitioner ? _personIdsOf(stood) : const <String>{};
+      final now = _personIdsOf(resource);
+      if (now.difference(was).any((v) => v != principal.personId) ||
+          was.difference(now).isNotEmpty ||
+          (id != null &&
+              !creating &&
+              await wholeHistoryIsOwn(principal, 'Practitioner', id, db) ==
+                  false)) {
+        return 'A person writes only their own Practitioner record, the one '
+            "carrying their person id ($personIdSystem) and no one else's; "
+            "anyone else's is an administrator's to change.";
+      }
     case fhir.PractitionerRole():
-      final before = await stored(fhir.R4ResourceType.PractitionerRole);
       if (!await _namesOwnPractitioner(resource, principal, db) ||
-          (before is fhir.PractitionerRole &&
-              !await _namesOwnPractitioner(before, principal, db))) {
+          (id != null &&
+              !creating &&
+              await wholeHistoryIsOwn(principal, 'PractitionerRole', id, db) ==
+                  false)) {
         return 'A person writes only their own PractitionerRole, the one '
             "whose practitioner is their own Practitioner; anyone else's is "
             "an administrator's to change.";
@@ -602,15 +681,39 @@ Future<bool> _anotherCarries(
 }
 
 /// Whether [practitioner] carries [principal]'s person id and no other
-/// value under [personIdSystem]: one person's record, theirs.
-bool _isOwnPractitioner(fhir.Practitioner practitioner, Principal principal) {
+/// person's ([_carriesAsOwn]): one person's record, theirs.
+Future<bool> _isOwnPractitioner(
+  fhir.Practitioner practitioner,
+  Principal principal,
+  FhirAntDb db,
+) async {
   final person = principal.personId;
-  if (person == null) return false;
-  final ids = [
+  return person != null && _carriesAsOwn(practitioner, person);
+}
+
+/// Whether [value] under [personIdSystem] is a person id: a `urn:uuid`
+/// (auth/person_grant.dart; RFC 9562), its case ignored as RFC 9562 §4
+/// has it. Any such value counts, whether or not an account carries it yet
+/// (fourth and fifth reviews of 2026-12-26: going by accounts let one
+/// person's id onto another's record before that person had an account).
+bool isPersonIdValue(String value) =>
+    value.toLowerCase().startsWith('urn:uuid:');
+
+/// Whether [practitioner] carries [person]'s id under [personIdSystem] and
+/// no other person id there ([isPersonIdValue]). Other values
+/// under that system are left alone: R4B identifier-registry.html (read
+/// 2026-12-26) gives urn:ietf:rfc:3986 "when the identifier is a URI", so
+/// an administrator may add one, and the record stays the person's (third
+/// review of
+/// 2026-12-26: one such value made a clerk's own record unreadable to them
+/// for good).
+bool _carriesAsOwn(fhir.Practitioner practitioner, String person) {
+  final values = [
     for (final i in practitioner.identifier ?? <fhir.Identifier>[])
       if (i.system?.valueString == personIdSystem) i.value?.valueString,
   ];
-  return ids.isNotEmpty && ids.every((v) => v == person);
+  return values.contains(person) &&
+      values.every((v) => v == null || v == person || !isPersonIdValue(v));
 }
 
 /// The id a reference to a Practitioner names: `Practitioner/[id]`, with
@@ -627,18 +730,119 @@ String? _practitionerIdOf(String reference) {
   return parts[at + 1].isEmpty ? null : parts[at + 1];
 }
 
+/// Whether [resource] is one of [principal]'s own staff records: their
+/// Practitioner, carrying their person id and no one else's, or a
+/// PractitionerRole whose practitioner is that Practitioner.
+Future<bool> isOwnStaffRecord(
+  fhir.Resource resource,
+  Principal principal,
+  FhirAntDb db,
+) async =>
+    switch (resource) {
+      final fhir.Practitioner p => await _isOwnPractitioner(p, principal, db),
+      final fhir.PractitionerRole r =>
+        await _namesOwnPractitioner(r, principal, db),
+      _ => false,
+    };
+
 Future<bool> _namesOwnPractitioner(
   fhir.PractitionerRole role,
   Principal principal,
   FhirAntDb db,
 ) async {
+  final id = _namedPractitioner(role);
+  return id != null &&
+      await wholeHistoryIsOwn(principal, 'Practitioner', id, db) == true;
+}
+
+/// The id of the Practitioner [role] names, or null.
+String? _namedPractitioner(fhir.PractitionerRole role) {
   final reference = role.practitioner?.reference?.valueString;
-  final id = reference == null ? null : _practitionerIdOf(reference);
-  if (id == null) return false;
-  final practitioner =
-      await db.getResource(fhir.R4ResourceType.Practitioner, id);
-  return practitioner is fhir.Practitioner &&
-      _isOwnPractitioner(practitioner, principal);
+  return reference == null ? null : _practitionerIdOf(reference);
+}
+
+/// [type]/[id] as it last stood before any delete, or null when it was
+/// never held here.
+Future<fhir.Resource?> lastStoodAs(
+  FhirAntDb db,
+  fhir.R4ResourceType type,
+  String id,
+) async {
+  // Newest first (FhirAntDb.getHistory).
+  for (final v in await db.getHistory(type, id)) {
+    if (!v.deleted && v.resource != null) return v.resource;
+  }
+  return null;
+}
+
+/// Whether [type]/[id] (Practitioner or PractitionerRole) has always been
+/// [principal]'s own staff record, every version held here; null when it
+/// was never held here. Every version, not the newest: a record deleted
+/// and made again under the same id by someone else would otherwise hand
+/// them its whole history (review of 2026-12-26).
+///
+/// A PractitionerRole is theirs when each version names a Practitioner
+/// that has always been theirs, one held before the role was first
+/// saved. So a record becomes someone's own only by a save of its own,
+/// which a sync reading the history from a place sees; a role made before
+/// its Practitioner would become theirs with no version a history shows.
+Future<bool?> wholeHistoryIsOwn(
+  Principal principal,
+  String type,
+  String id,
+  FhirAntDb db,
+) async {
+  final person = principal.personId;
+  if (person == null) return false;
+  return wholeHistoryIsOwnBy(person, type, id, db);
+}
+
+/// [wholeHistoryIsOwn] for the person [person], by their person id. On a
+/// phone (sync/main_server_sync.dart) [byTime] is false: its copies' save
+/// times are not the main server's to compare.
+Future<bool?> wholeHistoryIsOwnBy(
+  String person,
+  String type,
+  String id,
+  FhirAntDb db, {
+  bool byTime = true,
+}) async {
+  final resourceType = fhir.R4ResourceType.fromString(type);
+  if (resourceType == null) return false;
+  final history = await db.getHistory(resourceType, id);
+  if (history.isEmpty) return null;
+  final firstSaved = history.last.lastUpdated;
+  var any = false;
+  for (final v in history) {
+    if (v.deleted) continue;
+    final r = v.resource;
+    switch (r) {
+      case final fhir.Practitioner p when type == 'Practitioner':
+        if (!_carriesAsOwn(p, person)) return false;
+      case final fhir.PractitionerRole role when type == 'PractitionerRole':
+        final named = _namedPractitioner(role);
+        if (named == null) return false;
+        final staff =
+            await db.getHistory(fhir.R4ResourceType.Practitioner, named);
+        if (staff.isEmpty ||
+            await wholeHistoryIsOwnBy(
+                  person,
+                  'Practitioner',
+                  named,
+                  db,
+                  byTime: byTime,
+                ) !=
+                true) {
+          return false;
+        }
+        final staffFirst = staff.last.lastUpdated;
+        if (byTime && staffFirst.isAfter(firstSaved)) return false;
+      default:
+        return false;
+    }
+    any = true;
+  }
+  return any;
 }
 
 /// A 403 with an OperationOutcome, `application/fhir+json`.

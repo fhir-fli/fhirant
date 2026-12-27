@@ -21,10 +21,6 @@ enum PersonSignInReason {
   /// They signed out of this phone while the sync ran.
   signedOut,
 
-  /// Some could sign in, but none may read every record, so none can be
-  /// taken down.
-  cannotReadAll,
-
   /// Any other refusal, or an answer not understood. (A main server out
   /// of reach is not a refusal: its socket or format error is thrown as
   /// it is.)

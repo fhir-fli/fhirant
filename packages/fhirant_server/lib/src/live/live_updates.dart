@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
+import 'package:fhirant_server/src/auth/own_staff_read.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart';
 import 'package:fhirant_server/src/auth/token_bound.dart';
 import 'package:fhirant_server/src/middlewares/auth_middleware.dart'
@@ -519,7 +520,13 @@ class LiveUpdates {
     // worked out once each.
     final places = <String, _Place>{};
     Future<_Place> placeFor(Principal who) async {
-      if (!who.may(type, 'r')) return _Place.never;
+      // A person who may not read [type] hears of their own staff record
+      // still, as their sync takes it down (own_staff_read.dart).
+      if (!who.may(type, 'r')) {
+        return await mayReadOwnStaffRecord(who, type, recordId, db)
+            ? _Place.inIt
+            : _Place.never;
+      }
       final patient = who.compartmentFor(type, 'r')?.id;
       if (patient == null) return _Place.inIt;
       return places[patient] ??=
@@ -842,6 +849,8 @@ class LiveUpdates {
       ),
       patientId: account.patientId,
       clientId: claims['client_id'] as String?,
+      personId: account.personId,
+      canAddPeople: account.canAddPeople,
     );
   }
 
