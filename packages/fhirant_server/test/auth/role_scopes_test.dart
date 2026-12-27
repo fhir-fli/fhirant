@@ -194,6 +194,45 @@ void main() {
       }
     });
 
+    // R4B resourcelist.html, Security Category tab (read 2026-12-27),
+    // written out here: the types it says hold individual data. Being
+    // outside the Patient compartment is not enough on its own:
+    // GuidanceResponse, for one, is outside it and names a patient.
+    const patientCategory = {
+      'Account', 'AdverseEvent', 'AllergyIntolerance', 'Appointment', //
+      'AppointmentResponse', 'BiologicallyDerivedProduct', 'BodyStructure',
+      'CarePlan', 'CareTeam', 'ChargeItem', 'Claim', 'ClaimResponse',
+      'ClinicalImpression', 'Communication', 'CommunicationRequest',
+      'Condition', 'Consent', 'Contract', 'Coverage',
+      'CoverageEligibilityRequest', 'CoverageEligibilityResponse',
+      'DetectedIssue', 'DeviceRequest', 'DeviceUseStatement',
+      'DiagnosticReport', 'Encounter', 'EnrollmentRequest',
+      'EnrollmentResponse', 'EpisodeOfCare', 'ExplanationOfBenefit',
+      'FamilyMemberHistory', 'Flag', 'Goal', 'GuidanceResponse',
+      'ImagingStudy', 'Immunization', 'ImmunizationEvaluation',
+      'ImmunizationRecommendation', 'Invoice', 'Linkage', 'Media',
+      'MedicationAdministration', 'MedicationDispense', 'MedicationRequest',
+      'MedicationStatement', 'MolecularSequence', 'NutritionOrder',
+      'Observation', 'Patient', 'PaymentNotice', 'PaymentReconciliation',
+      'Person', 'Procedure', 'QuestionnaireResponse', 'RelatedPerson',
+      'ResearchSubject', 'RiskAssessment', 'ServiceRequest', 'Specimen',
+      'SupplyDelivery', 'SupplyRequest', 'VisionPrescription',
+    };
+    const individualCategory = {'Practitioner', 'PractitionerRole'};
+    const notClassified = {
+      'AuditEvent', 'Basic', 'Binary', 'Bundle', 'Composition', //
+      'DocumentManifest', 'DocumentReference', 'List', 'MessageHeader',
+      'Provenance', 'Task',
+    };
+
+    test('none of those types is one R4B says holds individual data', () {
+      expect(patientCategory, hasLength(62));
+      expect(patientCategory, contains('GuidanceResponse'));
+      expect(reads.intersection(patientCategory), isEmpty);
+      expect(reads.intersection(individualCategory), isEmpty);
+      expect(reads.intersection(notClassified), isEmpty);
+    });
+
     test('none of those types is in the Patient compartment', () {
       final compartment = compartmentDefinitions['Patient']!.keys.toSet();
       expect(compartment, contains('Observation'));

@@ -123,10 +123,14 @@ final List<String> clinicianScopes = List.unmodifiable([
 /// Anonymous and 33 Business. Left out of those 64:
 /// - in the R4B Patient compartment (CompartmentDefinition/patient):
 ///   Group, MeasureReport, RequestGroup, Schedule;
-/// - names a patient or carries any record: Device (Device.patient),
-///   VerificationResult (target is any resource), SubscriptionStatus (its
-///   notifications name records), Subscription (its criteria can name a
-///   patient; read by its owner, request_authorization.dart);
+/// - made to point at one person's record: Device (Device.patient),
+///   VerificationResult (its target is the record it vouches for, any
+///   type), SubscriptionStatus (its notifications name the records that
+///   changed), Subscription (its criteria can name a patient; read by its
+///   owner, request_authorization.dart). Several kept types can also hold
+///   a reference to any record (Questionnaire answer options, TestScript
+///   fixtures, Citation.relatesTo), but as part of a definition, not to
+///   record about someone;
 /// - Endpoint: Endpoint.header can carry a credential.
 const registrationReadTypes = [
   'ActivityDefinition',
