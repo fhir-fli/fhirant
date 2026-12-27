@@ -125,6 +125,39 @@ final _uuid = RegExp(
   r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
 );
 
+/// Whether a restore pick of ours is under way, from opening the picker
+/// to deleting its copy ([deletePickedCopy]). [discardLostPicks] leaves
+/// the picker's folder alone meanwhile.
+bool pickUnderWay = false;
+
+/// Takes a pick the app was killed during from file_picker with
+/// [takeLost] and deletes the picker's copies under [temp]; returns how
+/// many files went. Does nothing while [pickUnderWay].
+///
+/// android_file_picker 2.4.1 (file_picker 13.6.3) keeps such a pick: it
+/// stores each request before the picker opens, and when the result
+/// reaches a new process it copies the file into `file_picker/<uuid>/`
+/// and holds it until `retrieveLostData` is called (LostDataStore.kt,
+/// FilePickerDelegate.kt, read 2026-12-27). file_picker 8.3.7 dropped the
+/// result. Nothing restores from it, the passphrase dialog having gone
+/// with the old process, so a refused plain Bundle stayed in the cache
+/// (review of #226). Run at start and each time the app comes back, as
+/// the result can arrive after the start-up sweep.
+Future<int> discardLostPicks(
+  Directory temp,
+  Future<void> Function() takeLost,
+) async {
+  if (pickUnderWay) return 0;
+  await takeLost();
+  // A pick may have begun while the plugin answered.
+  if (pickUnderWay) return 0;
+  final picked = Directory('${temp.path}/file_picker');
+  if (!picked.existsSync()) return 0;
+  final removed = picked.listSync(recursive: true).whereType<File>().length;
+  picked.deleteSync(recursive: true);
+  return removed;
+}
+
 /// Writes an export to a new file in [temp] with [create], hands it to
 /// [share], and deletes it whatever happens: after the share, after a
 /// failed share, and after [create] failed partway with part of a file

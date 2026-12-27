@@ -158,4 +158,35 @@ void main() {
     expect(elsewhere.existsSync(), isTrue);
     expect(Directory('${temp.path}/file_picker').existsSync(), isTrue);
   });
+
+  // android_file_picker 2.4.1 keeps a pick whose app Android killed while
+  // the picker was open: it copies the file into file_picker/<uuid>/ when
+  // the result reaches the new process and holds it for retrieveLostData
+  // (LostDataStore.kt, FilePickerDelegate.kt; review of #226). Nothing
+  // restores from such a pick, so its copy is deleted.
+  group('a pick the app was killed during', () {
+    test('is taken from the plugin and its copy deleted', () async {
+      final copy = Directory(
+        '${temp.path}/file_picker/3f2b8c1e-9d4a-4e7b-a6f0-12c3d4e5f609',
+      )..createSync(recursive: true);
+      File('${copy.path}/bundle.json').writeAsStringSync('{}');
+      var taken = 0;
+      final removed = await discardLostPicks(temp, () async => taken++);
+      expect(taken, 1);
+      expect(removed, 1);
+      expect(Directory('${temp.path}/file_picker').existsSync(), isFalse);
+    });
+
+    test('is left alone while a pick of ours is under way', () async {
+      final copy = Directory(
+        '${temp.path}/file_picker/3f2b8c1e-9d4a-4e7b-a6f0-12c3d4e5f60a',
+      )..createSync(recursive: true);
+      pickUnderWay = true;
+      addTearDown(() => pickUnderWay = false);
+      var taken = 0;
+      expect(await discardLostPicks(temp, () async => taken++), 0);
+      expect(taken, 0);
+      expect(copy.existsSync(), isTrue);
+    });
+  });
 }
