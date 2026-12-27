@@ -3310,13 +3310,21 @@ void main() {
         return (a, short);
       }
 
+      // Made once the lease goes stale: looked for until then, however
+      // slow the machine.
       final (a, _) = await phoneWithShortLease();
-      await Future<void>.delayed(const Duration(milliseconds: 900));
+      final until = DateTime.now().add(const Duration(seconds: 20));
+      while (await held(a.db, 'Observation', 'o1') != null &&
+          DateTime.now().isBefore(until)) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
       expect(await held(a.db, 'Observation', 'o1'), isNull);
 
+      // Cancelled: still there well after the lease went stale, the
+      // first phone's take-off having been made in that time.
       final (b, short) = await phoneWithShortLease();
       short.cancelWaitingTakeOffs();
-      await Future<void>.delayed(const Duration(milliseconds: 900));
+      await Future<void>.delayed(const Duration(seconds: 2));
       expect(await held(b.db, 'Observation', 'o1'), isNotNull);
     });
 
