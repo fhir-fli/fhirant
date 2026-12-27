@@ -1,0 +1,13 @@
+# The time each test may take, in place of the runner's default of 30 s.
+#
+# Measured 2026-12-27 on the development laptop, five full runs of this
+# package's suite (8 test files at a time, the default): 26 tests took
+# over 20 s in at least one run, the longest 47.1 s
+# (backup_production_store_test). Alone the same tests take 2-9 s. In the
+# window where one ran 34.7 s, tasks stalled on the disk 28.8% of the time
+# (/proc/pressure/io "full", avg10) with no CPU or memory stall; they write
+# real, encrypted SQLite files, and a background disk writer raised the
+# longest of those files' tests from 9.0 s to 25.6 s. Most are the
+# backup, restore and store-file tests; three or four timed out at 30 s in
+# each failing run. Two minutes leaves room above the longest measured.
+timeout: 2m

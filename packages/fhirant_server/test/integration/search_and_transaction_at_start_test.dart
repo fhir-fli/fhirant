@@ -27,8 +27,12 @@ void main() {
             ? NativeDatabase.createInBackground(file)
             : NativeDatabase(file),
       );
-      // Each step has its own limit, so a stall names the step.
-      await db.initialize().timeout(const Duration(seconds: 20));
+      // Each step has its own limit, so a stall names the step. Opening
+      // writes the schema to a real file: it took over 20 s once in a full
+      // run on the development laptop on 2026-12-27, while another full
+      // run shared the disk (dart_test.yaml has the disk measurements);
+      // the hang this test guards against never finished at all.
+      await db.initialize().timeout(const Duration(seconds: 60));
       final server = FhirAntServer(
         db,
         jwtSecret: testJwtSecret,
