@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/drift.dart' show TableUpdateQuery;
 import 'package:drift/native.dart';
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
@@ -357,6 +358,29 @@ void main() {
       isEmpty,
     );
     expect((await target.getUserById(localUser))?.username, 'local');
+    await target.close();
+  });
+
+  test(
+      'a restore onto an empty device tells what watches the records '
+      '(drift customStatement announces nothing; Scarab security '
+      '2026-12-27)', () async {
+    await db.saveResource(patient('p1', 'Alpha'));
+    final file = await BackupService.createFile(
+      db,
+      'correct horse',
+      '${dir.path}/backup.sqlite',
+    );
+    final target = FhirAntDb(NativeDatabase.memory());
+    await target.initialize();
+    final seen = <String>{};
+    final sub = target
+        .tableUpdates(TableUpdateQuery.any())
+        .listen((updates) => seen.addAll(updates.map((u) => u.table)));
+    expect(await target.restoreEncrypted(file.path, 'correct horse'), 1);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    await sub.cancel();
+    expect(seen, containsAll(<String>['resources', 'resources_history']));
     await target.close();
   });
 
