@@ -304,27 +304,43 @@ Future<Response> exportKickoffHandler(
     // The middleware checked the FIRST path segment only, so `user/Group.r`
     // alone started `Group/[id]/$export` and the worker wrote every
     // Patient-compartment type to disk (REVIEW-2026-09-08 row 12); the
-    // system-level export is admin/system-scoped in the middleware. A
-    // caller with a patient compartment on any of the types is refused:
-    // the export is not confined to a compartment.
+    // system-level export is admin/system-scoped in the middleware. The
+    // export is not confined to a compartment, so a type the caller may
+    // read only inside a patient compartment counts as one it may not read.
+    // A type named in `_type` that it may not read is refused. With `_type`
+    // omitted, those types are left out (ExportJob.withoutTypes), as Bulk
+    // Data STU2 export.html requires (read 2026-12-27, verbatim): "If this
+    // parameter is omitted, the server SHALL return all supported resources
+    // within the scope of the client authorization". (It used to refuse:
+    // a registration clerk could not export the patients they may read;
+    // roles audit 2026-12-27.)
     if (principal != null && exportLevel != 'system') {
-      final wanted = kickoff.types.isEmpty
-          ? compartmentTypes.difference(withoutTypes)
-          : compartmentTypes.intersection(kickoff.types.toSet());
-      final unreadable = principal.unauthorizedTypes(wanted, 'r');
-      if (unreadable.isNotEmpty) {
-        return forbidden(
-          'Insufficient scope to export ${unreadable.join(', ')}; narrow '
-          'the request with _type or obtain a scope covering them.',
-        );
-      }
-      final confined =
-          wanted.where((t) => principal.compartmentFor(t, 'r') != null);
-      if (confined.isNotEmpty) {
-        return forbidden(
-          'A patient-scoped token cannot run a bulk export: the export is '
-          'not confined to the patient compartment.',
-        );
+      bool exportable(String t) =>
+          principal.may(t, 'r') && principal.compartmentFor(t, 'r') == null;
+      if (kickoff.types.isEmpty) {
+        final wanted = compartmentTypes.difference(withoutTypes);
+        withoutTypes.addAll(wanted.where((t) => !exportable(t)));
+        if (wanted.every((t) => !exportable(t))) {
+          return forbidden(
+            'This token may export none of the types in the patient '
+            'compartment: a patient-scoped token cannot run a bulk export, '
+            'which is not confined to the patient compartment.',
+          );
+        }
+      } else {
+        final wanted = compartmentTypes.intersection(kickoff.types.toSet());
+        final unreadable = principal.unauthorizedTypes(wanted, 'r');
+        if (unreadable.isNotEmpty) {
+          return forbidden(
+            'Insufficient scope to export ${unreadable.join(', ')}.',
+          );
+        }
+        if (wanted.any((t) => principal.compartmentFor(t, 'r') != null)) {
+          return forbidden(
+            'A patient-scoped token cannot run a bulk export: the export is '
+            'not confined to the patient compartment.',
+          );
+        }
       }
     }
 

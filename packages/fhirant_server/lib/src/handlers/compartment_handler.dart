@@ -79,13 +79,22 @@ Future<Response> everythingHandler(
 
     // 3. Parse optional parameters
     final queryParams = request.url.queryParameters;
-    final typeFilterParam = queryParams['_type'];
     final sinceParam = queryParams['_since'];
     final countParam = queryParams['_count'];
     final offsetParam = queryParams['_offset'];
 
-    final typeFilter =
-        typeFilterParam?.split(',').map((s) => s.trim()).toList();
+    // `_type` is 0..* on the operation ("One or more parameters, each
+    // containing one or more comma-delimited FHIR resource types",
+    // OperationDefinition Patient-everything): every value counts, not the
+    // first. An empty one is ignored (R4B search.html 3.1.1.3: "Empty
+    // parameters are not an error - they are just ignored by the server");
+    // `_type=` used to return the patient alone.
+    final typeValues = [
+      for (final value
+          in request.url.queryParametersAll['_type'] ?? const <String>[])
+        ...value.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty),
+    ];
+    final typeFilter = typeValues.isEmpty ? null : typeValues.toSet().toList();
     DateTime? since;
     if (sinceParam != null) {
       since = DateTime.tryParse(sinceParam);
@@ -138,10 +147,9 @@ Future<Response> everythingHandler(
     // search refuses one.
     final principal = Principal.of(request);
     if (principal != null) {
-      final unreadable = {
-        compartmentType,
-        ...?typeFilter?.where((t) => t.isNotEmpty),
-      }.where((t) => !principal.may(t, 'r')).toList()
+      final unreadable = {compartmentType, ...?typeFilter}
+          .where((t) => !principal.may(t, 'r'))
+          .toList()
         ..sort();
       if (unreadable.isNotEmpty) {
         return outcome(
@@ -151,11 +159,23 @@ Future<Response> everythingHandler(
         );
       }
     }
+    // A type the token may read only inside one patient's compartment is
+    // kept only when this is that compartment: `user/Patient.rs
+    // patient/Observation.rs` for patient A used to be handed B's
+    // Observations here (review of 2026-12-27), as a search confines them
+    // (resource_handler.dart).
+    bool readableHere(String type) {
+      if (!principal!.may(type, 'r')) return false;
+      final confined = principal.compartmentFor(type, 'r');
+      return confined == null ||
+          (confined.type == compartmentType && confined.id == id);
+    }
+
     final members = principal == null
         ? found
         : {
             for (final MapEntry(:key, :value) in found.entries)
-              if (principal.may(key, 'r')) key: value,
+              if (readableHere(key)) key: value,
           };
 
     // 5. The page, cut from the ordered (type, id) list BEFORE anything is

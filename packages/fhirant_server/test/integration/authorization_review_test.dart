@@ -422,6 +422,67 @@ void main() {
       );
       expect(narrowed.statusCode, 200, reason: await narrowed.readAsString());
     });
+
+    Future<(int, Set<String>, int?)> everything(String token, String q) async {
+      final r = await handler(
+        testRequest('GET', '/Patient/B/\$everything$q', authToken: token),
+      );
+      final text = await r.readAsString();
+      if (r.statusCode != 200) return (r.statusCode, <String>{}, null);
+      final bundle = jsonDecode(text) as Map<String, dynamic>;
+      return (
+        r.statusCode,
+        {
+          for (final e in (bundle['entry'] as List? ?? []))
+            [
+              (e as Map)['resource']['resourceType'],
+              e['resource']['id'],
+            ].join('/'),
+        },
+        bundle['total'] as int?,
+      );
+    }
+
+    // A type readable only inside patient A's compartment is not handed
+    // over from B's (review of 2026-12-27); a search confines it the same
+    // way.
+    test(r'$everything keeps a patient-confined type to that patient',
+        () async {
+      final mixed = await issueTestToken(
+        db,
+        username: 'mixed',
+        scopes: ['user/Patient.rs', 'patient/Observation.rs'],
+        patientId: 'A',
+      );
+      final (status, members, total) = await everything(mixed, '');
+      expect(status, 200);
+      expect(members, {'Patient/B'});
+      expect(total, 1);
+      final own = await handler(
+        testRequest('GET', r'/Patient/A/$everything', authToken: mixed),
+      );
+      expect(own.statusCode, 200, reason: await own.readAsString());
+    });
+
+    test(r'$everything counts only what it returns', () async {
+      final token = await issueTestToken(db, scopes: ['user/Patient.rs']);
+      final (_, members, total) = await everything(token, '');
+      expect(total, members.length);
+    });
+
+    // R4B search.html 3.1.1.3: "Empty parameters are not an error - they
+    // are just ignored by the server". `_type` is 0..* on the operation.
+    test(r'$everything ignores an empty _type and reads every _type value',
+        () async {
+      final token = await issueTestToken(db, scopes: ['user/*.rs']);
+      final (_, all, _) = await everything(token, '');
+      expect(all, containsAll(['Patient/B', 'Observation/obsB']));
+      final (_, empty, _) = await everything(token, '?_type=');
+      expect(empty, all);
+      final (_, both, _) =
+          await everything(token, '?_type=Patient&_type=Observation');
+      expect(both, all);
+    });
   });
 
   test(r'finding 5: $meta-add is a write, refused to user/*.rs', () async {

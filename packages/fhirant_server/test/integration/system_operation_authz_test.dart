@@ -233,7 +233,12 @@ void main() {
       expect(poll.statusCode, anyOf(200, 202));
     });
 
-    test('a kick-off needs read on every type the job will write', () async {
+    // With `_type` omitted the job writes the types the token may read
+    // (Bulk Data STU2 export.html, read 2026-12-27: "all supported
+    // resources within the scope of the client authorization"); it used to
+    // refuse the whole kick-off. A type named that it may not read is still
+    // refused.
+    test('a kick-off writes only the types the token may read', () async {
       final groupOnly = await issueTestToken(
         db,
         username: 'grouponly',
@@ -247,16 +252,26 @@ void main() {
           headers: {'prefer': 'respond-async'},
         ),
       );
-      expect(res.statusCode, 403, reason: await res.readAsString());
-      final narrowed = await handler(
+      expect(res.statusCode, 202, reason: await res.readAsString());
+      final jobId = res.headers['content-location']!.split('/').last;
+      final done = await pollExport(handler, jobId, authToken: groupOnly);
+      final body = await done.readAsString();
+      expect(done.statusCode, 200, reason: body);
+      final types = {
+        for (final o
+            in (jsonDecode(body) as Map<String, dynamic>)['output'] as List)
+          (o as Map<String, dynamic>)['type'] as String,
+      };
+      expect(types.difference({'Group', 'Patient'}), isEmpty);
+      final named = await handler(
         testRequest(
           'GET',
-          r'/Patient/$export?_type=Patient',
+          r'/Patient/$export?_type=Observation',
           authToken: groupOnly,
           headers: {'prefer': 'respond-async'},
         ),
       );
-      expect(narrowed.statusCode, 202, reason: await narrowed.readAsString());
+      expect(named.statusCode, 403, reason: await named.readAsString());
     });
   });
 }

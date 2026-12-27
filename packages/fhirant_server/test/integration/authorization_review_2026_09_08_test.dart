@@ -213,7 +213,8 @@ void main() {
   });
 
   group('row 12: bulk export', () {
-    test(r'Group/<id>/$export needs read on the exported types', () async {
+    test(r'Group/<id>/$export writes only the types the token may read',
+        () async {
       await db.saveResource(
         fhir.FhirGroup(
           id: 'g1'.toFhirId,
@@ -231,9 +232,33 @@ void main() {
         username: 'grouponly',
         scopes: ['user/Group.r'],
       );
+      // The worker used to write every Patient-compartment type. With
+      // `_type` omitted the export holds what the token may read (Bulk Data
+      // STU2 export.html, read 2026-12-27: "all supported resources within
+      // the scope of the client authorization"); naming a type it may not
+      // read is refused.
+      final kick = await handler(
+        testRequest(
+          'GET',
+          r'/Group/g1/$export',
+          authToken: tok,
+          headers: {'prefer': 'respond-async'},
+        ),
+      );
+      expect(kick.statusCode, 202, reason: await kick.readAsString());
+      final jobId = kick.headers['content-location']!.split('/').last;
+      final done = await pollExport(handler, jobId, authToken: tok);
+      final body = await done.readAsString();
+      expect(done.statusCode, 200, reason: body);
+      final types = {
+        for (final o
+            in (jsonDecode(body) as Map<String, dynamic>)['output'] as List)
+          (o as Map<String, dynamic>)['type'] as String,
+      };
+      expect(types.difference({'Group'}), isEmpty);
       final (s, b) = await call(
         'GET',
-        r'/Group/g1/$export',
+        r'/Group/g1/$export?_type=Patient',
         token: tok,
         headers: {'prefer': 'respond-async'},
       );
