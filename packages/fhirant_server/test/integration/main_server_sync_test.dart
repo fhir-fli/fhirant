@@ -3263,6 +3263,12 @@ void main() {
         (await put('new-2', [_akello.id, _okot.id])).statusCode,
         403,
       );
+      // A copy of an existing person id in capitals (RFC 9562 §4: the
+      // same UUID) is refused.
+      expect(
+        (await put('new-3', [_okot.id.toUpperCase()])).statusCode,
+        403,
+      );
       const another = 'urn:uuid:00000000-0000-4000-8000-000000000000';
       expect((await put('new-2', [_akello.id, another])).statusCode, 403);
     });

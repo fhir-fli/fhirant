@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/audit_feed.dart';
+import 'package:fhirant_server/src/auth/person_grant.dart' show isPersonId;
 import 'package:fhirant_server/src/live/live_updates.dart' show LiveUpdates;
 import 'package:fhirant_server/src/middlewares/auth_middleware.dart'
     show deviceRole;
@@ -565,6 +566,14 @@ Future<String?> _recordRefusal(
           (added.any(isPersonIdValue) && was.any(isPersonIdValue))) {
         return 'A Practitioner record is one person: it carries at most one '
             'person id ($personIdSystem).';
+      }
+      // A person id is written as accounts carry it, lower case
+      // (auth/person_grant.dart): RFC 9562 §4 lets one UUID be written in
+      // either case, and a copy in capitals passed the one-record check
+      // (sixth review of 2026-12-26).
+      if (added.any((v) => isPersonIdValue(v) && !isPersonId(v))) {
+        return 'A person id on a Practitioner record is a urn:uuid in lower '
+            'case, as the person signs in with.';
       }
       if (added.isNotEmpty) {
         if (await _anotherCarries(db, added.single, id, creating: creating)) {
