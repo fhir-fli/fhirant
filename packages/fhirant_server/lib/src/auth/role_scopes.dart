@@ -108,9 +108,88 @@ final List<String> clinicianScopes = List.unmodifiable([
   for (final type in ownStaffTypes) 'user/$type.cu',
 ]);
 
+/// The record types that hold no one's personal data, which registration
+/// reads so that its forms can load their questions and code lists
+/// (Questionnaire, ValueSet, CodeSystem) and pick an organization or
+/// place. Grey 2026-12-27: "None of that contains phi does it?".
+///
+/// R4B security.html 6.1.0.2 (read 2026-12-27), the two categories that
+/// hold no individual data: "Anonymous READ Access Resources: These
+/// resources tend to not contain any individual data, or business
+/// sensitive data" and "Business Sensitive Resources: These Resources tend
+/// to not contain any individual data, but do have data that describe
+/// business or service sensitive data". Each type's category is on the
+/// Resource Types page (resourcelist.html, Security Category tab): 31
+/// Anonymous and 33 Business. Left out of those 64:
+/// - in the R4B Patient compartment (CompartmentDefinition/patient):
+///   Group, MeasureReport, RequestGroup, Schedule;
+/// - names a patient or carries any record: Device (Device.patient),
+///   VerificationResult (target is any resource), SubscriptionStatus (its
+///   notifications name records), Subscription (its criteria can name a
+///   patient; read by its owner, request_authorization.dart);
+/// - Endpoint: Endpoint.header can carry a credential.
+const registrationReadTypes = [
+  'ActivityDefinition',
+  'AdministrableProductDefinition',
+  'CapabilityStatement',
+  'CatalogEntry',
+  'ChargeItemDefinition',
+  'Citation',
+  'ClinicalUseDefinition',
+  'CodeSystem',
+  'CompartmentDefinition',
+  'ConceptMap',
+  'DeviceDefinition',
+  'DeviceMetric',
+  'EventDefinition',
+  'Evidence',
+  'EvidenceReport',
+  'EvidenceVariable',
+  'ExampleScenario',
+  'GraphDefinition',
+  'HealthcareService',
+  'ImplementationGuide',
+  'Ingredient',
+  'InsurancePlan',
+  'Library',
+  'Location',
+  'ManufacturedItemDefinition',
+  'Measure',
+  'Medication',
+  'MedicationKnowledge',
+  'MedicinalProductDefinition',
+  'MessageDefinition',
+  'NamingSystem',
+  'NutritionProduct',
+  'ObservationDefinition',
+  'OperationDefinition',
+  'Organization',
+  'OrganizationAffiliation',
+  'PackagedProductDefinition',
+  'PlanDefinition',
+  'Questionnaire',
+  'RegulatedAuthorization',
+  'ResearchDefinition',
+  'ResearchElementDefinition',
+  'ResearchStudy',
+  'SearchParameter',
+  'Slot',
+  'SpecimenDefinition',
+  'StructureDefinition',
+  'StructureMap',
+  'SubscriptionTopic',
+  'Substance',
+  'SubstanceDefinition',
+  'TerminologyCapabilities',
+  'TestReport',
+  'TestScript',
+  'ValueSet',
+];
+
 /// Registration: registers and corrects patients and their relatives, and
 /// keeps patient lists (OpenMRS Registration Clerk; Scarab
-/// lib/core/security/access.dart); no clinical record. Writes their own
+/// lib/core/security/access.dart); no clinical record. Reads
+/// [registrationReadTypes], which name no one. Writes their own
 /// staff records, as every person a phone joins does.
 ///
 /// On a phone they sync as anyone does: up goes what they may write, each
@@ -122,4 +201,5 @@ final List<String> registrationScopes = List.unmodifiable([
   'user/RelatedPerson.crus',
   'user/List.cruds',
   for (final type in ownStaffTypes) 'user/$type.cu',
+  for (final type in registrationReadTypes) 'user/$type.rs',
 ]);

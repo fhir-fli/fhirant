@@ -116,6 +116,90 @@ void main() {
       }
     });
 
+    // The decided list (Grey 2026-12-27), written out on its own.
+    const reads = {
+      'ActivityDefinition',
+      'AdministrableProductDefinition',
+      'CapabilityStatement',
+      'CatalogEntry',
+      'ChargeItemDefinition',
+      'Citation',
+      'ClinicalUseDefinition',
+      'CodeSystem',
+      'CompartmentDefinition',
+      'ConceptMap',
+      'DeviceDefinition',
+      'DeviceMetric',
+      'EventDefinition',
+      'Evidence',
+      'EvidenceReport',
+      'EvidenceVariable',
+      'ExampleScenario',
+      'GraphDefinition',
+      'HealthcareService',
+      'ImplementationGuide',
+      'Ingredient',
+      'InsurancePlan',
+      'Library',
+      'Location',
+      'ManufacturedItemDefinition',
+      'Measure',
+      'Medication',
+      'MedicationKnowledge',
+      'MedicinalProductDefinition',
+      'MessageDefinition',
+      'NamingSystem',
+      'NutritionProduct',
+      'ObservationDefinition',
+      'OperationDefinition',
+      'Organization',
+      'OrganizationAffiliation',
+      'PackagedProductDefinition',
+      'PlanDefinition',
+      'Questionnaire',
+      'RegulatedAuthorization',
+      'ResearchDefinition',
+      'ResearchElementDefinition',
+      'ResearchStudy',
+      'SearchParameter',
+      'Slot',
+      'SpecimenDefinition',
+      'StructureDefinition',
+      'StructureMap',
+      'SubscriptionTopic',
+      'Substance',
+      'SubstanceDefinition',
+      'TerminologyCapabilities',
+      'TestReport',
+      'TestScript',
+      'ValueSet',
+    };
+
+    test('reads its own records and the 55 types that name no one', () {
+      final types = [for (final t in fhir.R4ResourceType.values) t.toString()];
+      expect(types, hasLength(141));
+      expect(registrationReadTypes.toSet(), reads);
+      expect(reads, hasLength(55));
+      for (final type in types) {
+        final expected = reads.contains(type) ||
+            {'Patient', 'RelatedPerson', 'List'}.contains(type);
+        for (final p in ['r', 's']) {
+          expect(clerk.may(type, p), expected, reason: '$p on $type');
+        }
+      }
+      for (final type in reads) {
+        for (final p in ['c', 'u', 'd']) {
+          expect(clerk.may(type, p), isFalse, reason: '$p on $type');
+        }
+      }
+    });
+
+    test('none of those types is in the Patient compartment', () {
+      final compartment = compartmentDefinitions['Patient']!.keys.toSet();
+      expect(compartment, contains('Observation'));
+      expect(reads.intersection(compartment), isEmpty);
+    });
+
     test('is a role an account can be given', () {
       expect(SmartScopeEnforcer.defaultScopesForRole('registration'),
           registrationScopes);
@@ -617,6 +701,48 @@ void main() {
         ],
       });
       expect(status, 200, reason: '$body');
+    });
+
+    test('registration loads a form and its code list, and no record',
+        () async {
+      final questionnaire = {
+        'resourceType': 'Questionnaire',
+        'id': 'reg',
+        'status': 'active',
+        'item': [
+          {'linkId': 'sex', 'type': 'choice', 'answerValueSet': 'urn:x:vs'},
+        ],
+      };
+      final valueSet = {
+        'resourceType': 'ValueSet',
+        'id': 'vs',
+        'url': 'urn:x:vs',
+        'status': 'active',
+        'compose': {
+          'include': [
+            {
+              'system': 'http://hl7.org/fhir/administrative-gender',
+              'concept': [
+                {'code': 'female'},
+                {'code': 'male'},
+              ],
+            },
+          ],
+        },
+      };
+      expect((await send('PUT', '/Questionnaire/reg', admin, questionnaire)).$1,
+          201);
+      expect((await send('PUT', '/ValueSet/vs', admin, valueSet)).$1, 201);
+      final (formStatus, form) = await send('GET', '/Questionnaire/reg', clerk);
+      expect(formStatus, 200, reason: '$form');
+      final (expandStatus, expanded) =
+          await send('GET', r'/ValueSet/vs/$expand', clerk);
+      expect(expandStatus, 200, reason: '$expanded');
+      expect(
+        (await send('PUT', '/Questionnaire/reg', clerk, questionnaire)).$1,
+        403,
+      );
+      expect((await send('GET', '/Observation', clerk)).$1, 403);
     });
 
     test('registration registers a patient and writes no Observation',
