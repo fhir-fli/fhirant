@@ -113,6 +113,43 @@ void main() {
       expect((await get('/?_type=NotAType')).statusCode, 400);
     });
 
+    // R4B search.html 3.1.1.4.17: a repeated parameter is an AND; commas
+    // are the OR. 3.1.1.4.24: _type is a token parameter, no exception.
+    test('_type repeated is an AND: two different types match nothing',
+        () async {
+      final b = await bundle(await get('/?_type=Patient&_type=Observation'));
+      expect(b['total'], 0);
+      expect(refs(b), isEmpty);
+    });
+
+    test('_type repeated is an AND of the comma lists', () async {
+      final b = await bundle(
+        await get('/?_type=Patient,Observation&_type=Observation,Condition'),
+      );
+      expect(refs(b), ['Observation/o1', 'Observation/o2']);
+      final posted = await bundle(
+        await post('_type=Patient,Observation&_type=Observation'),
+      );
+      expect(refs(posted), ['Observation/o1', 'Observation/o2']);
+    });
+
+    test(
+        'a parameter must be common to every type named, '
+        'not only those left after the AND', () async {
+      final response = await get(
+        '/?_type=Patient,Observation&_type=Patient&gender=female',
+      );
+      expect(response.statusCode, 400);
+      expect(await response.readAsString(), contains('Observation'));
+    });
+
+    test('an unknown type in any repetition is 400', () async {
+      expect(
+        (await get('/?_type=Patient&_type=NotAType')).statusCode,
+        400,
+      );
+    });
+
     test('_sort on a parameter one type lacks is 400', () async {
       expect(
         (await get('/?_type=Patient,Observation&_sort=gender')).statusCode,
