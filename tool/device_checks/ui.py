@@ -8,11 +8,13 @@
 Labels are Flutter's semantics (text or content-desc). Each dump is saved
 to the file named, so every step leaves its screen on disk.
 """
+import os
 import re
 import subprocess
 import sys
 
-SERIAL = "3C15B1003EJ00000"
+# The phone: ANDROID_SERIAL when set (as adb reads it), else the OnePlus.
+SERIAL = os.environ.get("ANDROID_SERIAL", "3C15B1003EJ00000")
 
 
 def adb(*args):

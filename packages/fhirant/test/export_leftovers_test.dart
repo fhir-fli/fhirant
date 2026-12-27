@@ -20,10 +20,12 @@ void main() {
     File('${temp.path}/other/${exportFilePrefix}b.sqlite')
         .writeAsStringSync('keep');
 
-    Directory('${temp.path}/file_picker/1765600000000').createSync(
+    Directory('${temp.path}/file_picker/3f2b8c1e-9d4a-4e7b-a6f0-12c3d4e5f600')
+        .createSync(
       recursive: true,
     );
-    File('${temp.path}/file_picker/1765600000000/bundle.json')
+    File('${temp.path}/file_picker/3f2b8c1e-9d4a-4e7b-a6f0-12c3d4e5f600/'
+            'bundle.json')
         .writeAsStringSync('{"resourceType":"Bundle"}');
 
     expect(await deleteLeftoverExports(temp), 3);
@@ -119,9 +121,29 @@ void main() {
     expect(second.existsSync(), isFalse);
   });
 
+  // file_picker 13.6.3 (android_file_picker 2.4.1, PickerPaths.kt
+  // uniqueCachedFile, read 2026-12-27) names each pick's folder by a random
+  // UUID; 8.3.7 named it by the clock's milliseconds.
+  // Measured on a Pixel 7, 2026-12-27: getTemporaryDirectory() gave
+  // /data/user/0/<app>/cache, and file_picker 13.6.3 returned the copy
+  // under /data/data/<app>/cache, the same folder by another path
+  // (PickerPaths.kt takes canonicalFile). The copy stayed.
+  test("the picked file's copy is deleted when reached by another path", () {
+    final real = Directory('${temp.path}/real')..createSync();
+    final alias = Link('${temp.path}/alias')..createSync(real.path);
+    final aliasTemp = Directory(alias.path);
+    final pickDir = Directory(
+      '${real.path}/file_picker/3f2b8c1e-9d4a-4e7b-a6f0-12c3d4e5f608',
+    )..createSync(recursive: true);
+    final picked = File('${pickDir.path}/backup.json')..writeAsStringSync('x');
+    deletePickedCopy(aliasTemp, picked.path);
+    expect(pickDir.existsSync(), isFalse);
+  });
+
   test("the picked file's copy is deleted, nothing outside it", () {
-    final pickDir = Directory('${temp.path}/file_picker/1765600000001')
-      ..createSync(recursive: true);
+    final pickDir = Directory(
+      '${temp.path}/file_picker/3f2b8c1e-9d4a-4e7b-a6f0-12c3d4e5f607',
+    )..createSync(recursive: true);
     final picked = File('${pickDir.path}/backup.sqlite')
       ..writeAsStringSync('x');
     final elsewhere = File('${temp.path}/mine.sqlite')..writeAsStringSync('k');
