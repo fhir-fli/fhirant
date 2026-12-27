@@ -156,12 +156,7 @@ class _BackupCardState extends State<BackupCard> {
     // memory (PlatformFile.bytes) and nothing here read it, so a multi-GB
     // backup sat in RAM before the streaming restore began
     // (REVIEW-2026-09-08 row 42).
-    pickUnderWay = true;
-    try {
-      await _pickAndRestore();
-    } finally {
-      pickUnderWay = false;
-    }
+    await guardPick(_pickAndRestore);
   }
 
   Future<void> _pickAndRestore() async {

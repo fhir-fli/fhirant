@@ -130,6 +130,22 @@ final _uuid = RegExp(
 /// the picker's folder alone meanwhile.
 bool pickUnderWay = false;
 
+/// Runs [pick] with [pickUnderWay] set, and returns whether it ran. A
+/// second pick while one is open does not run: the plugin refuses it
+/// (`already_active`, android_file_picker FileUtils.kt), and its clean-up
+/// would clear the mark while the first picker is still open, letting
+/// [discardLostPicks] delete the first pick's copy (review of #226).
+Future<bool> guardPick(Future<void> Function() pick) async {
+  if (pickUnderWay) return false;
+  pickUnderWay = true;
+  try {
+    await pick();
+  } finally {
+    pickUnderWay = false;
+  }
+  return true;
+}
+
 /// Takes a pick the app was killed during from file_picker with
 /// [takeLost] and deletes the picker's copies under [temp]; returns how
 /// many files went. Does nothing while [pickUnderWay].

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:fhirant/src/services/export_leftovers.dart';
@@ -187,6 +188,63 @@ void main() {
       expect(await discardLostPicks(temp, () async => taken++), 0);
       expect(taken, 0);
       expect(copy.existsSync(), isTrue);
+    });
+
+    test('is left alone when a pick of ours began while the plugin answered',
+        () async {
+      final copy = Directory(
+        '${temp.path}/file_picker/3f2b8c1e-9d4a-4e7b-a6f0-12c3d4e5f60b',
+      )..createSync(recursive: true);
+      addTearDown(() => pickUnderWay = false);
+      expect(
+        await discardLostPicks(temp, () async => pickUnderWay = true),
+        0,
+      );
+      expect(copy.existsSync(), isTrue);
+    });
+
+    test('deletes a copy the plugin finished while answering', () async {
+      // retrieveLostData answers only after the lost copy is written
+      // (LostDataStore.retrieve waits while restoring).
+      final removed = await discardLostPicks(temp, () async {
+        Directory(
+          '${temp.path}/file_picker/3f2b8c1e-9d4a-4e7b-a6f0-12c3d4e5f60c',
+        ).createSync(recursive: true);
+        File(
+          '${temp.path}/file_picker/3f2b8c1e-9d4a-4e7b-a6f0-12c3d4e5f60c/b.json',
+        ).writeAsStringSync('{}');
+      });
+      expect(removed, 1);
+      expect(Directory('${temp.path}/file_picker').existsSync(), isFalse);
+    });
+  });
+
+  group('guardPick', () {
+    tearDown(() => pickUnderWay = false);
+
+    test('a second pick while one is open does not run or clear the mark',
+        () async {
+      final first = Completer<void>();
+      var runs = 0;
+      final open = guardPick(() async {
+        runs++;
+        await first.future;
+      });
+      expect(pickUnderWay, isTrue);
+      expect(await guardPick(() async => runs++), isFalse);
+      expect(runs, 1);
+      expect(pickUnderWay, isTrue);
+      first.complete();
+      expect(await open, isTrue);
+      expect(pickUnderWay, isFalse);
+    });
+
+    test('a failed pick clears the mark', () async {
+      await expectLater(
+        guardPick(() async => throw StateError('picker')),
+        throwsStateError,
+      );
+      expect(pickUnderWay, isFalse);
     });
   });
 }
