@@ -59,7 +59,9 @@ void main() {
           final expected = full ||
               (type == 'Patient' && p != 'd') ||
               ((type == 'Practitioner' || type == 'PractitionerRole') &&
-                  p != 'd');
+                  p != 'd') ||
+              // Created only, one kind (copied_from_provenance_test.dart).
+              (type == 'Provenance' && p == 'c');
           expect(
             clinician.may(type, p),
             expected,
@@ -88,7 +90,7 @@ void main() {
         'Account', 'ChargeItem', 'Claim', 'ClaimResponse', 'Coverage', //
         'CoverageEligibilityRequest', 'CoverageEligibilityResponse',
         'EnrollmentRequest', 'ExplanationOfBenefit', 'Invoice',
-        'Provenance', 'Person', 'Appointment', 'AppointmentResponse',
+        'Person', 'Appointment', 'AppointmentResponse',
         'Schedule', 'Group', 'MeasureReport', 'ResearchSubject', 'Basic',
         'Organization', 'Location', 'Device', 'Endpoint',
         'HealthcareService', 'Medication', 'Questionnaire',
@@ -98,6 +100,11 @@ void main() {
       ]) {
         expect(clinician.may(type, 'c'), isFalse, reason: type);
       }
+      // One kind of Provenance, created only: the notes copied from
+      // (copied_from_provenance_test.dart).
+      expect(clinician.may('Provenance', 'c'), isTrue);
+      expect(clinician.may('Provenance', 'u'), isFalse);
+      expect(clinician.may('Provenance', 'd'), isFalse);
     });
   });
 

@@ -428,15 +428,28 @@ bool mayWatchAsDevice(Principal principal, String method, String path) {
 /// [creating] is true for a create: an account that may not create
 /// Subscriptions creates its own live-update one and nothing else
 /// ([mayCreateOwnLiveSubscription]).
+///
+/// [bundled]: what a transaction or history Bundle being applied makes of
+/// each record it writes, keyed `Type/id` (a DELETE: null), so a record
+/// checked against another one sees it as the Bundle leaves it, whatever
+/// the entries' order (R4B http.html: "The outcome of processing the
+/// transaction SHALL NOT depend on the order of the resources in the
+/// transaction").
 Future<Response?> storeRefusal(
   Principal? principal,
   fhir.Resource resource, {
   required FhirAntDb db,
   bool creating = false,
+  Map<String, fhir.Resource?> bundled = const {},
 }) async {
   if (principal == null) return null;
-  final records =
-      await _recordRefusal(principal, resource, db, creating: creating);
+  final records = await _recordRefusal(
+    principal,
+    resource,
+    db,
+    creating: creating,
+    bundled: bundled,
+  );
   if (records != null) return forbidden(records);
   if (resource is fhir.AuditEvent) {
     final refused = auditFeedRefusal(principal, resource);
@@ -526,6 +539,7 @@ Future<String?> _recordRefusal(
   fhir.Resource resource,
   FhirAntDb db, {
   required bool creating,
+  Map<String, fhir.Resource?> bundled = const {},
 }) async {
   if (principal.isSystem) return null;
   final id = resource.id?.valueString;
@@ -633,8 +647,162 @@ Future<String?> _recordRefusal(
             "whose practitioner is their own Practitioner; anyone else's is "
             "an administrator's to change.";
       }
+    case fhir.Provenance():
+      return _copiedFromRefusal(principal, resource, db, bundled);
     default:
       return null;
+  }
+  return null;
+}
+
+/// The agent type of the one who signs a note, as a copied-from record
+/// names them: provenance-participant-type `author` ("An agent that
+/// originates, or significant changes to, the entity"; R4B binds
+/// Provenance.agent.type to ValueSet/provenance-agent-type, which takes
+/// this whole code system; read 2026-12-27).
+const _participantTypeSystem =
+    'http://terminology.hl7.org/CodeSystem/provenance-participant-type';
+
+/// Why [principal], who is not system authority, may not store
+/// [provenance], or null. Such a person writes one kind of Provenance:
+/// when they sign their own note, the record of the notes they copied
+/// text from (Grey 2026-12-27; Tsou et al. 2017, PMID 28074211,
+/// recommendation 2: "Ensure the provenance of copy and paste material is
+/// readily available"). Created only; clinicians change and delete none
+/// (role_scopes.dart grants `c` alone).
+/// - every target is a DocumentReference that is signed (docStatus final
+///   or amended, R4B CompositionStatus), not entered in error, whose
+///   author or authenticator is the caller's own Practitioner, and all
+///   about one patient;
+/// - one agent: the caller's own Practitioner, of type `author`, acting
+///   for no one else (no onBehalfOf);
+/// - at least one entity, each `quotation` (R4B provenance-entity-role:
+///   "The repeat of (some or all of) an entity, such as text or image, by
+///   someone who might or might not be its original author"), naming a
+///   DocumentReference about the same patient, with no agents of its own.
+///
+/// A source may name a version (`DocumentReference/x/_history/n`, the
+/// version the text was copied from); when that version is not held here,
+/// the note as it stands is read for its patient.
+Future<String?> _copiedFromRefusal(
+  Principal principal,
+  fhir.Provenance provenance,
+  FhirAntDb db,
+  Map<String, fhir.Resource?> bundled,
+) async {
+  const only = 'A clinician saves one kind of Provenance: the record of the '
+      'notes they copied text from, made when they sign their own note. ';
+  Future<bool> isOwn(fhir.Reference? reference) async {
+    final id = _practitionerIdOf(reference?.reference?.valueString ?? '');
+    return id != null &&
+        await wholeHistoryIsOwn(principal, 'Practitioner', id, db) == true;
+  }
+
+  Future<fhir.DocumentReference?> note(String id, String? version) async {
+    if (version != null) {
+      for (final v in await db.getHistory(
+        fhir.R4ResourceType.DocumentReference,
+        id,
+      )) {
+        if (v.versionId == version && !v.deleted) {
+          final r = v.resource;
+          return r is fhir.DocumentReference ? r : null;
+        }
+      }
+    }
+    final key = 'DocumentReference/$id';
+    final r = bundled.containsKey(key)
+        ? bundled[key]
+        : await db.getResource(fhir.R4ResourceType.DocumentReference, id);
+    return r is fhir.DocumentReference ? r : null;
+  }
+
+  String? subjectOf(fhir.DocumentReference n) =>
+      _typedReference(n.subject?.reference?.valueString ?? '', 'Patient')?.id;
+
+  String? patient;
+  for (final target in provenance.target) {
+    final named = _typedReference(
+      target.reference?.valueString ?? '',
+      'DocumentReference',
+    );
+    // The note as it stands, or as this Bundle leaves it.
+    final signed = named == null ? null : await note(named.id, null);
+    final docStatus = signed?.docStatus?.valueString;
+    if (signed == null ||
+        (docStatus != 'final' && docStatus != 'amended') ||
+        signed.status.valueString == 'entered-in-error' ||
+        !(await _anyOwn([...?signed.author, signed.authenticator], isOwn))) {
+      return '${only}Its target is the signed note (DocumentReference, '
+          'docStatus final or amended) whose author or authenticator is '
+          'your own Practitioner.';
+    }
+    final about = subjectOf(signed);
+    if (about == null || (patient != null && about != patient)) {
+      return '${only}Its target notes are about one patient.';
+    }
+    patient = about;
+  }
+  final agents = provenance.agent;
+  final agent = agents.length == 1 ? agents.single : null;
+  if (agent == null ||
+      agent.onBehalfOf != null ||
+      !(agent.type?.coding ?? const <fhir.Coding>[]).any(
+        (c) =>
+            c.system?.valueString == _participantTypeSystem &&
+            c.code?.valueString == 'author',
+      ) ||
+      !await isOwn(agent.who)) {
+    return '${only}It names one agent: your own Practitioner, type author '
+        '($_participantTypeSystem), acting for no one else.';
+  }
+  final entities = provenance.entity ?? const <fhir.ProvenanceEntity>[];
+  if (entities.isEmpty) {
+    return '${only}It names the notes the text was copied from.';
+  }
+  for (final entity in entities) {
+    final named = _typedReference(
+      entity.what.reference?.valueString ?? '',
+      'DocumentReference',
+    );
+    final source = named == null ? null : await note(named.id, named.version);
+    if (entity.role.valueString != 'quotation' ||
+        (entity.agent?.isNotEmpty ?? false) ||
+        source == null ||
+        subjectOf(source) != patient) {
+      return '${only}Each source is a note (DocumentReference) about the '
+          'same patient, role quotation, with no agents of its own.';
+    }
+  }
+  return null;
+}
+
+Future<bool> _anyOwn(
+  List<fhir.Reference?> references,
+  Future<bool> Function(fhir.Reference?) isOwn,
+) async {
+  for (final r in references) {
+    if (r != null && await isOwn(r)) return true;
+  }
+  return false;
+}
+
+/// The id and version a reference to a [type] names: `[type]/[id]`, with
+/// or without a base before it and a `/_history/[vid]` after it; null for
+/// anything else (R4B references.html, literal references).
+({String id, String? version})? _typedReference(
+  String reference,
+  String type,
+) {
+  final parts = reference.split('/');
+  final at = parts.lastIndexOf(type);
+  if (at < 0 || at + 1 >= parts.length || parts[at + 1].isEmpty) {
+    return null;
+  }
+  final rest = parts.sublist(at + 2);
+  if (rest.isEmpty) return (id: parts[at + 1], version: null);
+  if (rest.length == 2 && rest[0] == '_history' && rest[1].isNotEmpty) {
+    return (id: parts[at + 1], version: rest[1]);
   }
   return null;
 }
