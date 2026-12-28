@@ -1130,6 +1130,20 @@ Future<String?> restoreHistoryRefusal(
       'version from a backup is not added to it.';
 }
 
+/// Whether a restore may add a delete of [type]/[id] from a backup's
+/// history: never to a signed note, or one marked entered in error, held
+/// here ([deleteRefusal]; review 2026-12-28).
+Future<bool> restoreTombstoneAllowed(
+  String type,
+  String id,
+  FhirAntDb db,
+) async {
+  if (type != 'DocumentReference') return true;
+  final held = await db.getResource(fhir.R4ResourceType.DocumentReference, id);
+  return held is! fhir.DocumentReference ||
+      (!_isSigned(held) && !_isRetracted(held));
+}
+
 bool _isSigned(fhir.DocumentReference d) {
   final s = d.docStatus?.valueString;
   return s == 'final' || s == 'amended';

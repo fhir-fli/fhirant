@@ -20,6 +20,14 @@ import 'package:sqlite3/sqlite3.dart' show Database, sqlite3;
 /// stored resource's JSON. See [FhirAntDb.restoreEncrypted].
 typedef BackupRowCheck = Future<bool> Function(String table, String resource);
 
+/// Whether a delete's tombstone in a backup's [table], of [resourceType]/
+/// [id], is restored ([FhirAntDb.restoreEncrypted]).
+typedef BackupTombstoneCheck = Future<bool> Function(
+  String table,
+  String resourceType,
+  String id,
+);
+
 /// Extends [FhirDb] (from fhir_r4_db) to reuse all FHIR CRUD, search, history,
 /// and search parameter indexing logic. Adds server-specific functionality:
 /// Users, ExportJobs, and Logs tables (managed via raw SQL).
@@ -1874,12 +1882,15 @@ class FhirAntDb extends FhirDb {
   /// this way (fhirant REVIEW-2026-10-17, OWASP ASVS 5.0.0 V5.4.3); an
   /// exception from [admit] ends the restore with nothing written. The rows
   /// are read outside the merge's transaction: [admit] may wait on the
-  /// network.
+  /// network. With [admitTombstone], each tombstone is passed to it, table,
+  /// type and id, the same way (the server adds no delete to a signed note
+  /// it holds).
   Future<int> restoreEncrypted(
     String path,
     String passphrase, {
     bool withServerState = true,
     BackupRowCheck? admit,
+    BackupTombstoneCheck? admitTombstone,
   }) async {
     if (passphrase.isEmpty) {
       throw ArgumentError.value(passphrase, 'passphrase', 'must not be empty');
@@ -1913,6 +1924,7 @@ class FhirAntDb extends FhirDb {
     await _attachBackup(path, passphrase, storeCipherLegacy);
     try {
       if (admit != null) await _screenBackup(admit);
+      if (admitTombstone != null) await _screenTombstones(admitTombstone);
       final tables = (await customSelect(
         "SELECT name FROM main.sqlite_master WHERE type = 'table' "
         "AND name NOT LIKE 'sqlite_%'",
@@ -2008,6 +2020,49 @@ class FhirAntDb extends FhirDb {
       return restored;
     } finally {
       await customStatement('DETACH DATABASE bk');
+    }
+  }
+
+  /// Passes every delete's tombstone in the attached backup `bk` (each row
+  /// with `deleted` set in a table keyed by resource type and id) to
+  /// [admit], and deletes the rows it refuses.
+  Future<void> _screenTombstones(BackupTombstoneCheck admit) async {
+    const page = 500;
+    final tables = (await customSelect(
+      "SELECT name FROM bk.sqlite_master WHERE type = 'table' "
+      "AND name NOT LIKE 'sqlite_%' ORDER BY name",
+    ).get())
+        .map((r) => r.read<String>('name'))
+        .toList();
+    for (final table in tables) {
+      final columns =
+          (await customSelect('PRAGMA bk.table_info("$table")').get())
+              .map((r) => r.read<String>('name'))
+              .toSet();
+      if (!columns.containsAll(['deleted', 'resource_type', 'id'])) continue;
+      var after = 0;
+      while (true) {
+        final rows = await customSelect(
+          'SELECT rowid AS r, resource_type, id FROM bk."$table" '
+          'WHERE rowid > ? AND deleted = 1 ORDER BY rowid LIMIT $page',
+          variables: [Variable.withInt(after)],
+        ).get();
+        if (rows.isEmpty) break;
+        for (final row in rows) {
+          after = row.read<int>('r');
+          if (await admit(
+            table,
+            row.read<String>('resource_type'),
+            row.read<String>('id'),
+          )) {
+            continue;
+          }
+          await customStatement(
+            'DELETE FROM bk."$table" WHERE rowid = ?',
+            [after],
+          );
+        }
+      }
     }
   }
 

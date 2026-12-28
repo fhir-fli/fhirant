@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart'
-    show restoreHistoryRefusal, restoreRefusal;
+    show restoreHistoryRefusal, restoreRefusal, restoreTombstoneAllowed;
 import 'package:fhirant_server/src/services/file_scanner.dart';
 import 'package:fhirant_server/src/utils/backup_crypto.dart';
 import 'package:fhirant_server/src/utils/file_refusal.dart';
@@ -119,6 +119,12 @@ class BackupService {
         path,
         passphrase,
         withServerState: withServerState,
+        admitTombstone: (table, type, id) async {
+          if (await restoreTombstoneAllowed(type, id, db)) return true;
+          failures.add('Left out a delete of $type/$id ($table): a signed '
+              'note held here is never deleted.');
+          return false;
+        },
         admit: (table, json) async {
           final fhir.Resource resource;
           try {

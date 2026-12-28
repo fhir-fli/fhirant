@@ -328,6 +328,58 @@ void main() {
     );
   });
 
+  test(
+      'a restore adds no delete to a signed note held here (found by '
+      'review, 2026-12-28)', () async {
+    final note = fhir.Resource.fromJson({
+      'resourceType': 'DocumentReference',
+      'id': 'n1',
+      'status': 'current',
+      'docStatus': 'final',
+      'content': [
+        {
+          'attachment': {
+            'contentType': 'text/plain',
+            'data': base64Encode(utf8.encode('As signed')),
+          },
+        },
+      ],
+    });
+    final source = FhirAntDb(NativeDatabase.memory());
+    await source.initialize();
+    final File file;
+    try {
+      // Its history: two versions, then a delete at version 3.
+      await source.saveResource(note);
+      await source.saveResource(note);
+      await source.deleteResource(fhir.R4ResourceType.DocumentReference, 'n1');
+      file = await BackupService.createFile(
+        source,
+        'correct horse',
+        '${dir.path}/backup.sqlite',
+      );
+    } finally {
+      await source.close();
+    }
+    await db.saveResource(note);
+    final result = await BackupService.restoreFile(
+      db,
+      file.path,
+      passphrase: 'correct horse',
+    );
+    final history =
+        await db.getHistory(fhir.R4ResourceType.DocumentReference, 'n1');
+    expect(history.where((v) => v.deleted), isEmpty);
+    expect(
+      result.failures,
+      contains(contains('a signed note held here is never deleted')),
+    );
+    expect(
+      await db.getResource(fhir.R4ResourceType.DocumentReference, 'n1'),
+      isNotNull,
+    );
+  });
+
   test('a restore onto an empty device is the backup', () async {
     await db.saveResource(patient('p1', 'Alpha'));
     await db.saveResource(patient('p2', 'Amber'));
