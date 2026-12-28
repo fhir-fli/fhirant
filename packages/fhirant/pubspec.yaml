@@ -7,6 +7,8 @@ environment:
   sdk: ">=3.5.0 <4.0.0"
 
 dependencies:
+  # file_picker's Android side, for retrieveLostData (lost_picks.dart).
+  android_file_picker: ^2.4.1
   crypto: ^3.0.3
   drift: ^2.29.0
   fhir_r4: ^0.19.0
@@ -20,17 +22,17 @@ dependencies:
     path: ../fhirant_secure_storage
   fhirant_server:
     path: ../fhirant_server
-  file_picker: ^8.1.7
+  file_picker: ^13.6.3
   flutter:
     sdk: flutter
-  flutter_foreground_task: ^8.13.4
+  flutter_foreground_task: ^11.0.3
   flutter_secure_storage: ^10.0.0
   material_ui: ^1.11.1
-  network_info_plus: ^6.1.1
+  network_info_plus: ^8.2.2
   path_provider: ^2.1.5
   provider: ^6.1.2
   qr_flutter: ^4.1.0
-  share_plus: ^10.1.4
+  share_plus: ^13.3.1
   shared_preferences: ^2.3.0
   # unimported: kept by choice (Grey, 2026-12-17) so the package the hooks
   # block below configures is named in this file. The app reaches sqlite3

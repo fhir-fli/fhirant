@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:fhirant/src/screens/onboarding_screen.dart';
+import 'package:fhirant/src/services/lost_picks.dart';
 import 'package:fhirant/src/state/server_state.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:material_ui/material_ui.dart';
@@ -48,6 +49,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    // A pick's result can reach a restarted app after the start-up sweep
+    // (lost_picks.dart).
+    if (state == AppLifecycleState.resumed) unawaited(discardLostPicksNow());
     if (Platform.isIOS && state == AppLifecycleState.paused) {
       unawaited(context.read<ServerState>().stopServer(byUser: false));
     }

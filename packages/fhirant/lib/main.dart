@@ -8,6 +8,7 @@ import 'package:fhirant/src/screens/gated.dart';
 import 'package:fhirant/src/screens/onboarding_screen.dart';
 import 'package:fhirant/src/services/database_service.dart';
 import 'package:fhirant/src/services/export_leftovers.dart';
+import 'package:fhirant/src/services/lost_picks.dart';
 import 'package:fhirant/src/services/server_service.dart';
 import 'package:fhirant/src/services/server_task.dart' show authDisabledKey;
 import 'package:fhirant/src/services/store_locks.dart';
@@ -57,7 +58,9 @@ class _FhirantStartupState extends State<FhirantStartup> {
     }
     FhirantLogging().initialize(logFilePath: logFilePath);
 
-    // Exports left in the temporary folder (HIPAA risk R10).
+    // A restore pick the app was killed during, then exports left in the
+    // temporary folder (HIPAA risk R10).
+    await discardLostPicksNow();
     try {
       final removed =
           await deleteLeftoverExports(await getTemporaryDirectory());

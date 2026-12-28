@@ -136,7 +136,9 @@ class _BackupCardState extends State<BackupCard> {
         // another phone, an SD card, a laptop. Writing to app storage alone
         // would leave it on the device that is failing.
         share: (path) async {
-          await Share.shareXFiles([XFile(path)], subject: 'FHIRant backup');
+          await SharePlus.instance.share(
+            ShareParams(files: [XFile(path)], subject: 'FHIRant backup'),
+          );
           deleteShareCopiesLater(temp);
         },
       );
@@ -154,8 +156,11 @@ class _BackupCardState extends State<BackupCard> {
     // memory (PlatformFile.bytes) and nothing here read it, so a multi-GB
     // backup sat in RAM before the streaming restore began
     // (REVIEW-2026-09-08 row 42).
-    final picked = await FilePicker.platform.pickFiles();
-    final path = picked?.files.single.path;
+    await guardPick(_pickAndRestore);
+  }
+
+  Future<void> _pickAndRestore() async {
+    final path = (await FilePicker.pickFile())?.path;
     if (path == null) return;
     // file_picker's copy of the picked file is deleted whatever the
     // restore does (HIPAA risk R10, review of PR #175).
