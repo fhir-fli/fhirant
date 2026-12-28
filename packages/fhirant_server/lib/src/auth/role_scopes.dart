@@ -110,8 +110,12 @@ final List<String> clinicianScopes = List.unmodifiable([
   'user/Patient.cu',
   for (final type in ownStaffTypes) 'user/$type.cu',
   // The record of the notes copied from, made when they sign their own
-  // note; storeRefusal lets no other Provenance through (Grey 2026-12-27).
-  'user/Provenance.c',
+  // note; storeRefusal lets no other Provenance through, and none that is
+  // held already changed (Grey 2026-12-27). `u` because a phone sends
+  // what it saved up as PUTs (a history Bundle), and SMART App Launch 2.2
+  // scopes: "some servers allow for an update operation to create a new
+  // instance, and this is allowed by the update scope".
+  'user/Provenance.cu',
 ]);
 
 /// The record types that hold no one's personal data, which registration

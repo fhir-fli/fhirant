@@ -541,7 +541,7 @@ Future<String?> _recordRefusal(
   required bool creating,
   Map<String, fhir.Resource?> bundled = const {},
 }) async {
-  if (principal.isSystem) return null;
+  if (principal.isSystem || _relaysRecords(principal)) return null;
   final id = resource.id?.valueString;
   Future<fhir.Resource?> stored(fhir.R4ResourceType type) async =>
       creating || id == null ? null : db.getResource(type, id);
@@ -648,12 +648,31 @@ Future<String?> _recordRefusal(
             "an administrator's to change.";
       }
     case fhir.Provenance():
-      return _copiedFromRefusal(principal, resource, db, bundled);
+      return _copiedFromRefusal(
+        principal,
+        resource,
+        db,
+        bundled,
+        creating: creating,
+      );
     default:
       return null;
   }
   return null;
 }
+
+/// Whether [principal] is a server sending up the records it keeps: a
+/// device whose registration has "Keeps this server's records" ticked
+/// ([keepsRecords]), as the main server is at the cloud server
+/// (MainServerSync.scopes). The rules above are about the person who
+/// saves; that person's save was checked where they made it, and the
+/// record travels as they left it. A phone is registered for its access
+/// log alone (device_join.dart, deviceJoinScopes) and sends records up as
+/// the person, so these rules hold for it. Sending up was refused for a
+/// staff record and any Provenance (sync_chain_test, review of the
+/// copied-from change, 2026-12-27).
+bool _relaysRecords(Principal principal) =>
+    principal.role == deviceRole && keepsRecords(principal.scopes);
 
 /// The agent type of the one who signs a note, as a copied-from record
 /// names them: provenance-participant-type `author` ("An agent that
@@ -688,29 +707,55 @@ Future<String?> _copiedFromRefusal(
   Principal principal,
   fhir.Provenance provenance,
   FhirAntDb db,
-  Map<String, fhir.Resource?> bundled,
-) async {
+  Map<String, fhir.Resource?> bundled, {
+  required bool creating,
+}) async {
   const only = 'A clinician saves one kind of Provenance: the record of the '
       'notes they copied text from, made when they sign their own note. ';
+  // Made once, never changed. A phone sends what it saved up as a history
+  // Bundle, every entry a PUT (bundle_handler.dart), so a PUT that makes a
+  // new one is a create; one that would change a Provenance held here,
+  // or make again one that was deleted, is refused, and sending the same
+  // one again changes nothing and passes.
+  final id = provenance.id?.valueString;
+  if (!creating && id != null) {
+    final history = await db.getHistory(fhir.R4ResourceType.Provenance, id);
+    if (history.isNotEmpty) {
+      final held = history.first;
+      final stood = held.deleted ? null : held.resource;
+      if (stood == null || !_sameContent(stood, provenance)) {
+        return '${only}It is made once and never changed or made again.';
+      }
+    }
+  }
   Future<bool> isOwn(fhir.Reference? reference) async {
-    final id = _practitionerIdOf(reference?.reference?.valueString ?? '');
+    final id = _typedReference(
+      reference?.reference?.valueString ?? '',
+      'Practitioner',
+    )?.id;
     return id != null &&
         await wholeHistoryIsOwn(principal, 'Practitioner', id, db) == true;
   }
 
+  // A version named: that version held here, or else the note as this
+  // Bundle leaves it (a phone's note sent up with the record, whose
+  // version the main server has not seen). No version: the note as this
+  // Bundle leaves it, or as held here.
   Future<fhir.DocumentReference?> note(String id, String? version) async {
+    final key = 'DocumentReference/$id';
     if (version != null) {
       for (final v in await db.getHistory(
         fhir.R4ResourceType.DocumentReference,
         id,
       )) {
-        if (v.versionId == version && !v.deleted) {
-          final r = v.resource;
+        if (v.versionId == version) {
+          final r = v.deleted ? null : v.resource;
           return r is fhir.DocumentReference ? r : null;
         }
       }
+      final r = bundled[key];
+      return r is fhir.DocumentReference ? r : null;
     }
-    final key = 'DocumentReference/$id';
     final r = bundled.containsKey(key)
         ? bundled[key]
         : await db.getResource(fhir.R4ResourceType.DocumentReference, id);
@@ -720,14 +765,16 @@ Future<String?> _copiedFromRefusal(
   String? subjectOf(fhir.DocumentReference n) =>
       _typedReference(n.subject?.reference?.valueString ?? '', 'Patient')?.id;
 
+  if (provenance.target.isEmpty) {
+    return '${only}Its target is the signed note.';
+  }
   String? patient;
   for (final target in provenance.target) {
     final named = _typedReference(
       target.reference?.valueString ?? '',
       'DocumentReference',
     );
-    // The note as it stands, or as this Bundle leaves it.
-    final signed = named == null ? null : await note(named.id, null);
+    final signed = named == null ? null : await note(named.id, named.version);
     final docStatus = signed?.docStatus?.valueString;
     if (signed == null ||
         (docStatus != 'final' && docStatus != 'amended') ||
@@ -755,6 +802,13 @@ Future<String?> _copiedFromRefusal(
       !await isOwn(agent.who)) {
     return '${only}It names one agent: your own Practitioner, type author '
         '($_participantTypeSystem), acting for no one else.';
+  }
+  // R4B Provenance.signature.who: "The signer should match a
+  // Provenance.agent" (profiles-resources.json); here, the one agent.
+  for (final signature in provenance.signature ?? const <fhir.Signature>[]) {
+    if (signature.onBehalfOf != null || !await isOwn(signature.who)) {
+      return '${only}A signature on it is your own, for no one else.';
+    }
   }
   final entities = provenance.entity ?? const <fhir.ProvenanceEntity>[];
   if (entities.isEmpty) {
@@ -787,24 +841,44 @@ Future<bool> _anyOwn(
   return false;
 }
 
-/// The id and version a reference to a [type] names: `[type]/[id]`, with
-/// or without a base before it and a `/_history/[vid]` after it; null for
-/// anything else (R4B references.html, literal references).
+/// The id and version a relative reference to a [type] on this server
+/// names, `[type]/[id]` or `[type]/[id]/_history/[vid]`; null for anything
+/// else. R4B references.html: an absolute URL "resolves to the location
+/// where the resource is found", another server for all this one knows,
+/// so only a relative reference names a record held here (a base before
+/// it was taken as local: review of the copied-from change, 2026-12-27).
 ({String id, String? version})? _typedReference(
   String reference,
   String type,
 ) {
   final parts = reference.split('/');
-  final at = parts.lastIndexOf(type);
-  if (at < 0 || at + 1 >= parts.length || parts[at + 1].isEmpty) {
+  if (parts.first != type || parts.length < 2 || parts[1].isEmpty) {
     return null;
   }
-  final rest = parts.sublist(at + 2);
-  if (rest.isEmpty) return (id: parts[at + 1], version: null);
-  if (rest.length == 2 && rest[0] == '_history' && rest[1].isNotEmpty) {
-    return (id: parts[at + 1], version: rest[1]);
+  if (parts.length == 2) return (id: parts[1], version: null);
+  if (parts.length == 4 && parts[2] == '_history' && parts[3].isNotEmpty) {
+    return (id: parts[1], version: parts[3]);
   }
   return null;
+}
+
+/// Whether [a] and [b] hold the same content. Of meta only the labels,
+/// tags and profiles count: the server writes the rest (versionId,
+/// lastUpdated, source, its own extensions), and a label or tag added
+/// ($meta-add) is a change.
+bool _sameContent(fhir.Resource a, fhir.Resource b) {
+  Object? content(fhir.Resource r) {
+    final json = r.toJson();
+    final meta = json.remove('meta');
+    if (meta is Map) {
+      for (final kept in ['security', 'tag', 'profile']) {
+        if (meta[kept] != null) json['meta.$kept'] = meta[kept];
+      }
+    }
+    return _canonical(json);
+  }
+
+  return jsonEncode(content(a)) == jsonEncode(content(b));
 }
 
 /// Each of [patient]'s links, whole, as canonical JSON: every element and

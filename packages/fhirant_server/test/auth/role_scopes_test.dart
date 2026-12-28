@@ -60,8 +60,9 @@ void main() {
               (type == 'Patient' && p != 'd') ||
               ((type == 'Practitioner' || type == 'PractitionerRole') &&
                   p != 'd') ||
-              // Created only, one kind (copied_from_provenance_test.dart).
-              (type == 'Provenance' && p == 'c');
+              // One kind, made once, PUT as a phone sends it
+              // (copied_from_provenance_test.dart).
+              (type == 'Provenance' && p != 'd');
           expect(
             clinician.may(type, p),
             expected,
@@ -100,10 +101,11 @@ void main() {
       ]) {
         expect(clinician.may(type, 'c'), isFalse, reason: type);
       }
-      // One kind of Provenance, created only: the notes copied from
+      // One kind of Provenance, made once: the notes copied from. `u`
+      // for a phone's PUT that makes one; storeRefusal refuses a change
       // (copied_from_provenance_test.dart).
       expect(clinician.may('Provenance', 'c'), isTrue);
-      expect(clinician.may('Provenance', 'u'), isFalse);
+      expect(clinician.may('Provenance', 'u'), isTrue);
       expect(clinician.may('Provenance', 'd'), isFalse);
     });
   });

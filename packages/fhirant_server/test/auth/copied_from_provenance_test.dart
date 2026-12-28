@@ -58,7 +58,7 @@ void main() {
 
   Map<String, dynamic> note(
     String? id, {
-    String patient = 'p1',
+    String? patient = 'p1',
     String docStatus = 'final',
     String status = 'current',
     String? author = 'me',
@@ -69,7 +69,7 @@ void main() {
         if (id != null) 'id': id,
         'status': status,
         'docStatus': docStatus,
-        'subject': {'reference': 'Patient/$patient'},
+        if (patient != null) 'subject': {'reference': 'Patient/$patient'},
         if (author != null)
           'author': [
             {'reference': 'Practitioner/$author'},
@@ -118,14 +118,29 @@ void main() {
     List<String> targets = const ['DocumentReference/mine'],
     List<Map<String, dynamic>>? agents,
     List<Map<String, dynamic>>? entities,
+    String? signedBy,
+    String recorded = '2026-12-27T10:00:00Z',
   }) =>
       {
         'resourceType': 'Provenance',
         'target': [
           for (final t in targets) {'reference': t},
         ],
-        'recorded': '2026-12-27T10:00:00Z',
+        'recorded': recorded,
         'agent': agents ?? [agent()],
+        if (signedBy != null)
+          'signature': [
+            {
+              'type': [
+                {
+                  'system': 'urn:iso-astm:E1762-95:2013',
+                  'code': '1.2.840.10065.1.12.1.1',
+                },
+              ],
+              'when': '2026-12-27T10:00:00Z',
+              'who': {'reference': 'Practitioner/$signedBy'},
+            },
+          ],
         'entity': entities ?? [entity('DocumentReference/src')],
       };
 
@@ -158,14 +173,22 @@ void main() {
           ],
         };
     expect(
-      (await send('PUT', '/Practitioner/me', nurse,
-              practitioner('me', nursePerson)))
+      (await send(
+        'PUT',
+        '/Practitioner/me',
+        nurse,
+        practitioner('me', nursePerson),
+      ))
           .$1,
       201,
     );
     expect(
-      (await send('PUT', '/Practitioner/them', other,
-              practitioner('them', otherPerson)))
+      (await send(
+        'PUT',
+        '/Practitioner/them',
+        other,
+        practitioner('them', otherPerson),
+      ))
           .$1,
       201,
     );
@@ -178,13 +201,274 @@ void main() {
       ('amended', note('amended', docStatus: 'amended')),
       ('signedForMe', note('signedForMe', author: 'them', authenticator: 'me')),
       ('elsewhere', note('elsewhere', patient: 'p2', author: 'them')),
+      ('mineOnP2', note('mineOnP2', patient: 'p2')),
+      ('noSubject', note('noSubject', patient: null)),
     ]) {
-      expect((await send('PUT', '/DocumentReference/$id', admin, body)).$1, 201,
-          reason: id);
+      expect(
+        (await send('PUT', '/DocumentReference/$id', admin, body)).$1,
+        201,
+        reason: id,
+      );
     }
   });
 
   tearDown(() async => db.close());
+
+  group('found by review, 2026-12-27', () {
+    test('a target is named', () async {
+      // With no target there is no patient to match, and a source about no
+      // one matched that.
+      expect(
+        await create(
+          copiedFrom(
+            targets: [],
+            entities: [entity('DocumentReference/noSubject')],
+          ),
+        ),
+        403,
+      );
+    });
+
+    test('a note on another server, or a malformed path, is not ours',
+        () async {
+      expect(
+        await create(
+          copiedFrom(
+            targets: ['https://other.example/fhir/DocumentReference/mine'],
+          ),
+        ),
+        403,
+      );
+      expect(
+        await create(copiedFrom(targets: ['Patient/DocumentReference/mine'])),
+        403,
+      );
+      expect(
+        await create(
+          copiedFrom(
+            agents: [
+              {
+                ...agent(),
+                'who': {
+                  'reference': 'https://other.example/fhir/Practitioner/me',
+                },
+              },
+            ],
+          ),
+        ),
+        403,
+      );
+    });
+
+    test('a target version is checked as it was', () async {
+      // draft: version 1 preliminary, version 2 signed.
+      expect(
+        (await send(
+          'PUT',
+          '/DocumentReference/draft',
+          admin,
+          note('draft'),
+        ))
+            .$1,
+        200,
+      );
+      expect(
+        await create(
+          copiedFrom(targets: ['DocumentReference/draft/_history/1']),
+        ),
+        403,
+      );
+      expect(
+        await create(
+          copiedFrom(targets: ['DocumentReference/draft/_history/2']),
+        ),
+        201,
+      );
+    });
+
+    test('a source version not held here is refused', () async {
+      expect(
+        await create(
+          copiedFrom(entities: [entity('DocumentReference/src/_history/999')]),
+        ),
+        403,
+      );
+    });
+
+    test('targets about two patients, or about no one, are refused', () async {
+      expect(
+        await create(
+          copiedFrom(
+            targets: ['DocumentReference/mine', 'DocumentReference/mineOnP2'],
+          ),
+        ),
+        403,
+      );
+      expect(
+        await create(copiedFrom(targets: ['DocumentReference/noSubject'])),
+        403,
+      );
+    });
+
+    test('the agent type is from provenance-participant-type', () async {
+      expect(
+        await create(
+          copiedFrom(
+            agents: [
+              {
+                ...agent(),
+                'type': {
+                  'coding': [
+                    {'system': 'http://example.org/types', 'code': 'author'},
+                  ],
+                },
+              },
+            ],
+          ),
+        ),
+        403,
+      );
+    });
+
+    test("a signature is the signer's own", () async {
+      expect(await create(copiedFrom(signedBy: 'me')), 201);
+      expect(await create(copiedFrom(signedBy: 'them')), 403);
+    });
+
+    test('a PUT makes a new one, as a phone sends it up', () async {
+      expect(
+        (await send('PUT', '/Provenance/fromPhone', nurse, {
+          ...copiedFrom(),
+          'id': 'fromPhone',
+        }))
+            .$1,
+        201,
+      );
+      expect(
+        (await send('PUT', '/Provenance/notMine', nurse, {
+          ...copiedFrom(targets: ['DocumentReference/theirs']),
+          'id': 'notMine',
+        }))
+            .$1,
+        403,
+      );
+    });
+
+    test('one held is sent again unchanged, never changed or relabelled',
+        () async {
+      final (status, body) =
+          await send('POST', '/Provenance', nurse, copiedFrom());
+      expect(status, 201);
+      final id = body['id'] as String;
+      expect(
+        (await send('PUT', '/Provenance/$id', nurse, {
+          ...copiedFrom(),
+          'id': id,
+        }))
+            .$1,
+        200,
+      );
+      expect(
+        (await send('PUT', '/Provenance/$id', nurse, {
+          ...copiedFrom(recorded: '2026-12-27T11:00:00Z'),
+          'id': id,
+        }))
+            .$1,
+        403,
+      );
+      expect(
+        (await send('POST', '/Provenance/$id/\$meta-add', nurse, {
+          'resourceType': 'Parameters',
+          'parameter': [
+            {
+              'name': 'meta',
+              'valueMeta': {
+                'security': [
+                  {
+                    'system':
+                        'http://terminology.hl7.org/CodeSystem/v3-Confidentiality',
+                    'code': 'R',
+                  },
+                ],
+              },
+            },
+          ],
+        }))
+            .$1,
+        403,
+      );
+      expect((await send('DELETE', '/Provenance/$id', nurse)).$1, 403);
+      expect(
+        (await send('PUT', '/Provenance/$id', admin, {
+          ...copiedFrom(),
+          'id': id,
+        }))
+            .$1,
+        200,
+      );
+    });
+
+    test('a deleted one is not made again', () async {
+      final (status, body) =
+          await send('POST', '/Provenance', nurse, copiedFrom());
+      expect(status, 201);
+      final id = body['id'] as String;
+      expect(
+        (await send('DELETE', '/Provenance/$id', admin)).$1,
+        anyOf(200, 204),
+      );
+      expect(
+        (await send('PUT', '/Provenance/$id', nurse, {
+          ...copiedFrom(),
+          'id': id,
+        }))
+            .$1,
+        403,
+      );
+    });
+
+    test('a conditional create that matches writes no note to point at',
+        () async {
+      expect(
+        (await send('PUT', '/DocumentReference/held', admin, {
+          ...note('held', docStatus: 'preliminary'),
+          'identifier': [
+            {'system': 'http://example.org/notes', 'value': 'n1'},
+          ],
+        }))
+            .$1,
+        201,
+      );
+      final bundle = {
+        'resourceType': 'Bundle',
+        'type': 'transaction',
+        'entry': [
+          {
+            'fullUrl': 'urn:uuid:7d0f3c2a-1b4e-4f6a-9c8d-2e5f6a7b8c92',
+            'resource': copiedFrom(
+              targets: ['urn:uuid:7d0f3c2a-1b4e-4f6a-9c8d-2e5f6a7b8c93'],
+            ),
+            'request': {'method': 'POST', 'url': 'Provenance'},
+          },
+          {
+            'fullUrl': 'urn:uuid:7d0f3c2a-1b4e-4f6a-9c8d-2e5f6a7b8c93',
+            'resource': {
+              ...note(null),
+              'identifier': [
+                {'system': 'http://example.org/notes', 'value': 'n1'},
+              ],
+            },
+            'request': {
+              'method': 'POST',
+              'url': 'DocumentReference',
+              'ifNoneExist': 'identifier=http://example.org/notes|n1',
+            },
+          },
+        ],
+      };
+      expect((await send('POST', '/', nurse, bundle)).$1, 403);
+    });
+  });
 
   group('a clinician signing their own note', () {
     test('saves the record of the notes they copied from', () async {
@@ -201,8 +485,10 @@ void main() {
     });
 
     test('on an amended note, or one they authenticated', () async {
-      expect(await create(copiedFrom(targets: ['DocumentReference/amended'])),
-          201);
+      expect(
+        await create(copiedFrom(targets: ['DocumentReference/amended'])),
+        201,
+      );
       expect(
         await create(copiedFrom(targets: ['DocumentReference/signedForMe'])),
         201,
@@ -213,14 +499,20 @@ void main() {
   group('the target', () {
     test("is no one else's note", () async {
       expect(
-          await create(copiedFrom(targets: ['DocumentReference/theirs'])), 403);
+        await create(copiedFrom(targets: ['DocumentReference/theirs'])),
+        403,
+      );
     });
 
     test('is signed, not a draft or entered in error', () async {
       expect(
-          await create(copiedFrom(targets: ['DocumentReference/draft'])), 403);
+        await create(copiedFrom(targets: ['DocumentReference/draft'])),
+        403,
+      );
       expect(
-          await create(copiedFrom(targets: ['DocumentReference/wrong'])), 403);
+        await create(copiedFrom(targets: ['DocumentReference/wrong'])),
+        403,
+      );
     });
 
     test('is a note that exists', () async {
@@ -253,7 +545,8 @@ void main() {
       expect(
         await create(
           copiedFrom(
-              entities: [entity('DocumentReference/src', role: 'source')]),
+            entities: [entity('DocumentReference/src', role: 'source')],
+          ),
         ),
         403,
       );
@@ -290,22 +583,6 @@ void main() {
   });
 
   group('what stays', () {
-    test('a clinician changes and deletes no Provenance', () async {
-      final (status, body) =
-          await send('POST', '/Provenance', nurse, copiedFrom());
-      expect(status, 201);
-      final id = body['id'] as String;
-      expect(
-        (await send('PUT', '/Provenance/$id', nurse, {
-          ...copiedFrom(),
-          'id': id,
-        }))
-            .$1,
-        403,
-      );
-      expect((await send('DELETE', '/Provenance/$id', nurse)).$1, 403);
-    });
-
     test('registration saves none; the administrator any', () async {
       expect(await create(copiedFrom(), clerk), 403);
       expect(

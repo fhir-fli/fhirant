@@ -1490,4 +1490,127 @@ void main() {
       expect(await historyOf(cloudDb, 'birthDate'), contains('1995-05-05'));
     });
   });
+
+  // The ground server sends up as a device (role device, never system
+  // authority): the records of who wrote them, staff records and a
+  // clinician's copied-from Provenance included, reach the cloud as saved
+  // (review of the copied-from change, 2026-12-27).
+  test('staff records and Provenance reach the cloud from the ground',
+      () async {
+    await save(groundDb, {
+      'resourceType': 'Practitioner',
+      'id': 'me',
+      'identifier': [
+        {
+          'system': 'urn:ietf:rfc:3986',
+          'value': 'urn:uuid:00000000-0000-4000-8000-00000000000a',
+        },
+      ],
+    });
+    await save(groundDb, {
+      'resourceType': 'PractitionerRole',
+      'id': 'r1',
+      'practitioner': {'reference': 'Practitioner/me'},
+    });
+    await save(groundDb, {
+      'resourceType': 'Provenance',
+      'id': 'pv1',
+      'target': [
+        {'reference': 'Patient/p1'},
+      ],
+      'recorded': '2026-12-27T10:00:00Z',
+      'agent': [
+        {
+          'who': {'reference': 'Practitioner/me'},
+        },
+      ],
+    });
+    expect(await syncGround(), isNull);
+    expect(await groundDb.syncRefused(cloudBase), isEmpty);
+    expect(
+      await cloudDb.getResource(fhir.R4ResourceType.Practitioner, 'me'),
+      isNotNull,
+    );
+    expect(
+      await cloudDb.getResource(fhir.R4ResourceType.PractitionerRole, 'r1'),
+      isNotNull,
+    );
+    expect(
+      await cloudDb.getResource(fhir.R4ResourceType.Provenance, 'pv1'),
+      isNotNull,
+    );
+  });
+
+  // A clinician signs a note on a phone, with the record of the note they
+  // copied from (request_authorization.dart, _copiedFromRefusal): the
+  // phone sends both up as the person, in PUTs; the ground server sends
+  // them on to the cloud (review of the copied-from change, 2026-12-27).
+  test("a phone's copied-from record reaches the ground and the cloud",
+      () async {
+    final a = await newPhone('A');
+    Map<String, dynamic> note(String id) => {
+          'resourceType': 'DocumentReference',
+          'id': id,
+          'status': 'current',
+          'docStatus': 'final',
+          'subject': {'reference': 'Patient/p1'},
+          'author': [
+            {'reference': 'Practitioner/me'},
+          ],
+          'content': [
+            {
+              'attachment': {'contentType': 'text/plain', 'data': 'bm90ZQ=='},
+            },
+          ],
+        };
+    await save(a.db, {
+      'resourceType': 'Practitioner',
+      'id': 'me',
+      'identifier': [
+        {'system': 'urn:ietf:rfc:3986', 'value': a.person.id},
+      ],
+    });
+    await savePatient(a.db, {'gender': 'female'});
+    await save(a.db, note('src'));
+    await save(a.db, note('signed'));
+    await save(a.db, {
+      'resourceType': 'Provenance',
+      'id': 'copied',
+      'target': [
+        {'reference': 'DocumentReference/signed'},
+      ],
+      'recorded': '2026-12-27T10:00:00Z',
+      'agent': [
+        {
+          'type': {
+            'coding': [
+              {
+                'system': 'http://terminology.hl7.org/CodeSystem/'
+                    'provenance-participant-type',
+                'code': 'author',
+              },
+            ],
+          },
+          'who': {'reference': 'Practitioner/me'},
+        },
+      ],
+      'entity': [
+        {
+          'role': 'quotation',
+          'what': {'reference': 'DocumentReference/src'},
+        },
+      ],
+    });
+    await syncPhone(a);
+    expect(
+      await groundDb.getResource(fhir.R4ResourceType.Provenance, 'copied'),
+      isNotNull,
+    );
+    expect(await syncGround(), isNull);
+    expect(await groundDb.syncRefused(cloudBase), isEmpty);
+    expect(
+      await cloudDb.getResource(fhir.R4ResourceType.Provenance, 'copied'),
+      isNotNull,
+    );
+  });
 }

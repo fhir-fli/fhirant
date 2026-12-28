@@ -792,10 +792,10 @@ Map<int, String> _assignPostIds(List<fhir.BundleEntry> entries) {
 /// keyed `Type/id`, as the last entry in [order] to write it leaves it: a
 /// POST's resource under the id [assignedIds] gave it, a PUT's under its
 /// URL, a DELETE as null; urn:uuid references resolved through [urnMap].
-/// A conditional URL or a PATCH is left out, its record read from the
-/// store. storeRefusal reads it so a record checked against another sees
-/// that one as the Bundle leaves it (copied-from Provenance and its note,
-/// request_authorization.dart).
+/// A conditional create, a conditional URL or a PATCH is left out, its
+/// record read from the store. storeRefusal reads it so a record checked
+/// against another sees that one as the Bundle leaves it (copied-from
+/// Provenance and its note, request_authorization.dart).
 Map<String, fhir.Resource?> _bundledResources(
   List<fhir.BundleEntry> entries,
   Map<int, String> assignedIds,
@@ -813,7 +813,9 @@ Map<String, fhir.Resource?> _bundledResources(
     final parts = url.split('/');
     final plain = !url.contains('?') && parts.length == 2;
     switch (entry.request!.method) {
-      case fhir.HTTPVerb.pOST:
+      // A conditional create that matches writes nothing (http.html), so
+      // its body is not what the Bundle leaves (review, 2026-12-27).
+      case fhir.HTTPVerb.pOST when entry.request!.ifNoneExist == null:
         final id = assignedIds[i];
         if (id != null && resource != null) {
           out['${resource.resourceTypeString}/$id'] = resolved(resource, id);
