@@ -1838,6 +1838,11 @@ Future<_BundleOperation?> _processBundleEntry(
         permission: 'd',
       );
       if (lookup is! StoredFound) throw _entryRefusal(lookup, entryIndex);
+      final deleteRefused =
+          await deleteRefusal(principal, resourceType, resourceId, dbInterface);
+      if (deleteRefused != null) {
+        throw await _refusalOf(forbidden(deleteRefused), entryIndex);
+      }
       deletedResource = lookup.resource;
       // The audit trail names the subject of care; after the delete the
       // index rows that answer that are gone, so it is read now.
@@ -2079,6 +2084,17 @@ Future<List<String>> _entryConditionalDelete(
       '$kMaxConditionalDeletes resources; narrow the criteria',
       code: fhir.IssueType.tooCostly,
     );
+  }
+  for (final r in matches) {
+    final refused = await deleteRefusal(
+      principal,
+      '$type',
+      r.id!.valueString!,
+      dbInterface,
+    );
+    if (refused != null) {
+      throw await _refusalOf(forbidden(refused), entryIndex);
+    }
   }
   final deleted = <String>[];
   for (final r in matches) {

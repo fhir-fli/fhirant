@@ -541,7 +541,18 @@ Future<String?> _recordRefusal(
   required bool creating,
   Map<String, fhir.Resource?> bundled = const {},
 }) async {
-  if (principal.isSystem || _relaysRecords(principal)) return null;
+  if (_relaysRecords(principal)) return null;
+  // Before system authority: an administrator is held to part of it too.
+  if (resource is fhir.DocumentReference) {
+    return _noteRefusal(
+      principal,
+      resource,
+      db,
+      bundled,
+      creating: creating,
+    );
+  }
+  if (principal.isSystem) return null;
   final id = resource.id?.valueString;
   Future<fhir.Resource?> stored(fhir.R4ResourceType type) async =>
       creating || id == null ? null : db.getResource(type, id);
@@ -734,24 +745,8 @@ Future<String?> _copiedFromRefusal(
       }
     }
   }
-  // Their Practitioner as held here, or one this Bundle makes for them
-  // that was never anyone's here (a new person's first upload carries
-  // both, in either order; second review, 2026-12-27).
-  Future<bool> isOwn(fhir.Reference? reference) async {
-    final named = _typedReference(
-      reference?.reference?.valueString ?? '',
-      'Practitioner',
-    );
-    if (named == null || named.version != null) return false;
-    final whole =
-        await wholeHistoryIsOwn(principal, 'Practitioner', named.id, db);
-    if (whole != null) return whole;
-    final made = bundled['Practitioner/${named.id}'];
-    final person = principal.personId;
-    return made is fhir.Practitioner &&
-        person != null &&
-        _carriesAsOwn(made, person);
-  }
+  Future<bool> isOwn(fhir.Reference? reference) =>
+      _isOwnPractitionerRef(principal, db, bundled, reference);
 
   // The note as this Bundle leaves it, or as held here; none when the
   // reference names a version (see above).
@@ -831,6 +826,292 @@ Future<String?> _copiedFromRefusal(
     }
   }
   return null;
+}
+
+/// Whether [reference] names [principal]'s own Practitioner: one held
+/// here that has always been theirs, or one this Bundle makes for them
+/// that was never anyone's here (a new person's first upload carries both,
+/// in either order; second review, 2026-12-27).
+Future<bool> _isOwnPractitionerRef(
+  Principal principal,
+  FhirAntDb db,
+  Map<String, fhir.Resource?> bundled,
+  fhir.Reference? reference,
+) async {
+  final named = _typedReference(
+    reference?.reference?.valueString ?? '',
+    'Practitioner',
+  );
+  if (named == null || named.version != null) return false;
+  final whole =
+      await wholeHistoryIsOwn(principal, 'Practitioner', named.id, db);
+  if (whole != null) return whole;
+  final made = bundled['Practitioner/${named.id}'];
+  final person = principal.personId;
+  return made is fhir.Practitioner &&
+      person != null &&
+      _carriesAsOwn(made, person);
+}
+
+/// The extension that says why a note is in the state it is: HL7's
+/// event-statusReason (hl7.fhir.uv.extensions.r4 5.4.1, status active,
+/// context includes DocumentReference, valueCodeableConcept: "Captures the
+/// reason for the current state of the resource"). An amended or retracted
+/// note carries it with the reason typed in its text. HL7 EHR-S FM R2.1.1
+/// RI.1.3.2: "The system SHALL provide the ability to tag a Record Entry
+/// as an amendment, a correction of erroneous information and the reason"
+/// (build.fhir.org ehrsfm-ig, read 2026-12-28).
+const noteReasonUrl =
+    'http://hl7.org/fhir/StructureDefinition/event-statusReason';
+
+/// Why [principal] may not store [note], or null (Grey 2026-12-28: notes
+/// are changed only by the person who wrote them). Sources read
+/// 2026-12-28: AHIMA, Amendments in the Electronic Health Record Toolkit
+/// (2012): "lock a record from any further editing once the final
+/// signature has been applied"; "any amendments [to] the content of the
+/// health record must be approved by the provider"; one department (health
+/// information management) unlocks and retracts; "never allow for total
+/// elimination of information". VA Text Integration Utilities manual
+/// (April 2024) p. 73: "Signed notes may not be edited even if there is a
+/// business rule allowing them to be." HL7 EHR-S FM R2.1.1 RI.1.1.2:
+/// "maintain the original and all previously amended versions ... without
+/// alteration". CMS Program Integrity Manual 3.3.2.5: "The date and author
+/// of any amendment ... should be identifiable".
+///
+/// Compared with the note as it last stood here, never with the one sent,
+/// so no one names themselves its author by sending it:
+/// - a new note is the caller's own (their Practitioner among its
+///   authors, and the signer when signed); an administrator may bring in
+///   anyone's (an import);
+/// - a draft (docStatus preliminary or none) is changed only by one of
+///   its authors;
+/// - a signed note (final or amended) is changed only by its signer (the
+///   authenticator, else the authors), only as an amendment: docStatus
+///   amended, status current, the same signer and patient, and a reason
+///   ([noteReasonUrl]);
+/// - the signer, or an administrator (who stands for health information
+///   management here), may mark it entered in error: status and docStatus
+///   both entered-in-error (R4B: status is the modifier, "the codes that
+///   mark the document or reference as not currently valid"; docStatus
+///   entered-in-error "marks that the entire series should not be
+///   considered as valid"), with a reason, its content otherwise word for
+///   word;
+/// - a note marked entered in error is not changed again;
+/// - sending what is held again changes nothing and passes.
+/// Deletes: [deleteRefusal].
+Future<String?> _noteRefusal(
+  Principal principal,
+  fhir.DocumentReference note,
+  FhirAntDb db,
+  Map<String, fhir.Resource?> bundled, {
+  required bool creating,
+}) async {
+  final admin = principal.isSystem;
+  final id = note.id?.valueString;
+  final stood = creating || id == null
+      ? null
+      : await lastStoodAs(db, fhir.R4ResourceType.DocumentReference, id);
+  final before = stood is fhir.DocumentReference ? stood : null;
+  if (before != null && _sameContent(before, note)) return null;
+
+  Future<bool> anyOwn(List<fhir.Reference?> refs) async {
+    for (final r in refs) {
+      if (r != null && await _isOwnPractitionerRef(principal, db, bundled, r)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  Future<bool> signerIsOwn(fhir.DocumentReference d) => d.authenticator != null
+      ? anyOwn([d.authenticator])
+      : anyOwn([...?d.author]);
+
+  final retracting = _isRetracted(note);
+  if (retracting && !_isFullyRetracted(note)) {
+    return 'A note marked entered in error has status and docStatus both '
+        'entered-in-error.';
+  }
+  final reasonMissing =
+      (retracting || note.docStatus?.valueString == 'amended') &&
+          !_hasNewNoteReason(note, before);
+  const reason = ' with a reason of its own ($noteReasonUrl, one, its '
+      'text not the reason the note gave before).';
+
+  if (before == null) {
+    if (admin) return null;
+    if (!await anyOwn([...?note.author])) {
+      return 'A person writes only their own notes: their own Practitioner '
+          'is among its authors.';
+    }
+    if (_isSigned(note) && !await signerIsOwn(note)) {
+      return 'A person signs only as themselves: the authenticator of a '
+          'signed note is their own Practitioner.';
+    }
+    if (reasonMissing) {
+      return 'An amended note, or one marked entered in error, says why,'
+          '$reason';
+    }
+    return null;
+  }
+  if (_isRetracted(before)) {
+    return 'A note marked entered in error is not changed again.';
+  }
+  if (!_isSigned(before)) {
+    if (admin) return null;
+    if (!await anyOwn([...?before.author]) ||
+        !await anyOwn([...?note.author])) {
+      return 'A draft note is changed only by its author.';
+    }
+    if (_isSigned(note) && !await signerIsOwn(note)) {
+      return 'A person signs only as themselves: the authenticator of a '
+          'signed note is their own Practitioner.';
+    }
+    if (reasonMissing) {
+      return 'A note marked entered in error says why,$reason';
+    }
+    return null;
+  }
+  // Signed.
+  if (retracting) {
+    if (!admin && !await signerIsOwn(before)) {
+      return 'A signed note is marked entered in error only by its signer '
+          'or an administrator.';
+    }
+    if (reasonMissing) {
+      return 'A note marked entered in error says why,$reason';
+    }
+    if (!_sameApartFromStatus(before, note)) {
+      return 'Marking a note entered in error changes only its status, '
+          'docStatus and reason; its words stay as signed.';
+    }
+    return null;
+  }
+  if (admin || !await signerIsOwn(before)) {
+    return 'A signed note is changed only by its signer, as an amendment; '
+        'an administrator may mark it entered in error.';
+  }
+  if (note.docStatus?.valueString != 'amended' ||
+      note.status.valueString != 'current') {
+    return 'A change to a signed note is an amendment: docStatus amended, '
+        'status current.';
+  }
+  if (_signerKey(note) != _signerKey(before)) {
+    return 'An amended note keeps its signer.';
+  }
+  if (note.subject?.reference?.valueString !=
+      before.subject?.reference?.valueString) {
+    return 'An amended note stays about the same patient; a note on the '
+        'wrong patient is marked entered in error and written again.';
+  }
+  if (reasonMissing) return 'An amended note says why,$reason';
+  return null;
+}
+
+/// Why [principal] may not delete [type]/[id], or null. A signed note
+/// (docStatus final, amended or entered-in-error, or status
+/// entered-in-error) is never deleted, by anyone but a server sending up
+/// the records it keeps: it is marked entered in error instead (AHIMA
+/// 2012 toolkit: "It is recommended that system functionality never allow
+/// for total elimination of information"; "Many EHRs do not allow for a
+/// total deletion of information, but rather use the retraction method").
+/// A draft is deleted by one of its authors or an administrator.
+Future<String?> deleteRefusal(
+  Principal? principal,
+  String type,
+  String id,
+  FhirAntDb db,
+) async {
+  if (principal == null || type != 'DocumentReference') return null;
+  if (_relaysRecords(principal)) return null;
+  final held = await db.getResource(fhir.R4ResourceType.DocumentReference, id);
+  if (held is! fhir.DocumentReference) return null;
+  if (_isSigned(held) || _isRetracted(held)) {
+    return 'A signed note is never deleted; its signer marks it entered in '
+        'error instead.';
+  }
+  if (principal.isSystem) return null;
+  for (final r in [...?held.author]) {
+    if (await _isOwnPractitionerRef(principal, db, const {}, r)) return null;
+  }
+  return 'A draft note is deleted only by its author.';
+}
+
+bool _isSigned(fhir.DocumentReference d) {
+  final s = d.docStatus?.valueString;
+  return s == 'final' || s == 'amended';
+}
+
+bool _isRetracted(fhir.DocumentReference d) =>
+    d.status.valueString == 'entered-in-error' ||
+    d.docStatus?.valueString == 'entered-in-error';
+
+bool _isFullyRetracted(fhir.DocumentReference d) =>
+    d.status.valueString == 'entered-in-error' &&
+    d.docStatus?.valueString == 'entered-in-error';
+
+/// The reason [d] gives ([noteReasonUrl], its text), or null when it
+/// gives none, a blank one, or more than one (the extension is 0..1).
+String? _noteReason(fhir.DocumentReference? d) {
+  final extensions = d?.toJson()['extension'];
+  if (extensions is! List) return null;
+  final reasons = [
+    for (final e in extensions)
+      if (e is Map && e['url'] == noteReasonUrl) e,
+  ];
+  if (reasons.length != 1) return null;
+  final text = (reasons.single['valueCodeableConcept'] as Map?)?['text'];
+  return text is String && text.trim().isNotEmpty ? text.trim() : null;
+}
+
+/// Whether [note] gives a reason of its own: one, not blank, and not the
+/// reason [before] gave. An editor that copies the stored note keeps its
+/// reason, so a later change would pass on the old one (Scarab security's
+/// review, 2026-12-28); the cost is that the same reason cannot be given
+/// twice in a row.
+bool _hasNewNoteReason(
+  fhir.DocumentReference note,
+  fhir.DocumentReference? before,
+) {
+  final reason = _noteReason(note);
+  return reason != null && reason != _noteReason(before);
+}
+
+/// The signer as references, sorted: the authenticator, else the authors.
+String _signerKey(fhir.DocumentReference d) {
+  final refs = d.authenticator != null
+      ? [d.authenticator!.reference?.valueString]
+      : [
+          for (final a in d.author ?? <fhir.Reference>[])
+            a.reference?.valueString,
+        ];
+  return (refs.map((r) => r ?? '').toList()..sort()).join('|');
+}
+
+/// [_sameContent], leaving out status, docStatus and [noteReasonUrl] too.
+bool _sameApartFromStatus(fhir.DocumentReference a, fhir.DocumentReference b) {
+  fhir.Resource strip(fhir.DocumentReference d) {
+    final json = d.toJson()
+      ..remove('status')
+      ..remove('docStatus');
+    final extensions = json['extension'];
+    if (extensions is List) {
+      final rest = [
+        for (final e in extensions)
+          if (!(e is Map && e['url'] == noteReasonUrl)) e,
+      ];
+      if (rest.isEmpty) {
+        json.remove('extension');
+      } else {
+        json['extension'] = rest;
+      }
+    }
+    // status is required; one value for both sides.
+    json['status'] = 'current';
+    return fhir.DocumentReference.fromJson(json);
+  }
+
+  return _sameContent(strip(a), strip(b));
 }
 
 Future<bool> _anyOwn(

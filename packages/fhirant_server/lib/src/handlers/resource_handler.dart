@@ -1784,6 +1784,13 @@ Future<Response> deleteResourceHandler(
     );
     if (lookup is! StoredFound) return lookupRefusal(lookup);
     final type = lookup.type;
+    final deleteRefused = await deleteRefusal(
+      Principal.of(request),
+      resourceType,
+      id,
+      dbInterface,
+    );
+    if (deleteRefused != null) return forbidden(deleteRefused);
 
     // Conditional delete: If-Match header, checked inside the delete's
     // transaction (FhirAntDb.deleteResource, ifMatchVersion).
@@ -2153,6 +2160,17 @@ Future<Response> conditionalDeleteHandler(
         ).toJsonString(),
         headers: {'Content-Type': 'application/json'},
       );
+    }
+
+    // Every match is checked first, so one refused deletes none.
+    for (final resource in results) {
+      final refused = await deleteRefusal(
+        Principal.of(request),
+        resourceType,
+        resource.id?.valueString ?? '',
+        dbInterface,
+      );
+      if (refused != null) return forbidden(refused);
     }
 
     // Delete all matching resources, together or not at all.
