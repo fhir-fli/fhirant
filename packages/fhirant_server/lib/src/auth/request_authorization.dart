@@ -954,6 +954,20 @@ Future<String?> _noteRefusal(
     }
     return null;
   }
+  // Tags, security labels and profiles only: infrastructure, not what the
+  // note says. R4B Meta.tag and Meta.security (StructureDefinition-Meta,
+  // hl7.fhir.r4b.core 4.3.0, read 2026-12-28): "The tags can be updated
+  // without changing the stated version of the resource"; "The security
+  // labels can be updated without changing the stated version of the
+  // resource". On a signed note, or one marked entered in error, its signer
+  // or an administrator changes them ($meta-add, $meta-delete), without an
+  // amendment.
+  if ((_isSigned(before) || _isRetracted(before)) &&
+      _sameApartFromLabels(before, note)) {
+    if (admin || await signerIsOwn(before)) return null;
+    return 'The tags and security labels of a signed note are changed only '
+        'by its signer or an administrator.';
+  }
   if (_isRetracted(before)) {
     return 'A note marked entered in error is not changed again.';
   }
@@ -996,8 +1010,10 @@ Future<String?> _noteRefusal(
     return 'A change to a signed note is an amendment: docStatus amended, '
         'status current.';
   }
-  if (_signerKey(note) != _signerKey(before)) {
-    return 'An amended note keeps its signer.';
+  if (_signerKey(note) != _signerKey(before) ||
+      _authorsKey(note) != _authorsKey(before)) {
+    return 'An amended note keeps its signer and its authors; who amended '
+        'it is kept with the version.';
   }
   if (note.subject?.reference?.valueString !=
       before.subject?.reference?.valueString) {
@@ -1035,6 +1051,26 @@ Future<String?> deleteRefusal(
     if (await _isOwnPractitionerRef(principal, db, const {}, r)) return null;
   }
   return 'A draft note is deleted only by its author.';
+}
+
+/// Why a restore may not write [resource], or null. A signed note, or one
+/// marked entered in error, already held is not overwritten with other
+/// content: only its signer changes it, by an amendment with a reason
+/// (Grey 2026-12-28). HL7 EHR-S FM R2.1.1 RI.1.1.2#02 (build.fhir.org
+/// ehrsfm-ig, read 2026-12-28, verbatim): "The system SHALL maintain the
+/// original and all previously amended versions of the Record Entry,
+/// retaining each version instance without alteration." The same content
+/// restores.
+Future<String?> restoreRefusal(fhir.Resource resource, FhirAntDb db) async {
+  if (resource is! fhir.DocumentReference) return null;
+  final id = resource.id?.valueString;
+  if (id == null) return null;
+  final held = await db.getResource(fhir.R4ResourceType.DocumentReference, id);
+  if (held is! fhir.DocumentReference) return null;
+  if (!_isSigned(held) && !_isRetracted(held)) return null;
+  if (_sameContent(held, resource)) return null;
+  return 'A signed note held here is not overwritten by a restore; its '
+      'signer amends it.';
 }
 
 bool _isSigned(fhir.DocumentReference d) {
@@ -1086,6 +1122,29 @@ String _signerKey(fhir.DocumentReference d) {
             a.reference?.valueString,
         ];
   return (refs.map((r) => r ?? '').toList()..sort()).join('|');
+}
+
+/// [d]'s authors, in any order, each as written.
+String _authorsKey(fhir.DocumentReference d) => ([
+      for (final a in d.author ?? <fhir.Reference>[]) jsonEncode(a.toJson()),
+    ]..sort())
+        .join('|');
+
+/// [_sameContent], leaving out meta.tag, meta.security and meta.profile.
+bool _sameApartFromLabels(fhir.Resource a, fhir.Resource b) {
+  fhir.Resource strip(fhir.Resource r) {
+    final json = r.toJson();
+    final meta = json['meta'];
+    if (meta is Map) {
+      json['meta'] = Map<String, dynamic>.of(meta.cast<String, dynamic>())
+        ..remove('tag')
+        ..remove('security')
+        ..remove('profile');
+    }
+    return fhir.Resource.fromJson(json);
+  }
+
+  return _sameContent(strip(a), strip(b));
 }
 
 /// [_sameContent], leaving out status, docStatus and [noteReasonUrl] too.

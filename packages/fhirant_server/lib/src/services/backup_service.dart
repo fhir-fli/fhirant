@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
+import 'package:fhirant_server/src/auth/request_authorization.dart'
+    show restoreRefusal;
 import 'package:fhirant_server/src/services/file_scanner.dart';
 import 'package:fhirant_server/src/utils/backup_crypto.dart';
 import 'package:fhirant_server/src/utils/file_refusal.dart';
@@ -302,7 +304,8 @@ class BackupService {
     for (final entry in entries) {
       final resource = entry.resource;
       if (resource == null) continue;
-      final why = await _refusal(scanner, resource);
+      final why = await restoreRefusal(resource, db) ??
+          await _refusal(scanner, resource);
       if (why == null) continue;
       refused.add(entry);
       failures.add('Left out ${_key(resource)}: $why');

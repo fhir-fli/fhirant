@@ -453,7 +453,8 @@ Future<Response> syncUpHandler(
   // on another. A refusal again keeps the first answer.
   for (var more = wroteAlone; more && notYours.isNotEmpty;) {
     more = false;
-    for (final MapEntry(key: i, value: plan) in [...notYours.entries]) {
+    for (final i in [...notYours.keys]) {
+      final plan = notYours[i]!;
       final outcome =
           await _write(db, client, [plan], now, overDeletes: stampsTrusted);
       if (outcome.refusal != null) continue;

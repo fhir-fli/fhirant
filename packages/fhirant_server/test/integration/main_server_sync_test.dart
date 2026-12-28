@@ -389,7 +389,7 @@ void main() {
         'status': 'current',
         'docStatus': 'final',
         'subject': {
-          'reference': 'Patient/a8f59b39-fd98-51c1-98cc-09c3315fbad8'
+          'reference': 'Patient/a8f59b39-fd98-51c1-98cc-09c3315fbad8',
         },
         'author': [
           {'reference': 'Practitioner/amina'},
@@ -455,16 +455,20 @@ void main() {
         for (final w in job.report.waiting)
           if (html.contains(w.split(':').first)) w,
       ],
-      allOf(hasLength(5),
-          everyElement(endsWith('the level above refused it (422)'))),
+      allOf(
+        hasLength(5),
+        everyElement(endsWith('the level above refused it (422)')),
+      ),
     );
     expect(
       [
         for (final w in job.report.waiting)
           if (othersNotes.contains(w.split(':').first)) w,
       ],
-      allOf(hasLength(7),
-          everyElement(contains('A person writes only their own notes'))),
+      allOf(
+        hasLength(7),
+        everyElement(contains('A person writes only their own notes')),
+      ),
     );
     final missing = [
       for (final r in records)

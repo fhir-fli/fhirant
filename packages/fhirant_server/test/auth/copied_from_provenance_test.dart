@@ -201,8 +201,11 @@ void main() {
       // docStatus both (_noteRefusal).
       (
         'wrong',
-        note('wrong',
-            status: 'entered-in-error', docStatus: 'entered-in-error'),
+        note(
+          'wrong',
+          status: 'entered-in-error',
+          docStatus: 'entered-in-error',
+        ),
       ),
       ('amended', note('amended', docStatus: 'amended')),
       ('signedForMe', note('signedForMe', author: 'them', authenticator: 'me')),

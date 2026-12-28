@@ -379,4 +379,97 @@ void main() {
       );
     });
   });
+
+  group('tags and security labels on a signed note', () {
+    Map<String, dynamic> label(String code) => {
+          'resourceType': 'Parameters',
+          'parameter': [
+            {
+              'name': 'meta',
+              'valueMeta': {
+                'security': [
+                  {
+                    'system':
+                        'http://terminology.hl7.org/CodeSystem/v3-Confidentiality',
+                    'code': code,
+                  },
+                ],
+              },
+            },
+          ],
+        };
+
+    test(r'its signer or an administrator changes them ($meta-add)', () async {
+      expect(
+        (await send(
+          'POST',
+          r'/DocumentReference/signed/$meta-add',
+          me,
+          label('R'),
+        ))
+            .$1,
+        200,
+      );
+      expect(
+        (await send(
+          'POST',
+          r'/DocumentReference/signed/$meta-delete',
+          admin,
+          label('R'),
+        ))
+            .$1,
+        200,
+      );
+    });
+
+    test('nobody else does', () async {
+      expect(
+        (await send(
+          'POST',
+          r'/DocumentReference/signed/$meta-add',
+          them,
+          label('R'),
+        ))
+            .$1,
+        403,
+      );
+    });
+
+    test('a label with other changes is still an amendment', () async {
+      final body = note('signed', words: 'Changed')
+        ..['meta'] = {
+          'tag': [
+            {'system': 'http://example.org', 'code': 'x'},
+          ],
+        };
+      expect(await put(body, me), 403);
+    });
+  });
+
+  test('an amendment keeps the authors when someone else signed', () async {
+    expect(
+      await put(
+        note('cosigned', author: 'them', authenticator: 'me'),
+        admin,
+      ),
+      201,
+    );
+    final changed = note(
+      'cosigned',
+      authenticator: 'me',
+      docStatus: 'amended',
+      reason: 'Corrected',
+      words: 'Corrected',
+    );
+    expect(await put(changed, me), 403);
+    final kept = note(
+      'cosigned',
+      author: 'them',
+      authenticator: 'me',
+      docStatus: 'amended',
+      reason: 'Corrected',
+      words: 'Corrected',
+    );
+    expect(await put(kept, me), 200);
+  });
 }
