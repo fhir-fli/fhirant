@@ -36,7 +36,9 @@ library;
 ///   CoverageEligibilityRequest, CoverageEligibilityResponse,
 ///   EnrollmentRequest, ExplanationOfBenefit, Invoice (RBAC Table 8,
 ///   PAD-012);
-/// - Provenance: the record of who saved what;
+/// - Provenance: the record of who saved what; a clinician creates one
+///   kind only, the notes they copied text from ([clinicianScopes],
+///   storeRefusal);
 /// - Person: links one person's records together (the master patient
 ///   index, RBAC PAD-021);
 /// - Appointment, AppointmentResponse, Schedule: booking (RBAC scheduling
@@ -100,12 +102,20 @@ const ownStaffTypes = ['Practitioner', 'PractitionerRole'];
 
 /// A clinician: reads and searches every record; creates, changes and
 /// deletes [clinicianWriteTypes]; registers and corrects patients but does
-/// not delete them; writes their own staff records.
+/// not delete them; writes their own staff records; creates the record of
+/// the notes they copied from when they sign their own note.
 final List<String> clinicianScopes = List.unmodifiable([
   'user/*.rs',
   for (final type in clinicianWriteTypes) 'user/$type.cud',
   'user/Patient.cu',
   for (final type in ownStaffTypes) 'user/$type.cu',
+  // The record of the notes copied from, made when they sign their own
+  // note; storeRefusal lets no other Provenance through, and none that is
+  // held already changed (Grey 2026-12-27). `u` because a phone sends
+  // what it saved up as PUTs (a history Bundle), and SMART App Launch 2.2
+  // scopes: "some servers allow for an update operation to create a new
+  // instance, and this is allowed by the update scope".
+  'user/Provenance.cu',
 ]);
 
 /// The record types that hold no one's personal data, which registration

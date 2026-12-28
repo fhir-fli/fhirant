@@ -170,6 +170,12 @@ Future<Response> _processTransaction(
               .compareTo(_methodRank(bundle.entry![b].request!.method));
           return byMethod != 0 ? byMethod : a.compareTo(b);
         }));
+  final bundled = _bundledResources(
+    bundle.entry!,
+    assignedIds,
+    urnMap,
+    order,
+  );
   final resultByIndex = List<fhir.BundleEntry?>.filled(
     bundle.entry!.length,
     null,
@@ -268,6 +274,7 @@ Future<Response> _processTransaction(
             transaction: true,
             fileScanner: fileScanner,
             held: held,
+            bundled: bundled,
             context: request.context,
           );
           if (operation != null) record(i, operation);
@@ -781,6 +788,55 @@ Map<int, String> _assignPostIds(List<fhir.BundleEntry> entries) {
   return ids;
 }
 
+/// What a transaction or history Bundle makes of each record it writes,
+/// keyed `Type/id`, as the last entry in [order] to write it leaves it: a
+/// POST's resource under the id [assignedIds] gave it, a PUT's under its
+/// URL, a DELETE as null; urn:uuid references resolved through [urnMap].
+/// A conditional create, a conditional URL or a PATCH is left out, its
+/// record read from the store: a PATCH's result is not known before it
+/// runs, so a note patched in the same Bundle is checked as held (the
+/// same end state two requests reach). storeRefusal reads it so a record
+/// checked against another sees that one as the Bundle leaves it
+/// (copied-from Provenance and its note, request_authorization.dart).
+Map<String, fhir.Resource?> _bundledResources(
+  List<fhir.BundleEntry> entries,
+  Map<int, String> assignedIds,
+  Map<String, String> urnMap,
+  List<int> order,
+) {
+  final out = <String, fhir.Resource?>{};
+  fhir.Resource resolved(fhir.Resource r, String id) => fhir.Resource.fromJson(
+        urnMap.isEmpty ? r.toJson() : _resolveUrnReferences(r.toJson(), urnMap),
+      ).copyWith(id: id.toFhirId);
+  for (final i in order) {
+    final entry = entries[i];
+    final resource = entry.resource;
+    final url = entry.request!.url.toString();
+    // As the entry is processed: empty segments dropped ([_pathOf]), so
+    // `/DocumentReference/x/` is DocumentReference/x (second review,
+    // 2026-12-27).
+    final parts = _pathOf(url);
+    final plain = !url.contains('?') && parts.length == 2;
+    final key = parts.join('/');
+    switch (entry.request!.method) {
+      // A conditional create that matches writes nothing (http.html), so
+      // its body is not what the Bundle leaves (review, 2026-12-27).
+      case fhir.HTTPVerb.pOST when entry.request!.ifNoneExist == null:
+        final id = assignedIds[i];
+        if (id != null && resource != null) {
+          out['${resource.resourceTypeString}/$id'] = resolved(resource, id);
+        }
+      case fhir.HTTPVerb.pUT when plain && resource != null:
+        out[key] = resolved(resource, parts[1]);
+      case fhir.HTTPVerb.dELETE when plain:
+        out[key] = null;
+      default:
+        break;
+    }
+  }
+  return out;
+}
+
 /// The map of urn:uuid → ResourceType/id for every POST entry, complete
 /// before processing starts, from the ids [_assignPostIds] gave them.
 Map<String, String> _buildUrnUuidMap(
@@ -1123,6 +1179,7 @@ Future<_BundleOperation?> _processBundleEntry(
   FileScanner? fileScanner,
   _HeldCreates? held,
   Map<String, Object> context = const {},
+  Map<String, fhir.Resource?> bundled = const {},
 }) async {
   final req = entry.request!;
   final method = req.method;
@@ -1388,6 +1445,7 @@ Future<_BundleOperation?> _processBundleEntry(
         entryIndex,
         dbInterface,
         creating: true,
+        bundled: bundled,
       );
       await _requireBodyInCompartment(
         createPatient,
@@ -1556,6 +1614,7 @@ Future<_BundleOperation?> _processBundleEntry(
         principal,
         entryIndex,
         dbInterface,
+        bundled: bundled,
       );
       await _requireBodyInCompartment(
         updatePatient,
@@ -1701,6 +1760,7 @@ Future<_BundleOperation?> _processBundleEntry(
         principal,
         entryIndex,
         dbInterface,
+        bundled: bundled,
       );
       final fhir.Resource patchSaved;
       try {
@@ -2047,12 +2107,14 @@ Future<fhir.Resource> _activated(
   int entryIndex,
   FhirAntDb dbInterface, {
   bool creating = false,
+  Map<String, fhir.Resource?> bundled = const {},
 }) async {
   final refused = await storeRefusal(
     principal,
     resource,
     db: dbInterface,
     creating: creating,
+    bundled: bundled,
   );
   if (refused != null) {
     throw await _refusalOf(refused, entryIndex);

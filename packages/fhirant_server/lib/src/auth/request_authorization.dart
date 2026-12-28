@@ -428,15 +428,28 @@ bool mayWatchAsDevice(Principal principal, String method, String path) {
 /// [creating] is true for a create: an account that may not create
 /// Subscriptions creates its own live-update one and nothing else
 /// ([mayCreateOwnLiveSubscription]).
+///
+/// [bundled]: what a transaction or history Bundle being applied makes of
+/// each record it writes, keyed `Type/id` (a DELETE: null), so a record
+/// checked against another one sees it as the Bundle leaves it, whatever
+/// the entries' order (R4B http.html: "The outcome of processing the
+/// transaction SHALL NOT depend on the order of the resources in the
+/// transaction").
 Future<Response?> storeRefusal(
   Principal? principal,
   fhir.Resource resource, {
   required FhirAntDb db,
   bool creating = false,
+  Map<String, fhir.Resource?> bundled = const {},
 }) async {
   if (principal == null) return null;
-  final records =
-      await _recordRefusal(principal, resource, db, creating: creating);
+  final records = await _recordRefusal(
+    principal,
+    resource,
+    db,
+    creating: creating,
+    bundled: bundled,
+  );
   if (records != null) return forbidden(records);
   if (resource is fhir.AuditEvent) {
     final refused = auditFeedRefusal(principal, resource);
@@ -526,8 +539,9 @@ Future<String?> _recordRefusal(
   fhir.Resource resource,
   FhirAntDb db, {
   required bool creating,
+  Map<String, fhir.Resource?> bundled = const {},
 }) async {
-  if (principal.isSystem) return null;
+  if (principal.isSystem || _relaysRecords(principal)) return null;
   final id = resource.id?.valueString;
   Future<fhir.Resource?> stored(fhir.R4ResourceType type) async =>
       creating || id == null ? null : db.getResource(type, id);
@@ -633,10 +647,247 @@ Future<String?> _recordRefusal(
             "whose practitioner is their own Practitioner; anyone else's is "
             "an administrator's to change.";
       }
+    case fhir.Provenance():
+      return _copiedFromRefusal(
+        principal,
+        resource,
+        db,
+        bundled,
+        creating: creating,
+      );
     default:
       return null;
   }
   return null;
+}
+
+/// Whether [principal] is a server sending up the records it keeps: a
+/// device whose registration has "Keeps this server's records" ticked
+/// ([keepsRecords]), as the main server is at the cloud server
+/// (MainServerSync.scopes). The rules above are about the person who
+/// saves; that person's save was checked where they made it, and the
+/// record travels as they left it. A phone is registered for its access
+/// log alone (device_join.dart, deviceJoinScopes) and sends records up as
+/// the person, so these rules hold for it. Sending up was refused for a
+/// staff record and any Provenance (sync_chain_test, review of the
+/// copied-from change, 2026-12-27).
+bool _relaysRecords(Principal principal) =>
+    principal.role == deviceRole && keepsRecords(principal.scopes);
+
+/// The agent type of the one who signs a note, as a copied-from record
+/// names them: provenance-participant-type `author` ("An agent that
+/// originates, or significant changes to, the entity"; R4B binds
+/// Provenance.agent.type to ValueSet/provenance-agent-type, which takes
+/// this whole code system; read 2026-12-27).
+const _participantTypeSystem =
+    'http://terminology.hl7.org/CodeSystem/provenance-participant-type';
+
+/// Why [principal], who is not system authority, may not store
+/// [provenance], or null. Such a person writes one kind of Provenance:
+/// when they sign their own note, the record of the notes they copied
+/// text from (Grey 2026-12-27; Tsou et al. 2017, PMID 28074211,
+/// recommendation 2: "Ensure the provenance of copy and paste material is
+/// readily available"). Made once: clinicians change and delete none
+/// (role_scopes.dart grants `cu`, `u` for the PUT a phone sends it up
+/// in; a change to one held is refused below).
+/// - every target is a DocumentReference that is signed (docStatus final
+///   or amended, R4B CompositionStatus), not entered in error, whose
+///   author or authenticator is the caller's own Practitioner, and all
+///   about one patient;
+/// - one agent: the caller's own Practitioner, of type `author`, acting
+///   for no one else (no onBehalfOf);
+/// - at least one entity, each `quotation` (R4B provenance-entity-role:
+///   "The repeat of (some or all of) an entity, such as text or image, by
+///   someone who might or might not be its original author"), naming a
+///   DocumentReference about the same patient, with no agents of its own.
+///
+/// No reference names a version (`.../_history/n`). Each server numbers
+/// its own versions (fhir_db assigns versionId on every save; sync keeps
+/// a pair of numbers per version, sync_job.dart setSyncPair) and sync
+/// does not rewrite a version inside a reference, so a phone's version 2
+/// is another version on the main server: checked against it, a signed
+/// note read as a draft and was refused on every sync, or a source
+/// matched text that was not copied (second review, 2026-12-27). Refused
+/// until sync carries a version reference across.
+Future<String?> _copiedFromRefusal(
+  Principal principal,
+  fhir.Provenance provenance,
+  FhirAntDb db,
+  Map<String, fhir.Resource?> bundled, {
+  required bool creating,
+}) async {
+  const only = 'A clinician saves one kind of Provenance: the record of the '
+      'notes they copied text from, made when they sign their own note. ';
+  // Made once, never changed. A phone sends what it saved up as a history
+  // Bundle, every entry a PUT (bundle_handler.dart), so a PUT that makes a
+  // new one is a create; one that would change a Provenance held here,
+  // or make again one that was deleted, is refused, and sending the same
+  // one again changes nothing and passes.
+  final id = provenance.id?.valueString;
+  if (!creating && id != null) {
+    final history = await db.getHistory(fhir.R4ResourceType.Provenance, id);
+    if (history.isNotEmpty) {
+      final held = history.first;
+      final stood = held.deleted ? null : held.resource;
+      if (stood == null || !_sameContent(stood, provenance)) {
+        return '${only}It is made once and never changed or made again.';
+      }
+    }
+  }
+  // Their Practitioner as held here, or one this Bundle makes for them
+  // that was never anyone's here (a new person's first upload carries
+  // both, in either order; second review, 2026-12-27).
+  Future<bool> isOwn(fhir.Reference? reference) async {
+    final named = _typedReference(
+      reference?.reference?.valueString ?? '',
+      'Practitioner',
+    );
+    if (named == null || named.version != null) return false;
+    final whole =
+        await wholeHistoryIsOwn(principal, 'Practitioner', named.id, db);
+    if (whole != null) return whole;
+    final made = bundled['Practitioner/${named.id}'];
+    final person = principal.personId;
+    return made is fhir.Practitioner &&
+        person != null &&
+        _carriesAsOwn(made, person);
+  }
+
+  // The note as this Bundle leaves it, or as held here; none when the
+  // reference names a version (see above).
+  Future<fhir.DocumentReference?> note(String id, String? version) async {
+    if (version != null) return null;
+    final key = 'DocumentReference/$id';
+    final r = bundled.containsKey(key)
+        ? bundled[key]
+        : await db.getResource(fhir.R4ResourceType.DocumentReference, id);
+    return r is fhir.DocumentReference ? r : null;
+  }
+
+  String? subjectOf(fhir.DocumentReference n) =>
+      _typedReference(n.subject?.reference?.valueString ?? '', 'Patient')?.id;
+
+  if (provenance.target.isEmpty) {
+    return '${only}Its target is the signed note.';
+  }
+  String? patient;
+  for (final target in provenance.target) {
+    final named = _typedReference(
+      target.reference?.valueString ?? '',
+      'DocumentReference',
+    );
+    final signed = named == null ? null : await note(named.id, named.version);
+    final docStatus = signed?.docStatus?.valueString;
+    if (signed == null ||
+        (docStatus != 'final' && docStatus != 'amended') ||
+        signed.status.valueString == 'entered-in-error' ||
+        !(await _anyOwn([...?signed.author, signed.authenticator], isOwn))) {
+      return '${only}Its target is the signed note (DocumentReference, '
+          'docStatus final or amended) whose author or authenticator is '
+          'your own Practitioner.';
+    }
+    final about = subjectOf(signed);
+    if (about == null || (patient != null && about != patient)) {
+      return '${only}Its target notes are about one patient.';
+    }
+    patient = about;
+  }
+  final agents = provenance.agent;
+  final agent = agents.length == 1 ? agents.single : null;
+  if (agent == null ||
+      agent.onBehalfOf != null ||
+      !(agent.type?.coding ?? const <fhir.Coding>[]).any(
+        (c) =>
+            c.system?.valueString == _participantTypeSystem &&
+            c.code?.valueString == 'author',
+      ) ||
+      !await isOwn(agent.who)) {
+    return '${only}It names one agent: your own Practitioner, type author '
+        '($_participantTypeSystem), acting for no one else.';
+  }
+  // R4B Provenance.signature.who: "The signer should match a
+  // Provenance.agent" (profiles-resources.json); here, the one agent.
+  for (final signature in provenance.signature ?? const <fhir.Signature>[]) {
+    if (signature.onBehalfOf != null || !await isOwn(signature.who)) {
+      return '${only}A signature on it is your own, for no one else.';
+    }
+  }
+  final entities = provenance.entity ?? const <fhir.ProvenanceEntity>[];
+  if (entities.isEmpty) {
+    return '${only}It names the notes the text was copied from.';
+  }
+  for (final entity in entities) {
+    final named = _typedReference(
+      entity.what.reference?.valueString ?? '',
+      'DocumentReference',
+    );
+    final source = named == null ? null : await note(named.id, named.version);
+    if (entity.role.valueString != 'quotation' ||
+        (entity.agent?.isNotEmpty ?? false) ||
+        source == null ||
+        subjectOf(source) != patient) {
+      return '${only}Each source is a note (DocumentReference) about the '
+          'same patient, role quotation, with no agents of its own.';
+    }
+  }
+  return null;
+}
+
+Future<bool> _anyOwn(
+  List<fhir.Reference?> references,
+  Future<bool> Function(fhir.Reference?) isOwn,
+) async {
+  for (final r in references) {
+    if (r != null && await isOwn(r)) return true;
+  }
+  return false;
+}
+
+/// The id and version a relative reference to a [type] on this server
+/// names, `[type]/[id]` or `[type]/[id]/_history/[vid]`; null for anything
+/// else. R4B references.html: an absolute URL "resolves to the location
+/// where the resource is found", another server for all this one knows,
+/// so only a relative reference names a record held here (a base before
+/// it was taken as local: review of the copied-from change, 2026-12-27).
+({String id, String? version})? _typedReference(
+  String reference,
+  String type,
+) {
+  final parts = reference.split('/');
+  if (parts.first != type || parts.length < 2 || parts[1].isEmpty) {
+    return null;
+  }
+  if (parts.length == 2) return (id: parts[1], version: null);
+  if (parts.length == 4 && parts[2] == '_history' && parts[3].isNotEmpty) {
+    return (id: parts[1], version: parts[3]);
+  }
+  return null;
+}
+
+/// Whether [a] and [b] hold the same content, leaving out what the server
+/// writes: meta.versionId, meta.lastUpdated and the local-save extensions
+/// (local_save.dart). Everything else counts, meta.source, a label or tag
+/// ($meta-add) and any other extension included (second review,
+/// 2026-12-27: source and other extensions were left out, so a change to
+/// them passed).
+bool _sameContent(fhir.Resource a, fhir.Resource b) {
+  Object? content(fhir.Resource r) {
+    final json = withoutLocalSave(r.toJson());
+    final meta = json['meta'];
+    if (meta is Map) {
+      final rest = Map<String, dynamic>.of(meta.cast<String, dynamic>())
+        ..remove('versionId')
+        ..remove('lastUpdated');
+      if (rest.isEmpty) {
+        json.remove('meta');
+      } else {
+        json['meta'] = rest;
+      }
+    }
+    return _canonical(json);
+  }
+
+  return jsonEncode(content(a)) == jsonEncode(content(b));
 }
 
 /// Each of [patient]'s links, whole, as canonical JSON: every element and
