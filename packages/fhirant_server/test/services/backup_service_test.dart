@@ -342,6 +342,21 @@ void main() {
       );
     });
 
+    test('signed by one entry of a backup, is held by the next', () async {
+      final result = await restore([
+        note('draft', 'final', 'First.'),
+        note('draft', 'final', 'Second.'),
+      ]);
+      expect(result.saved, 1);
+      expect(result.failures.single, contains('not overwritten by a restore'));
+      expect(
+        textOf(
+          await db.getResource(fhir.R4ResourceType.DocumentReference, 'draft'),
+        ),
+        'First.',
+      );
+    });
+
     test('restores with the same content, and a draft restores', () async {
       final result = await restore([
         note('signed', 'final', 'Seen on rounds.'),

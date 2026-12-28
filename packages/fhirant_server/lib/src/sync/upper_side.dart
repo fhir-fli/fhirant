@@ -371,96 +371,109 @@ Future<Response> syncUpHandler(
       (await _write(db, client, toWrite, now, overDeletes: stampsTrusted))
               .refusal ==
           null;
+  // One record's writes in a Bundle of their own: a record changed here
+  // between the read and the write (412) is read and settled once more,
+  // and a version this server cannot store is left out. Returns the plan,
+  // answered when refused, and the refusal's status.
+  Future<(_Plan, int?)> alone(String key, _Plan first) async {
+    var plan = first;
+    var history = histories[key]!;
+    var at = now;
+    var outcome =
+        await _write(db, client, [plan], now, overDeletes: stampsTrusted);
+    if (outcome.status == 412) {
+      // Changed here meanwhile: read it again and settle once more.
+      history = (await _histories(client, [key]))[key]!;
+      tombstones[key] = (await tombstoneMetas(db, [key]))[key] ?? {};
+      // Who saved and deleted what here, as read again: a save or delete
+      // made here meanwhile is among it.
+      savers[key] = (await db.versionSavers([key]))[key] ?? {};
+      if (history.versions case final v? when v.isNotEmpty && v.last.deleted) {
+        deleters[key] = await deletersOf(db, key, savers[key]);
+      }
+      at = clock();
+      plan = settle(key, history, at);
+      if (plan.result == null) {
+        outcome =
+            await _write(db, client, [plan], now, overDeletes: stampsTrusted);
+      }
+    }
+    // A version this server cannot store (fhirant#194; Grey 2026-12-19:
+    // "don't save invalid resources") is left out and the rest written,
+    // as CouchDB replication stores no intermediate body and DHIS2's
+    // Android SDK sends the corrected object. Not the newest: that is
+    // the record as it stands, and the record is refused.
+    //
+    // The rest is settled again without it: each version holds every
+    // change before it, so the record ends as the newest sent, and the
+    // values that lost are those to the versions kept (review
+    // 2026-12-19: a value the left-out version replaced was listed as
+    // lost to it, a value never stored).
+    final leftOut = <int>{};
+    while (plan.result == null &&
+        outcome.refusal != null &&
+        _cannotStore(outcome.status)) {
+      final bad = plan.writeOfEntry(outcome.entry);
+      if (bad == null || bad == plan.writes.length - 1) break;
+      FhirantLogging().logInfo(
+        '\$sync-up $key: left out version ${bad + 1} of '
+        '${plan.writes.length} sent: ${outcome.refusal}',
+      );
+      // The newest version sent, as kept here, is what the lower side
+      // builds on next (`sentAs`): without it the record is refused.
+      if (plan.isSentAs(bad)) break;
+      leftOut.add(plan.sentIndexOf(bad));
+      // Settled again without it: the next version is compared with the
+      // one before the left-out one, so it carries the left-out one's
+      // other changes, and what is written and what is listed as lost
+      // agree (review 2026-12-20: the writes of the first settling with
+      // the second's clashes listed a value as kept that was not).
+      plan = settle(key, history, at, leaveOut: leftOut);
+      if (plan.result != null) break;
+      outcome =
+          await _write(db, client, [plan], now, overDeletes: stampsTrusted);
+    }
+    if (plan.result == null && outcome.refusal != null) {
+      return (plan.refused(outcome.status, outcome.refusal!), outcome.status);
+    }
+    return (plan, null);
+  }
+
   final results = <UpResult>[];
   // Records refused as not the sender's to write (403), by their place in
   // [results], with the plan that was refused: whether a record is the
   // sender's can rest on another record in the same call written after
   // it (a note on its writer's Practitioner, a copied-from Provenance on
   // its note: request_authorization.dart), so each is tried again once
-  // the others are written.
-  final notYours = <int, _Plan>{};
+  // the others are written, the same way as the first time.
+  final notYours = <int, ({String key, _Plan plan})>{};
   var wroteAlone = false;
   for (final key in keys) {
     var plan = plans[key]!;
     if (plan.result == null && !written) {
-      var history = histories[key]!;
-      var at = now;
-      var outcome =
-          await _write(db, client, [plan], now, overDeletes: stampsTrusted);
-      if (outcome.status == 412) {
-        // Changed here meanwhile: read it again and settle once more.
-        history = (await _histories(client, [key]))[key]!;
-        tombstones[key] = (await tombstoneMetas(db, [key]))[key] ?? {};
-        // Who saved and deleted what here, as read again: a save or delete
-        // made here meanwhile is among it.
-        savers[key] = (await db.versionSavers([key]))[key] ?? {};
-        if (history.versions case final v?
-            when v.isNotEmpty && v.last.deleted) {
-          deleters[key] = await deletersOf(db, key, savers[key]);
-        }
-        at = clock();
-        plan = settle(key, history, at);
-        if (plan.result == null) {
-          outcome =
-              await _write(db, client, [plan], now, overDeletes: stampsTrusted);
-        }
-      }
-      // A version this server cannot store (fhirant#194; Grey 2026-12-19:
-      // "don't save invalid resources") is left out and the rest written,
-      // as CouchDB replication stores no intermediate body and DHIS2's
-      // Android SDK sends the corrected object. Not the newest: that is
-      // the record as it stands, and the record is refused.
-      //
-      // The rest is settled again without it: each version holds every
-      // change before it, so the record ends as the newest sent, and the
-      // values that lost are those to the versions kept (review
-      // 2026-12-19: a value the left-out version replaced was listed as
-      // lost to it, a value never stored).
-      final leftOut = <int>{};
-      while (plan.result == null &&
-          outcome.refusal != null &&
-          _cannotStore(outcome.status)) {
-        final bad = plan.writeOfEntry(outcome.entry);
-        if (bad == null || bad == plan.writes.length - 1) break;
-        FhirantLogging().logInfo(
-          '\$sync-up $key: left out version ${bad + 1} of '
-          '${plan.writes.length} sent: ${outcome.refusal}',
-        );
-        // The newest version sent, as kept here, is what the lower side
-        // builds on next (`sentAs`): without it the record is refused.
-        if (plan.isSentAs(bad)) break;
-        leftOut.add(plan.sentIndexOf(bad));
-        // Settled again without it: the next version is compared with the
-        // one before the left-out one, so it carries the left-out one's
-        // other changes, and what is written and what is listed as lost
-        // agree (review 2026-12-20: the writes of the first settling with
-        // the second's clashes listed a value as kept that was not).
-        plan = settle(key, history, at, leaveOut: leftOut);
-        if (plan.result != null) break;
-        outcome =
-            await _write(db, client, [plan], now, overDeletes: stampsTrusted);
-      }
-      if (plan.result == null && outcome.refusal != null) {
-        if (outcome.status == 403) notYours[results.length] = plan;
-        plan = plan.refused(outcome.status, outcome.refusal!);
-      } else if (plan.result == null) {
+      final tried = plan;
+      final (answered, status) = await alone(key, plan);
+      plan = answered;
+      if (status == 403) {
+        notYours[results.length] = (key: key, plan: tried);
+      } else if (status == null && plan.result == null) {
         wroteAlone = true;
       }
     }
     results.add(plan.answer());
   }
   // Again while a round writes one: a record can rest on one that rests
-  // on another. A refusal again keeps the first answer.
+  // on another. A record refused again for another reason is answered
+  // with that refusal.
   for (var more = wroteAlone; more && notYours.isNotEmpty;) {
     more = false;
     for (final i in [...notYours.keys]) {
-      final plan = notYours[i]!;
-      final outcome =
-          await _write(db, client, [plan], now, overDeletes: stampsTrusted);
-      if (outcome.refusal != null) continue;
-      results[i] = plan.answer();
+      final (:key, :plan) = notYours[i]!;
+      final (answered, status) = await alone(key, plan);
+      if (status == 403) continue;
+      results[i] = answered.answer();
       notYours.remove(i);
-      more = true;
+      if (status == null) more = true;
     }
   }
   // Every value that lost, kept for an administrator to review (Grey

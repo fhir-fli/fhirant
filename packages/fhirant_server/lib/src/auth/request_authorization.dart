@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
@@ -899,6 +900,14 @@ const noteReasonUrl =
 /// - a note marked entered in error is not changed again;
 /// - sending what is held again changes nothing and passes.
 /// Deletes: [deleteRefusal].
+/// Set, as a zone value, while this store writes what came down from the
+/// level above (sync_job.dart): records that server already took, under
+/// the same note rule ([_noteRefusal], [deleteRefusal]), copied here as
+/// they stand there. A zone value, so no request can carry it.
+const Symbol syncDownZoneKey = #fhirant.syncDown;
+
+bool get _writingSyncDown => Zone.current[syncDownZoneKey] == true;
+
 Future<String?> _noteRefusal(
   Principal principal,
   fhir.DocumentReference note,
@@ -906,12 +915,19 @@ Future<String?> _noteRefusal(
   Map<String, fhir.Resource?> bundled, {
   required bool creating,
 }) async {
+  if (_writingSyncDown) return null;
   final admin = principal.isSystem;
   final id = note.id?.valueString;
   final stood = creating || id == null
       ? null
       : await lastStoodAs(db, fhir.R4ResourceType.DocumentReference, id);
-  final before = stood is fhir.DocumentReference ? stood : null;
+  // A note deleted since is written again as a new one: the same content
+  // sent again is not the held record sent again (review 2026-12-28: a
+  // deleted draft came back for someone who did not write it).
+  final live = stood == null
+      ? null
+      : await db.getResource(fhir.R4ResourceType.DocumentReference, id!);
+  final before = stood is fhir.DocumentReference && live != null ? stood : null;
   if (before != null && _sameContent(before, note)) return null;
 
   Future<bool> anyOwn(List<fhir.Reference?> refs) async {
@@ -1039,7 +1055,7 @@ Future<String?> deleteRefusal(
   FhirAntDb db,
 ) async {
   if (principal == null || type != 'DocumentReference') return null;
-  if (_relaysRecords(principal)) return null;
+  if (_relaysRecords(principal) || _writingSyncDown) return null;
   final held = await db.getResource(fhir.R4ResourceType.DocumentReference, id);
   if (held is! fhir.DocumentReference) return null;
   if (_isSigned(held) || _isRetracted(held)) {

@@ -4,6 +4,8 @@ import 'dart:math';
 
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
+import 'package:fhirant_server/src/auth/request_authorization.dart'
+    show syncDownZoneKey;
 import 'package:fhirant_server/src/services/storage_floor.dart';
 import 'package:fhirant_server/src/sync/clash_rows.dart';
 import 'package:fhirant_server/src/sync/clock_check.dart';
@@ -1476,14 +1478,19 @@ class Synchronizer {
     String? refusal;
     int? refusedStatus;
     try {
-      final answers = await local.bundle(
-        'history',
-        entries,
-        context: {
-          syncWrittenHookKey: keepPairs,
-          syncTombstoneMetaKey: tombstones,
-          if (upAs == null) syncTombstoneOverDeleteKey: overDeleted,
-        },
+      // What the level above took, under the same note rule
+      // (request_authorization.dart [syncDownZoneKey]).
+      final answers = await runZoned(
+        () => local.bundle(
+          'history',
+          entries,
+          context: {
+            syncWrittenHookKey: keepPairs,
+            syncTombstoneMetaKey: tombstones,
+            if (upAs == null) syncTombstoneOverDeleteKey: overDeleted,
+          },
+        ),
+        zoneValues: {syncDownZoneKey: true},
       );
       final failed = answers.where((a) => a.status < 200 || a.status >= 300);
       if (failed.isNotEmpty) {

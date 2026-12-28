@@ -130,7 +130,12 @@ class BackupService {
                 'readable resource: $e');
             return false;
           }
-          final why = await _refusal(scanner, resource);
+          // A current version is written over what is held
+          // ([restoreRefusal]); history merges with what is held winning.
+          final why = (table == 'resources'
+                  ? await restoreRefusal(resource, db)
+                  : null) ??
+              await _refusal(scanner, resource);
           if (why == null) return true;
           failures.add('Left out ${_key(resource)} ($table): $why');
           return false;
@@ -304,8 +309,7 @@ class BackupService {
     for (final entry in entries) {
       final resource = entry.resource;
       if (resource == null) continue;
-      final why = await restoreRefusal(resource, db) ??
-          await _refusal(scanner, resource);
+      final why = await _refusal(scanner, resource);
       if (why == null) continue;
       refused.add(entry);
       failures.add('Left out ${_key(resource)}: $why');
@@ -320,6 +324,13 @@ class BackupService {
             final resource = entry.resource;
             if (resource == null) {
               failures.add('Bundle entry has no resource');
+              continue;
+            }
+            // Against the store as this restore has left it so far: a note
+            // the backup signs in one entry is held signed for the next.
+            final held = await restoreRefusal(resource, db);
+            if (held != null) {
+              failures.add('Left out ${_key(resource)}: $held');
               continue;
             }
             try {

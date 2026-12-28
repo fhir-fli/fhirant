@@ -221,6 +221,57 @@ void main() {
     await copy.close();
   });
 
+  test(
+      'a restore leaves a signed note held here as signed (found by '
+      'review, 2026-12-28)', () async {
+    fhir.Resource note(String words) => fhir.Resource.fromJson({
+          'resourceType': 'DocumentReference',
+          'id': 'n1',
+          'status': 'current',
+          'docStatus': 'final',
+          'content': [
+            {
+              'attachment': {
+                'contentType': 'text/plain',
+                'data': base64Encode(utf8.encode(words)),
+              },
+            },
+          ],
+        });
+    final source = FhirAntDb(NativeDatabase.memory());
+    await source.initialize();
+    final File file;
+    try {
+      await source.saveResource(note('Other words'));
+      await source.saveResource(patient('p1', 'Alpha'));
+      file = await BackupService.createFile(
+        source,
+        'correct horse',
+        '${dir.path}/backup.sqlite',
+      );
+    } finally {
+      await source.close();
+    }
+    await db.saveResource(note('As signed'));
+    final result = await BackupService.restoreFile(
+      db,
+      file.path,
+      passphrase: 'correct horse',
+    );
+    expect(result.failures.single, contains('not overwritten by a restore'));
+    expect(await families(db), ['Alpha']);
+    final held = await db.getResource(
+      fhir.R4ResourceType.DocumentReference,
+      'n1',
+    ) as fhir.DocumentReference?;
+    expect(
+      utf8.decode(
+        base64Decode(held!.content.first.attachment.data!.valueString!),
+      ),
+      'As signed',
+    );
+  });
+
   test('a restore onto an empty device is the backup', () async {
     await db.saveResource(patient('p1', 'Alpha'));
     await db.saveResource(patient('p2', 'Amber'));

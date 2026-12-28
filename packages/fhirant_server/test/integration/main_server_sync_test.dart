@@ -10,7 +10,7 @@ import 'package:fhirant_crypto/fhirant_crypto.dart'
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/device_identity.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart'
-    show personIdSystem;
+    show noteReasonUrl, personIdSystem;
 import 'package:fhirant_server/src/fhirant_server.dart';
 import 'package:fhirant_server/src/sync/audit_forwarder.dart';
 import 'package:fhirant_server/src/sync/decide.dart';
@@ -316,6 +316,123 @@ void main() {
     expect(
       await b.db.getResource(fhir.R4ResourceType.FhirList, 'l1'),
       isNotNull,
+    );
+  });
+
+  test(
+      "a note's amendment reaches the other phone holding the signed note "
+      '(found by review, 2026-12-28)', () async {
+    final a = await newPhone();
+    final b = await newPhone([_okot]);
+    await enrol(a);
+    await enrol(b);
+    Map<String, dynamic> note(String docStatus, String words) => {
+          'resourceType': 'DocumentReference',
+          'id': 'n1',
+          if (docStatus == 'amended')
+            'extension': [
+              {
+                'url': noteReasonUrl,
+                'valueCodeableConcept': {'text': 'Wrong dose'},
+              },
+            ],
+          'status': 'current',
+          'docStatus': docStatus,
+          'subject': {'reference': 'Patient/p1'},
+          'author': [
+            {'reference': 'Practitioner/amina'},
+          ],
+          'content': [
+            {
+              'attachment': {
+                'contentType': 'text/plain',
+                'data': base64Encode(utf8.encode(words)),
+              },
+            },
+          ],
+        };
+    Future<void> saveOnA(Map<String, dynamic> json) => runZoned(
+          () => a.db.saveResource(fhir.Resource.fromJson(json)),
+          zoneValues: {savedByZoneKey: _amina.id},
+        );
+    await saveOnA({
+      'resourceType': 'Practitioner',
+      'id': 'amina',
+      'identifier': [
+        {'system': personIdSystem, 'value': _amina.id},
+      ],
+    });
+    await saveOnA({'resourceType': 'Patient', 'id': 'p1'});
+    await saveOnA(note('final', 'Amoxicillin 500 mg'));
+    expect((await syncNow(a)).report.waiting, isEmpty);
+    expect((await syncNow(b)).report.failures, isEmpty);
+    await saveOnA(note('amended', 'Amoxicillin 250 mg'));
+    final up = await syncNow(a);
+    expect(up.report.waiting, isEmpty);
+    expect(up.report.failures, isEmpty);
+    final down = await syncNow(b);
+    expect(down.report.failures, isEmpty);
+    final held =
+        await b.db.getResource(fhir.R4ResourceType.DocumentReference, 'n1');
+    expect((held! as fhir.DocumentReference).docStatus?.valueString, 'amended');
+  });
+
+  test(
+      "a record tried again once its writer's Practitioner is in goes "
+      'through the same way as the first time: a version it cannot store '
+      'is left out (found by review, 2026-12-28)', () async {
+    final a = await newPhone();
+    await enrol(a);
+    Future<void> saveOnA(Map<String, dynamic> json) => runZoned(
+          () => a.db.saveResource(fhir.Resource.fromJson(json)),
+          zoneValues: {savedByZoneKey: _amina.id},
+        );
+    Map<String, dynamic> note(String docStatus, {bool badCode = false}) => {
+          'resourceType': 'DocumentReference',
+          'id': 'n2',
+          'status': 'current',
+          'docStatus': docStatus,
+          // A code document-relationship-type does not define (a required
+          // binding: utils/unknown_codes.dart), refused 400 after the
+          // check of who may write it.
+          if (badCode)
+            'relatesTo': [
+              {
+                'code': 'not-a-code',
+                'target': {'reference': 'DocumentReference/other'},
+              },
+            ],
+          'author': [
+            {'reference': 'Practitioner/amina'},
+          ],
+          'content': [
+            {
+              'attachment': {
+                'contentType': 'text/plain',
+                'data': base64Encode(utf8.encode('Seen')),
+              },
+            },
+          ],
+        };
+    await saveOnA({
+      'resourceType': 'Practitioner',
+      'id': 'amina',
+      'identifier': [
+        {'system': personIdSystem, 'value': _amina.id},
+      ],
+    });
+    await saveOnA(note('preliminary', badCode: true));
+    await saveOnA(note('final'));
+    final up = await syncNow(a);
+    expect(up.report.waiting, isEmpty);
+    expect(up.report.failures, isEmpty);
+    final held = await mainServerDb.getResource(
+      fhir.R4ResourceType.DocumentReference,
+      'n2',
+    );
+    expect(
+      (held! as fhir.DocumentReference).docStatus?.valueString,
+      'final',
     );
   });
 

@@ -261,22 +261,44 @@ void main() {
       expect(await put(amended('signed', 'Typo', patient: 'p2'), me), 403);
     });
 
+    test(
+        'a deleted draft is written again only by its author (found by '
+        'review, 2026-12-28)', () async {
+      final draft = note('draft', docStatus: 'preliminary');
+      expect(await delete('draft', me), anyOf(200, 204));
+      expect(await put(draft, them), 403);
+      expect(await put(draft, me), anyOf(200, 201));
+    });
+
     test('sending what is held again passes', () async {
       expect(await put(note('signed'), me), 200);
       expect(await put(note('theirs', author: 'them'), me), 200);
     });
 
     test('a partial edit is held to it too', () async {
-      final r = await send(
-        'PATCH',
-        '/DocumentReference/signed',
-        them,
-        [
-          {'op': 'replace', 'path': '/docStatus', 'value': 'amended'},
-        ],
-        'application/json-patch+json',
-      );
-      expect(r.$1, 403);
+      // A whole amendment, reason and all: only who sends it differs.
+      Future<int> patch(String token) async => (await send(
+            'PATCH',
+            '/DocumentReference/signed',
+            token,
+            [
+              {'op': 'replace', 'path': '/docStatus', 'value': 'amended'},
+              {
+                'op': 'add',
+                'path': '/extension',
+                'value': [
+                  {
+                    'url': noteReasonUrl,
+                    'valueCodeableConcept': {'text': 'Typo'},
+                  },
+                ],
+              },
+            ],
+            'application/json-patch+json',
+          ))
+              .$1;
+      expect(await patch(them), 403);
+      expect(await patch(me), 200);
     });
 
     test('a Bundle is held to it too', () async {
