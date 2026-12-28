@@ -687,8 +687,9 @@ const _participantTypeSystem =
 /// when they sign their own note, the record of the notes they copied
 /// text from (Grey 2026-12-27; Tsou et al. 2017, PMID 28074211,
 /// recommendation 2: "Ensure the provenance of copy and paste material is
-/// readily available"). Created only; clinicians change and delete none
-/// (role_scopes.dart grants `c` alone).
+/// readily available"). Made once: clinicians change and delete none
+/// (role_scopes.dart grants `cu`, `u` for the PUT a phone sends it up
+/// in; a change to one held is refused below).
 /// - every target is a DocumentReference that is signed (docStatus final
 ///   or amended, R4B CompositionStatus), not entered in error, whose
 ///   author or authenticator is the caller's own Practitioner, and all
@@ -700,9 +701,14 @@ const _participantTypeSystem =
 ///   someone who might or might not be its original author"), naming a
 ///   DocumentReference about the same patient, with no agents of its own.
 ///
-/// A source may name a version (`DocumentReference/x/_history/n`, the
-/// version the text was copied from); when that version is not held here,
-/// the note as it stands is read for its patient.
+/// No reference names a version (`.../_history/n`). Each server numbers
+/// its own versions (fhir_db assigns versionId on every save; sync keeps
+/// a pair of numbers per version, sync_job.dart setSyncPair) and sync
+/// does not rewrite a version inside a reference, so a phone's version 2
+/// is another version on the main server: checked against it, a signed
+/// note read as a draft and was refused on every sync, or a source
+/// matched text that was not copied (second review, 2026-12-27). Refused
+/// until sync carries a version reference across.
 Future<String?> _copiedFromRefusal(
   Principal principal,
   fhir.Provenance provenance,
@@ -728,34 +734,30 @@ Future<String?> _copiedFromRefusal(
       }
     }
   }
+  // Their Practitioner as held here, or one this Bundle makes for them
+  // that was never anyone's here (a new person's first upload carries
+  // both, in either order; second review, 2026-12-27).
   Future<bool> isOwn(fhir.Reference? reference) async {
-    final id = _typedReference(
+    final named = _typedReference(
       reference?.reference?.valueString ?? '',
       'Practitioner',
-    )?.id;
-    return id != null &&
-        await wholeHistoryIsOwn(principal, 'Practitioner', id, db) == true;
+    );
+    if (named == null || named.version != null) return false;
+    final whole =
+        await wholeHistoryIsOwn(principal, 'Practitioner', named.id, db);
+    if (whole != null) return whole;
+    final made = bundled['Practitioner/${named.id}'];
+    final person = principal.personId;
+    return made is fhir.Practitioner &&
+        person != null &&
+        _carriesAsOwn(made, person);
   }
 
-  // A version named: that version held here, or else the note as this
-  // Bundle leaves it (a phone's note sent up with the record, whose
-  // version the main server has not seen). No version: the note as this
-  // Bundle leaves it, or as held here.
+  // The note as this Bundle leaves it, or as held here; none when the
+  // reference names a version (see above).
   Future<fhir.DocumentReference?> note(String id, String? version) async {
+    if (version != null) return null;
     final key = 'DocumentReference/$id';
-    if (version != null) {
-      for (final v in await db.getHistory(
-        fhir.R4ResourceType.DocumentReference,
-        id,
-      )) {
-        if (v.versionId == version) {
-          final r = v.deleted ? null : v.resource;
-          return r is fhir.DocumentReference ? r : null;
-        }
-      }
-      final r = bundled[key];
-      return r is fhir.DocumentReference ? r : null;
-    }
     final r = bundled.containsKey(key)
         ? bundled[key]
         : await db.getResource(fhir.R4ResourceType.DocumentReference, id);
@@ -862,17 +864,24 @@ Future<bool> _anyOwn(
   return null;
 }
 
-/// Whether [a] and [b] hold the same content. Of meta only the labels,
-/// tags and profiles count: the server writes the rest (versionId,
-/// lastUpdated, source, its own extensions), and a label or tag added
-/// ($meta-add) is a change.
+/// Whether [a] and [b] hold the same content, leaving out what the server
+/// writes: meta.versionId, meta.lastUpdated and the local-save extensions
+/// (local_save.dart). Everything else counts, meta.source, a label or tag
+/// ($meta-add) and any other extension included (second review,
+/// 2026-12-27: source and other extensions were left out, so a change to
+/// them passed).
 bool _sameContent(fhir.Resource a, fhir.Resource b) {
   Object? content(fhir.Resource r) {
-    final json = r.toJson();
-    final meta = json.remove('meta');
+    final json = withoutLocalSave(r.toJson());
+    final meta = json['meta'];
     if (meta is Map) {
-      for (final kept in ['security', 'tag', 'profile']) {
-        if (meta[kept] != null) json['meta.$kept'] = meta[kept];
+      final rest = Map<String, dynamic>.of(meta.cast<String, dynamic>())
+        ..remove('versionId')
+        ..remove('lastUpdated');
+      if (rest.isEmpty) {
+        json.remove('meta');
+      } else {
+        json['meta'] = rest;
       }
     }
     return _canonical(json);

@@ -793,9 +793,11 @@ Map<int, String> _assignPostIds(List<fhir.BundleEntry> entries) {
 /// POST's resource under the id [assignedIds] gave it, a PUT's under its
 /// URL, a DELETE as null; urn:uuid references resolved through [urnMap].
 /// A conditional create, a conditional URL or a PATCH is left out, its
-/// record read from the store. storeRefusal reads it so a record checked
-/// against another sees that one as the Bundle leaves it (copied-from
-/// Provenance and its note, request_authorization.dart).
+/// record read from the store: a PATCH's result is not known before it
+/// runs, so a note patched in the same Bundle is checked as held (the
+/// same end state two requests reach). storeRefusal reads it so a record
+/// checked against another sees that one as the Bundle leaves it
+/// (copied-from Provenance and its note, request_authorization.dart).
 Map<String, fhir.Resource?> _bundledResources(
   List<fhir.BundleEntry> entries,
   Map<int, String> assignedIds,
@@ -810,8 +812,12 @@ Map<String, fhir.Resource?> _bundledResources(
     final entry = entries[i];
     final resource = entry.resource;
     final url = entry.request!.url.toString();
-    final parts = url.split('/');
+    // As the entry is processed: empty segments dropped ([_pathOf]), so
+    // `/DocumentReference/x/` is DocumentReference/x (second review,
+    // 2026-12-27).
+    final parts = _pathOf(url);
     final plain = !url.contains('?') && parts.length == 2;
+    final key = parts.join('/');
     switch (entry.request!.method) {
       // A conditional create that matches writes nothing (http.html), so
       // its body is not what the Bundle leaves (review, 2026-12-27).
@@ -821,9 +827,9 @@ Map<String, fhir.Resource?> _bundledResources(
           out['${resource.resourceTypeString}/$id'] = resolved(resource, id);
         }
       case fhir.HTTPVerb.pUT when plain && resource != null:
-        out[url] = resolved(resource, parts[1]);
+        out[key] = resolved(resource, parts[1]);
       case fhir.HTTPVerb.dELETE when plain:
-        out[url] = null;
+        out[key] = null;
       default:
         break;
     }

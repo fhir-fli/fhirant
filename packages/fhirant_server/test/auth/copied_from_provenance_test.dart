@@ -260,30 +260,117 @@ void main() {
       );
     });
 
-    test('a target version is checked as it was', () async {
-      // draft: version 1 preliminary, version 2 signed.
-      expect(
-        (await send(
-          'PUT',
-          '/DocumentReference/draft',
-          admin,
-          note('draft'),
-        ))
-            .$1,
-        200,
-      );
+    test('no reference names a version: each server numbers its own', () async {
+      // A phone's version 2 is another version on the main server
+      // (second review, 2026-12-27).
       expect(
         await create(
-          copiedFrom(targets: ['DocumentReference/draft/_history/1']),
+          copiedFrom(targets: ['DocumentReference/mine/_history/1']),
         ),
         403,
       );
       expect(
         await create(
-          copiedFrom(targets: ['DocumentReference/draft/_history/2']),
+          copiedFrom(entities: [entity('DocumentReference/src/_history/1')]),
         ),
-        201,
+        403,
       );
+      expect(
+        await create(
+          copiedFrom(
+            agents: [
+              {
+                ...agent(),
+                'who': {'reference': 'Practitioner/me/_history/1'},
+              },
+            ],
+          ),
+        ),
+        403,
+      );
+    });
+
+    test('meta.source or another extension changed is a change', () async {
+      final (status, body) =
+          await send('POST', '/Provenance', nurse, copiedFrom());
+      expect(status, 201);
+      final id = body['id'] as String;
+      expect(
+        (await send('PUT', '/Provenance/$id', nurse, {
+          ...copiedFrom(),
+          'id': id,
+          'meta': {'source': 'http://example.org/elsewhere'},
+        }))
+            .$1,
+        403,
+      );
+      expect(
+        (await send('PUT', '/Provenance/$id', nurse, {
+          ...copiedFrom(),
+          'id': id,
+          'meta': {
+            'extension': [
+              {'url': 'http://example.org/mark', 'valueString': 'x'},
+            ],
+          },
+        }))
+            .$1,
+        403,
+      );
+    });
+
+    test("a new person's first upload, the record before their staff record",
+        () async {
+      const newPerson = 'urn:uuid:00000000-0000-4000-8000-00000000000c';
+      final newbie = await person('newbie', newPerson);
+      final bundle = {
+        'resourceType': 'Bundle',
+        'type': 'transaction',
+        'entry': [
+          {
+            'fullUrl': 'urn:uuid:7d0f3c2a-1b4e-4f6a-9c8d-2e5f6a7b8c94',
+            'resource': copiedFrom(
+              targets: ['urn:uuid:7d0f3c2a-1b4e-4f6a-9c8d-2e5f6a7b8c95'],
+              agents: [agent(who: 'nb')],
+            ),
+            'request': {'method': 'POST', 'url': 'Provenance'},
+          },
+          {
+            'fullUrl': 'urn:uuid:7d0f3c2a-1b4e-4f6a-9c8d-2e5f6a7b8c95',
+            'resource': note(null, author: 'nb'),
+            'request': {'method': 'POST', 'url': 'DocumentReference'},
+          },
+          {
+            'resource': {
+              'resourceType': 'Practitioner',
+              'id': 'nb',
+              'identifier': [
+                {'system': personIdSystem, 'value': newPerson},
+              ],
+            },
+            'request': {'method': 'PUT', 'url': 'Practitioner/nb'},
+          },
+        ],
+      };
+      expect((await send('POST', '/', newbie, bundle)).$1, 200);
+    });
+
+    test('a note PUT at a slash-led URL in the same Bundle is read', () async {
+      final bundle = {
+        'resourceType': 'Bundle',
+        'type': 'transaction',
+        'entry': [
+          {
+            'resource': copiedFrom(targets: ['DocumentReference/fresh']),
+            'request': {'method': 'POST', 'url': 'Provenance'},
+          },
+          {
+            'resource': note('fresh'),
+            'request': {'method': 'PUT', 'url': '/DocumentReference/fresh/'},
+          },
+        ],
+      };
+      expect((await send('POST', '/', nurse, bundle)).$1, 200);
     });
 
     test('a source version not held here is refused', () async {
@@ -473,15 +560,6 @@ void main() {
   group('a clinician signing their own note', () {
     test('saves the record of the notes they copied from', () async {
       expect(await create(copiedFrom()), 201);
-    });
-
-    test('names the version the text was copied from', () async {
-      expect(
-        await create(
-          copiedFrom(entities: [entity('DocumentReference/src/_history/1')]),
-        ),
-        201,
-      );
     });
 
     test('on an amended note, or one they authenticated', () async {
