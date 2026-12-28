@@ -197,7 +197,13 @@ void main() {
       ('src', note('src', author: 'them')),
       ('theirs', note('theirs', author: 'them')),
       ('draft', note('draft', docStatus: 'preliminary')),
-      ('wrong', note('wrong', status: 'entered-in-error')),
+      // Marked entered in error the way the note rule asks: status and
+      // docStatus both (_noteRefusal).
+      (
+        'wrong',
+        note('wrong',
+            status: 'entered-in-error', docStatus: 'entered-in-error'),
+      ),
       ('amended', note('amended', docStatus: 'amended')),
       ('signedForMe', note('signedForMe', author: 'them', authenticator: 'me')),
       ('elsewhere', note('elsewhere', patient: 'p2', author: 'them')),

@@ -372,6 +372,14 @@ Future<Response> syncUpHandler(
               .refusal ==
           null;
   final results = <UpResult>[];
+  // Records refused as not the sender's to write (403), by their place in
+  // [results], with the plan that was refused: whether a record is the
+  // sender's can rest on another record in the same call written after
+  // it (a note on its writer's Practitioner, a copied-from Provenance on
+  // its note: request_authorization.dart), so each is tried again once
+  // the others are written.
+  final notYours = <int, _Plan>{};
+  var wroteAlone = false;
   for (final key in keys) {
     var plan = plans[key]!;
     if (plan.result == null && !written) {
@@ -433,10 +441,26 @@ Future<Response> syncUpHandler(
             await _write(db, client, [plan], now, overDeletes: stampsTrusted);
       }
       if (plan.result == null && outcome.refusal != null) {
+        if (outcome.status == 403) notYours[results.length] = plan;
         plan = plan.refused(outcome.status, outcome.refusal!);
+      } else if (plan.result == null) {
+        wroteAlone = true;
       }
     }
     results.add(plan.answer());
+  }
+  // Again while a round writes one: a record can rest on one that rests
+  // on another. A refusal again keeps the first answer.
+  for (var more = wroteAlone; more && notYours.isNotEmpty;) {
+    more = false;
+    for (final MapEntry(key: i, value: plan) in [...notYours.entries]) {
+      final outcome =
+          await _write(db, client, [plan], now, overDeletes: stampsTrusted);
+      if (outcome.refusal != null) continue;
+      results[i] = plan.answer();
+      notYours.remove(i);
+      more = true;
+    }
   }
   // Every value that lost, kept for an administrator to review (Grey
   // 2026-12-18), once what settled it is written.

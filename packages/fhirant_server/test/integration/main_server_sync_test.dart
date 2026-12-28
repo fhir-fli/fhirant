@@ -382,6 +382,27 @@ void main() {
           {'text': 'Nurse'},
         ],
       }),
+      // A note Amina wrote and signed herself, which goes up.
+      fhir.DocumentReference.fromJson({
+        'resourceType': 'DocumentReference',
+        'id': 'amina-note',
+        'status': 'current',
+        'docStatus': 'final',
+        'subject': {
+          'reference': 'Patient/a8f59b39-fd98-51c1-98cc-09c3315fbad8'
+        },
+        'author': [
+          {'reference': 'Practitioner/amina'},
+        ],
+        'content': [
+          {
+            'attachment': {
+              'contentType': 'text/plain',
+              'data': base64Encode(utf8.encode('Seen on the ward round.')),
+            },
+          },
+        ],
+      }),
     ];
     final types = {for (final r in records) r.resourceTypeString};
     // The 15 types in Scarab's demo patient and the two in its patient
@@ -402,8 +423,7 @@ void main() {
     // Five of Scarab's radiology reports carry their text as a text/html
     // file (DiagnosticReport.presentedForm), a type this server does not
     // store (utils/file_type.dart): they wait on the phone, refused, and
-    // are reported. Nothing else is held back. Found 2026-12-26; not a
-    // matter of who may write what.
+    // are reported. Found 2026-12-26; not a matter of who may write what.
     final html = {
       for (final r in records)
         if (r is fhir.DiagnosticReport &&
@@ -412,15 +432,39 @@ void main() {
           'DiagnosticReport/${r.id}',
     };
     expect(html, hasLength(5));
+    // Scarab's seven demo notes were written by other clinicians (named
+    // in author.display, no reference). A note is changed only by the
+    // person who wrote it (Grey 2026-12-28; _noteRefusal in
+    // auth/request_authorization.dart): Amina may not send them, so they
+    // wait, refused. Her own note goes up. Nothing else is held back.
+    final othersNotes = {
+      for (final r in records)
+        if (r is fhir.DocumentReference && r.id!.valueString != 'amina-note')
+          'DocumentReference/${r.id}',
+    };
+    expect(othersNotes, hasLength(7));
+    final heldBack = {...html, ...othersNotes};
     expect(job.report.failures, isEmpty);
     expect(job.report.retryLater, isEmpty);
     expect(
       {for (final w in job.report.waiting) w.split(':').first},
-      html,
+      heldBack,
     );
     expect(
-      job.report.waiting,
-      everyElement(endsWith('the level above refused it (422)')),
+      [
+        for (final w in job.report.waiting)
+          if (html.contains(w.split(':').first)) w,
+      ],
+      allOf(hasLength(5),
+          everyElement(endsWith('the level above refused it (422)'))),
+    );
+    expect(
+      [
+        for (final w in job.report.waiting)
+          if (othersNotes.contains(w.split(':').first)) w,
+      ],
+      allOf(hasLength(7),
+          everyElement(contains('A person writes only their own notes'))),
     );
     final missing = [
       for (final r in records)
@@ -431,8 +475,8 @@ void main() {
             null)
           '${r.resourceTypeString}/${r.id}',
     ];
-    expect(missing.toSet(), html);
-    expect(job.report.writtenToPeer, records.length - html.length);
+    expect(missing.toSet(), heldBack);
+    expect(job.report.writtenToPeer, records.length - heldBack.length);
   });
 
   for (final canAddPeople in [true, false]) {
