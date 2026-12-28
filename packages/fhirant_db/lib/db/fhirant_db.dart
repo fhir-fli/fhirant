@@ -2936,7 +2936,7 @@ class FhirAntDb extends FhirDb {
     ).get();
     return [
       for (final data in rows.map((row) => resourcesHistory.map(row.data)))
-        PagedVersion._(HistoryEntry.fromRow(data, r4Model), data.stamp),
+        PagedVersion(HistoryEntry.fromRow(data, r4Model), stamp: data.stamp),
     ];
   }
 
@@ -4361,7 +4361,8 @@ class NoCipherInThisBuild implements Exception {
 /// A version on a page of type or system history (`getSystemHistory` /
 /// `getTypeHistory`), with the [stamp] the store orders it by.
 class PagedVersion extends HistoryEntry {
-  PagedVersion._(HistoryEntry e, this.stamp)
+  /// The version [e], ordered by [stamp].
+  PagedVersion(HistoryEntry e, {required this.stamp})
       : super(
           resourceType: e.resourceType,
           id: e.id,
