@@ -472,4 +472,54 @@ void main() {
     );
     expect(await put(kept, me), 200);
   });
+
+  group(
+      'in a history Bundle (a sync), each version is checked against '
+      'the one before it in the same Bundle', () {
+    Future<int> history(List<Map<String, dynamic>> newestFirst) async =>
+        (await send('POST', '/', me, {
+          'resourceType': 'Bundle',
+          'type': 'history',
+          'entry': [
+            for (final n in newestFirst)
+              {
+                'resource': n,
+                'request': {
+                  'method': 'PUT',
+                  'url': 'DocumentReference/${n['id']}',
+                },
+              },
+          ],
+        }))
+            .$1;
+
+    test('a signed note rewritten without an amendment is refused', () async {
+      expect(
+        await history([
+          note('h1', words: 'Rewritten'),
+          note('h1'),
+        ]),
+        403,
+      );
+      expect(
+        await db.getResource(R4ResourceType.DocumentReference, 'h1'),
+        isNull,
+      );
+    });
+
+    test('a signed note then its amendment goes in', () async {
+      expect(
+        await history([
+          note(
+            'h2',
+            docStatus: 'amended',
+            words: 'Corrected',
+            reason: 'Wrong dose',
+          ),
+          note('h2'),
+        ]),
+        200,
+      );
+    });
+  });
 }
