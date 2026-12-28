@@ -101,9 +101,13 @@ void main() {
     for (final bad in [
       'x',
       '1|2|Patient',
-      'nan|1|Patient|p1',
-      '1|1|NotAType|p1',
-      '1|1|Patient|bad id',
+      // Without the save time in microseconds.
+      '1|1|Patient|p1',
+      'nan|1|1|Patient|p1',
+      '1|nan|1|Patient|p1',
+      '1|1|1|NotAType|p1',
+      '1|1|1|Patient|bad id',
+      '1|1|bad version|Patient|p1',
     ]) {
       final out = await get(
         '/_history?_cursor=${Uri.encodeQueryComponent(bad)}',
@@ -111,6 +115,52 @@ void main() {
       );
       expect(out['resourceType'], 'OperationOutcome', reason: bad);
     }
+  });
+
+  // R4B http.html §3.1.0.12 (read 2026-12-28): history is "sorted with
+  // oldest versions last". Twelve versions of one record saved in one
+  // millisecond listed 9 above 10: the version id is text.
+  test('versions of one record saved in one millisecond page newest first',
+      () async {
+    // The next stamps fall a microsecond apart just after a millisecond
+    // starts, so these saves share it.
+    await db.customStatement(
+      'UPDATE store_clock SET last_stamp = '
+      '${DateTime.utc(2099).microsecondsSinceEpoch}',
+    );
+    for (var n = 1; n <= 12; n++) {
+      await db.saveResource(
+        fhir.Patient(
+          id: 'same'.toFhirId,
+          name: [fhir.HumanName(family: 'Version $n'.toFhirString)],
+        ),
+      );
+    }
+    final paged = <String>[];
+    var url = '/Patient/_history?_count=5';
+    for (;;) {
+      final page = await get(url);
+      paged.addAll(
+        (page['entry'] as List? ?? const [])
+            .map(key)
+            .where((k) => k.startsWith('Patient/same/')),
+      );
+      final next = link(page, 'next');
+      if (next == null) break;
+      final u = Uri.parse(next);
+      url = '${u.path}?${u.query}';
+    }
+    expect(paged, [for (var n = 12; n >= 1; n--) 'Patient/same/$n']);
+
+    final at = await get(
+      '/Patient/_history?_at=${Uri.encodeQueryComponent('2100-01-01T00:00:00Z')}',
+    );
+    expect(
+      (at['entry'] as List)
+          .map(key)
+          .where((k) => k.startsWith('Patient/same/')),
+      ['Patient/same/12'],
+    );
   });
 
   test('a cursor with _offset or _at is refused', () async {
