@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart'
-    show restoreRefusal;
+    show restoreHistoryRefusal, restoreRefusal;
 import 'package:fhirant_server/src/services/file_scanner.dart';
 import 'package:fhirant_server/src/utils/backup_crypto.dart';
 import 'package:fhirant_server/src/utils/file_refusal.dart';
@@ -131,10 +131,14 @@ class BackupService {
             return false;
           }
           // A current version is written over what is held
-          // ([restoreRefusal]); history merges with what is held winning.
-          final why = (table == 'resources'
-                  ? await restoreRefusal(resource, db)
-                  : null) ??
+          // ([restoreRefusal]); a past version is added to a held note's
+          // history ([restoreHistoryRefusal]).
+          final why = (switch (table) {
+                'resources' => await restoreRefusal(resource, db),
+                'resources_history' =>
+                  await restoreHistoryRefusal(resource, db),
+                _ => null,
+              }) ??
               await _refusal(scanner, resource);
           if (why == null) return true;
           failures.add('Left out ${_key(resource)} ($table): $why');

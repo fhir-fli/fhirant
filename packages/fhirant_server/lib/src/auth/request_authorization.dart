@@ -542,8 +542,9 @@ Future<String?> _recordRefusal(
   required bool creating,
   Map<String, fhir.Resource?> bundled = const {},
 }) async {
-  if (_relaysRecords(principal)) return null;
-  // Before system authority: an administrator is held to part of it too.
+  // Before system authority and the servers that relay records: an
+  // administrator, and a copy of what another server took, are held to
+  // part of it too.
   if (resource is fhir.DocumentReference) {
     return _noteRefusal(
       principal,
@@ -553,6 +554,7 @@ Future<String?> _recordRefusal(
       creating: creating,
     );
   }
+  if (_relaysRecords(principal)) return null;
   if (principal.isSystem) return null;
   final id = resource.id?.valueString;
   Future<fhir.Resource?> stored(fhir.R4ResourceType type) async =>
@@ -901,9 +903,12 @@ const noteReasonUrl =
 /// - sending what is held again changes nothing and passes.
 /// Deletes: [deleteRefusal].
 /// Set, as a zone value, while this store writes what came down from the
-/// level above (sync_job.dart): records that server already took, under
-/// the same note rule ([_noteRefusal], [deleteRefusal]), copied here as
-/// they stand there. A zone value, so no request can carry it.
+/// level above (sync_job.dart): records that server already took. Who
+/// wrote each version was checked there and is not known here; how a note
+/// changes from one version to the next is checked here too
+/// ([_noteRefusal], [deleteRefusal]): an administrator may point a sync at
+/// any server (review 2026-12-28). A zone value, so no request can carry
+/// it.
 const Symbol syncDownZoneKey = #fhirant.syncDown;
 
 bool get _writingSyncDown => Zone.current[syncDownZoneKey] == true;
@@ -915,19 +920,22 @@ Future<String?> _noteRefusal(
   Map<String, fhir.Resource?> bundled, {
   required bool creating,
 }) async {
-  if (_writingSyncDown) return null;
+  // A copy of what another server took: a server relaying the records it
+  // keeps, or the level above's coming down. Who wrote it is not checked
+  // here; how it changes is.
+  final copied = _writingSyncDown || _relaysRecords(principal);
   final admin = principal.isSystem;
   final id = note.id?.valueString;
-  final stood = creating || id == null
+  // The current version, as this Bundle has left it so far. A note
+  // deleted since is written again as a new one: the same content sent
+  // again is not the held record sent again (review 2026-12-28: a deleted
+  // draft came back for someone who did not write it). Not the newest in
+  // history: a history row is not what stands (review 2026-12-28: a
+  // restored row dated later stood in for a signed note).
+  final live = creating || id == null
       ? null
-      : await lastStoodAs(db, fhir.R4ResourceType.DocumentReference, id);
-  // A note deleted since is written again as a new one: the same content
-  // sent again is not the held record sent again (review 2026-12-28: a
-  // deleted draft came back for someone who did not write it).
-  final live = stood == null
-      ? null
-      : await db.getResource(fhir.R4ResourceType.DocumentReference, id!);
-  final before = stood is fhir.DocumentReference && live != null ? stood : null;
+      : await db.getResource(fhir.R4ResourceType.DocumentReference, id);
+  final before = live is fhir.DocumentReference ? live : null;
   if (before != null && _sameContent(before, note)) return null;
 
   Future<bool> anyOwn(List<fhir.Reference?> refs) async {
@@ -955,7 +963,7 @@ Future<String?> _noteRefusal(
       'text not the reason the note gave before).';
 
   if (before == null) {
-    if (admin) return null;
+    if (admin || copied) return null;
     if (!await anyOwn([...?note.author])) {
       return 'A person writes only their own notes: their own Practitioner '
           'is among its authors.';
@@ -980,7 +988,7 @@ Future<String?> _noteRefusal(
   // amendment.
   if ((_isSigned(before) || _isRetracted(before)) &&
       _sameApartFromLabels(before, note)) {
-    if (admin || await signerIsOwn(before)) return null;
+    if (admin || copied || await signerIsOwn(before)) return null;
     return 'The tags and security labels of a signed note are changed only '
         'by its signer or an administrator.';
   }
@@ -988,7 +996,7 @@ Future<String?> _noteRefusal(
     return 'A note marked entered in error is not changed again.';
   }
   if (!_isSigned(before)) {
-    if (admin) return null;
+    if (admin || copied) return null;
     if (!await anyOwn([...?before.author]) ||
         !await anyOwn([...?note.author])) {
       return 'A draft note is changed only by its author.';
@@ -1004,7 +1012,7 @@ Future<String?> _noteRefusal(
   }
   // Signed.
   if (retracting) {
-    if (!admin && !await signerIsOwn(before)) {
+    if (!admin && !copied && !await signerIsOwn(before)) {
       return 'A signed note is marked entered in error only by its signer '
           'or an administrator.';
     }
@@ -1017,7 +1025,7 @@ Future<String?> _noteRefusal(
     }
     return null;
   }
-  if (admin || !await signerIsOwn(before)) {
+  if (!copied && (admin || !await signerIsOwn(before))) {
     return 'A signed note is changed only by its signer, as an amendment; '
         'an administrator may mark it entered in error.';
   }
@@ -1042,12 +1050,14 @@ Future<String?> _noteRefusal(
 
 /// Why [principal] may not delete [type]/[id], or null. A signed note
 /// (docStatus final, amended or entered-in-error, or status
-/// entered-in-error) is never deleted, by anyone but a server sending up
-/// the records it keeps: it is marked entered in error instead (AHIMA
+/// entered-in-error) is never deleted, by anyone, a server sending up the
+/// records it keeps or a sync writing what came down included: it is
+/// marked entered in error instead (AHIMA
 /// 2012 toolkit: "It is recommended that system functionality never allow
 /// for total elimination of information"; "Many EHRs do not allow for a
 /// total deletion of information, but rather use the retraction method").
-/// A draft is deleted by one of its authors or an administrator.
+/// A draft is deleted by one of its authors or an administrator, or as a
+/// copy of what another server took.
 Future<String?> deleteRefusal(
   Principal? principal,
   String type,
@@ -1055,13 +1065,14 @@ Future<String?> deleteRefusal(
   FhirAntDb db,
 ) async {
   if (principal == null || type != 'DocumentReference') return null;
-  if (_relaysRecords(principal) || _writingSyncDown) return null;
   final held = await db.getResource(fhir.R4ResourceType.DocumentReference, id);
   if (held is! fhir.DocumentReference) return null;
+  // By anyone, a copy of another server's included: none deletes one.
   if (_isSigned(held) || _isRetracted(held)) {
     return 'A signed note is never deleted; its signer marks it entered in '
         'error instead.';
   }
+  if (_relaysRecords(principal) || _writingSyncDown) return null;
   if (principal.isSystem) return null;
   for (final r in [...?held.author]) {
     if (await _isOwnPractitionerRef(principal, db, const {}, r)) return null;
@@ -1087,6 +1098,36 @@ Future<String?> restoreRefusal(fhir.Resource resource, FhirAntDb db) async {
   if (_sameContent(held, resource)) return null;
   return 'A signed note held here is not overwritten by a restore; its '
       'signer amends it.';
+}
+
+/// Why a restore may not add [resource], a past version from a backup's
+/// history, or null. A signed note, or one marked entered in error, held
+/// here keeps the versions it has: a version from elsewhere is not added to
+/// it (RI.1.1.2#02, as [restoreRefusal]; review 2026-12-28). One it holds
+/// already, the same content under the same version id, passes.
+Future<String?> restoreHistoryRefusal(
+  fhir.Resource resource,
+  FhirAntDb db,
+) async {
+  if (resource is! fhir.DocumentReference) return null;
+  final id = resource.id?.valueString;
+  if (id == null) return null;
+  final held = await db.getResource(fhir.R4ResourceType.DocumentReference, id);
+  if (held is! fhir.DocumentReference) return null;
+  if (!_isSigned(held) && !_isRetracted(held)) return null;
+  final version = resource.meta?.versionId?.valueString;
+  for (final v in await db.getHistory(
+    fhir.R4ResourceType.DocumentReference,
+    id,
+  )) {
+    if (v.versionId == version &&
+        v.resource != null &&
+        _sameContent(v.resource!, resource)) {
+      return null;
+    }
+  }
+  return 'A signed note held here keeps the versions it has; a past '
+      'version from a backup is not added to it.';
 }
 
 bool _isSigned(fhir.DocumentReference d) {

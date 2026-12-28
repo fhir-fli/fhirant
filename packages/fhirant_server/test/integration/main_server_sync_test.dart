@@ -378,6 +378,83 @@ void main() {
   });
 
   test(
+      'a signed note rewritten or deleted above, as no rule there lets it '
+      'be, is not copied down (found by review, 2026-12-28: an '
+      'administrator may point a sync at any server)', () async {
+    final a = await newPhone();
+    final b = await newPhone([_okot]);
+    await enrol(a);
+    await enrol(b);
+    fhir.Resource note(String id, String words) => fhir.Resource.fromJson({
+          'resourceType': 'DocumentReference',
+          'id': id,
+          'status': 'current',
+          'docStatus': 'final',
+          'author': [
+            {'reference': 'Practitioner/amina'},
+          ],
+          'content': [
+            {
+              'attachment': {
+                'contentType': 'text/plain',
+                'data': base64Encode(utf8.encode(words)),
+              },
+            },
+          ],
+        });
+    Future<void> saveOnA(fhir.Resource r) => runZoned(
+          () => a.db.saveResource(r),
+          zoneValues: {savedByZoneKey: _amina.id},
+        );
+    await saveOnA(
+      fhir.Resource.fromJson({
+        'resourceType': 'Practitioner',
+        'id': 'amina',
+        'identifier': [
+          {'system': personIdSystem, 'value': _amina.id},
+        ],
+      }),
+    );
+    await saveOnA(note('kept', 'As signed'));
+    await saveOnA(note('gone', 'As signed'));
+    expect((await syncNow(a)).report.waiting, isEmpty);
+    expect((await syncNow(b)).report.failures, isEmpty);
+    // Straight to the store above, past every rule: what a server that
+    // does not keep it would send.
+    await mainServerDb.saveResource(note('kept', 'Rewritten'));
+    await mainServerDb.deleteResource(
+      fhir.R4ResourceType.DocumentReference,
+      'gone',
+    );
+    final down = await syncNow(b);
+    expect(
+      {for (final f in down.report.failures) f.split(':').first},
+      {'DocumentReference/kept', 'DocumentReference/gone'},
+    );
+    String? words(fhir.Resource? r) => r == null
+        ? null
+        : utf8.decode(
+            base64Decode(
+              (r as fhir.DocumentReference)
+                  .content
+                  .first
+                  .attachment
+                  .data!
+                  .valueString!,
+            ),
+          );
+    for (final id in ['kept', 'gone']) {
+      expect(
+        words(
+          await b.db.getResource(fhir.R4ResourceType.DocumentReference, id),
+        ),
+        'As signed',
+        reason: id,
+      );
+    }
+  });
+
+  test(
       "a record tried again once its writer's Practitioner is in goes "
       'through the same way as the first time: a version it cannot store '
       'is left out (found by review, 2026-12-28)', () async {

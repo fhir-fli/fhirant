@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:fhir_r4/fhir_r4.dart' show R4ResourceType;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart';
+import 'package:fhirant_server/src/sync/audit_forwarder.dart'
+    show deviceRecordsScope;
 import 'package:shelf/shelf.dart';
 import 'package:test/test.dart';
 
@@ -543,5 +545,49 @@ void main() {
         200,
       );
     });
+  });
+
+  group('a server relaying the records it keeps (review 2026-12-28)', () {
+    late String relay;
+    setUp(() async {
+      relay = await issueTestToken(
+        db,
+        username: 'ground',
+        role: 'device',
+        scopes: [deviceRecordsScope],
+      );
+    });
+
+    test("brings in anyone's note, and their amendment", () async {
+      expect(await put(note('r1', author: 'them'), relay), 201);
+      expect(await put(amended('signed', 'Typo'), relay), 200);
+    });
+
+    test('does not rewrite a signed note without an amendment', () async {
+      expect(await put(note('signed', words: 'Rewritten'), relay), 403);
+    });
+
+    test('does not delete a signed note; a draft, yes', () async {
+      expect(await delete('signed', relay), 403);
+      expect(await delete('draft', relay), anyOf(200, 204));
+    });
+  });
+
+  test(
+      'a past version dated later does not stand in for the note as it '
+      'stands (review 2026-12-28)', () async {
+    // A draft row in history dated far ahead, as a restore could once add.
+    await db.customStatement(
+      'INSERT INTO resources_history (resource_type, id, version_id, '
+      'resource, last_updated, deleted) VALUES (?, ?, ?, ?, ?, 0)',
+      [
+        'DocumentReference',
+        'signed',
+        'x',
+        jsonEncode(note('signed', docStatus: 'preliminary')),
+        DateTime.utc(2099).millisecondsSinceEpoch,
+      ],
+    );
+    expect(await put(note('signed', words: 'Rewritten'), admin), 403);
   });
 }

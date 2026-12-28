@@ -272,6 +272,62 @@ void main() {
     );
   });
 
+  test(
+      'a restore adds no past version to a signed note held here (found by '
+      'review, 2026-12-28)', () async {
+    fhir.Resource note(String docStatus, String words) =>
+        fhir.Resource.fromJson({
+          'resourceType': 'DocumentReference',
+          'id': 'n1',
+          'status': 'current',
+          'docStatus': docStatus,
+          'content': [
+            {
+              'attachment': {
+                'contentType': 'text/plain',
+                'data': base64Encode(utf8.encode(words)),
+              },
+            },
+          ],
+        });
+    final source = FhirAntDb(NativeDatabase.memory());
+    await source.initialize();
+    final File file;
+    try {
+      await source.saveResource(note('preliminary', 'A draft'));
+      await source.saveResource(note('final', 'Other words'));
+      // The draft dated far ahead: newest in any history it joins.
+      await source.customStatement(
+        'UPDATE resources_history SET last_updated = ? '
+        "WHERE resource_type = 'DocumentReference' AND id = 'n1'",
+        [DateTime.utc(2099).millisecondsSinceEpoch],
+      );
+      file = await BackupService.createFile(
+        source,
+        'correct horse',
+        '${dir.path}/backup.sqlite',
+      );
+    } finally {
+      await source.close();
+    }
+    await db.saveResource(note('final', 'As signed'));
+    final result = await BackupService.restoreFile(
+      db,
+      file.path,
+      passphrase: 'correct horse',
+    );
+    expect(result.failures, hasLength(2));
+    final history =
+        await db.getHistory(fhir.R4ResourceType.DocumentReference, 'n1');
+    expect(history, hasLength(1));
+    expect(
+      (history.single.resource! as fhir.DocumentReference)
+          .docStatus
+          ?.valueString,
+      'final',
+    );
+  });
+
   test('a restore onto an empty device is the backup', () async {
     await db.saveResource(patient('p1', 'Alpha'));
     await db.saveResource(patient('p2', 'Amber'));
