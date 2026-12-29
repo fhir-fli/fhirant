@@ -1780,7 +1780,7 @@ void main() {
     }
 
     test(
-        'a staff record that was no one\'s for a time is still its '
+        "a staff record that was no one's for a time is still its "
         "person's own", () async {
       // An administrator saves it without the person id, then with.
       expect(

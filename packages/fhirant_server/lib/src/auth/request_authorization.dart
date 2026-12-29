@@ -1230,6 +1230,11 @@ Future<String?> _noteRefusal(
   // A note that says it replaces another (relatesTo.code replaces) hides
   // that one in a reader that follows the link. A signed note is amended
   // in place and never replaced; a draft is replaced by its own author.
+  // Not asked of a copy (fifth review, 2026-12-29, finding 6, left so on
+  // purpose): every server of ours asks it of the person who wrote the
+  // link, and a copy's versions are written one by one, so an earlier
+  // version that replaced a draft signed since would be refused here for
+  // good, with nothing its writer could change.
   if (!copied) {
     for (final r in note.relatesTo ?? <fhir.DocumentReferenceRelatesTo>[]) {
       if (r.code.valueString != 'replaces') continue;
