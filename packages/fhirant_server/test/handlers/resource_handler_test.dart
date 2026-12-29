@@ -8,6 +8,7 @@ import 'package:mocktail/mocktail.dart';
 import 'package:shelf/shelf.dart';
 import 'package:test/test.dart';
 
+import 'save_if_still_stub.dart';
 import 'store_lookup_stub.dart';
 
 // Mock classes
@@ -31,6 +32,7 @@ void main() {
     setUp(() {
       mockDb = MockFhirAntDb();
       stubStoreLookup(mockDb);
+      forwardDeleteIfStill(mockDb);
       mockRequest = MockRequest();
       when(() => mockRequest.context).thenReturn({});
     });
@@ -1798,6 +1800,7 @@ void main() {
     setUp(() {
       mockDb = MockFhirAntDb();
       stubStoreLookup(mockDb);
+      forwardDeleteIfStill(mockDb);
       mockRequest = MockRequest();
       when(() => mockRequest.context).thenReturn(const <String, Object>{});
       when(() => mockDb.transaction<int>(any())).thenAnswer(

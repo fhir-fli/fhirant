@@ -25,3 +25,26 @@ void forwardSaveIfStill(FhirAntDb mockDb) {
     ),
   );
 }
+
+/// DELETE deletes with `deleteResourceIfStill`. On a mocked store it goes
+/// on to `deleteResource`, which is what these tests stub and verify.
+void forwardDeleteIfStill(FhirAntDb mockDb) {
+  when(() => mockDb.latestVersionId(any(), any()))
+      .thenAnswer((_) async => null);
+  when(
+    () => mockDb.deleteResourceIfStill(
+      any(),
+      any(),
+      judged: any(named: 'judged'),
+      ifMatchVersion: any(named: 'ifMatchVersion'),
+    ),
+  ).thenAnswer((i) {
+    final type = i.positionalArguments[0] as fhir.R4ResourceType;
+    final id = i.positionalArguments[1] as String;
+    final ifMatch = i.namedArguments[#ifMatchVersion] as String?;
+    // As the tests stub it: with the argument only when one was sent.
+    return ifMatch == null
+        ? mockDb.deleteResource(type, id)
+        : mockDb.deleteResource(type, id, ifMatchVersion: ifMatch);
+  });
+}

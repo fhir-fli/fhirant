@@ -29,6 +29,12 @@ import 'package:shelf/shelf.dart';
 /// ([Principal.forwardsAuditTo]).
 const auditForwarderReceiverKey = 'audit_forwarder_receiver';
 
+/// The request context key the dev-mode middleware sets, and nothing
+/// else does: this server runs with authentication off. It is not read
+/// from `auth_user`, whose username a token supplies: an app registered
+/// as `dev-mode` has that username and, as every app, the id -1.
+const authenticationOffKey = 'fhirant.authentication_off';
+
 class Principal {
   Principal({
     required this.userId,
@@ -40,6 +46,7 @@ class Principal {
     this.forwardsAuditTo,
     this.personId,
     this.canAddPeople = false,
+    this.authenticationOff = false,
   }) : _parsed = scopes.map(SmartScope.parse).whereType<SmartScope>().toList();
 
   /// The caller the middleware put on the request, or null when nothing
@@ -70,6 +77,7 @@ class Principal {
       forwardsAuditTo: authUser[auditForwarderReceiverKey] is String
           ? authUser[auditForwarderReceiverKey] as String
           : null,
+      authenticationOff: request.context[authenticationOffKey] == true,
       personId: authUser['person_id'] is String
           ? authUser['person_id'] as String
           : null,
@@ -188,8 +196,13 @@ class Principal {
   String get ownerKey =>
       userId < 0 && clientId != null ? 'app:$clientId' : '$userId';
 
+  /// Whether this is the caller a server with authentication off gives
+  /// every request ([authenticationOffKey]): no one is signed in, so a
+  /// rule about who a person is has no one to ask about.
+  final bool authenticationOff;
+
   /// Whether this is the synthetic caller dev mode injects.
-  bool get isDevMode => username == 'dev-mode' && userId == -1;
+  bool get isDevMode => authenticationOff;
 
   /// The types among [resourceTypes] this caller may not [permission].
   List<String> unauthorizedTypes(
@@ -977,8 +990,12 @@ Future<String?> _noteRefusal(
   // A copy of what another server took: a server relaying the records it
   // keeps, or the level above's coming down. Who wrote it is not checked
   // here; how it changes is.
-  final copied = _writingSyncDown || _relaysRecords(principal);
-  final admin = principal.isSystem;
+  // So is a record on a server with authentication off (a test server,
+  // CLI options.dart): nobody is signed in to be its writer.
+  final copied = _writingSyncDown ||
+      _relaysRecords(principal) ||
+      principal.authenticationOff;
+  final admin = principal.isSystem && !principal.authenticationOff;
   final id = note.id?.valueString;
   // The current version, as this Bundle has left it so far. A note
   // deleted since is written again as a new one: the same content sent
@@ -1221,7 +1238,11 @@ Future<String?> deleteRefusal(
     return 'A signed note is never deleted; its signer marks it entered in '
         'error instead.';
   }
-  if (_relaysRecords(principal) || _writingSyncDown) return null;
+  if (_relaysRecords(principal) ||
+      _writingSyncDown ||
+      principal.authenticationOff) {
+    return null;
+  }
   for (final r in [...?held.author]) {
     if (await _isOwnPractitionerRef(principal, db, const {}, r)) return null;
   }

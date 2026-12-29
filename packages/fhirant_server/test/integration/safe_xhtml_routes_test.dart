@@ -5,6 +5,8 @@ import 'dart:io';
 
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
+import 'package:fhirant_server/src/auth/request_authorization.dart'
+    show personIdSystem;
 import 'package:shelf/shelf.dart';
 import 'package:test/test.dart';
 
@@ -18,12 +20,31 @@ void main() {
   late FhirAntDb db;
   late Handler handler;
   late String token;
+  late String clinician;
 
   setUp(() async {
     final server = await createTestServer();
     db = server.db;
     handler = server.handler;
     token = await issueTestToken(db, role: 'admin', username: 'admin');
+    // A note is its writer's to send, so the notes here are a
+    // clinician's, who has a staff record that says who they are.
+    const person = 'urn:uuid:00000000-0000-4000-8000-0000000000aa';
+    clinician = await issueTestToken(db, username: 'writer');
+    final account = (await db.getUserByUsername('writer'))!;
+    await db.customStatement(
+      'UPDATE users SET person_id = ? WHERE id = ?',
+      [person, account.id],
+    );
+    await db.saveResource(
+      fhir.Resource.fromJson({
+        'resourceType': 'Practitioner',
+        'id': 'writer',
+        'identifier': [
+          {'system': personIdSystem, 'value': person},
+        ],
+      }),
+    );
   });
 
   tearDown(() => db.close());
@@ -33,6 +54,7 @@ void main() {
     String path,
     Object body, {
     String type = 'application/fhir+json',
+    String? as,
   }) async {
     final r = await handler(
       testRequest(
@@ -40,7 +62,7 @@ void main() {
         path,
         body: body is String ? body : jsonEncode(body),
         headers: {'content-type': type, 'accept': 'application/fhir+json'},
-        authToken: token,
+        authToken: as ?? token,
       ),
     );
     final text = await r.readAsString();
@@ -59,6 +81,10 @@ void main() {
         'resourceType': 'DocumentReference',
         'id': id,
         'status': 'current',
+        'docStatus': 'preliminary',
+        'author': [
+          {'reference': 'Practitioner/writer'},
+        ],
         'content': [
           {
             'attachment': {
@@ -92,8 +118,9 @@ void main() {
         '<p>BP <b>180/110</b>, <i>headache</i>; see '
         '<a href="https://www.who.int">WHO</a>.</p>',
       );
-      final (status, body) =
-          await send('PUT', '/DocumentReference/n1', note(xhtml));
+      final (status, body) = await send(
+          'PUT', '/DocumentReference/n1', note(xhtml),
+          as: clinician);
       expect(status, 201, reason: '$body');
       final (_, read) = await send('GET', '/DocumentReference/n1', '');
       final data = (((read['content'] as List).first as Map)['attachment']
@@ -112,6 +139,7 @@ void main() {
           'PUT',
           '/DocumentReference/n2',
           note(div(inner), id: 'n2'),
+          as: clinician,
         );
         expect(status, 422, reason: inner);
         expect('$body', contains('is XHTML this server does not store'));

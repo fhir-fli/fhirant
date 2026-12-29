@@ -1346,6 +1346,32 @@ void main() {
       expect(await claim('draft', me), 200);
     });
   });
+  // Review 2026-12-28: the dev-mode caller was known by its username and
+  // id, which an app registered as "dev-mode" has too.
+  test('authentication is off only where the server says so', () {
+    Principal? caller(Map<String, Object> context) => Principal.of(
+          Request('GET', Uri.parse('http://localhost/Patient'))
+              .change(context: context),
+        );
+    const named = <String, dynamic>{
+      'username': 'dev-mode',
+      'role': 'admin',
+      'scopes': ['system/*.*'],
+    };
+    expect(caller({'auth_user': named})!.authenticationOff, isFalse);
+    expect(
+      caller({
+        'auth_user': {...named, authenticationOffKey: true},
+      })!
+          .authenticationOff,
+      isFalse,
+    );
+    expect(
+      caller({'auth_user': named, authenticationOffKey: true})!
+          .authenticationOff,
+      isTrue,
+    );
+  });
 }
 
 /// A store that can hold one save of a note until the test lets it go:

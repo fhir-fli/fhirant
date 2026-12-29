@@ -272,6 +272,27 @@ void main() {
     expect(r.statusCode, 201, reason: await r.readAsString());
   });
 
+  // Authentication is off on this server: nobody is signed in to be a
+  // note's writer, so who wrote it is not asked. What a note is, is.
+  test('with authentication off a note is still held to its shape', () async {
+    final unsigned = {
+      ...document('text/plain', text('Seen on rounds.')),
+      'docStatus': 'final',
+    };
+    final r = await send('POST', '/DocumentReference', unsigned);
+    expect(r.statusCode, 403, reason: await r.readAsString());
+    final signed = await send('PUT', '/DocumentReference/s1', {
+      ...unsigned,
+      'id': 's1',
+      'authenticator': {'reference': 'Practitioner/anyone'},
+    });
+    expect(signed.statusCode, 201, reason: await signed.readAsString());
+    final gone = await handler(
+      testRequest('DELETE', '/DocumentReference/s1', headers: json),
+    );
+    expect(gone.statusCode, 403);
+  });
+
   test('every Bundle entry is checked', () async {
     final r = await send('POST', '/', {
       'resourceType': 'Bundle',
