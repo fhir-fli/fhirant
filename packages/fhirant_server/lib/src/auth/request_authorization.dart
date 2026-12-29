@@ -685,6 +685,16 @@ Future<String?> _recordRefusal(
         return 'A person id on a Practitioner record is a urn:uuid in lower '
             'case, as the person signs in with.';
       }
+      // A record notes held here already name is that signer's: whose it
+      // is, is an administrator's to say (review 2026-12-29).
+      if (added.any(isPersonIdValue) &&
+          before != null &&
+          id != null &&
+          await _notesName(db, id, bundled)) {
+        return 'Notes held here already name Practitioner/$id as their '
+            "author or signer; giving it a person id is an administrator's "
+            'to do.';
+      }
       if (added.isNotEmpty) {
         if (await _anotherCarries(db, added.single, id, creating: creating)) {
           return 'A person has one Practitioner record, and one carrying '
@@ -975,14 +985,37 @@ Future<bool> _isOwnPractitionerRef(
     'Practitioner',
   );
   if (named == null || named.version != null) return false;
+  final made = bundled['Practitioner/${named.id}'];
   final whole =
       await wholeHistoryIsOwn(principal, 'Practitioner', named.id, db);
-  if (whole != null) return whole;
-  final made = bundled['Practitioner/${named.id}'];
   final person = principal.personId;
-  return made is fhir.Practitioner &&
-      person != null &&
-      _carriesAsOwn(made, person);
+  final own = whole ??
+      (made is fhir.Practitioner &&
+          person != null &&
+          _carriesAsOwn(made, person));
+  if (!own) return false;
+  // An identifier beside the reference is one that record carries: a
+  // note named its writer's own record and, beside it, a colleague's
+  // person id (review 2026-12-29). Source, verbatim from
+  // ~/.fhir/packages/hl7.fhir.r4b.core#4.3.0/package/
+  // StructureDefinition-Reference.json, element Reference.identifier,
+  // comment: "When both an identifier and a literal reference are
+  // provided, the literal reference is preferred. Applications processing
+  // the resource are allowed - but not required - to check that the
+  // identifier matches the literal reference". The display beside it is
+  // free text and is not checked: a reader shows the name from the record.
+  final beside = reference?.identifier;
+  if (beside == null) return true;
+  final record = made is fhir.Practitioner
+      ? made
+      : await db.getResource(fhir.R4ResourceType.Practitioner, named.id);
+  return record is fhir.Practitioner &&
+      (record.identifier ?? []).any(
+        (i) =>
+            i.system?.valueString == beside.system?.valueString &&
+            i.value?.valueString == beside.value?.valueString &&
+            i.value?.valueString != null,
+      );
 }
 
 /// The extension that says why a note is in the state it is: HL7's
@@ -996,6 +1029,17 @@ Future<bool> _isOwnPractitionerRef(
 /// ehrsfm-ig, read 2026-12-28).
 const noteReasonUrl =
     'http://hl7.org/fhir/StructureDefinition/event-statusReason';
+
+/// Set, as a zone value, while this store writes what came down from the
+/// level above (sync_job.dart): records that server already took. Who
+/// wrote each version was checked there and is not known here; how a note
+/// changes from one version to the next is checked here too
+/// ([_noteRefusal], [deleteRefusal]): an administrator may point a sync at
+/// any server (review 2026-12-28). A zone value, so no request can carry
+/// it.
+const Symbol syncDownZoneKey = #fhirant.syncDown;
+
+bool get _writingSyncDown => Zone.current[syncDownZoneKey] == true;
 
 /// Why [principal] may not store [note], or null (Grey 2026-12-28: notes
 /// are changed only by the person who wrote them). Sources read
@@ -1040,17 +1084,6 @@ const noteReasonUrl =
 ///   author wrote;
 /// - what is held is sent again unchanged only by its writer.
 /// Deletes: [deleteRefusal].
-/// Set, as a zone value, while this store writes what came down from the
-/// level above (sync_job.dart): records that server already took. Who
-/// wrote each version was checked there and is not known here; how a note
-/// changes from one version to the next is checked here too
-/// ([_noteRefusal], [deleteRefusal]): an administrator may point a sync at
-/// any server (review 2026-12-28). A zone value, so no request can carry
-/// it.
-const Symbol syncDownZoneKey = #fhirant.syncDown;
-
-bool get _writingSyncDown => Zone.current[syncDownZoneKey] == true;
-
 Future<String?> _noteRefusal(
   Principal principal,
   fhir.DocumentReference note,
@@ -1066,7 +1099,9 @@ Future<String?> _noteRefusal(
   final copied = _writingSyncDown ||
       _relaysRecords(principal) ||
       principal.authenticationOff;
-  final admin = principal.isSystem && !principal.authenticationOff;
+  // The administrator role, not any system scope: an app granted
+  // `system/*.cruds` withdrew anyone's signed note (review 2026-12-29).
+  final admin = principal.role == 'admin' && !principal.authenticationOff;
   final id = note.id?.valueString;
   // The current version, as this Bundle has left it so far. A note
   // deleted since is written again as a new one: the same content sent
@@ -1096,8 +1131,29 @@ Future<String?> _noteRefusal(
 
   // The writer of a note as it stands: a signed or withdrawn note's
   // signer, a draft's author.
-  Future<bool> writerIsOwn(fhir.DocumentReference d) =>
-      _isSigned(d) || _isRetracted(d) ? signerIsOwn(d) : anyOwn([...?d.author]);
+  // A withdrawn note's: its signer when it was ever signed here, else
+  // its author, whoever the draft named to sign it (review 2026-12-29:
+  // an administrator withdrew a draft naming a colleague as
+  // authenticator, and the colleague was then its writer). One that came
+  // in withdrawn, with no earlier version here, is its signer's when it
+  // names one.
+  Future<bool> writerIsOwn(fhir.DocumentReference d) async {
+    if (_isSigned(d)) return signerIsOwn(d);
+    if (!_isRetracted(d)) return anyOwn([...?d.author]);
+    final noteId = d.id?.valueString;
+    final versions = noteId == null
+        ? const <HistoryEntry>[]
+        : await db.getHistory(fhir.R4ResourceType.DocumentReference, noteId);
+    final earlier = [
+      for (final v in versions)
+        if (v.resource case final fhir.DocumentReference r
+            when !_isRetracted(r))
+          r,
+    ];
+    final wasSigned =
+        earlier.isEmpty ? d.authenticator != null : earlier.any(_isSigned);
+    return wasSigned ? signerIsOwn(d) : anyOwn([...?d.author]);
+  }
 
   // A note that stands as signed by someone: signed, or withdrawn with a
   // signer named. A withdrawn note's signer is its writer ([writerIsOwn]),
@@ -1126,17 +1182,21 @@ Future<String?> _noteRefusal(
       for (final held in found) {
         final key = 'DocumentReference/${held.id?.valueString}';
         if (held.id?.valueString == id) continue;
+        // As this Bundle leaves it, when it writes it: a link it drops
+        // is gone. A target the Bundle's copy does not name plainly (a
+        // search the Bundle resolves later, to this note or any other)
+        // counts as this one (review 2026-12-29: the replacing note went
+        // again in the transaction naming the draft by a search).
         final other = bundled.containsKey(key) ? bundled[key] : held;
         if (other is! fhir.DocumentReference) continue;
-        final replaces = (other.relatesTo ?? []).any(
-          (r) =>
-              r.code.valueString == 'replaces' &&
-              _typedReference(
-                    r.target.reference?.valueString ?? '',
-                    'DocumentReference',
-                  )?.id ==
-                  id,
-        );
+        final replaces = (other.relatesTo ?? []).any((r) {
+          if (r.code.valueString != 'replaces') return false;
+          final target = _typedReference(
+            r.target.reference?.valueString ?? '',
+            'DocumentReference',
+          );
+          return target == null || target.id == id;
+        });
         if (replaces) {
           return 'Another note ($key) says it replaces this draft; a '
               'signed note is not replaced. That note is deleted, or its '
@@ -1263,7 +1323,9 @@ Future<String?> _noteRefusal(
     // An administrator marks a draft entered in error, as a signed note;
     // its words are not an administrator's to change (review 2026-12-28:
     // one rewrote a colleague's draft and signed it in their name).
-    if (admin && retracting) {
+    // Someone else's draft: their own they change as its author, below
+    // (review 2026-12-29).
+    if (admin && retracting && !await anyOwn([...?before.author])) {
       if (reasonMissing) {
         return 'A note marked entered in error says why,$reason';
       }
@@ -1611,12 +1673,21 @@ bool _sameApartFromLabels(fhir.Resource a, fhir.Resource b) {
   return _sameContent(strip(a), strip(b));
 }
 
-/// [_sameContent], leaving out status, docStatus and [noteReasonUrl] too.
+/// [_sameContent], leaving out status, docStatus and [noteReasonUrl] too,
+/// and the tags and security labels ([_sameApartFromLabels]): a body that
+/// did not repeat a note's labels was refused as changing its words
+/// (review 2026-12-29).
 bool _sameApartFromStatus(fhir.DocumentReference a, fhir.DocumentReference b) {
   fhir.Resource strip(fhir.DocumentReference d) {
     final json = d.toJson()
       ..remove('status')
       ..remove('docStatus');
+    final meta = json['meta'];
+    if (meta is Map) {
+      json['meta'] = Map<String, dynamic>.of(meta.cast<String, dynamic>())
+        ..remove('tag')
+        ..remove('security');
+    }
     final extensions = json['extension'];
     if (extensions is List) {
       final rest = [
@@ -1882,7 +1953,16 @@ Future<bool?> wholeHistoryIsOwnBy(
     final r = v.resource;
     switch (r) {
       case final fhir.Practitioner p when type == 'Practitioner':
-        if (!_carriesAsOwn(p, person)) return false;
+        // A version that carried no person id was no one's, and takes
+        // the record from no one: one made before its person had an id,
+        // or saved once without it, was never theirs again, and nothing
+        // they could send undid it (review 2026-12-29). A version that
+        // carried someone else's does. As it stands (the newest, read
+        // first) it carries theirs.
+        if (!_carriesAsOwn(p, person) &&
+            (!any || _personIdsOf(p).any(isPersonIdValue))) {
+          return false;
+        }
       case final fhir.PractitionerRole role when type == 'PractitionerRole':
         final named = _namedPractitioner(role);
         if (named == null) return false;

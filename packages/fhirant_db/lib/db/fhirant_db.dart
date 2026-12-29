@@ -2368,22 +2368,6 @@ class FhirAntDb extends FhirDb {
   ) =>
       fhirDao.getResource(resourceType, id);
 
-  /// Saves [resource] and returns it as stored (server-assigned version and
-  /// lastUpdated). Callers used to get a bool and re-read the resource to
-  /// learn its version (REVIEW-2026-09-06 finding 32).
-  ///
-  /// A failure is thrown, with its cause. This used to catch everything,
-  /// print the cause to stderr and return null, so the handler logged
-  /// "Failed to save resource" with nothing behind it (REVIEW-2026-09-17
-  /// ST7; measured 2026-09-22: a save on a closed store logged one record
-  /// whose error was null). [VersionConflict] (HTTP `If-Match`) and
-  /// [InvalidSearchParameter] are the caller's 412 and 400.
-  ///
-  /// Inside a zone that carries [savedByZoneKey], the person it names is
-  /// recorded as the saver of the new version, in the same transaction
-  /// ([versionSavers]): in the version itself on a server
-  /// ([savesSaverInVersion]).
-  ///
   /// Saves [resource] only if the newest version held of it (a delete's
   /// record included) is still [judged]: null for a record never held.
   /// Throws [ChangedMeanwhile], writing nothing, when it is not. The read
@@ -2422,6 +2406,22 @@ class FhirAntDb extends FhirDb {
         );
       });
 
+  /// Saves [resource] and returns it as stored (server-assigned version and
+  /// lastUpdated). Callers used to get a bool and re-read the resource to
+  /// learn its version (REVIEW-2026-09-06 finding 32).
+  ///
+  /// A failure is thrown, with its cause. This used to catch everything,
+  /// print the cause to stderr and return null, so the handler logged
+  /// "Failed to save resource" with nothing behind it (REVIEW-2026-09-17
+  /// ST7; measured 2026-09-22: a save on a closed store logged one record
+  /// whose error was null). [VersionConflict] (HTTP `If-Match`) and
+  /// [InvalidSearchParameter] are the caller's 412 and 400.
+  ///
+  /// Inside a zone that carries [savedByZoneKey], the person it names is
+  /// recorded as the saver of the new version, in the same transaction
+  /// ([versionSavers]): in the version itself on a server
+  /// ([savesSaverInVersion]).
+  ///
   /// Outside a zone that carries [keepLocalSaveZoneKey] (a sync's own
   /// writes), the local-save extensions are dropped (local_save.dart).
   Future<fhir.Resource> saveResource(
@@ -2637,14 +2637,6 @@ class FhirAntDb extends FhirDb {
     return version;
   }
 
-  /// Inside a zone that carries [savedByZoneKey], records its person as
-  /// the saver of the delete's version, in the same transaction: in the
-  /// tombstone on a server ([savesSaverInVersion]), else in
-  /// `version_savers`.
-  ///
-  /// [tombstoneMeta] goes into the delete's tombstone (fhir_db 0.16.7) when
-  /// a sync is writing it ([keepLocalSaveZoneKey]): its local-save
-  /// extensions.
   /// [deleteResource], only if the newest version held is still [judged]:
   /// [saveResourceIfStill] for a delete (review 2026-12-28: a draft's
   /// delete, allowed while it was a draft, deleted it after it was signed
@@ -2661,6 +2653,14 @@ class FhirAntDb extends FhirDb {
         return deleteResource(resourceType, id, ifMatchVersion: ifMatchVersion);
       });
 
+  /// Inside a zone that carries [savedByZoneKey], records its person as
+  /// the saver of the delete's version, in the same transaction: in the
+  /// tombstone on a server ([savesSaverInVersion]), else in
+  /// `version_savers`.
+  ///
+  /// [tombstoneMeta] goes into the delete's tombstone (fhir_db 0.16.7) when
+  /// a sync is writing it ([keepLocalSaveZoneKey]): its local-save
+  /// extensions.
   Future<bool> deleteResource(
     fhir.R4ResourceType resourceType,
     String id, {

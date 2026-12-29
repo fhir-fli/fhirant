@@ -1657,6 +1657,379 @@ void main() {
     });
   });
 
+  group('found by review, 2026-12-29 (fifth)', () {
+    const newPerson = 'urn:uuid:00000000-0000-4000-8000-00000000000c';
+    const bossPerson = 'urn:uuid:00000000-0000-4000-8000-00000000000e';
+    late String relay;
+    late String newbie;
+    late String boss;
+
+    Future<Map<String, dynamic>> held(String id) async =>
+        (await send('GET', '/DocumentReference/$id', admin)).$2;
+
+    Map<String, dynamic> staff(String id, String? person) => {
+          'resourceType': 'Practitioner',
+          'id': id,
+          if (person != null)
+            'identifier': [
+              {'system': personIdSystem, 'value': person},
+            ],
+        };
+
+    Map<String, dynamic> tagged(String code) => {
+          'resourceType': 'Parameters',
+          'parameter': [
+            {
+              'name': 'meta',
+              'valueMeta': {
+                'tag': [
+                  {'system': 'http://example.org/tags', 'code': code},
+                ],
+              },
+            },
+          ],
+        };
+
+    Map<String, dynamic> linked(
+      Map<String, dynamic> n,
+      String target, {
+      String code = 'replaces',
+    }) =>
+        n
+          ..['relatesTo'] = [
+            {
+              'code': code,
+              'target': {'reference': target},
+            },
+          ];
+
+    setUp(() async {
+      relay = await issueTestToken(
+        db,
+        username: 'ground',
+        role: 'device',
+        scopes: [deviceRecordsScope],
+      );
+      newbie = await person('newbie', newPerson);
+      boss = await issueTestToken(db, username: 'boss', role: 'admin');
+      await db.customStatement(
+        "UPDATE users SET person_id = ? WHERE username = 'boss'",
+        [bossPerson],
+      );
+      expect(
+        (await send(
+          'PUT',
+          '/Practitioner/boss',
+          boss,
+          staff('boss', bossPerson),
+        ))
+            .$1,
+        201,
+      );
+    });
+
+    // The replacing note went again in the same transaction, naming the
+    // draft by a search: read before the search was resolved, it did not
+    // say it replaced the draft.
+    for (final replacingFirst in [true, false]) {
+      test(
+          'a transaction does not sign a draft another note replaces '
+          '(that note ${replacingFirst ? 'first' : 'last'})', () async {
+        Map<String, dynamic> y(String docStatus) =>
+            note('gy', author: 'them', docStatus: docStatus)
+              ..['identifier'] = [
+                {'system': 'urn:x', 'value': 'gy'},
+              ];
+        Map<String, dynamic> x(String target) => linked(
+              note('gx', author: 'them', docStatus: 'preliminary'),
+              target,
+            );
+        expect(await put(y('preliminary'), them), 201);
+        expect(await put(x('DocumentReference/gy'), them), 201);
+        final entries = [
+          {
+            'resource': x('DocumentReference?identifier=urn:x|gy'),
+            'request': {'method': 'PUT', 'url': 'DocumentReference/gx'},
+          },
+          {
+            'resource': y('final'),
+            'request': {'method': 'PUT', 'url': 'DocumentReference/gy'},
+          },
+        ];
+        final (status, answer) = await send('POST', '/', them, {
+          'resourceType': 'Bundle',
+          'type': 'transaction',
+          'entry': replacingFirst ? entries : entries.reversed.toList(),
+        });
+        expect(status, isNot(200), reason: '$answer');
+        expect((await held('gy'))['docStatus'], 'preliminary');
+        // The link dropped in the same transaction, it is signed.
+        final (freed, why) = await send('POST', '/', them, {
+          'resourceType': 'Bundle',
+          'type': 'transaction',
+          'entry': [
+            {
+              'resource': note('gx', author: 'them', docStatus: 'preliminary'),
+              'request': {'method': 'PUT', 'url': 'DocumentReference/gx'},
+            },
+            entries.last,
+          ],
+        });
+        expect(freed, 200, reason: '$why');
+      });
+    }
+
+    test(
+        'a staff record that was no one\'s for a time is still its '
+        "person's own", () async {
+      // An administrator saves it without the person id, then with.
+      expect(
+        (await send('PUT', '/Practitioner/me', admin, staff('me', null))).$1,
+        200,
+      );
+      expect(
+        (await send('PUT', '/Practitioner/me', admin, staff('me', myPerson)))
+            .$1,
+        200,
+      );
+      expect(await put(amended('signed', 'Typo'), me), 200);
+      expect(await put(note('again'), me), 201);
+      // One made before the person had an id, by one who adds people.
+      final lead = await person(
+        'lead',
+        'urn:uuid:00000000-0000-4000-8000-00000000000d',
+      );
+      await db.customStatement(
+        "UPDATE users SET can_add_people = 1 WHERE username = 'lead'",
+      );
+      expect(
+        (await send('PUT', '/Practitioner/np', lead, staff('np', null))).$1,
+        201,
+      );
+      expect(
+        (await send('PUT', '/Practitioner/np', lead, staff('np', newPerson)))
+            .$1,
+        200,
+      );
+      expect(await put(note('npn', author: 'np'), newbie), 201);
+      // A record that was ever someone else's is not.
+      expect(
+        (await send(
+          'PUT',
+          '/Practitioner/them',
+          admin,
+          staff('them', myPerson),
+        ))
+            .$1,
+        200,
+      );
+      expect(await put(amended('theirs', 'Typo', author: 'them'), me), 403);
+    });
+
+    test(
+        'one who adds people gives no person id to a staff record notes '
+        'already name', () async {
+      final lead = await person(
+        'lead',
+        'urn:uuid:00000000-0000-4000-8000-00000000000d',
+      );
+      await db.customStatement(
+        "UPDATE users SET can_add_people = 1 WHERE username = 'lead'",
+      );
+      expect(
+        (await send('PUT', '/Practitioner/bare', admin, staff('bare', null)))
+            .$1,
+        201,
+      );
+      expect(
+        await put(note('bn', author: 'bare', authenticator: 'bare'), relay),
+        201,
+      );
+      expect(
+        (await send(
+          'PUT',
+          '/Practitioner/bare',
+          lead,
+          staff('bare', newPerson),
+        ))
+            .$1,
+        403,
+      );
+    });
+
+    test('an administrator withdraws a draft of their own as its author',
+        () async {
+      expect(
+        await put(note('bd', author: 'boss', docStatus: 'preliminary'), boss),
+        201,
+      );
+      expect(
+        await put(retracted('bd', author: 'boss', words: 'Other words'), boss),
+        200,
+      );
+      // Someone else's draft: status and reason only.
+      expect(
+        await put(
+          retracted('theirDraft', author: 'them', words: 'Other words')
+            ..remove('authenticator'),
+          boss,
+        ),
+        403,
+      );
+    });
+
+    test('a note with labels is withdrawn without repeating them', () async {
+      expect(
+        (await send(
+          'POST',
+          r'/DocumentReference/signed/$meta-add',
+          me,
+          tagged('t'),
+        ))
+            .$1,
+        200,
+      );
+      expect(await put(retracted('signed'), me), 200);
+      expect(
+        (await send(
+          'POST',
+          r'/DocumentReference/theirs/$meta-add',
+          them,
+          tagged('t'),
+        ))
+            .$1,
+        200,
+      );
+      expect(await put(retracted('theirs', author: 'them'), admin), 200);
+      // Its words still stay.
+      expect(await put(note('ws'), me), 201);
+      expect(await put(retracted('ws', words: 'Other'), me), 403);
+    });
+
+    test(
+        "a draft an administrator withdraws stays its author's, whoever "
+        'it named to sign', () async {
+      final draft = note('ed', docStatus: 'preliminary')
+        ..['authenticator'] = {'reference': 'Practitioner/them'};
+      expect(await put(draft, me), 201);
+      final withdrawn = retracted('ed')
+        ..['authenticator'] = {'reference': 'Practitioner/them'};
+      expect(await put(withdrawn, admin), 200);
+      Future<int> label(String token) async => (await send(
+            'POST',
+            r'/DocumentReference/ed/$meta-add',
+            token,
+            tagged('x'),
+          ))
+              .$1;
+      expect(await label(them), 403);
+      expect(await label(me), 200);
+    });
+
+    test('a system scope is not an administrator: it withdraws no note',
+        () async {
+      final app = await issueTestToken(
+        db,
+        username: 'sysapp',
+        scopes: ['system/*.cruds'],
+      );
+      expect(await put(retracted('theirs', author: 'them'), app), 403);
+      expect(
+        (await send(
+          'POST',
+          r'/DocumentReference/theirs/$meta-add',
+          app,
+          tagged('x'),
+        ))
+            .$1,
+        403,
+      );
+      expect(await put(retracted('theirs', author: 'them'), admin), 200);
+    });
+
+    test(
+        "an identifier beside a note's signer is one that staff record "
+        'carries', () async {
+      Map<String, dynamic> named(String id, String person) => note(id)
+        ..['authenticator'] = {
+          'reference': 'Practitioner/me',
+          'identifier': {'system': personIdSystem, 'value': person},
+        };
+      expect(await put(named('idn', theirPerson), me), 403);
+      expect(await put(named('idn', myPerson), me), 201);
+    });
+
+    // Checks no test caught when removed (fifth review).
+    test('a replaced note is named without a version', () async {
+      expect(
+        await put(
+          linked(
+            note('rv', docStatus: 'preliminary'),
+            'DocumentReference/draft/_history/1',
+          ),
+          me,
+        ),
+        403,
+      );
+    });
+
+    test('a withdrawn note is not deleted, by its writer either', () async {
+      expect(await put(retracted('signed'), me), 200);
+      expect(await delete('signed', me), 403);
+      expect(await put(retracted('draft')..remove('authenticator'), me), 200);
+      expect(await delete('draft', me), 403);
+    });
+
+    test('a change gives one reason', () async {
+      final two = amended('signed', 'Typo');
+      (two['extension'] as List).add({
+        'url': noteReasonUrl,
+        'valueCodeableConcept': {'text': 'And another'},
+      });
+      expect(await put(two, me), 403);
+    });
+
+    test('their own staff record is named without a version', () async {
+      final n = note('vr')
+        ..['author'] = [
+          {'reference': 'Practitioner/me/_history/1'},
+        ]
+        ..['authenticator'] = {'reference': 'Practitioner/me/_history/1'};
+      expect(await put(n, me), 403);
+    });
+
+    test('a staff id notes name only as their signer is not taken', () async {
+      expect(
+        await put(note('so', author: 'them', authenticator: 'ghost2'), relay),
+        201,
+      );
+      expect(
+        (await send(
+          'PUT',
+          '/Practitioner/ghost2',
+          newbie,
+          staff('ghost2', newPerson),
+        ))
+            .$1,
+        403,
+      );
+    });
+
+    test('a withdrawn note is not replaced', () async {
+      expect(await put(retracted('signed'), me), 200);
+      expect(
+        await put(
+          linked(
+            note('rw', docStatus: 'preliminary'),
+            'DocumentReference/signed',
+          ),
+          me,
+        ),
+        403,
+      );
+    });
+  });
+
   // Review 2026-12-28: the dev-mode caller was known by its username and
   // id, which an app registered as "dev-mode" has too.
   test('authentication is off only where the server says so', () {
