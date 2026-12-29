@@ -16,6 +16,7 @@ void forwardSaveIfStill(FhirAntDb mockDb) {
       judged: any(named: 'judged'),
       ifMatchVersion: any(named: 'ifMatchVersion'),
       mergeTags: any(named: 'mergeTags'),
+      stillAllowed: any(named: 'stillAllowed'),
     ),
   ).thenAnswer(
     (i) => mockDb.saveResource(

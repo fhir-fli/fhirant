@@ -17,7 +17,7 @@ import 'dart:convert';
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart'
-    show auditForwarderReceiverKey, outcomeResponse;
+    show auditForwarderReceiverKey, authenticationOffKey, outcomeResponse;
 import 'package:fhirant_server/src/sync/clash_rows.dart';
 import 'package:fhirant_server/src/sync/decide.dart';
 import 'package:fhirant_server/src/sync/record_times.dart';
@@ -73,6 +73,10 @@ SyncClient _asCaller(Request request, Handler router) {
         port: origin.hasPort ? origin.port : null,
       ),
       claims is Map<String, dynamic> ? claims : null,
+      carried: {
+        if (request.context[authenticationOffKey] == true)
+          authenticationOffKey: true,
+      },
     ),
   );
 }

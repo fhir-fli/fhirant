@@ -254,6 +254,19 @@ Future<Response> _processTransaction(
 
     final held = _HeldCreates(dbInterface, baseUrl, urnMap, record);
     await dbInterface.transaction<void>(() async {
+      // The notes this Bundle writes that are held already, read before
+      // its first write.
+      for (final key in bundled.keys) {
+        final parts = key.split('/');
+        if (parts.first != 'DocumentReference') continue;
+        if (await dbInterface.getResource(
+              fhir.R4ResourceType.DocumentReference,
+              parts.last,
+            ) !=
+            null) {
+          bundled.heldBefore.add(key);
+        }
+      }
       for (final i in order) {
         try {
           // Only a create can be held; any other entry may read, so what
@@ -798,7 +811,7 @@ Map<int, String> _assignPostIds(List<fhir.BundleEntry> entries) {
 /// same end state two requests reach). storeRefusal reads it so a record
 /// checked against another sees that one as the Bundle leaves it
 /// (copied-from Provenance and its note, request_authorization.dart).
-Map<String, fhir.Resource?> _bundledResources(
+BundledRecords _bundledResources(
   List<fhir.BundleEntry> entries,
   Map<int, String> assignedIds,
   Map<String, String> urnMap,
@@ -834,7 +847,8 @@ Map<String, fhir.Resource?> _bundledResources(
         break;
     }
   }
-  return out;
+  // [BundledRecords.heldBefore] is filled as the transaction opens.
+  return BundledRecords(out, <String>{});
 }
 
 /// The map of urn:uuid → ResourceType/id for every POST entry, complete
@@ -1179,7 +1193,7 @@ Future<_BundleOperation?> _processBundleEntry(
   FileScanner? fileScanner,
   _HeldCreates? held,
   Map<String, Object> context = const {},
-  Map<String, fhir.Resource?> bundled = const {},
+  BundledRecords bundled = BundledRecords.none,
 }) async {
   final req = entry.request!;
   final method = req.method;
@@ -2123,7 +2137,7 @@ Future<fhir.Resource> _activated(
   int entryIndex,
   FhirAntDb dbInterface, {
   bool creating = false,
-  Map<String, fhir.Resource?> bundled = const {},
+  BundledRecords bundled = BundledRecords.none,
 }) async {
   final refused = await storeRefusal(
     principal,

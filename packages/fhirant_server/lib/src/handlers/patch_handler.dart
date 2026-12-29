@@ -160,7 +160,16 @@ Future<Response> patchResourceHandler(
           judged: currentResource.meta?.versionId?.valueString,
           ifMatchVersion:
               FhirHttpHeaders.parseETag(request.headers['if-match']),
+          // The rules again, with the save: they rest on other records
+          // too.
+          stillAllowed: storeStillAllowed(
+            Principal.of(request),
+            patchedResource,
+            db: dbInterface,
+          ),
         );
+      } on RefusedAtSave catch (e) {
+        return e.response;
       } on ChangedMeanwhile {
         return changedMeanwhile(resourceType, id);
       } on InvalidSearchParameter catch (e) {

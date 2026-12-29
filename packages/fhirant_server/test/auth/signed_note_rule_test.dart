@@ -1346,6 +1346,303 @@ void main() {
       expect(await claim('draft', me), 200);
     });
   });
+  group('found by review, 2026-12-29 (fourth)', () {
+    const newPerson = 'urn:uuid:00000000-0000-4000-8000-00000000000c';
+    late String relay;
+    late String newbie;
+
+    Future<Map<String, dynamic>> held(String id) async =>
+        (await send('GET', '/DocumentReference/$id', admin)).$2;
+
+    Map<String, dynamic> staff(String id, String person) => {
+          'resourceType': 'Practitioner',
+          'id': id,
+          'identifier': [
+            {'system': personIdSystem, 'value': person},
+          ],
+        };
+
+    setUp(() async {
+      relay = await issueTestToken(
+        db,
+        username: 'ground',
+        role: 'device',
+        scopes: [deviceRecordsScope],
+      );
+      newbie = await person('newbie', newPerson);
+      // A note that came in ahead of its signer's staff record.
+      expect(
+        await put(
+          note('ahead', author: 'ghost', authenticator: 'ghost'),
+          relay,
+        ),
+        201,
+      );
+    });
+
+    // One transaction carried the amendment and the staff record: each
+    // entry passed on the strength of the other.
+    for (final staffFirst in [true, false]) {
+      test(
+          'a transaction does not take the id of a signer not yet here '
+          '(staff record ${staffFirst ? 'first' : 'last'})', () async {
+        for (final body in [
+          amended('ahead', 'Typo', author: 'ghost'),
+          note('ahead', author: 'ghost', authenticator: 'ghost'),
+        ]) {
+          final entries = [
+            {
+              'resource': staff('ghost', newPerson),
+              'request': {'method': 'PUT', 'url': 'Practitioner/ghost'},
+            },
+            {
+              'resource': body,
+              'request': {'method': 'PUT', 'url': 'DocumentReference/ahead'},
+            },
+          ];
+          final (status, answer) = await send('POST', '/', newbie, {
+            'resourceType': 'Bundle',
+            'type': 'transaction',
+            'entry': staffFirst ? entries : entries.reversed.toList(),
+          });
+          expect(status, 403, reason: '$answer');
+        }
+        expect((await send('GET', '/Practitioner/ghost', admin)).$1, 404);
+        final history =
+            (await send('GET', '/DocumentReference/ahead/_history', admin)).$2;
+        expect(history['entry'], hasLength(1));
+      });
+    }
+
+    test("a new person's first upload still carries notes and staff record",
+        () async {
+      final (status, answer) = await send('POST', '/', newbie, {
+        'resourceType': 'Bundle',
+        'type': 'transaction',
+        'entry': [
+          {
+            'resource': note('first', author: 'nb'),
+            'request': {'method': 'PUT', 'url': 'DocumentReference/first'},
+          },
+          {
+            'resource': staff('nb', newPerson),
+            'request': {'method': 'PUT', 'url': 'Practitioner/nb'},
+          },
+        ],
+      });
+      expect(status, 200, reason: '$answer');
+    });
+
+    test(
+        'one who adds people, or an administrator, does not take that id '
+        'as their own either', () async {
+      const leadPerson = 'urn:uuid:00000000-0000-4000-8000-00000000000d';
+      const bossPerson = 'urn:uuid:00000000-0000-4000-8000-00000000000e';
+      final lead = await person('lead', leadPerson);
+      await db.customStatement(
+        "UPDATE users SET can_add_people = 1 WHERE username = 'lead'",
+      );
+      final boss = await issueTestToken(db, username: 'boss', role: 'admin');
+      await db.customStatement(
+        "UPDATE users SET person_id = ? WHERE username = 'boss'",
+        [bossPerson],
+      );
+      Future<int> take(String token, String person) async => (await send(
+            'PUT',
+            '/Practitioner/ghost',
+            token,
+            staff('ghost', person),
+          ))
+              .$1;
+      expect(await take(lead, leadPerson), 403);
+      expect(await take(boss, bossPerson), 403);
+      // The signer's own record, from an administrator: theirs to bring.
+      const ghostPerson = 'urn:uuid:00000000-0000-4000-8000-00000000000f';
+      expect(await take(boss, ghostPerson), 201);
+    });
+
+    test('an administrator amends a note they signed themselves', () async {
+      const bossPerson = 'urn:uuid:00000000-0000-4000-8000-00000000000e';
+      final boss = await issueTestToken(db, username: 'boss', role: 'admin');
+      await db.customStatement(
+        "UPDATE users SET person_id = ? WHERE username = 'boss'",
+        [bossPerson],
+      );
+      expect(
+        (await send(
+          'PUT',
+          '/Practitioner/boss',
+          boss,
+          staff('boss', bossPerson),
+        ))
+            .$1,
+        201,
+      );
+      expect(await put(note('bn', author: 'boss'), boss), 201);
+      expect(await put(amended('bn', 'Typo', author: 'boss'), boss), 200);
+      // Someone else's stays theirs.
+      expect(await put(amended('signed', 'Typo'), boss), 403);
+    });
+
+    test('a withdrawn note does not name a colleague as its signer', () async {
+      final fresh = retracted('wn')
+        ..['authenticator'] = {'reference': 'Practitioner/them'};
+      expect(await put(fresh, me), 403);
+      final draft = note('wd', docStatus: 'preliminary')
+        ..['authenticator'] = {'reference': 'Practitioner/them'};
+      expect(await put(draft, me), 201);
+      final withdrawn = retracted('wd')
+        ..['authenticator'] = {'reference': 'Practitioner/them'};
+      expect(await put(withdrawn, me), 403);
+      expect(await put(retracted('wd')..remove('authenticator'), me), 200);
+    });
+
+    test('a signed note has words: an empty content list is none', () async {
+      expect(
+        await put(note('empty')..['content'] = <Object>[], me),
+        isNot(201),
+      );
+      expect((await send('GET', '/DocumentReference/empty', admin)).$1, 404);
+    });
+
+    test(
+        'a staff record is not made at an id a note comes to name while '
+        'the request is under way', () async {
+      final atSave = holding.holdNextSaveOf('late', type: 'Practitioner');
+      final taking =
+          send('PUT', '/Practitioner/late', newbie, staff('late', newPerson))
+              .then((r) => r.$1);
+      await atSave.timeout(const Duration(seconds: 20));
+      expect(
+        await put(note('ln', author: 'late', authenticator: 'late'), relay),
+        201,
+      );
+      holding.letGo();
+      expect(await taking, anyOf(403, 409));
+      expect((await send('GET', '/Practitioner/late', admin)).$1, 404);
+    });
+
+    test('a draft another note replaces is not signed', () async {
+      // Written by both; one replaces it with a note of their own.
+      await db.saveResource(
+        fhir.Resource.fromJson(
+          note('both', docStatus: 'preliminary')
+            ..['author'] = [
+              {'reference': 'Practitioner/me'},
+              {'reference': 'Practitioner/them'},
+            ],
+        ),
+      );
+      final replacing = note('repl', author: 'them', docStatus: 'preliminary')
+        ..['relatesTo'] = [
+          {
+            'code': 'replaces',
+            'target': {'reference': 'DocumentReference/both'},
+          },
+        ];
+      expect(await put(replacing, them), 201);
+      final signing = note('both')
+        ..['author'] = [
+          {'reference': 'Practitioner/me'},
+          {'reference': 'Practitioner/them'},
+        ];
+      expect(await put(signing, me), 403);
+      expect((await held('both'))['docStatus'], 'preliminary');
+      // The link gone, it is signed.
+      expect(await delete('repl', them), anyOf(200, 204));
+      expect(await put(signing, me), 200);
+    });
+
+    Map<String, dynamic> replacing(String id, String target, String author) =>
+        note(id, author: author, docStatus: 'preliminary')
+          ..['relatesTo'] = [
+            {
+              'code': 'replaces',
+              'target': {'reference': 'DocumentReference/$target'},
+            },
+          ];
+
+    test('a signed note is not written at an id another note replaces',
+        () async {
+      expect(await put(replacing('early', 'later', 'them'), them), 201);
+      expect(await put(note('later'), me), 403);
+      expect(await put(note('later', docStatus: 'preliminary'), me), 201);
+    });
+
+    Future<void> seedShared(String id) => db.saveResource(
+          fhir.Resource.fromJson(
+            note(id, docStatus: 'preliminary')
+              ..['author'] = [
+                {'reference': 'Practitioner/me'},
+                {'reference': 'Practitioner/them'},
+              ],
+          ),
+        );
+    Map<String, dynamic> signedShared(String id) => note(id)
+      ..['author'] = [
+        {'reference': 'Practitioner/me'},
+        {'reference': 'Practitioner/them'},
+      ];
+
+    // The draft is signed after the replacing write was allowed and before
+    // it saved: the save asks again.
+    test('a note does not come to replace a draft signed meanwhile (PATCH)',
+        () async {
+      await seedShared('sp');
+      expect(
+        await put(note('np', author: 'them', docStatus: 'preliminary'), them),
+        201,
+      );
+      final atSave = holding.holdNextSaveOf('np');
+      final patching = send(
+        'PATCH',
+        '/DocumentReference/np',
+        them,
+        [
+          {
+            'op': 'add',
+            'path': '/relatesTo',
+            'value': [
+              {
+                'code': 'replaces',
+                'target': {'reference': 'DocumentReference/sp'},
+              },
+            ],
+          },
+        ],
+        'application/json-patch+json',
+      ).then((r) => r.$1);
+      await atSave.timeout(const Duration(seconds: 20));
+      expect(await put(signedShared('sp'), me), 200);
+      holding.letGo();
+      expect(await patching, 403);
+      expect((await held('np'))['relatesTo'], isNull);
+    });
+
+    test('a note does not come to replace a draft signed meanwhile (POST)',
+        () async {
+      await seedShared('so');
+      final atSave = holding.holdNextTransaction();
+      final posting = send(
+        'POST',
+        '/DocumentReference',
+        them,
+        replacing('ignored', 'so', 'them'),
+      ).then((r) => r.$1);
+      await atSave.timeout(const Duration(seconds: 20));
+      expect(await put(signedShared('so'), me), 200);
+      holding.letGo();
+      expect(await posting, 403);
+      final found = (await send(
+        'GET',
+        '/DocumentReference?relatesto=DocumentReference/so',
+        admin,
+      ))
+          .$2;
+      expect(found['entry'] ?? const <Object>[], isEmpty);
+    });
+  });
+
   // Review 2026-12-28: the dev-mode caller was known by its username and
   // id, which an app registered as "dev-mode" has too.
   test('authentication is off only where the server says so', () {
@@ -1380,13 +1677,15 @@ class _HoldingDb extends FhirAntDb {
   _HoldingDb(super.e);
 
   String? _id;
+  String _type = 'DocumentReference';
   late Completer<void> _reached;
   late Completer<void> _go;
 
   /// Holds the next save of DocumentReference/[id]; completes when a
   /// request has reached it.
-  Future<void> holdNextSaveOf(String id) {
+  Future<void> holdNextSaveOf(String id, {String type = 'DocumentReference'}) {
     _id = id;
+    _type = type;
     _go = Completer<void>();
     return (_reached = Completer<void>()).future;
   }
@@ -1414,7 +1713,10 @@ class _HoldingDb extends FhirAntDb {
     String id,
   ) async {
     final read = await super.getResource(resourceType, id);
-    if (_readId == id &&
+    // Not a read inside a transaction: nothing else writes while one is
+    // open, so there is no "meanwhile" to stage there.
+    if (Zone.current[#inTransaction] != true &&
+        _readId == id &&
         resourceType == R4ResourceType.DocumentReference &&
         --_readsLeft == 0) {
       _readId = null;
@@ -1424,9 +1726,35 @@ class _HoldingDb extends FhirAntDb {
     return read;
   }
 
+  bool _holdTransaction = false;
+
+  /// Holds the next transaction before it opens; completes when a request
+  /// has reached it.
+  Future<void> holdNextTransaction() {
+    _holdTransaction = true;
+    _go = Completer<void>();
+    return (_reached = Completer<void>()).future;
+  }
+
+  @override
+  Future<T> transaction<T>(
+    Future<T> Function() action, {
+    bool requireNew = false,
+  }) async {
+    if (_holdTransaction && Zone.current[#inTransaction] != true) {
+      _holdTransaction = false;
+      _reached.complete();
+      await _go.future;
+    }
+    return runZoned(
+      () => super.transaction(action, requireNew: requireNew),
+      zoneValues: {#inTransaction: true},
+    );
+  }
+
   Future<void> _hold(fhir.Resource resource) async {
     if (_id == null ||
-        resource.resourceTypeString != 'DocumentReference' ||
+        resource.resourceTypeString != _type ||
         resource.id?.valueString != _id) {
       return;
     }
@@ -1441,6 +1769,7 @@ class _HoldingDb extends FhirAntDb {
     required String? judged,
     String? ifMatchVersion,
     bool mergeTags = true,
+    Future<void> Function()? stillAllowed,
   }) async {
     await _hold(resource);
     return super.saveResourceIfStill(
@@ -1448,6 +1777,7 @@ class _HoldingDb extends FhirAntDb {
       judged: judged,
       ifMatchVersion: ifMatchVersion,
       mergeTags: mergeTags,
+      stillAllowed: stillAllowed,
     );
   }
 

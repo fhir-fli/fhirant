@@ -1984,8 +1984,18 @@ class FhirAntDb extends FhirDb {
             r"AND x.id < r.resource_type || '/' || r.id || '$' "
             "WHERE x.resource_type LIKE '#%')",
           );
+          // Only the index rows of a resource the backup holds (or of
+          // something one contains): a row for any other record came in
+          // beside that record's own, so a held record was found by a
+          // search for what the backup's row said (review 2026-12-29).
           await customStatement(
-            'INSERT INTO main."$table" SELECT * FROM bk."$table"',
+            'INSERT INTO main."$table" SELECT * FROM bk."$table" x '
+            'WHERE (x.resource_type, x.id) IN '
+            '(SELECT resource_type, id FROM bk.resources) '
+            "OR (x.resource_type LIKE '#%' AND EXISTS ( "
+            'SELECT 1 FROM bk.resources r '
+            "WHERE x.id >= r.resource_type || '/' || r.id || '#' "
+            r"AND x.id < r.resource_type || '/' || r.id || '$'))",
           );
         }
         // A resource this store already holds is restored THROUGH the
@@ -2384,11 +2394,19 @@ class FhirAntDb extends FhirDb {
   /// before deciding, so a change that landed in between is not written
   /// over unjudged (review 2026-12-28: an amendment and a label change sent
   /// together left a signed note without its amendment).
+  ///
+  /// [stillAllowed] runs in that transaction, after the version check and
+  /// before the save, and throws to stop the save: for a decision that
+  /// rests on OTHER records too, which the version of this one does not
+  /// cover (review 2026-12-29: a staff record was made at an id a note
+  /// came to name while the request was under way). Nothing else writes
+  /// between it and the save.
   Future<fhir.Resource> saveResourceIfStill(
     fhir.Resource resource, {
     required String? judged,
     String? ifMatchVersion,
     bool mergeTags = true,
+    Future<void> Function()? stillAllowed,
   }) =>
       transaction(() async {
         final now = await latestVersionId(
@@ -2396,6 +2414,7 @@ class FhirAntDb extends FhirDb {
           resource.id?.valueString ?? '',
         );
         if (now != judged) throw ChangedMeanwhile(judged: judged, now: now);
+        await stillAllowed?.call();
         return saveResource(
           resource,
           ifMatchVersion: ifMatchVersion,

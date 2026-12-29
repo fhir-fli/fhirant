@@ -719,6 +719,121 @@ void main() {
     }
   });
 
+  group('a backup made by hand (fourth review, 2026-12-29)', () {
+    fhir.Resource note(String patient, String words) => fhir.Resource.fromJson({
+          'resourceType': 'DocumentReference',
+          'id': 'n1',
+          'status': 'current',
+          'docStatus': 'final',
+          'subject': {'reference': 'Patient/$patient'},
+          'authenticator': {'reference': 'Practitioner/signer'},
+          'content': [
+            {
+              'attachment': {
+                'contentType': 'text/plain',
+                'data': base64Encode(utf8.encode(words)),
+              },
+            },
+          ],
+        });
+
+    Future<List<String>> notesAbout(String patient) async => (await db.search(
+          resourceType: fhir.R4ResourceType.DocumentReference,
+          searchParameters: {
+            'subject': ['Patient/$patient'],
+          },
+        ))
+            .map((r) => r.id!.valueString!)
+            .toList();
+
+    test('adds no search rows for a record it does not hold', () async {
+      final source = FhirAntDb(NativeDatabase.memory());
+      await source.initialize();
+      final File file;
+      try {
+        // Its index rows say n1 is about p2; the record itself is gone.
+        await source.saveResource(note('p2', 'Forged'));
+        await source.saveResource(patient('p9', 'Avery'));
+        for (final table in ['resources', 'resources_history']) {
+          await source.customStatement(
+            "DELETE FROM $table WHERE resource_type = 'DocumentReference'",
+          );
+        }
+        file = await BackupService.createFile(
+          source,
+          'correct horse',
+          '${dir.path}/backup.sqlite',
+        );
+      } finally {
+        await source.close();
+      }
+      await db.saveResource(note('p1', 'As signed'));
+      await BackupService.restoreFile(
+        db,
+        file.path,
+        passphrase: 'correct horse',
+      );
+      expect(await families(db), ['Avery']);
+      expect(await notesAbout('p1'), ['n1']);
+      expect(await notesAbout('p2'), isEmpty);
+    });
+
+    test('adds no history row marked neither kept nor deleted', () async {
+      final source = FhirAntDb(NativeDatabase.memory());
+      await source.initialize();
+      final File file;
+      try {
+        await source.saveResource(note('p2', 'Forged'));
+        await source.saveResource(note('p2', 'Forged again'));
+        await source.customStatement('PRAGMA ignore_check_constraints = ON');
+        await source.customStatement(
+          'UPDATE resources_history SET deleted = 2, version_id = ? '
+          "WHERE resource_type = 'DocumentReference'",
+          ['77'],
+        );
+        await source.customStatement(
+          "DELETE FROM resources WHERE resource_type = 'DocumentReference'",
+        );
+        file = await BackupService.createFile(
+          source,
+          'correct horse',
+          '${dir.path}/backup.sqlite',
+        );
+      } finally {
+        await source.close();
+      }
+      await db.saveResource(note('p1', 'As signed'));
+      // What stops it: the store's own table takes 0 or 1 there and the
+      // merge skips a row its table refuses (INSERT OR IGNORE).
+      final table = await db
+          .customSelect(
+            "SELECT sql FROM sqlite_master WHERE name = 'resources_history'",
+          )
+          .getSingle();
+      expect(
+        table.read<String>('sql'),
+        contains('CHECK ("deleted" IN (0, 1))'),
+      );
+      await BackupService.restoreFile(
+        db,
+        file.path,
+        passphrase: 'correct horse',
+      );
+      final rows = await db
+          .customSelect(
+            'SELECT version_id FROM resources_history '
+            "WHERE resource_type = 'DocumentReference' AND id = 'n1'",
+          )
+          .get();
+      expect(rows, isEmpty);
+      // The one version it had is its whole history.
+      final history =
+          await db.getHistory(fhir.R4ResourceType.DocumentReference, 'n1');
+      expect(history, hasLength(1));
+      expect(history.single.deleted, isFalse);
+    });
+  });
+
   test('a restore onto an empty device is the backup', () async {
     await db.saveResource(patient('p1', 'Alpha'));
     await db.saveResource(patient('p2', 'Amber'));

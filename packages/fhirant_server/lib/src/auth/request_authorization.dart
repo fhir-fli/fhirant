@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
@@ -28,6 +29,58 @@ import 'package:shelf/shelf.dart';
 /// own device id for an app that passes on other devices' access logs
 /// ([Principal.forwardsAuditTo]).
 const auditForwarderReceiverKey = 'audit_forwarder_receiver';
+
+/// What a transaction or history Bundle makes of each record it writes,
+/// keyed `Type/id` (bundle_handler.dart `_bundledResources`), with the
+/// notes among them that were held before the Bundle began
+/// ([heldBefore]). A rule that passes a record "this Bundle makes" passes
+/// only one it makes new: a note held already and written again in the
+/// Bundle is a held note (review 2026-12-29: a transaction carrying an
+/// amendment of a held note and a staff record at its signer's id took
+/// both).
+class BundledRecords extends MapView<String, fhir.Resource?> {
+  /// Creates them over [map], what the Bundle makes, with the keys
+  /// [heldBefore].
+  const BundledRecords(super.map, this.heldBefore);
+
+  /// For a request that is no Bundle.
+  static const none = BundledRecords({}, {});
+
+  /// The `DocumentReference/id` keys among these that were held when the
+  /// Bundle began.
+  final Set<String> heldBefore;
+
+  /// Whether the Bundle makes [key] new: it writes it, and it was not
+  /// held before.
+  bool makesNew(String key) => containsKey(key) && !heldBefore.contains(key);
+}
+
+/// A save stopped inside its own transaction by the rules asked again
+/// there ([storeStillAllowed]).
+class RefusedAtSave implements Exception {
+  /// Creates one answering [response].
+  RefusedAtSave(this.response);
+
+  /// The refusal, as [storeRefusal] gave it.
+  final Response response;
+}
+
+/// [storeRefusal] asked again inside the save's transaction
+/// (`saveResourceIfStill` stillAllowed): throws [RefusedAtSave]. What a
+/// write is allowed on can be another record (a staff record's id and the
+/// notes that name it; a note and the one it replaces), which the first
+/// answer read before the save began.
+Future<void> Function() storeStillAllowed(
+  Principal? principal,
+  fhir.Resource resource, {
+  required FhirAntDb db,
+  bool creating = false,
+}) =>
+    () async {
+      final refused =
+          await storeRefusal(principal, resource, db: db, creating: creating);
+      if (refused != null) throw RefusedAtSave(refused);
+    };
 
 /// The request context key the dev-mode middleware sets, and nothing
 /// else does: this server runs with authentication off. It is not read
@@ -454,7 +507,7 @@ Future<Response?> storeRefusal(
   fhir.Resource resource, {
   required FhirAntDb db,
   bool creating = false,
-  Map<String, fhir.Resource?> bundled = const {},
+  BundledRecords bundled = BundledRecords.none,
 }) async {
   if (principal == null) return null;
   final records = await _recordRefusal(
@@ -553,7 +606,7 @@ Future<String?> _recordRefusal(
   fhir.Resource resource,
   FhirAntDb db, {
   required bool creating,
-  Map<String, fhir.Resource?> bundled = const {},
+  BundledRecords bundled = BundledRecords.none,
 }) async {
   // Before system authority and the servers that relay records: an
   // administrator, and a copy of what another server took, are held to
@@ -568,8 +621,24 @@ Future<String?> _recordRefusal(
     );
   }
   if (_relaysRecords(principal)) return null;
-  if (principal.isSystem) return null;
   final id = resource.id?.valueString;
+  // An administrator and one who adds people bring in the staff record of
+  // a signer whose notes came ahead of it; neither makes it their own
+  // (review 2026-12-29: each took the id carrying their own person id and
+  // was then the signer of those notes).
+  final own = principal.personId;
+  if (resource is fhir.Practitioner &&
+      (principal.isSystem || principal.canAddPeople) &&
+      !creating &&
+      id != null &&
+      own != null &&
+      _carriesAsOwn(resource, own) &&
+      await wholeHistoryIsOwn(principal, 'Practitioner', id, db) == null &&
+      await _notesName(db, id, bundled)) {
+    return 'Notes held here already name Practitioner/$id as their author '
+        "or signer; it is that person's record, not your own.";
+  }
+  if (principal.isSystem) return null;
   Future<fhir.Resource?> stored(fhir.R4ResourceType type) async =>
       creating || id == null ? null : db.getResource(type, id);
   switch (resource) {
@@ -754,7 +823,7 @@ Future<String?> _copiedFromRefusal(
   Principal principal,
   fhir.Provenance provenance,
   FhirAntDb db,
-  Map<String, fhir.Resource?> bundled, {
+  BundledRecords bundled, {
   required bool creating,
 }) async {
   const only = 'A clinician saves one kind of Provenance: the record of the '
@@ -860,12 +929,13 @@ Future<String?> _copiedFromRefusal(
 
 /// Whether a note held here names Practitioner/[id] as an author or as
 /// its signer: one held before this request, not one its own Bundle
-/// makes ([bundled]; a new person's first upload carries their notes and
-/// their Practitioner together, and the notes are written first).
+/// makes new ([BundledRecords.makesNew]; a new person's first upload
+/// carries their notes and their Practitioner together, and the notes
+/// are written first).
 Future<bool> _notesName(
   FhirAntDb db,
   String id,
-  Map<String, fhir.Resource?> bundled,
+  BundledRecords bundled,
 ) async {
   const page = 100;
   for (final parameter in ['author', 'authenticator']) {
@@ -880,7 +950,7 @@ Future<bool> _notesName(
         sort: ['_id'],
       );
       if (found.any(
-        (n) => !bundled.containsKey('DocumentReference/${n.id?.valueString}'),
+        (n) => !bundled.makesNew('DocumentReference/${n.id?.valueString}'),
       )) {
         return true;
       }
@@ -897,7 +967,7 @@ Future<bool> _notesName(
 Future<bool> _isOwnPractitionerRef(
   Principal principal,
   FhirAntDb db,
-  Map<String, fhir.Resource?> bundled,
+  BundledRecords bundled,
   fhir.Reference? reference,
 ) async {
   final named = _typedReference(
@@ -985,7 +1055,7 @@ Future<String?> _noteRefusal(
   Principal principal,
   fhir.DocumentReference note,
   FhirAntDb db,
-  Map<String, fhir.Resource?> bundled, {
+  BundledRecords bundled, {
   required bool creating,
 }) async {
   // A copy of what another server took: a server relaying the records it
@@ -1028,6 +1098,55 @@ Future<String?> _noteRefusal(
   // signer, a draft's author.
   Future<bool> writerIsOwn(fhir.DocumentReference d) =>
       _isSigned(d) || _isRetracted(d) ? signerIsOwn(d) : anyOwn([...?d.author]);
+
+  // A note that stands as signed by someone: signed, or withdrawn with a
+  // signer named. A withdrawn note's signer is its writer ([writerIsOwn]),
+  // so one written new, or a draft withdrawn, names no colleague there
+  // (review 2026-12-29).
+  bool namesASigner(fhir.DocumentReference d) =>
+      _isSigned(d) || (_isRetracted(d) && d.authenticator != null);
+
+  // Why this note may not become signed: another note held here says it
+  // replaces it. A signed note is amended in place and never replaced,
+  // and the link was made while it was a draft, by a co-author (review
+  // 2026-12-29). The other note is deleted, or loses the link, first.
+  Future<String?> replacedRefusal() async {
+    if (id == null || creating) return null;
+    const page = 100;
+    for (var offset = 0;; offset += page) {
+      final found = await db.search(
+        resourceType: fhir.R4ResourceType.DocumentReference,
+        searchParameters: {
+          'relatesto': ['DocumentReference/$id'],
+        },
+        count: page,
+        offset: offset,
+        sort: ['_id'],
+      );
+      for (final held in found) {
+        final key = 'DocumentReference/${held.id?.valueString}';
+        if (held.id?.valueString == id) continue;
+        final other = bundled.containsKey(key) ? bundled[key] : held;
+        if (other is! fhir.DocumentReference) continue;
+        final replaces = (other.relatesTo ?? []).any(
+          (r) =>
+              r.code.valueString == 'replaces' &&
+              _typedReference(
+                    r.target.reference?.valueString ?? '',
+                    'DocumentReference',
+                  )?.id ==
+                  id,
+        );
+        if (replaces) {
+          return 'Another note ($key) says it replaces this draft; a '
+              'signed note is not replaced. That note is deleted, or its '
+              'link removed, before this one is signed.';
+        }
+      }
+      if (found.length < page) break;
+    }
+    return null;
+  }
 
   // What is held, sent again: a retry. It still writes a version, so it
   // is the writer's or a copy's to send; anyone else's added a version in
@@ -1115,10 +1234,11 @@ Future<String?> _noteRefusal(
       return 'A person writes only their own notes: their own Practitioner '
           'is among its authors.';
     }
-    if (_isSigned(note) && !await signerIsOwn(note)) {
+    if (namesASigner(note) && !await signerIsOwn(note)) {
       return 'A person signs only as themselves: the authenticator of a '
           'signed note is their own Practitioner.';
     }
+    if (_isSigned(note)) return replacedRefusal();
     return null;
   }
   // Tags, security labels and profiles only: infrastructure, not what the
@@ -1158,9 +1278,13 @@ Future<String?> _noteRefusal(
           !await anyOwn([...?note.author])) {
         return 'A draft note is changed only by its author.';
       }
-      if (_isSigned(note) && !await signerIsOwn(note)) {
+      if (namesASigner(note) && !await signerIsOwn(note)) {
         return 'A person signs only as themselves: the authenticator of a '
             'signed note is their own Practitioner.';
+      }
+      if (_isSigned(note)) {
+        final replaced = await replacedRefusal();
+        if (replaced != null) return replaced;
       }
     }
     if (reasonMissing) {
@@ -1184,7 +1308,9 @@ Future<String?> _noteRefusal(
     }
     return null;
   }
-  if (!copied && (admin || !await signerIsOwn(before))) {
+  // An administrator who signed it amends it as its signer (review
+  // 2026-12-29: one could write and sign a note and not correct it).
+  if (!copied && !await signerIsOwn(before)) {
     return 'A signed note is changed only by its signer, as an amendment; '
         'an administrator may mark it entered in error.';
   }
@@ -1245,7 +1371,9 @@ Future<String?> deleteRefusal(
     return null;
   }
   for (final r in [...?held.author]) {
-    if (await _isOwnPractitionerRef(principal, db, const {}, r)) return null;
+    if (await _isOwnPractitionerRef(principal, db, BundledRecords.none, r)) {
+      return null;
+    }
   }
   return 'A draft note is deleted only by its author.';
 }
@@ -1438,7 +1566,9 @@ String? _noteShapeRefusal(fhir.DocumentReference note) {
 /// elsewhere, a Binary for one, change without the note changing.
 /// The data has a value: an element with only an extension (a
 /// data-absent-reason, say) holds no words (review 2026-12-28).
-bool _wordsAreInline(fhir.DocumentReference d) => d.content.every(
+bool _wordsAreInline(fhir.DocumentReference d) =>
+    d.content.isNotEmpty &&
+    d.content.every(
       (c) =>
           (c.attachment.data?.valueString?.isNotEmpty ?? false) &&
           c.attachment.url == null,

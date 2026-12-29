@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:drift/native.dart';
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/fhirant_server.dart';
+import 'package:fhirant_server/src/sync/decide.dart' show UpVersion;
+import 'package:fhirant_server/src/sync/sync_wire.dart' show upRequest;
 import 'package:shelf/shelf.dart';
 import 'package:test/test.dart';
 
@@ -291,6 +293,31 @@ void main() {
       testRequest('DELETE', '/DocumentReference/s1', headers: json),
     );
     expect(gone.statusCode, 403);
+  });
+
+  test('with authentication off a note goes up by a sync as by a PUT',
+      () async {
+    final note = {
+      ...document('text/plain', text('Seen on rounds.')),
+      'id': 'up1',
+      'docStatus': 'preliminary',
+    };
+    final r = await send(
+      'POST',
+      r'/$sync-up',
+      upRequest([
+        (
+          key: 'DocumentReference/up1',
+          version: UpVersion(json: note, changed: const {}),
+        ),
+      ]),
+    );
+    final answer = await r.readAsString();
+    expect(r.statusCode, 200, reason: answer);
+    final kept = await handler(
+      testRequest('GET', '/DocumentReference/up1', headers: json),
+    );
+    expect(kept.statusCode, 200, reason: answer);
   });
 
   test('every Bundle entry is checked', () async {

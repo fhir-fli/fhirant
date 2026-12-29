@@ -1397,7 +1397,19 @@ Future<Response> postResourceHandler(
         );
       }
       try {
-        return await dbInterface.saveResource(resourceWithId);
+        // The rules again, with the save: they rest on other records too
+        // (a note and the one it says it replaces).
+        return await dbInterface.transaction<Object>(() async {
+          await storeStillAllowed(
+            Principal.of(request),
+            resource,
+            db: dbInterface,
+            creating: true,
+          )();
+          return dbInterface.saveResource(resourceWithId);
+        });
+      } on RefusedAtSave catch (e) {
+        return e.response;
       } on InvalidSearchParameter catch (e) {
         return invalidSearchParameter(e);
       }
@@ -1588,7 +1600,15 @@ Future<Response> putResourceHandler(
         toSave,
         judged: judged,
         ifMatchVersion: ifMatch,
+        // The rules again, with the save: they rest on other records too.
+        stillAllowed: storeStillAllowed(
+          Principal.of(request),
+          updatedResource,
+          db: dbInterface,
+        ),
       );
+    } on RefusedAtSave catch (e) {
+      return e.response;
     } on ChangedMeanwhile {
       return changedMeanwhile(resourceType, id);
     } on VersionConflict catch (e) {
