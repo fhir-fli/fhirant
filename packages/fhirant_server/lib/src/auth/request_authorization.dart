@@ -1049,7 +1049,7 @@ bool get _writingSyncDown => Zone.current[syncDownZoneKey] == true;
 /// health record must be approved by the provider"; one department (health
 /// information management) unlocks and retracts; "never allow for total
 /// elimination of information". VA Text Integration Utilities manual
-/// (April 2024) p. 73: "Signed notes may not be edited even if there is a
+/// (April 2024) p. 74: "Signed notes may not be edited even if there is a
 /// business rule allowing them to be." HL7 EHR-S FM R2.1.1 RI.1.1.2:
 /// "maintain the original and all previously amended versions ... without
 /// alteration". CMS Program Integrity Manual 3.3.2.5: "The date and author
