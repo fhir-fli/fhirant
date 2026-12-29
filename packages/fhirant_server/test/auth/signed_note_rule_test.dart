@@ -204,8 +204,19 @@ void main() {
       expect(await put(note('n4', authenticator: 'me'), me), 201);
     });
 
-    test("an administrator may bring in anyone's", () async {
-      expect(await put(note('n5', author: 'them'), admin), 201);
+    // Another person's note comes in by a sync or a restore (review
+    // 2026-12-28: an administrator made a signed note in a clinician's
+    // name).
+    test("is not an administrator's to write in someone's name", () async {
+      expect(await put(note('n5', author: 'them'), admin), 403);
+      expect(
+        await put(note('n6', author: 'them', docStatus: 'preliminary'), admin),
+        403,
+      );
+      expect(
+        (await send('POST', '/DocumentReference', admin, note('n7'))).$1,
+        403,
+      );
     });
   });
 
@@ -233,7 +244,27 @@ void main() {
 
     test('is deleted only by its author', () async {
       expect(await delete('theirDraft', me), 403);
+      // An administrator marks one entered in error; deleting it is the
+      // author's (review 2026-12-28).
+      expect(await delete('theirDraft', admin), 403);
+      expect(
+        (await send('DELETE', '/DocumentReference?_id=theirDraft', admin)).$1,
+        403,
+      );
       expect(await delete('draft', me), anyOf(200, 204));
+    });
+
+    test("stays its authors' own: none hands it to a colleague", () async {
+      expect(
+        await put(note('draft', author: 'them', docStatus: 'preliminary'), me),
+        403,
+      );
+    });
+
+    test("is signed by its author as themselves, not in a colleague's name",
+        () async {
+      expect(await put(note('draft', authenticator: 'them'), me), 403);
+      expect(await put(note('draft'), me), 200);
     });
   });
 
@@ -281,9 +312,22 @@ void main() {
       expect(await put(draft, me), anyOf(200, 201));
     });
 
-    test('sending what is held again passes', () async {
+    // A retry. It writes a version, so it is the writer's to send
+    // (review 2026-12-28: a colleague's added a version to the note).
+    test('what is held is sent again only by its writer', () async {
       expect(await put(note('signed'), me), 200);
-      expect(await put(note('theirs', author: 'them'), me), 200);
+      expect(await put(note('theirs', author: 'them'), me), 403);
+      expect(await put(note('theirs', author: 'them'), admin), 403);
+      expect(
+        await put(
+          note('theirDraft', author: 'them', docStatus: 'preliminary'),
+          me,
+        ),
+        403,
+      );
+      final history =
+          (await send('GET', '/DocumentReference/theirs/_history', admin)).$2;
+      expect(history['entry'], hasLength(1));
     });
 
     test('a partial edit is held to it too', () async {
@@ -480,12 +524,11 @@ void main() {
   });
 
   test('an amendment keeps the authors when someone else signed', () async {
-    expect(
-      await put(
+    // Written by one and signed by another: held as a sync brings it.
+    await db.saveResource(
+      fhir.Resource.fromJson(
         note('cosigned', author: 'them', authenticator: 'me'),
-        admin,
       ),
-      201,
     );
     final changed = note(
       'cosigned',
@@ -726,7 +769,7 @@ void main() {
     });
 
     test('an amended or withdrawn note brought in new says why', () async {
-      for (final token in [admin, relay]) {
+      for (final token in [relay]) {
         final n = token.hashCode;
         expect(await put(note('a$n', docStatus: 'amended'), token), 403);
         expect(
@@ -1065,6 +1108,229 @@ void main() {
       }
       // One of the reads is the one the request was judged on.
       expect(answers, contains(409));
+    });
+
+    // Third review, 2026-12-28.
+
+    // The delete is held after each read it makes of the draft in turn,
+    // and the author signs the draft while it is held. A signed note is
+    // never deleted: the delete is refused, or told the note changed.
+    for (final byId in [true, false]) {
+      test(
+          'a draft signed while its delete '
+          '(${byId ? 'by id' : 'conditional'}) is under way is not deleted',
+          () async {
+        final answers = <int>[];
+        for (var read = 1;; read++) {
+          final id = 'del${byId ? 'i' : 'c'}$read';
+          expect(await put(note(id, docStatus: 'preliminary'), me), 201);
+          final afterRead = holding.holdAfterRead(id, read);
+          final deleting = send(
+            'DELETE',
+            byId ? '/DocumentReference/$id' : '/DocumentReference?_id=$id',
+            me,
+          ).then((r) => r.$1);
+          final reached = await Future.any([
+            afterRead.then((_) => true),
+            deleting.then((_) => false),
+          ]).timeout(const Duration(seconds: 20));
+          if (!reached) {
+            // It makes fewer reads than this: every one has been held.
+            holding.holdNoRead();
+            expect(await deleting, anyOf(200, 204));
+            break;
+          }
+          expect(await put(note(id), me), 200, reason: 'read $read');
+          holding.letGo();
+          final answer = await deleting;
+          answers.add(answer);
+          expect(answer, anyOf(403, 409), reason: 'read $read');
+          final now = await send('GET', '/DocumentReference/$id', admin);
+          expect(now.$1, 200, reason: 'read $read');
+          expect(now.$2['docStatus'], 'final', reason: 'read $read');
+        }
+        expect(answers, isNotEmpty);
+        expect(answers, contains(409));
+      });
+    }
+
+    test("a staff record's id that held notes already name is not taken",
+        () async {
+      // A note that came in ahead of its signer's staff record.
+      expect(
+        await put(
+          note('ahead', author: 'ghost', authenticator: 'ghost'),
+          relay,
+        ),
+        201,
+      );
+      const newPerson = 'urn:uuid:00000000-0000-4000-8000-00000000000c';
+      final newbie = await person('newbie', newPerson);
+      Future<int> staff(String id) async => (await send(
+            'PUT',
+            '/Practitioner/$id',
+            newbie,
+            {
+              'resourceType': 'Practitioner',
+              'id': id,
+              'identifier': [
+                {'system': personIdSystem, 'value': newPerson},
+              ],
+            },
+          ))
+              .$1;
+      expect(await staff('ghost'), 403);
+      expect(
+        await put(
+          amended('ahead', 'Typo', author: 'ghost'),
+          newbie,
+        ),
+        403,
+      );
+      // An id no note names is theirs to take.
+      expect(await staff('nb'), 201);
+    });
+
+    test('an amendment keeps the signer as named, display and all', () async {
+      final renamed = amended('signed', 'Typo')
+        ..['authenticator'] = {
+          'reference': 'Practitioner/me',
+          'display': 'Dr. Them',
+        };
+      expect(await put(renamed, me), 403);
+      final tagged = amended('signed', 'Typo')
+        ..['authenticator'] = {
+          'reference': 'Practitioner/me',
+          'identifier': {'system': personIdSystem, 'value': theirPerson},
+        };
+      expect(await put(tagged, me), 403);
+      expect(await put(amended('signed', 'Typo'), me), 200);
+    });
+
+    test('a signed note has words: an empty data element is none', () async {
+      final empty = note('nowords')
+        ..['content'] = [
+          {
+            'attachment': {
+              'contentType': 'text/plain',
+              '_data': {
+                'extension': [
+                  {
+                    'url': 'http://hl7.org/fhir/StructureDefinition/'
+                        'data-absent-reason',
+                    'valueCode': 'masked',
+                  },
+                ],
+              },
+            },
+          },
+        ];
+      expect(await put(empty, me), 403);
+    });
+
+    test('a replaced note is named plainly, and is never the POST itself',
+        () async {
+      Map<String, dynamic> replacing(String id, String target) => {
+            ...note(id),
+            'relatesTo': [
+              {
+                'code': 'replaces',
+                'target': {'reference': target},
+              },
+            ],
+          };
+      for (final target in [
+        'http://localhost:8080/DocumentReference/theirs',
+        'DocumentReference/theirs/',
+        'DocumentReference/theirs/_history/1',
+        '',
+      ]) {
+        expect(await put(replacing('rp', target), me), 403, reason: target);
+      }
+      // A POST is stored under a new id: its body's id is not the note.
+      expect(
+        (await send(
+          'POST',
+          '/DocumentReference',
+          me,
+          replacing('theirs', 'DocumentReference/theirs'),
+        ))
+            .$1,
+        403,
+      );
+      // A PUT may name itself: nothing is replaced.
+      expect(await put(replacing('self', 'DocumentReference/self'), me), 201);
+    });
+
+    test('an administrator does not sign a draft, its words unchanged',
+        () async {
+      expect(await put(note('theirDraft', author: 'them'), admin), 403);
+      expect((await held('theirDraft'))['docStatus'], 'preliminary');
+    });
+
+    test('an amendment stays with the patient details recorded', () async {
+      Map<String, dynamic> withInfo(Map<String, dynamic> n, String patient) => {
+            ...n,
+            'context': {
+              'sourcePatientInfo': {'reference': 'Patient/$patient'},
+            },
+          };
+      expect(await put(withInfo(note('spi'), 'p1'), me), 201);
+      expect(await put(withInfo(amended('spi', 'Typo'), 'p2'), me), 403);
+      expect(await put(amended('spi', 'Typo'), me), 403);
+      expect(await put(withInfo(amended('spi', 'Typo'), 'p1'), me), 200);
+    });
+
+    test('an amendment is current: no other status', () async {
+      final superseded = amended('signed', 'Typo')..['status'] = 'superseded';
+      expect(await put(superseded, me), 403);
+    });
+
+    test("a withdrawn note's labels are its signer's, not its author's",
+        () async {
+      await db.saveResource(
+        fhir.Resource.fromJson(
+          note('cosigned', author: 'them', authenticator: 'me'),
+        ),
+      );
+      final withdrawn = retracted('cosigned', author: 'them')
+        ..['authenticator'] = {'reference': 'Practitioner/me'};
+      expect(await put(withdrawn, me), 200);
+      Future<int> add(String token) async => (await send(
+            'POST',
+            r'/DocumentReference/cosigned/$meta-add',
+            token,
+            tag('x'),
+          ))
+              .$1;
+      expect(await add(them), 403);
+      expect(await add(me), 200);
+    });
+
+    test('a profile is not a label: on a signed note it is an amendment',
+        () async {
+      Future<int> claim(String id, String token) async => (await send(
+            'POST',
+            '/DocumentReference/$id/\$meta-add',
+            token,
+            {
+              'resourceType': 'Parameters',
+              'parameter': [
+                {
+                  'name': 'meta',
+                  'valueMeta': {
+                    'profile': ['http://example.org/StructureDefinition/x'],
+                  },
+                },
+              ],
+            },
+          ))
+              .$1;
+      expect(await claim('signed', me), 403);
+      expect(await claim('signed', admin), 403);
+      expect((await held('signed'))['meta']?['profile'], isNull);
+      // A draft is its author's to change.
+      expect(await claim('draft', me), 200);
     });
   });
 }

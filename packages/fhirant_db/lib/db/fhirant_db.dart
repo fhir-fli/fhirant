@@ -1942,6 +1942,7 @@ class FhirAntDb extends FhirDb {
 
     await _attachBackup(path, passphrase, storeCipherLegacy);
     try {
+      await _requireRowsUnderTheirOwnKeys();
       if (admit != null) await _screenBackup(admit);
       if (admitTombstone != null) await _screenTombstones(admitTombstone);
       final tables = (await customSelect(
@@ -2098,6 +2099,61 @@ class FhirAntDb extends FhirDb {
             'DELETE FROM bk."$table" WHERE rowid = ?',
             [after],
           );
+        }
+      }
+    }
+  }
+
+  /// Every row of the attached backup that holds a resource under a type
+  /// and id holds that resource: its JSON names the same type and id, or
+  /// the file is not one this software wrote ([BackupUnreadable]). The
+  /// merge writes a row under its key, and each check reads the resource
+  /// (review 2026-12-28: a past version keyed to a signed note, its JSON
+  /// naming another record, was judged as that other record and added to
+  /// the note; a current row keyed the same way moved the note's search
+  /// entries to another patient). A delete's row holds a skeleton and is
+  /// not read as a resource ([_screenBackup]).
+  Future<void> _requireRowsUnderTheirOwnKeys() async {
+    const page = 500;
+    final tables = (await customSelect(
+      "SELECT name FROM bk.sqlite_master WHERE type = 'table' "
+      "AND name NOT LIKE 'sqlite_%' ORDER BY name",
+    ).get())
+        .map((r) => r.read<String>('name'))
+        .toList();
+    for (final table in tables) {
+      final columns =
+          (await customSelect('PRAGMA bk.table_info("$table")').get())
+              .map((r) => r.read<String>('name'))
+              .toSet();
+      if (!columns.containsAll(['resource', 'resource_type', 'id'])) continue;
+      final live = columns.contains('deleted') ? ' AND deleted = 0' : '';
+      var after = 0;
+      while (true) {
+        final rows = await customSelect(
+          'SELECT rowid AS r, resource, resource_type, id FROM bk."$table" '
+          'WHERE rowid > ?$live ORDER BY rowid LIMIT $page',
+          variables: [Variable.withInt(after)],
+        ).get();
+        if (rows.isEmpty) break;
+        for (final row in rows) {
+          after = row.read<int>('r');
+          final type = row.read<String>('resource_type');
+          final id = row.read<String>('id');
+          Object? held;
+          try {
+            held = jsonDecode(row.read<String>('resource'));
+          } on FormatException {
+            held = null;
+          }
+          if (held is! Map ||
+              held['resourceType'] != type ||
+              held['id'] != id) {
+            throw BackupUnreadable(
+              'a row of $table stored as $type/$id does not hold that '
+              'resource',
+            );
+          }
         }
       }
     }
@@ -2570,6 +2626,22 @@ class FhirAntDb extends FhirDb {
   /// [tombstoneMeta] goes into the delete's tombstone (fhir_db 0.16.7) when
   /// a sync is writing it ([keepLocalSaveZoneKey]): its local-save
   /// extensions.
+  /// [deleteResource], only if the newest version held is still [judged]:
+  /// [saveResourceIfStill] for a delete (review 2026-12-28: a draft's
+  /// delete, allowed while it was a draft, deleted it after it was signed
+  /// meanwhile). Throws [ChangedMeanwhile] otherwise, deleting nothing.
+  Future<bool> deleteResourceIfStill(
+    fhir.R4ResourceType resourceType,
+    String id, {
+    required String? judged,
+    String? ifMatchVersion,
+  }) =>
+      transaction(() async {
+        final now = await latestVersionId(resourceType.toString(), id);
+        if (now != judged) throw ChangedMeanwhile(judged: judged, now: now);
+        return deleteResource(resourceType, id, ifMatchVersion: ifMatchVersion);
+      });
+
   Future<bool> deleteResource(
     fhir.R4ResourceType resourceType,
     String id, {

@@ -74,6 +74,30 @@ void main() {
     expect(await family(), 'B');
   });
 
+  test('a delete goes through only on the version judged', () async {
+    await db.saveResource(patient('A'));
+    await db.saveResource(patient('B'));
+    await expectLater(
+      db.deleteResourceIfStill(fhir.R4ResourceType.Patient, 'p', judged: '1'),
+      throwsA(
+        isA<ChangedMeanwhile>()
+            .having((e) => e.judged, 'judged', '1')
+            .having((e) => e.now, 'now', '2'),
+      ),
+    );
+    expect(await family(), 'B');
+    expect(await db.latestVersionId('Patient', 'p'), '2');
+    expect(
+      await db.deleteResourceIfStill(
+        fhir.R4ResourceType.Patient,
+        'p',
+        judged: '2',
+      ),
+      isTrue,
+    );
+    expect(await db.getResource(fhir.R4ResourceType.Patient, 'p'), isNull);
+  });
+
   test('the If-Match version is still checked', () async {
     await db.saveResource(patient('A'));
     await expectLater(

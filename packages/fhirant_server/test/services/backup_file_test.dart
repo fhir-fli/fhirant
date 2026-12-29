@@ -231,6 +231,7 @@ void main() {
           'id': 'n1',
           'status': 'current',
           'docStatus': 'final',
+          'authenticator': {'reference': 'Practitioner/signer'},
           'content': [
             {
               'attachment': {
@@ -282,6 +283,7 @@ void main() {
           'id': 'n1',
           'status': 'current',
           'docStatus': 'final',
+          'authenticator': {'reference': 'Practitioner/signer'},
           'content': [
             {
               'attachment': {
@@ -340,6 +342,8 @@ void main() {
           'id': 'n1',
           'status': 'current',
           'docStatus': docStatus,
+          if (docStatus != 'preliminary')
+            'authenticator': {'reference': 'Practitioner/signer'},
           'content': [
             {
               'attachment': {
@@ -395,6 +399,7 @@ void main() {
       'id': 'n1',
       'status': 'current',
       'docStatus': 'final',
+      'authenticator': {'reference': 'Practitioner/signer'},
       'content': [
         {
           'attachment': {
@@ -429,14 +434,275 @@ void main() {
     final history =
         await db.getHistory(fhir.R4ResourceType.DocumentReference, 'n1');
     expect(history.where((v) => v.deleted), isEmpty);
+    // The one version it had: the backup's second, the same words under a
+    // version id not held here, is not added, and the note is not written
+    // again.
+    expect(history, hasLength(1));
+    // Reported: that second version and the delete. The first version,
+    // held already, is left without a word.
+    expect(result.failures, hasLength(2));
     expect(
       result.failures,
-      contains(contains('a signed note held here is never deleted')),
+      contains(contains('a note held here keeps the history it has')),
     );
     expect(
       await db.getResource(fhir.R4ResourceType.DocumentReference, 'n1'),
       isNotNull,
     );
+  });
+
+  test(
+      'a note held with the same content is not written again (third '
+      'review, 2026-12-28)', () async {
+    final note = fhir.Resource.fromJson({
+      'resourceType': 'DocumentReference',
+      'id': 'n1',
+      'status': 'current',
+      'docStatus': 'final',
+      'authenticator': {'reference': 'Practitioner/signer'},
+      'content': [
+        {
+          'attachment': {
+            'contentType': 'text/plain',
+            'data': base64Encode(utf8.encode('As signed')),
+          },
+        },
+      ],
+    });
+    final source = FhirAntDb(NativeDatabase.memory());
+    await source.initialize();
+    final File file;
+    try {
+      await source.saveResource(note);
+      await source.saveResource(patient('p1', 'Alpha'));
+      file = await BackupService.createFile(
+        source,
+        'correct horse',
+        '${dir.path}/backup.sqlite',
+      );
+    } finally {
+      await source.close();
+    }
+    await db.saveResource(note);
+    final result = await BackupService.restoreFile(
+      db,
+      file.path,
+      passphrase: 'correct horse',
+    );
+    expect(result.failures, isEmpty);
+    expect(await families(db), ['Alpha']);
+    expect(
+      await db.getHistory(fhir.R4ResourceType.DocumentReference, 'n1'),
+      hasLength(1),
+    );
+  });
+
+  // A held note of any state keeps the history it has (third review,
+  // 2026-12-28: a backup's delete, and its later versions, one of them
+  // signed, were added to the history of a held draft).
+  for (final state in ['preliminary', 'entered-in-error']) {
+    test('a restore adds no version and no delete to a held note ($state)',
+        () async {
+      fhir.Resource note(String docStatus, String words) =>
+          fhir.Resource.fromJson({
+            'resourceType': 'DocumentReference',
+            'id': 'n1',
+            if (docStatus == 'entered-in-error')
+              'extension': [
+                {
+                  'url': 'http://hl7.org/fhir/StructureDefinition/'
+                      'event-statusReason',
+                  'valueCodeableConcept': {'text': 'Wrong patient'},
+                },
+              ],
+            'status': docStatus == 'entered-in-error' ? docStatus : 'current',
+            'docStatus': docStatus,
+            if (docStatus != 'preliminary')
+              'authenticator': {'reference': 'Practitioner/signer'},
+            'content': [
+              {
+                'attachment': {
+                  'contentType': 'text/plain',
+                  'data': base64Encode(utf8.encode(words)),
+                },
+              },
+            ],
+          });
+      final source = FhirAntDb(NativeDatabase.memory());
+      await source.initialize();
+      final File file;
+      try {
+        await source.saveResource(note('preliminary', 'Backup draft'));
+        await source.saveResource(note('final', 'Backup signed'));
+        await source.deleteResource(
+          fhir.R4ResourceType.DocumentReference,
+          'n1',
+        );
+        file = await BackupService.createFile(
+          source,
+          'correct horse',
+          '${dir.path}/backup.sqlite',
+        );
+      } finally {
+        await source.close();
+      }
+      await db.saveResource(note(state, 'Held here'));
+      final result = await BackupService.restoreFile(
+        db,
+        file.path,
+        passphrase: 'correct horse',
+      );
+      final history =
+          await db.getHistory(fhir.R4ResourceType.DocumentReference, 'n1');
+      expect(history, hasLength(1));
+      expect(history.single.deleted, isFalse);
+      expect(
+        result.failures,
+        containsAll([
+          contains('a note held here keeps the history it has'),
+          contains('keeps the versions it has'),
+        ]),
+      );
+      final held = await db.getResource(
+        fhir.R4ResourceType.DocumentReference,
+        'n1',
+      ) as fhir.DocumentReference?;
+      expect(held!.docStatus?.valueString, state);
+    });
+  }
+
+  test(
+      'a note not held comes in only in the shape every note has (third '
+      'review, 2026-12-28)', () async {
+    Map<String, dynamic> note(String id, Map<String, dynamic> over) => {
+          'resourceType': 'DocumentReference',
+          'id': id,
+          'status': 'current',
+          'docStatus': 'final',
+          'authenticator': {'reference': 'Practitioner/signer'},
+          'content': [
+            {
+              'attachment': {
+                'contentType': 'text/plain',
+                'data': base64Encode(utf8.encode('Words')),
+              },
+            },
+          ],
+          ...over,
+        }..removeWhere((_, v) => v == null);
+    final source = FhirAntDb(NativeDatabase.memory());
+    await source.initialize();
+    final File file;
+    try {
+      for (final n in [
+        note('good', {}),
+        note('nosigner', {'authenticator': null}),
+        note('noreason', {'docStatus': 'amended'}),
+        note('half', {'status': 'entered-in-error'}),
+      ]) {
+        await source.saveResource(fhir.Resource.fromJson(n));
+      }
+      file = await BackupService.createFile(
+        source,
+        'correct horse',
+        '${dir.path}/backup.sqlite',
+      );
+    } finally {
+      await source.close();
+    }
+    final result = await BackupService.restoreFile(
+      db,
+      file.path,
+      passphrase: 'correct horse',
+    );
+    Future<bool> has(String id) async =>
+        await db.getResource(fhir.R4ResourceType.DocumentReference, id) !=
+            null ||
+        (await db.getHistory(fhir.R4ResourceType.DocumentReference, id))
+            .isNotEmpty;
+    expect(await has('good'), isTrue);
+    for (final id in ['nosigner', 'noreason', 'half']) {
+      expect(await has(id), isFalse, reason: id);
+      expect(
+        result.failures.where((f) => f.contains('DocumentReference/$id')),
+        isNotEmpty,
+        reason: id,
+      );
+    }
+  });
+
+  test(
+      'a backup with a row stored under one record and holding another is '
+      'not restored (third review, 2026-12-28)', () async {
+    fhir.Resource note(String id, String docStatus, String words) =>
+        fhir.Resource.fromJson({
+          'resourceType': 'DocumentReference',
+          'id': id,
+          'status': 'current',
+          'docStatus': docStatus,
+          if (docStatus != 'preliminary')
+            'authenticator': {'reference': 'Practitioner/signer'},
+          'content': [
+            {
+              'attachment': {
+                'contentType': 'text/plain',
+                'data': base64Encode(utf8.encode(words)),
+              },
+            },
+          ],
+        });
+    for (final table in ['resources_history', 'resources']) {
+      final source = FhirAntDb(NativeDatabase.memory());
+      await source.initialize();
+      final File file;
+      try {
+        // Twice: the first version is then a row of the history table.
+        await source.saveResource(note('other', 'preliminary', 'Forged'));
+        await source.saveResource(note('other', 'preliminary', 'Forged 2'));
+        // Stored as n1; the resource in the row still says "other".
+        await source.customStatement(
+          'UPDATE $table SET id = ? WHERE resource_type = ? AND id = ?',
+          ['n1', 'DocumentReference', 'other'],
+        );
+        file = await BackupService.createFile(
+          source,
+          'correct horse',
+          '${dir.path}/backup-$table.sqlite',
+        );
+      } finally {
+        await source.close();
+      }
+      final target = FhirAntDb(NativeDatabase.memory());
+      await target.initialize();
+      try {
+        await target.saveResource(note('n1', 'final', 'As signed'));
+        await target.saveResource(patient('p0', 'Held'));
+        await expectLater(
+          BackupService.restoreFile(
+            target,
+            file.path,
+            passphrase: 'correct horse',
+          ),
+          throwsA(isA<BackupDecryptionException>()),
+          reason: table,
+        );
+        final history = await target.getHistory(
+          fhir.R4ResourceType.DocumentReference,
+          'n1',
+        );
+        expect(history, hasLength(1), reason: table);
+        expect(
+          await target.getResource(
+            fhir.R4ResourceType.DocumentReference,
+            'other',
+          ),
+          isNull,
+          reason: table,
+        );
+      } finally {
+        await target.close();
+      }
+    }
   });
 
   test('a restore onto an empty device is the backup', () async {

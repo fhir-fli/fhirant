@@ -7,6 +7,8 @@ import 'package:mocktail/mocktail.dart';
 import 'package:shelf/shelf.dart';
 import 'package:test/test.dart';
 
+import 'save_if_still_stub.dart';
+
 class MockFhirAntDb extends Mock implements FhirAntDb {}
 
 class MockRequest extends Mock implements Request {}
@@ -23,6 +25,7 @@ void main() {
 
     setUp(() {
       mockDb = MockFhirAntDb();
+      forwardSaveIfStill(mockDb);
       mockRequest = MockRequest();
       when(() => mockRequest.headers).thenReturn(const <String, String>{});
       when(() => mockRequest.context).thenReturn({});

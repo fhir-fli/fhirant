@@ -1782,6 +1782,11 @@ Future<Response> deleteResourceHandler(
   SubscriptionService? subscriptions,
 }) async {
   try {
+    // The newest version held before anything is decided from the stored
+    // record: the delete below goes through only if it is still the
+    // newest (deleteResourceIfStill; review 2026-12-28: a draft signed
+    // while its delete was being allowed was deleted, signed).
+    final judged = await dbInterface.latestVersionId(resourceType, id);
     final lookup = await lookupStored(
       request,
       dbInterface,
@@ -1804,11 +1809,14 @@ Future<Response> deleteResourceHandler(
     final ifMatch = FhirHttpHeaders.parseETag(request.headers['if-match']);
     final bool success;
     try {
-      success = await dbInterface.deleteResource(
+      success = await dbInterface.deleteResourceIfStill(
         type,
         id,
+        judged: judged,
         ifMatchVersion: ifMatch,
       );
+    } on ChangedMeanwhile {
+      return changedMeanwhile(resourceType, id);
     } on VersionConflict {
       return _preconditionFailed(
         'Version mismatch (If-Match precondition failed)',
@@ -2181,18 +2189,32 @@ Future<Response> conditionalDeleteHandler(
     }
 
     // Delete all matching resources, together or not at all.
+    // Each only if it is still the version the search found and the
+    // check above judged; one changed since deletes none.
     final gone = <String>[];
-    final deleted = await dbInterface.transaction(() async {
-      var n = 0;
-      for (final resource in results) {
-        final id = resource.id?.toString() ?? '';
-        if (await dbInterface.deleteResource(type, id)) {
-          n++;
-          gone.add(id);
+    final int deleted;
+    try {
+      deleted = await dbInterface.transaction(() async {
+        var n = 0;
+        for (final resource in results) {
+          final id = resource.id?.toString() ?? '';
+          if (await dbInterface.deleteResourceIfStill(
+            type,
+            id,
+            judged: resource.meta?.versionId?.valueString,
+          )) {
+            n++;
+            gone.add(id);
+          }
         }
-      }
-      return n;
-    });
+        return n;
+      });
+    } on ChangedMeanwhile {
+      return changedMeanwhile(
+        resourceType,
+        results.map((r) => r.id?.valueString ?? '').join(', '),
+      );
+    }
     // Once durable: live Subscriptions hear of deletes (LiveUpdates).
     for (final id in gone) {
       await subscriptions?.onResourceDeleted(

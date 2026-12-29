@@ -1565,6 +1565,7 @@ void main() {
           'author': [
             {'reference': 'Practitioner/me'},
           ],
+          'authenticator': {'reference': 'Practitioner/me'},
           'content': [
             {
               'attachment': {'contentType': 'text/plain', 'data': 'bm90ZQ=='},

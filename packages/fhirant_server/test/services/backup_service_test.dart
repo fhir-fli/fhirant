@@ -385,6 +385,64 @@ void main() {
       }
     });
 
+    // Third review, 2026-12-28.
+    test('held with the same content, it is not written again', () async {
+      final result =
+          await restore([note('signed', 'final', 'Seen on rounds.')]);
+      expect(result.failures, isEmpty);
+      expect(
+        await db.getHistory(fhir.R4ResourceType.DocumentReference, 'signed'),
+        hasLength(1),
+      );
+    });
+
+    test('a note not held comes in only in the shape every note has', () async {
+      Map<String, dynamic> reason(String text) => {
+            'extension': [
+              {
+                'url': 'http://hl7.org/fhir/StructureDefinition/'
+                    'event-statusReason',
+                'valueCodeableConcept': {'text': text},
+              },
+            ],
+          };
+      final good = [
+        {...note('g1', 'amended', 'x'), ...reason('Typo')},
+        {
+          ...note('g2', 'entered-in-error', 'x'),
+          'status': 'entered-in-error',
+          ...reason('Wrong patient'),
+        },
+      ];
+      final bad = [
+        note('b1', 'final', 'x')..remove('authenticator'),
+        {
+          ...note('b2', 'final', 'x'),
+          'content': [
+            {
+              'attachment': {'contentType': 'text/plain', 'url': 'Binary/w'},
+            },
+          ],
+        },
+        note('b3', 'amended', 'x'),
+        {...note('b4', 'entered-in-error', 'x'), 'status': 'entered-in-error'},
+        {...note('b5', 'final', 'x'), 'status': 'entered-in-error'},
+      ];
+      final result = await restore([...good, ...bad]);
+      expect(result.saved, good.length);
+      expect(result.failures, hasLength(bad.length));
+      for (final n in bad) {
+        expect(
+          await db.getResource(
+            fhir.R4ResourceType.DocumentReference,
+            n['id']! as String,
+          ),
+          isNull,
+          reason: '${n['id']}',
+        );
+      }
+    });
+
     test('restores with the same content, and one not held restores', () async {
       final result = await restore([
         note('signed', 'final', 'Seen on rounds.'),

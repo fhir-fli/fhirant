@@ -342,6 +342,8 @@ void main() {
           'author': [
             {'reference': 'Practitioner/amina'},
           ],
+          if (docStatus != 'preliminary')
+            'authenticator': {'reference': 'Practitioner/amina'},
           'content': [
             {
               'attachment': {
@@ -393,6 +395,7 @@ void main() {
           'author': [
             {'reference': 'Practitioner/amina'},
           ],
+          'authenticator': {'reference': 'Practitioner/amina'},
           'content': [
             {
               'attachment': {
@@ -482,6 +485,8 @@ void main() {
           'author': [
             {'reference': 'Practitioner/amina'},
           ],
+          if (docStatus != 'preliminary')
+            'authenticator': {'reference': 'Practitioner/amina'},
           'content': [
             {
               'attachment': {
@@ -588,6 +593,7 @@ void main() {
         'author': [
           {'reference': 'Practitioner/amina'},
         ],
+        'authenticator': {'reference': 'Practitioner/amina'},
         'content': [
           {
             'attachment': {
@@ -627,10 +633,12 @@ void main() {
     };
     expect(html, hasLength(5));
     // Scarab's seven demo notes were written by other clinicians (named
-    // in author.display, no reference). A note is changed only by the
-    // person who wrote it (Grey 2026-12-28; _noteRefusal in
-    // auth/request_authorization.dart): Amina may not send them, so they
-    // wait, refused. Her own note goes up. Nothing else is held back.
+    // in author.display, no reference) and are signed (docStatus final)
+    // with no authenticator. A signed note names its signer, and a note
+    // is changed only by the person who wrote it (Grey 2026-12-28;
+    // _noteRefusal in auth/request_authorization.dart): Amina may not
+    // send them, so they wait, refused. Her own note goes up. Nothing
+    // else is held back.
     final othersNotes = {
       for (final r in records)
         if (r is fhir.DocumentReference && r.id!.valueString != 'amina-note')
@@ -661,7 +669,9 @@ void main() {
       ],
       allOf(
         hasLength(7),
-        everyElement(contains('A person writes only their own notes')),
+        // They are signed and name no signer (no authenticator), which
+        // is refused before who wrote them is looked at.
+        everyElement(contains('A signed note names its signer')),
       ),
     );
     final missing = [

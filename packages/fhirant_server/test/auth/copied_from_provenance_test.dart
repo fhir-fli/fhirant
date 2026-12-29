@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fhir_r4/fhir_r4.dart' as fhir show Resource;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart';
 import 'package:shelf/shelf.dart';
@@ -237,11 +238,10 @@ void main() {
       ('mineOnP2', note('mineOnP2', patient: 'p2')),
       ('noSubject', note('noSubject', patient: null)),
     ]) {
-      expect(
-        (await send('PUT', '/DocumentReference/$id', admin, body)).$1,
-        201,
-        reason: id,
-      );
+      // Held already, as a sync or a restore brings notes in: over HTTP a
+      // person writes only their own (signed_note_rule_test.dart).
+      expect(body['id'], id);
+      await db.saveResource(fhir.Resource.fromJson(body));
     }
   });
 
@@ -550,7 +550,7 @@ void main() {
     test('a conditional create that matches writes no note to point at',
         () async {
       expect(
-        (await send('PUT', '/DocumentReference/held', admin, {
+        (await send('PUT', '/DocumentReference/held', nurse, {
           ...note('held', docStatus: 'preliminary'),
           'identifier': [
             {'system': 'http://example.org/notes', 'value': 'n1'},

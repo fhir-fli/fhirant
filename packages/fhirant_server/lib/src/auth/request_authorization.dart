@@ -617,6 +617,20 @@ Future<String?> _recordRefusal(
             "carrying their person id ($personIdSystem) and no one else's; "
             "anyone else's is an administrator's to change.";
       }
+      // An id never held here that notes held here already name as their
+      // author or signer is that person's record, on its way: whoever
+      // made it first became the signer of those notes (review
+      // 2026-12-28: a note came in by a sync ahead of its signer's
+      // record, and a clinician with no record yet took the id, amended
+      // the note and withdrew it). It comes in the way the notes did, by
+      // a sync, a restore or an administrator.
+      if (id != null &&
+          await wholeHistoryIsOwn(principal, 'Practitioner', id, db) == null &&
+          await _notesName(db, id, bundled)) {
+        return 'Notes held here already name Practitioner/$id as their '
+            'author or signer; that record comes in with them, by a sync '
+            'or from an administrator.';
+      }
       // Before whether [id] is someone else's: one who has their record
       // gets the same answer for an id held and one not held, so a write
       // does not tell them which staff records exist (second review of
@@ -831,6 +845,38 @@ Future<String?> _copiedFromRefusal(
   return null;
 }
 
+/// Whether a note held here names Practitioner/[id] as an author or as
+/// its signer: one held before this request, not one its own Bundle
+/// makes ([bundled]; a new person's first upload carries their notes and
+/// their Practitioner together, and the notes are written first).
+Future<bool> _notesName(
+  FhirAntDb db,
+  String id,
+  Map<String, fhir.Resource?> bundled,
+) async {
+  const page = 100;
+  for (final parameter in ['author', 'authenticator']) {
+    for (var offset = 0;; offset += page) {
+      final found = await db.search(
+        resourceType: fhir.R4ResourceType.DocumentReference,
+        searchParameters: {
+          parameter: ['Practitioner/$id'],
+        },
+        count: page,
+        offset: offset,
+        sort: ['_id'],
+      );
+      if (found.any(
+        (n) => !bundled.containsKey('DocumentReference/${n.id?.valueString}'),
+      )) {
+        return true;
+      }
+      if (found.length < page) break;
+    }
+  }
+  return false;
+}
+
 /// Whether [reference] names [principal]'s own Practitioner: one held
 /// here that has always been theirs, or one this Bundle makes for them
 /// that was never anyone's here (a new person's first upload carries both,
@@ -884,9 +930,9 @@ const noteReasonUrl =
 /// Compared with the note as it last stood here, never with the one sent,
 /// so no one names themselves its author by sending it:
 /// - a new note is the caller's own (their Practitioner among its
-///   authors, and the signer when signed); an administrator may bring in
-///   anyone's (an import), but not under the id of a deleted draft
-///   someone else wrote;
+///   authors, and the signer when signed), an administrator's too, and
+///   not under the id of a deleted draft someone else wrote; another
+///   person's note comes in by a sync or a restore;
 /// - a signed note names its signer (authenticator) and holds its words
 ///   in itself (attachment.data), whoever sends it;
 /// - a draft (docStatus preliminary or none) is changed only by one of
@@ -908,7 +954,7 @@ const noteReasonUrl =
 ///   an administrator;
 /// - a note says it replaces another (relatesTo) only for a draft its own
 ///   author wrote;
-/// - sending what is held again changes nothing and passes.
+/// - what is held is sent again unchanged only by its writer.
 /// Deletes: [deleteRefusal].
 /// Set, as a zone value, while this store writes what came down from the
 /// level above (sync_job.dart): records that server already took. Who
@@ -944,7 +990,6 @@ Future<String?> _noteRefusal(
       ? null
       : await db.getResource(fhir.R4ResourceType.DocumentReference, id);
   final before = live is fhir.DocumentReference ? live : null;
-  if (before != null && _sameContent(before, note)) return null;
 
   Future<bool> anyOwn(List<fhir.Reference?> refs) async {
     for (final r in refs) {
@@ -961,24 +1006,24 @@ Future<String?> _noteRefusal(
   Future<bool> signerIsOwn(fhir.DocumentReference d) =>
       anyOwn([d.authenticator]);
 
+  // The writer of a note as it stands: a signed or withdrawn note's
+  // signer, a draft's author.
+  Future<bool> writerIsOwn(fhir.DocumentReference d) =>
+      _isSigned(d) || _isRetracted(d) ? signerIsOwn(d) : anyOwn([...?d.author]);
+
+  // What is held, sent again: a retry. It still writes a version, so it
+  // is the writer's or a copy's to send; anyone else's added a version in
+  // their own name to a colleague's signed note (review 2026-12-28).
+  if (before != null && _sameContent(before, note)) {
+    if (copied || await writerIsOwn(before)) return null;
+    return 'A note is sent again unchanged only by its writer.';
+  }
+
   // What a note must look like whoever sends it, a copy of another
-  // server's and an administrator's import included.
+  // server's included.
   final retracting = _isRetracted(note);
-  if (retracting && !_isFullyRetracted(note)) {
-    return 'A note marked entered in error has status and docStatus both '
-        'entered-in-error.';
-  }
-  if (_isSigned(note)) {
-    final signer = note.authenticator?.reference?.valueString;
-    if (signer == null || signer.isEmpty) {
-      return 'A signed note names its signer: its authenticator.';
-    }
-    if (!_wordsAreInline(note)) {
-      return 'A signed note holds its words (content.attachment.data); it '
-          'does not point to them (content.attachment.url), where they '
-          'could change without the note changing.';
-    }
-  }
+  final shape = _noteShapeRefusal(note);
+  if (shape != null) return shape;
   final reasonMissing =
       (retracting || note.docStatus?.valueString == 'amended') &&
           !_hasNewNoteReason(note, before);
@@ -995,7 +1040,15 @@ Future<String?> _noteRefusal(
         r.target.reference?.valueString ?? '',
         'DocumentReference',
       );
-      if (target == null || target.id == id) continue;
+      // Named the one way this server reads: DocumentReference/<id>. A
+      // full URL, a trailing slash or an identifier named a held note
+      // without being read as one (review 2026-12-28).
+      if (target == null || target.version != null) {
+        return 'A note names the one it replaces as DocumentReference/<id>.';
+      }
+      // Itself, under the id it is stored at: a POST is stored under a
+      // new id, whatever id its body carries.
+      if (!creating && target.id == id) continue;
       final other = bundled.containsKey('DocumentReference/${target.id}')
           ? bundled['DocumentReference/${target.id}']
           : await db.getResource(
@@ -1036,7 +1089,10 @@ Future<String?> _noteRefusal(
         break;
       }
     }
-    if (admin) return null;
+    // An administrator too: another person's note comes in by a sync or
+    // a restore, never written in their name by someone else (review
+    // 2026-12-28: an administrator made a new signed note naming any
+    // clinician as its signer).
     if (!await anyOwn([...?note.author])) {
       return 'A person writes only their own notes: their own Practitioner '
           'is among its authors.';
@@ -1058,10 +1114,7 @@ Future<String?> _noteRefusal(
   // can still need changing after it is withdrawn.
   if (_sameApartFromLabels(before, note)) {
     if (admin || copied) return null;
-    final own = _isSigned(before) || _isRetracted(before)
-        ? await signerIsOwn(before)
-        : await anyOwn([...?before.author]);
-    if (own) return null;
+    if (await writerIsOwn(before)) return null;
     return 'The tags and security labels of a note are changed only by '
         'its writer or an administrator.';
   }
@@ -1150,8 +1203,10 @@ Future<String?> _noteRefusal(
 /// 2012 toolkit: "It is recommended that system functionality never allow
 /// for total elimination of information"; "Many EHRs do not allow for a
 /// total deletion of information, but rather use the retraction method").
-/// A draft is deleted by one of its authors or an administrator, or as a
-/// copy of what another server took.
+/// A draft is deleted by one of its authors, or as a copy of what another
+/// server took; an administrator marks one entered in error instead
+/// ([_noteRefusal]; review 2026-12-28: the rule gives an administrator
+/// that and no more).
 Future<String?> deleteRefusal(
   Principal? principal,
   String type,
@@ -1167,7 +1222,6 @@ Future<String?> deleteRefusal(
         'error instead.';
   }
   if (_relaysRecords(principal) || _writingSyncDown) return null;
-  if (principal.isSystem) return null;
   for (final r in [...?held.author]) {
     if (await _isOwnPractitionerRef(principal, db, const {}, r)) return null;
   }
@@ -1181,11 +1235,16 @@ Future<String?> deleteRefusal(
 /// rewrote a colleague's draft). HL7 EHR-S FM R2.1.1 RI.1.1.2#02
 /// (build.fhir.org ehrsfm-ig, read 2026-12-28, verbatim): "The system
 /// SHALL maintain the original and all previously amended versions of the
-/// Record Entry,
-/// retaining each version instance without alteration." The same content
-/// restores.
+/// Record Entry, retaining each version instance without alteration." One
+/// held with the same content is not written again
+/// ([restoreAlreadyHeld]). A note not held comes in only in the shape
+/// every note has here ([_noteShapeRefusal]), an amended or withdrawn one
+/// with its reason (review 2026-12-28: a restore stored a signed note
+/// with no signer and an amended one with no reason).
 Future<String?> restoreRefusal(fhir.Resource resource, FhirAntDb db) async {
   if (resource is! fhir.DocumentReference) return null;
+  final shape = _restoredNoteShapeRefusal(resource);
+  if (shape != null) return shape;
   final id = resource.id?.valueString;
   if (id == null) return null;
   final held = await db.getResource(fhir.R4ResourceType.DocumentReference, id);
@@ -1195,21 +1254,66 @@ Future<String?> restoreRefusal(fhir.Resource resource, FhirAntDb db) async {
       'changes it.';
 }
 
+/// [_noteShapeRefusal], and the reason an amended or withdrawn note
+/// carries.
+String? _restoredNoteShapeRefusal(fhir.DocumentReference note) {
+  final shape = _noteShapeRefusal(note);
+  if (shape != null) return shape;
+  if ((_isRetracted(note) || note.docStatus?.valueString == 'amended') &&
+      _noteReason(note) == null) {
+    return 'An amended note, or one marked entered in error, says why '
+        '($noteReasonUrl).';
+  }
+  return null;
+}
+
+/// Whether [resource] is a note held here with the same content: a
+/// restore leaves it as it is and writes nothing, where writing it again
+/// added a version to it (review 2026-12-28).
+Future<bool> restoreAlreadyHeld(fhir.Resource resource, FhirAntDb db) async {
+  if (resource is! fhir.DocumentReference) return false;
+  final id = resource.id?.valueString;
+  if (id == null) return false;
+  final held = await db.getResource(fhir.R4ResourceType.DocumentReference, id);
+  return held is fhir.DocumentReference && _sameContent(held, resource);
+}
+
 /// Why a restore may not add [resource], a past version from a backup's
-/// history, or null. A signed note, or one marked entered in error, held
-/// here keeps the versions it has: a version from elsewhere is not added to
-/// it (RI.1.1.2#02, as [restoreRefusal]; review 2026-12-28). One it holds
-/// already, the same content under the same version id, passes.
+/// history, or null. A note held here, a draft included, keeps the
+/// versions it has: a version from elsewhere is not added to it
+/// (RI.1.1.2#02, as [restoreRefusal]; review 2026-12-28: a backup's later
+/// versions of a held draft, one of them signed, were added above it).
+/// One it holds already is not written again
+/// ([restoreVersionAlreadyHeld]). A version of a note not held comes in
+/// only in the shape every note has here.
 Future<String?> restoreHistoryRefusal(
   fhir.Resource resource,
   FhirAntDb db,
 ) async {
   if (resource is! fhir.DocumentReference) return null;
+  final shape = _restoredNoteShapeRefusal(resource);
+  if (shape != null) return shape;
   final id = resource.id?.valueString;
   if (id == null) return null;
   final held = await db.getResource(fhir.R4ResourceType.DocumentReference, id);
   if (held is! fhir.DocumentReference) return null;
-  if (!_isSigned(held) && !_isRetracted(held)) return null;
+  return 'A note held here keeps the versions it has; a past version from '
+      'a backup is not added to it.';
+}
+
+/// Whether [resource], a past version from a backup's history, is a
+/// version a note held here has already: the same content under the same
+/// version id. A restore leaves it and writes nothing; written, it was
+/// listed twice in the note's history (review 2026-12-28).
+Future<bool> restoreVersionAlreadyHeld(
+  fhir.Resource resource,
+  FhirAntDb db,
+) async {
+  if (resource is! fhir.DocumentReference) return false;
+  final id = resource.id?.valueString;
+  if (id == null) return false;
+  final held = await db.getResource(fhir.R4ResourceType.DocumentReference, id);
+  if (held is! fhir.DocumentReference) return false;
   final version = resource.meta?.versionId?.valueString;
   for (final v in await db.getHistory(
     fhir.R4ResourceType.DocumentReference,
@@ -1218,16 +1322,16 @@ Future<String?> restoreHistoryRefusal(
     if (v.versionId == version &&
         v.resource != null &&
         _sameContent(v.resource!, resource)) {
-      return null;
+      return true;
     }
   }
-  return 'A signed note held here keeps the versions it has; a past '
-      'version from a backup is not added to it.';
+  return false;
 }
 
 /// Whether a restore may add a delete of [type]/[id] from a backup's
-/// history: never to a signed note, or one marked entered in error, held
-/// here ([deleteRefusal]; review 2026-12-28).
+/// history: never to a note held here, a draft included ([deleteRefusal];
+/// review 2026-12-28: a backup's delete was added to the history of a
+/// draft that stayed, and sat between its versions once it was signed).
 Future<bool> restoreTombstoneAllowed(
   String type,
   String id,
@@ -1235,8 +1339,7 @@ Future<bool> restoreTombstoneAllowed(
 ) async {
   if (type != 'DocumentReference') return true;
   final held = await db.getResource(fhir.R4ResourceType.DocumentReference, id);
-  return held is! fhir.DocumentReference ||
-      (!_isSigned(held) && !_isRetracted(held));
+  return held is! fhir.DocumentReference;
 }
 
 bool _isSigned(fhir.DocumentReference d) {
@@ -1279,15 +1382,44 @@ bool _hasNewNoteReason(
   return reason != null && reason != _noteReason(before);
 }
 
-/// The signer: the authenticator's reference ('' when it names none).
-String _signerKey(fhir.DocumentReference d) =>
-    d.authenticator?.reference?.valueString ?? '';
+/// The signer as the note names them: the whole authenticator, its
+/// display and identifier with its reference ('' when it names none). The
+/// reference alone let an amendment show a colleague's name and person id
+/// beside the signer's reference (review 2026-12-28).
+String _signerKey(fhir.DocumentReference d) => _jsonOf(d.authenticator);
+
+/// Why [note] is not a note this server stores, whoever sends it and
+/// however it arrives (a request, a sync, a restore), or null: a note
+/// marked entered in error is marked in both status and docStatus; a
+/// signed note names its signer and holds its words in itself.
+String? _noteShapeRefusal(fhir.DocumentReference note) {
+  if (_isRetracted(note) && !_isFullyRetracted(note)) {
+    return 'A note marked entered in error has status and docStatus both '
+        'entered-in-error.';
+  }
+  if (_isSigned(note)) {
+    final signer = note.authenticator?.reference?.valueString;
+    if (signer == null || signer.isEmpty) {
+      return 'A signed note names its signer: its authenticator.';
+    }
+    if (!_wordsAreInline(note)) {
+      return 'A signed note holds its words (content.attachment.data); it '
+          'does not point to them (content.attachment.url), where they '
+          'could change without the note changing.';
+    }
+  }
+  return null;
+}
 
 /// Whether every piece of [d]'s content is held in the note itself
 /// (attachment.data) and none is pointed to (attachment.url). Words held
 /// elsewhere, a Binary for one, change without the note changing.
+/// The data has a value: an element with only an extension (a
+/// data-absent-reason, say) holds no words (review 2026-12-28).
 bool _wordsAreInline(fhir.DocumentReference d) => d.content.every(
-      (c) => c.attachment.data != null && c.attachment.url == null,
+      (c) =>
+          (c.attachment.data?.valueString?.isNotEmpty ?? false) &&
+          c.attachment.url == null,
     );
 
 /// [x] as canonical JSON text, '' for none: equal exactly when every
@@ -1307,7 +1439,11 @@ String _authorsKey(fhir.DocumentReference d) => ([
     ]..sort())
         .join('|');
 
-/// [_sameContent], leaving out meta.tag, meta.security and meta.profile.
+/// [_sameContent], leaving out meta.tag and meta.security: the two the
+/// specification says "can be updated without changing the stated version
+/// of the resource" (R4B Meta.tag, Meta.security). It says no such thing
+/// of meta.profile, a claim about what the note conforms to: on a signed
+/// note that is an amendment (review 2026-12-28).
 bool _sameApartFromLabels(fhir.Resource a, fhir.Resource b) {
   fhir.Resource strip(fhir.Resource r) {
     final json = r.toJson();
@@ -1315,8 +1451,7 @@ bool _sameApartFromLabels(fhir.Resource a, fhir.Resource b) {
     if (meta is Map) {
       json['meta'] = Map<String, dynamic>.of(meta.cast<String, dynamic>())
         ..remove('tag')
-        ..remove('security')
-        ..remove('profile');
+        ..remove('security');
     }
     return fhir.Resource.fromJson(json);
   }
