@@ -153,8 +153,10 @@ Future<({FhirAntDb db, Handler handler, FhirAntServer server})>
   BreachedPasswordLookup? breachedPasswords,
   PasswordWatch? passwordWatch,
   http.Client Function()? syncPeerClient,
+  FhirAntDb? store,
 }) async {
-  final db = FhirAntDb(NativeDatabase.memory());
+  // [store]: a test's own store, one that watches or holds a save.
+  final db = store ?? FhirAntDb(NativeDatabase.memory());
   await db.initialize();
   final server = FhirAntServer(
     db,

@@ -1,4 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
+
+import 'package:drift/native.dart';
+import 'package:fhir_r4/fhir_r4.dart' as fhir show Resource;
 
 import 'package:fhir_r4/fhir_r4.dart' show R4ResourceType;
 import 'package:fhirant_db/fhirant_db.dart';
@@ -16,6 +20,7 @@ import '../integration/test_helpers.dart';
 /// HL7 EHR-S FM R2.1.1 RI.1.1.2 and RI.1.3.2).
 void main() {
   late FhirAntDb db;
+  late _HoldingDb holding;
   late Handler handler;
   late String me;
   late String them;
@@ -138,7 +143,8 @@ void main() {
       );
 
   setUp(() async {
-    final server = await createTestServer();
+    holding = _HoldingDb(NativeDatabase.memory());
+    final server = await createTestServer(store: holding);
     db = server.db;
     handler = server.handler;
     me = await person('mine', myPerson);
@@ -918,11 +924,7 @@ void main() {
       );
     });
 
-    // An amendment and a change to the note's labels sent together, by
-    // each way a label changes and in each order of sending. The amendment
-    // is never lost: it is stored, or it was refused and said so (409);
-    // never answered 200 and then written over by the other request, which
-    // had read the note before the amendment.
+    // Each way a note's labels change.
     final labelWays = <String, Future<int> Function(String id)>{
       r'$meta-add': (id) async => (await send(
             'POST',
@@ -965,64 +967,198 @@ void main() {
               .$1,
     };
     for (final way in labelWays.entries) {
-      test('an amendment and a label change (${way.key}) sent together',
-          () async {
-        var refusedOnce = false;
-        for (final amendFirst in [true, false]) {
-          final id = 'both-${amendFirst ? 'a' : 'l'}';
-          expect(await put(note(id), me), 201);
-          expect(
-            (await send(
-              'POST',
-              '/DocumentReference/$id/\$meta-add',
-              me,
-              tag('t0'),
-            ))
-                .$1,
-            200,
-          );
-          Future<int> amend() =>
-              put(amended(id, 'Typo', words: 'Amended words'), me);
-          final Future<int> amending;
-          final Future<int> labelling;
-          if (amendFirst) {
-            amending = amend();
-            labelling = way.value(id);
-          } else {
-            labelling = way.value(id);
-            amending = amend();
-          }
-          final amended_ = await amending;
-          final labelled = await labelling;
-          final why = '${way.key} amendFirst=$amendFirst: '
-              'amendment $amended_, label $labelled';
-          final now = await held(id);
-          expect(amended_, anyOf(200, 409), reason: why);
-          expect(labelled, anyOf(200, 403, 409), reason: why);
-          if (amended_ == 200) {
-            expect(now['docStatus'], 'amended', reason: why);
-            expect(wordsOf(now), 'Amended words', reason: why);
-          } else {
-            expect(now['docStatus'], 'final', reason: why);
-          }
-          // A label change judged against the note before its amendment
-          // is not written after it.
-          if (amended_ == 200 && labelled == 200) {
-            final history = (await send(
-              'GET',
-              '/DocumentReference/$id/_history',
-              admin,
-            ))
-                .$2;
-            final newest =
-                ((history['entry'] as List).first as Map)['resource'] as Map;
-            expect(newest['docStatus'], 'amended', reason: why);
-          }
-          refusedOnce = refusedOnce || amended_ == 409 || labelled == 409;
-        }
-        // The two did overlap: one of them was told the note had changed.
-        expect(refusedOnce, isTrue);
+      // One request is held at its save, after it has read the note and
+      // been allowed; the other then runs from start to finish; the first
+      // is let go. The first judged a note that has since changed: it
+      // writes nothing and says so.
+      test(
+          'a label change (${way.key}) that read the note before its '
+          'amendment is not written after it', () async {
+        const id = 'held-label';
+        expect(await put(note(id), me), 201);
+        expect(
+          (await send(
+            'POST',
+            '/DocumentReference/$id/\$meta-add',
+            me,
+            tag('t0'),
+          ))
+              .$1,
+          200,
+        );
+        final atSave = holding.holdNextSaveOf(id);
+        final labelling = way.value(id);
+        await atSave.timeout(const Duration(seconds: 20));
+        expect(
+          await put(amended(id, 'Typo', words: 'Amended words'), me),
+          200,
+        );
+        holding.letGo();
+        expect(await labelling, 409);
+        final now = await held(id);
+        expect(now['docStatus'], 'amended');
+        expect(wordsOf(now), 'Amended words');
+      });
+
+      test(
+          'an amendment that read the note before a label change '
+          '(${way.key}) is not written after it', () async {
+        const id = 'held-amendment';
+        expect(await put(note(id), me), 201);
+        expect(
+          (await send(
+            'POST',
+            '/DocumentReference/$id/\$meta-add',
+            me,
+            tag('t0'),
+          ))
+              .$1,
+          200,
+        );
+        final atSave = holding.holdNextSaveOf(id);
+        final amending = put(amended(id, 'Typo', words: 'Amended words'), me);
+        await atSave.timeout(const Duration(seconds: 20));
+        expect(await way.value(id), 200);
+        final labelled = await held(id);
+        holding.letGo();
+        expect(await amending, 409);
+        // As the label change left it.
+        expect(await held(id), labelled);
+        expect(labelled['docStatus'], 'final');
       });
     }
+
+    // The request is held after each read it makes of the note in turn,
+    // and the amendment lands while it is held. Wherever that falls, the
+    // amendment stays: the request sees it and is judged against it, or
+    // is told the note changed (409).
+    test('a label change by PUT held at any of its reads of the note',
+        () async {
+      final answers = <int>[];
+      for (var read = 1;; read++) {
+        final id = 'read$read';
+        expect(await put(note(id), me), 201);
+        final afterRead = holding.holdAfterRead(id, read);
+        final labelling = labelWays['PUT']!(id);
+        final reached = await Future.any([
+          afterRead.then((_) => true),
+          labelling.then((_) => false),
+        ]).timeout(const Duration(seconds: 20));
+        if (!reached) {
+          // It makes fewer reads than this: every one has been held.
+          holding.holdNoRead();
+          expect(await labelling, 200);
+          break;
+        }
+        expect(
+          await put(amended(id, 'Typo', words: 'Amended words'), me),
+          200,
+          reason: 'read $read',
+        );
+        holding.letGo();
+        final answer = await labelling;
+        answers.add(answer);
+        expect(answer, anyOf(403, 409), reason: 'read $read');
+        final now = await held(id);
+        expect(now['docStatus'], 'amended', reason: 'read $read');
+        expect(wordsOf(now), 'Amended words', reason: 'read $read');
+      }
+      // One of the reads is the one the request was judged on.
+      expect(answers, contains(409));
+    });
   });
+}
+
+/// A store that can hold one save of a note until the test lets it go:
+/// the request has read the note and been allowed, and has not written.
+class _HoldingDb extends FhirAntDb {
+  _HoldingDb(super.e);
+
+  String? _id;
+  late Completer<void> _reached;
+  late Completer<void> _go;
+
+  /// Holds the next save of DocumentReference/[id]; completes when a
+  /// request has reached it.
+  Future<void> holdNextSaveOf(String id) {
+    _id = id;
+    _go = Completer<void>();
+    return (_reached = Completer<void>()).future;
+  }
+
+  void letGo() => _go.complete();
+
+  String? _readId;
+  int _readsLeft = 0;
+
+  /// Holds the request after the [number]th read of DocumentReference/[id]
+  /// from now; completes when a request has reached it.
+  Future<void> holdAfterRead(String id, int number) {
+    _readId = id;
+    _readsLeft = number;
+    _go = Completer<void>();
+    return (_reached = Completer<void>()).future;
+  }
+
+  /// Holds no read.
+  void holdNoRead() => _readId = null;
+
+  @override
+  Future<fhir.Resource?> getResource(
+    R4ResourceType resourceType,
+    String id,
+  ) async {
+    final read = await super.getResource(resourceType, id);
+    if (_readId == id &&
+        resourceType == R4ResourceType.DocumentReference &&
+        --_readsLeft == 0) {
+      _readId = null;
+      _reached.complete();
+      await _go.future;
+    }
+    return read;
+  }
+
+  Future<void> _hold(fhir.Resource resource) async {
+    if (_id == null ||
+        resource.resourceTypeString != 'DocumentReference' ||
+        resource.id?.valueString != _id) {
+      return;
+    }
+    _id = null;
+    _reached.complete();
+    await _go.future;
+  }
+
+  @override
+  Future<fhir.Resource> saveResourceIfStill(
+    fhir.Resource resource, {
+    required String? judged,
+    String? ifMatchVersion,
+    bool mergeTags = true,
+  }) async {
+    await _hold(resource);
+    return super.saveResourceIfStill(
+      resource,
+      judged: judged,
+      ifMatchVersion: ifMatchVersion,
+      mergeTags: mergeTags,
+    );
+  }
+
+  @override
+  Future<fhir.Resource> saveResource(
+    fhir.Resource resource, {
+    String? ifMatchVersion,
+    bool mergeTags = true,
+    bool asServer = false,
+  }) async {
+    await _hold(resource);
+    return super.saveResource(
+      resource,
+      ifMatchVersion: ifMatchVersion,
+      mergeTags: mergeTags,
+      asServer: asServer,
+    );
+  }
 }
