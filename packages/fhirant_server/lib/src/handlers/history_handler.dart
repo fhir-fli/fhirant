@@ -616,29 +616,45 @@ fhir.BundleEntry _historyEntry(HistoryEntry e, String baseUrl) {
 }
 
 /// The [SearchLinks.historyCursor] value after [e]: its `last_updated` in
-/// milliseconds, version id, type and id, joined by `|`, which none of the
-/// four can contain (an id and a version id are `[A-Za-z0-9\-\.]{1,64}`,
-/// R4B datatypes.html id).
-String _cursorOf(HistoryEntry e) =>
-    '${e.lastUpdated.millisecondsSinceEpoch}|${e.versionId}|'
+/// milliseconds, its save time in microseconds ([PagedVersion.stamp]),
+/// version id, type and id, joined by `|`, which none of the five can
+/// contain (an id and a version id are `[A-Za-z0-9\-\.]{1,64}`, R4B
+/// datatypes.html id).
+String _cursorOf(PagedVersion e) =>
+    '${e.lastUpdated.millisecondsSinceEpoch}|${e.stamp}|${e.versionId}|'
     '${e.resourceType}|${e.id}';
 
 final _idPattern = RegExp(r'^[A-Za-z0-9\-\.]{1,64}$');
 
+/// The two numbers of a cursor as [_cursorOf] writes them: digits only.
+/// `int.tryParse` alone also takes a sign, spaces and hexadecimal.
+final _cursorNumber = RegExp(r'^[0-9]{1,19}$');
+
+/// The latest millisecond a Dart `DateTime` holds; past it
+/// `DateTime.fromMillisecondsSinceEpoch` throws.
+const _lastMillisecond = 8640000000000000;
+
 HistoryPosition? _parseCursor(String raw) {
   final parts = raw.split('|');
-  if (parts.length != 4) return null;
+  if (parts.length != 5) return null;
+  if (!_cursorNumber.hasMatch(parts[0]) || !_cursorNumber.hasMatch(parts[1])) {
+    return null;
+  }
   final ms = int.tryParse(parts[0]);
+  final stamp = int.tryParse(parts[1]);
   if (ms == null ||
-      !_idPattern.hasMatch(parts[1]) ||
-      fhir.R4ResourceType.fromString(parts[2]) == null ||
-      !_idPattern.hasMatch(parts[3])) {
+      ms > _lastMillisecond ||
+      stamp == null ||
+      !_idPattern.hasMatch(parts[2]) ||
+      fhir.R4ResourceType.fromString(parts[3]) == null ||
+      !_idPattern.hasMatch(parts[4])) {
     return null;
   }
   return HistoryPosition(
     lastUpdated: DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true),
-    versionId: parts[1],
-    resourceType: parts[2],
-    id: parts[3],
+    stamp: stamp,
+    versionId: parts[2],
+    resourceType: parts[3],
+    id: parts[4],
   );
 }
