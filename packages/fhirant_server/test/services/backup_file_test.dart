@@ -1,11 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show TableUpdateQuery;
 import 'package:drift/native.dart';
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/services/backup_service.dart';
+import 'package:fhirant_server/src/services/file_scanner.dart';
 import 'package:fhirant_server/src/utils/backup_crypto.dart';
 import 'package:test/test.dart';
 
@@ -269,6 +271,63 @@ void main() {
         base64Decode(held!.content.first.attachment.data!.valueString!),
       ),
       'As signed',
+    );
+  });
+
+  test(
+      'a note signed here while the backup is being scanned is not written '
+      'over (found by review, 2026-12-28)', () async {
+    fhir.Resource note(String words) => fhir.Resource.fromJson({
+          'resourceType': 'DocumentReference',
+          'id': 'n1',
+          'status': 'current',
+          'docStatus': 'final',
+          'content': [
+            {
+              'attachment': {
+                'contentType': 'text/plain',
+                'data': base64Encode(utf8.encode(words)),
+              },
+            },
+          ],
+        });
+    final source = FhirAntDb(NativeDatabase.memory());
+    await source.initialize();
+    final File file;
+    try {
+      await source.saveResource(note('Other words'));
+      file = await BackupService.createFile(
+        source,
+        'correct horse',
+        '${dir.path}/backup.sqlite',
+      );
+    } finally {
+      await source.close();
+    }
+    // Nothing is held when the backup's rows are screened; the note is
+    // signed here during the scan of its file, before the merge.
+    final scanner = _SavingScanner(() => db.saveResource(note('As signed')));
+    final result = await BackupService.restoreFile(
+      db,
+      file.path,
+      passphrase: 'correct horse',
+      scanner: scanner,
+    );
+    expect(scanner.scans, greaterThan(0));
+    expect(result.failures.single, contains('not overwritten by a restore'));
+    final held = await db.getResource(
+      fhir.R4ResourceType.DocumentReference,
+      'n1',
+    ) as fhir.DocumentReference?;
+    expect(
+      utf8.decode(
+        base64Decode(held!.content.first.attachment.data!.valueString!),
+      ),
+      'As signed',
+    );
+    expect(
+      await db.getHistory(fhir.R4ResourceType.DocumentReference, 'n1'),
+      hasLength(1),
     );
   });
 
@@ -658,4 +717,18 @@ void main() {
     );
     await fresh.close();
   });
+}
+
+/// A scanner that finds nothing, and runs [once] during its first scan.
+class _SavingScanner implements FileScanner {
+  _SavingScanner(this.once);
+
+  final Future<void> Function() once;
+  int scans = 0;
+
+  @override
+  Future<ScanResult> scan(Uint8List bytes) async {
+    if (scans++ == 0) await once();
+    return const ScanClean();
+  }
 }

@@ -1525,6 +1525,10 @@ Future<Response> putResourceHandler(
     // and 201 as a Bundle entry (REVIEW-2026-10-06 finding 7, probe P4).
     // The body is the rule for a create, as it is in the Bundle.
     final type = fhir.R4ResourceType.fromString(resourceType);
+    // The newest version held before anything is decided from the stored
+    // record: the save below writes only if it is still the newest
+    // (saveResourceIfStill).
+    final judged = await dbInterface.latestVersionId(resourceType, id);
     final existing =
         type == null ? null : await dbInterface.getResource(type, id);
     final updatePatientId = patientContextFor(request, resourceType, 'u');
@@ -1580,10 +1584,13 @@ Future<Response> putResourceHandler(
         : updatedResource;
     final fhir.Resource savedResource;
     try {
-      savedResource = await dbInterface.saveResource(
+      savedResource = await dbInterface.saveResourceIfStill(
         toSave,
+        judged: judged,
         ifMatchVersion: ifMatch,
       );
+    } on ChangedMeanwhile {
+      return changedMeanwhile(resourceType, id);
     } on VersionConflict catch (e) {
       return _preconditionFailed(
         e.actual == null

@@ -74,8 +74,12 @@ void main() {
           'author': [
             {'reference': 'Practitioner/$author'},
           ],
-        if (authenticator != null)
-          'authenticator': {'reference': 'Practitioner/$authenticator'},
+        // A signed note names its signer; here the author unless told.
+        if (authenticator != null ||
+            (author != null && docStatus != 'preliminary'))
+          'authenticator': {
+            'reference': 'Practitioner/${authenticator ?? author}',
+          },
         'content': [
           {
             'attachment': {
@@ -199,15 +203,35 @@ void main() {
       ('draft', note('draft', docStatus: 'preliminary')),
       // Marked entered in error the way the note rule asks: status and
       // docStatus both (_noteRefusal).
+      // Each with its reason, as the note rule asks of anyone.
       (
         'wrong',
-        note(
-          'wrong',
-          status: 'entered-in-error',
-          docStatus: 'entered-in-error',
-        ),
+        {
+          ...note(
+            'wrong',
+            status: 'entered-in-error',
+            docStatus: 'entered-in-error',
+          ),
+          'extension': [
+            {
+              'url': noteReasonUrl,
+              'valueCodeableConcept': {'text': 'Wrong patient'},
+            },
+          ],
+        },
       ),
-      ('amended', note('amended', docStatus: 'amended')),
+      (
+        'amended',
+        {
+          ...note('amended', docStatus: 'amended'),
+          'extension': [
+            {
+              'url': noteReasonUrl,
+              'valueCodeableConcept': {'text': 'Dose corrected'},
+            },
+          ],
+        },
+      ),
       ('signedForMe', note('signedForMe', author: 'them', authenticator: 'me')),
       ('elsewhere', note('elsewhere', patient: 'p2', author: 'them')),
       ('mineOnP2', note('mineOnP2', patient: 'p2')),

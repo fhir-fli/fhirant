@@ -84,8 +84,11 @@ void main() {
         'author': [
           {'reference': 'Practitioner/$author'},
         ],
-        if (authenticator != null)
-          'authenticator': {'reference': 'Practitioner/$authenticator'},
+        // A signed note names its signer; here the author unless told.
+        if (authenticator != null || docStatus != 'preliminary')
+          'authenticator': {
+            'reference': 'Practitioner/${authenticator ?? author}',
+          },
         'content': [
           {
             'attachment': {
@@ -589,5 +592,437 @@ void main() {
       ],
     );
     expect(await put(note('signed', words: 'Rewritten'), admin), 403);
+  });
+
+  group('found by review, 2026-12-28 (second)', () {
+    late String relay;
+
+    Map<String, dynamic> tag(String code) => {
+          'resourceType': 'Parameters',
+          'parameter': [
+            {
+              'name': 'meta',
+              'valueMeta': {
+                'tag': [
+                  {'system': 'http://example.org/tags', 'code': code},
+                ],
+              },
+            },
+          ],
+        };
+
+    Future<Map<String, dynamic>> held(String id) async =>
+        (await send('GET', '/DocumentReference/$id', admin)).$2;
+
+    String wordsOf(Map<String, dynamic> n) => utf8.decode(
+          base64Decode(
+            (((n['content'] as List).first as Map)['attachment'] as Map)['data']
+                as String,
+          ),
+        );
+
+    setUp(() async {
+      relay = await issueTestToken(
+        db,
+        username: 'ground',
+        role: 'device',
+        scopes: [deviceRecordsScope],
+      );
+    });
+
+    test("an administrator does not change or sign someone's draft", () async {
+      expect(
+        await put(
+          note(
+            'theirDraft',
+            author: 'them',
+            docStatus: 'preliminary',
+            words: 'Admin wrote this',
+          ),
+          admin,
+        ),
+        403,
+      );
+      expect(
+        await put(
+          note('theirDraft', author: 'them', words: 'Admin wrote this'),
+          admin,
+        ),
+        403,
+      );
+      final now = await held('theirDraft');
+      expect(now['docStatus'], 'preliminary');
+      expect(wordsOf(now), 'Progress note');
+    });
+
+    test('an administrator marks a draft entered in error, words unchanged',
+        () async {
+      expect(
+        await put(
+          retracted('theirDraft', author: 'them', words: 'Other words'),
+          admin,
+        ),
+        403,
+      );
+      expect(
+        await put(retracted('theirDraft', author: 'them', reason: null), admin),
+        403,
+      );
+      // The draft names no signer, and marking it changes nothing else.
+      final body = retracted('theirDraft', author: 'them')
+        ..remove('authenticator');
+      expect(await put(body, admin), 200);
+    });
+
+    test("a draft's labels: its author or an administrator, no one else",
+        () async {
+      Future<int> add(String token) async => (await send(
+            'POST',
+            r'/DocumentReference/theirDraft/$meta-add',
+            token,
+            tag('t-${token.hashCode}'),
+          ))
+              .$1;
+      expect(await add(me), 403);
+      expect(await add(them), 200);
+      expect(await add(admin), 200);
+    });
+
+    test('a signed note names its signer, who is the one signing', () async {
+      Map<String, dynamic> two(String id, {String? signer}) => {
+            ...note(id)..remove('authenticator'),
+            'author': [
+              {'reference': 'Practitioner/me'},
+              {'reference': 'Practitioner/them'},
+            ],
+            if (signer != null)
+              'authenticator': {'reference': 'Practitioner/$signer'},
+          };
+      // No signer named: the authors do not stand in for one.
+      expect(await put(two('two'), me), 403);
+      expect(await put(two('two', signer: 'them'), me), 403);
+      expect(await put(two('two', signer: 'me'), me), 201);
+      // The colleague listed as an author did not sign it: no amendment.
+      final theirs = two('two', signer: 'me')
+        ..['docStatus'] = 'amended'
+        ..['extension'] = [
+          {
+            'url': noteReasonUrl,
+            'valueCodeableConcept': {'text': 'Typo'},
+          },
+        ];
+      expect(await put(theirs, them), 403);
+      expect(await put(theirs, me), 200);
+      // Nor by an administrator or a relaying server bringing one in.
+      for (final token in [admin, relay]) {
+        expect(await put(two('unsigned-${token.hashCode}'), token), 403);
+      }
+    });
+
+    test('an amended or withdrawn note brought in new says why', () async {
+      for (final token in [admin, relay]) {
+        final n = token.hashCode;
+        expect(await put(note('a$n', docStatus: 'amended'), token), 403);
+        expect(
+          await put(note('a$n', docStatus: 'amended', reason: 'Typo'), token),
+          201,
+        );
+        expect(await put(retracted('r$n', reason: null), token), 403);
+        expect(await put(retracted('r$n'), token), 201);
+      }
+    });
+
+    test('a relaying server keeps the shape of an amendment', () async {
+      // No reason, another signer, other authors, another patient: each
+      // refused for a copy as for the signer.
+      expect(
+        await put(note('signed', docStatus: 'amended', words: 'x'), relay),
+        403,
+      );
+      expect(
+        await put(
+          {
+            ...amended('signed', 'Typo'),
+            'authenticator': {'reference': 'Practitioner/them'},
+          },
+          relay,
+        ),
+        403,
+      );
+      expect(await put(amended('signed', 'Typo', author: 'them'), relay), 403);
+      expect(await put(amended('signed', 'Typo', patient: 'p2'), relay), 403);
+      // Half withdrawn, and withdrawn with other words.
+      expect(
+        await put(retracted('signed', docStatus: 'final'), relay),
+        403,
+      );
+      expect(await put(retracted('signed', words: 'Other'), relay), 403);
+      expect(await put(retracted('signed'), relay), 200);
+    });
+
+    test('an amendment stays on the same patient and visit', () async {
+      Map<String, dynamic> byMrn(String id, String mrn, {String? visit}) => {
+            ...note(id),
+            'subject': {
+              'identifier': {'system': 'urn:mrn', 'value': mrn},
+            },
+            if (visit != null)
+              'context': {
+                'encounter': [
+                  {'reference': 'Encounter/$visit'},
+                ],
+              },
+          };
+      Map<String, dynamic> amend(Map<String, dynamic> n) => {
+            ...n,
+            'docStatus': 'amended',
+            'extension': [
+              {
+                'url': noteReasonUrl,
+                'valueCodeableConcept': {'text': 'Typo'},
+              },
+            ],
+          };
+      expect(await put(byMrn('m1', 'A', visit: 'v1'), me), 201);
+      expect(await put(amend(byMrn('m1', 'B', visit: 'v1')), me), 403);
+      expect(await put(amend(byMrn('m1', 'A', visit: 'v2')), me), 403);
+      expect(await put(amend(byMrn('m1', 'A')), me), 403);
+      expect(await put(amend(byMrn('m1', 'A', visit: 'v1')), me), 200);
+    });
+
+    test('a signed note holds its words; it does not point to them', () async {
+      Map<String, dynamic> pointing(String id, String docStatus) => {
+            ...note(id, docStatus: docStatus),
+            'content': [
+              {
+                'attachment': {
+                  'contentType': 'text/plain',
+                  'url': 'Binary/words',
+                },
+              },
+            ],
+          };
+      expect(await put(pointing('u1', 'final'), me), 403);
+      expect(await put(pointing('u2', 'preliminary'), me), 201);
+      expect(await put(pointing('u2', 'final'), me), 403);
+      for (final token in [admin, relay]) {
+        expect(await put(pointing('u-${token.hashCode}', 'final'), token), 403);
+      }
+    });
+
+    test('labels still change on a note marked entered in error', () async {
+      expect(await put(retracted('signed'), me), 200);
+      Future<int> add(String token, String code) async => (await send(
+            'POST',
+            r'/DocumentReference/signed/$meta-add',
+            token,
+            tag(code),
+          ))
+              .$1;
+      expect(await add(them, 'a'), 403);
+      expect(await add(admin, 'b'), 200);
+      expect(await add(me, 'c'), 200);
+      final now = await held('signed');
+      expect(now['status'], 'entered-in-error');
+      expect(now['docStatus'], 'entered-in-error');
+    });
+
+    test('labels alone change by a PUT too, with no amendment', () async {
+      final body = note('signed')
+        ..['meta'] = {
+          'tag': [
+            {'system': 'http://example.org/tags', 'code': 'x'},
+          ],
+        };
+      expect(await put(body, them), 403);
+      expect(await put(body, me), 200);
+      expect((await held('signed'))['docStatus'], 'final');
+    });
+
+    test("the id of a deleted draft is its author's alone", () async {
+      expect(await delete('draft', me), anyOf(200, 204));
+      expect(
+        await put(
+          note('draft', author: 'them', docStatus: 'preliminary'),
+          them,
+        ),
+        403,
+      );
+      expect(await put(note('draft', author: 'them'), admin), 403);
+      expect(await put(note('draft', docStatus: 'preliminary'), me), 201);
+    });
+
+    test('a note replaces only a draft its own author wrote', () async {
+      Map<String, dynamic> replacing(String id, String target) => {
+            ...note(id),
+            'relatesTo': [
+              {
+                'code': 'replaces',
+                'target': {'reference': 'DocumentReference/$target'},
+              },
+            ],
+          };
+      expect(await put(replacing('r1', 'theirs'), me), 403);
+      expect(await put(replacing('r2', 'signed'), me), 403);
+      expect(await put(replacing('r3', 'theirDraft'), me), 403);
+      expect(await put(replacing('r4', 'theirs'), admin), 403);
+      expect(await put(replacing('r5', 'draft'), me), 201);
+      // A link of another kind is not a replacement.
+      final appended = replacing('r6', 'theirs');
+      ((appended['relatesTo'] as List).first as Map)['code'] = 'appends';
+      expect(await put(appended, me), 201);
+    });
+
+    test('a conditional update is held to the rule', () async {
+      final mine = note('signed', words: 'Rewritten')
+        ..['identifier'] = [
+          {'system': 'urn:note', 'value': 'n-1'},
+        ];
+      // Give the held note the identifier first, as its signer's amendment.
+      final first = amended('signed', 'Add identifier')
+        ..['identifier'] = mine['identifier'];
+      expect(await put(first, me), 200);
+      for (final token in [them, admin, me]) {
+        expect(
+          (await send(
+            'PUT',
+            '/DocumentReference?identifier=urn:note|n-1',
+            token,
+            mine,
+          ))
+              .$1,
+          403,
+        );
+      }
+    });
+
+    test('every earlier version stays readable', () async {
+      expect(
+        await put(amended('signed', 'Typo', words: 'Second words'), me),
+        200,
+      );
+      expect(await put(retracted('signed', words: 'Second words'), me), 200);
+      final history =
+          (await send('GET', '/DocumentReference/signed/_history', admin)).$2;
+      final versions = [
+        for (final e in history['entry'] as List)
+          (e as Map)['resource'] as Map<String, dynamic>,
+      ];
+      expect(
+        [for (final v in versions) v['docStatus']],
+        ['entered-in-error', 'amended', 'final'],
+      );
+      expect(
+        [for (final v in versions) wordsOf(v)],
+        ['Second words', 'Second words', 'Progress note'],
+      );
+    });
+
+    // An amendment and a change to the note's labels sent together, by
+    // each way a label changes and in each order of sending. The amendment
+    // is never lost: it is stored, or it was refused and said so (409);
+    // never answered 200 and then written over by the other request, which
+    // had read the note before the amendment.
+    final labelWays = <String, Future<int> Function(String id)>{
+      r'$meta-add': (id) async => (await send(
+            'POST',
+            '/DocumentReference/$id/\$meta-add',
+            me,
+            tag('t'),
+          ))
+              .$1,
+      r'$meta-delete': (id) async => (await send(
+            'POST',
+            '/DocumentReference/$id/\$meta-delete',
+            me,
+            tag('t0'),
+          ))
+              .$1,
+      'PUT': (id) async => put(
+            note(id)
+              ..['meta'] = {
+                'tag': [
+                  {'system': 'http://example.org/tags', 'code': 't'},
+                ],
+              },
+            me,
+          ),
+      'PATCH': (id) async => (await send(
+            'PATCH',
+            '/DocumentReference/$id',
+            me,
+            [
+              {
+                'op': 'add',
+                'path': '/meta/tag',
+                'value': [
+                  {'system': 'http://example.org/tags', 'code': 't'},
+                ],
+              },
+            ],
+            'application/json-patch+json',
+          ))
+              .$1,
+    };
+    for (final way in labelWays.entries) {
+      test('an amendment and a label change (${way.key}) sent together',
+          () async {
+        var refusedOnce = false;
+        for (final amendFirst in [true, false]) {
+          final id = 'both-${amendFirst ? 'a' : 'l'}';
+          expect(await put(note(id), me), 201);
+          expect(
+            (await send(
+              'POST',
+              '/DocumentReference/$id/\$meta-add',
+              me,
+              tag('t0'),
+            ))
+                .$1,
+            200,
+          );
+          Future<int> amend() =>
+              put(amended(id, 'Typo', words: 'Amended words'), me);
+          final Future<int> amending;
+          final Future<int> labelling;
+          if (amendFirst) {
+            amending = amend();
+            labelling = way.value(id);
+          } else {
+            labelling = way.value(id);
+            amending = amend();
+          }
+          final amended_ = await amending;
+          final labelled = await labelling;
+          final why = '${way.key} amendFirst=$amendFirst: '
+              'amendment $amended_, label $labelled';
+          final now = await held(id);
+          expect(amended_, anyOf(200, 409), reason: why);
+          expect(labelled, anyOf(200, 403, 409), reason: why);
+          if (amended_ == 200) {
+            expect(now['docStatus'], 'amended', reason: why);
+            expect(wordsOf(now), 'Amended words', reason: why);
+          } else {
+            expect(now['docStatus'], 'final', reason: why);
+          }
+          // A label change judged against the note before its amendment
+          // is not written after it.
+          if (amended_ == 200 && labelled == 200) {
+            final history = (await send(
+              'GET',
+              '/DocumentReference/$id/_history',
+              admin,
+            ))
+                .$2;
+            final newest =
+                ((history['entry'] as List).first as Map)['resource'] as Map;
+            expect(newest['docStatus'], 'amended', reason: why);
+          }
+          refusedOnce = refusedOnce || amended_ == 409 || labelled == 409;
+        }
+        // The two did overlap: one of them was told the note had changed.
+        expect(refusedOnce, isTrue);
+      });
+    }
   });
 }

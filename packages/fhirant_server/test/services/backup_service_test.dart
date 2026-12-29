@@ -283,6 +283,8 @@ void main() {
           'status': 'current',
           'docStatus': docStatus,
           'subject': {'reference': 'Patient/pat-1'},
+          if (docStatus != 'preliminary')
+            'authenticator': {'reference': 'Practitioner/signer'},
           'content': [
             {
               'attachment': {
@@ -342,34 +344,60 @@ void main() {
       );
     });
 
-    test('signed by one entry of a backup, is held by the next', () async {
+    test('brought by one entry of a backup, is held by the next', () async {
       final result = await restore([
-        note('draft', 'final', 'First.'),
-        note('draft', 'final', 'Second.'),
+        note('fresh', 'final', 'First.'),
+        note('fresh', 'final', 'Second.'),
       ]);
       expect(result.saved, 1);
       expect(result.failures.single, contains('not overwritten by a restore'));
       expect(
         textOf(
-          await db.getResource(fhir.R4ResourceType.DocumentReference, 'draft'),
+          await db.getResource(fhir.R4ResourceType.DocumentReference, 'fresh'),
         ),
         'First.',
       );
     });
 
-    test('restores with the same content, and a draft restores', () async {
+    // Review 2026-12-28: a restore, an administrator's act, wrote other
+    // words into a colleague's draft and signed it.
+    test('a draft held here is not written over either, signed or not',
+        () async {
+      for (final docStatus in ['preliminary', 'final']) {
+        final result =
+            await restore([note('draft', docStatus, 'Someone else wrote.')]);
+        expect(result.saved, 0, reason: docStatus);
+        expect(
+          result.failures.single,
+          contains('not overwritten by a restore'),
+          reason: docStatus,
+        );
+        final held = await db.getResource(
+          fhir.R4ResourceType.DocumentReference,
+          'draft',
+        );
+        expect(textOf(held), 'Started.', reason: docStatus);
+        expect(
+          (held! as fhir.DocumentReference).docStatus?.valueString,
+          'preliminary',
+          reason: docStatus,
+        );
+      }
+    });
+
+    test('restores with the same content, and one not held restores', () async {
       final result = await restore([
         note('signed', 'final', 'Seen on rounds.'),
-        note('draft', 'preliminary', 'Started again.'),
+        note('draft', 'preliminary', 'Started.'),
         note('new', 'final', 'Not held here.'),
       ]);
       expect(result.failures, isEmpty);
       expect(result.saved, 3);
       expect(
         textOf(
-          await db.getResource(fhir.R4ResourceType.DocumentReference, 'draft'),
+          await db.getResource(fhir.R4ResourceType.DocumentReference, 'new'),
         ),
-        'Started again.',
+        'Not held here.',
       );
     });
   });

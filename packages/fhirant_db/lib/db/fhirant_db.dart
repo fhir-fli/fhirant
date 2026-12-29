@@ -28,6 +28,14 @@ typedef BackupTombstoneCheck = Future<bool> Function(
   String id,
 );
 
+/// Checks a restore repeats inside its merge, for the rows and tombstones
+/// of one [resourceType] ([FhirAntDb.restoreEncrypted]).
+typedef BackupRecheck = ({
+  String resourceType,
+  BackupRowCheck row,
+  BackupTombstoneCheck tombstone,
+});
+
 /// Extends [FhirDb] (from fhir_r4_db) to reuse all FHIR CRUD, search, history,
 /// and search parameter indexing logic. Adds server-specific functionality:
 /// Users, ExportJobs, and Logs tables (managed via raw SQL).
@@ -1887,12 +1895,21 @@ class FhirAntDb extends FhirDb {
   /// network. With [admitTombstone], each tombstone is passed to it, table,
   /// type and id, the same way (the server adds no delete to a signed note
   /// it holds).
+  ///
+  /// With [recheckInMerge], the backup's rows and tombstones of that one
+  /// resource type are passed to its checks a second time inside the
+  /// merge's transaction, just before anything is written: what [admit]
+  /// decided from the store as it stood during the screening is decided
+  /// again from the store as it stands at the merge (review 2026-12-28: a
+  /// note signed between the two was written over). Its checks read this
+  /// store only; they do not wait on the network.
   Future<int> restoreEncrypted(
     String path,
     String passphrase, {
     bool withServerState = true,
     BackupRowCheck? admit,
     BackupTombstoneCheck? admitTombstone,
+    BackupRecheck? recheckInMerge,
   }) async {
     if (passphrase.isEmpty) {
       throw ArgumentError.value(passphrase, 'passphrase', 'must not be empty');
@@ -1941,6 +1958,16 @@ class FhirAntDb extends FhirDb {
           .toSet();
       const searchTables = FhirDb.searchTableNames;
       final restored = await transaction(() async {
+        if (recheckInMerge != null) {
+          await _screenBackup(
+            recheckInMerge.row,
+            onlyType: recheckInMerge.resourceType,
+          );
+          await _screenTombstones(
+            recheckInMerge.tombstone,
+            onlyType: recheckInMerge.resourceType,
+          );
+        }
         // The restored resources' own index rows, and those of anything
         // they contain, go; the backup's come in their place.
         for (final table in searchTables) {
@@ -2028,7 +2055,10 @@ class FhirAntDb extends FhirDb {
   /// Passes every delete's tombstone in the attached backup `bk` (each row
   /// with `deleted` set in a table keyed by resource type and id) to
   /// [admit], and deletes the rows it refuses.
-  Future<void> _screenTombstones(BackupTombstoneCheck admit) async {
+  Future<void> _screenTombstones(
+    BackupTombstoneCheck admit, {
+    String? onlyType,
+  }) async {
     const page = 500;
     final tables = (await customSelect(
       "SELECT name FROM bk.sqlite_master WHERE type = 'table' "
@@ -2046,8 +2076,13 @@ class FhirAntDb extends FhirDb {
       while (true) {
         final rows = await customSelect(
           'SELECT rowid AS r, resource_type, id FROM bk."$table" '
-          'WHERE rowid > ? AND deleted = 1 ORDER BY rowid LIMIT $page',
-          variables: [Variable.withInt(after)],
+          'WHERE rowid > ? AND deleted = 1'
+          '${onlyType == null ? '' : ' AND resource_type = ?'} '
+          'ORDER BY rowid LIMIT $page',
+          variables: [
+            Variable.withInt(after),
+            if (onlyType != null) Variable.withString(onlyType),
+          ],
         ).get();
         if (rows.isEmpty) break;
         for (final row in rows) {
@@ -2073,8 +2108,9 @@ class FhirAntDb extends FhirDb {
   /// deletes the rows it
   /// refuses. A refused current version (`resources`) takes its index rows,
   /// and those of what it contains, with it: the merge copies the backup's
-  /// index rows wholesale.
-  Future<void> _screenBackup(BackupRowCheck admit) async {
+  /// index rows wholesale. With [onlyType], only the rows of that resource
+  /// type, in the tables keyed by type and id.
+  Future<void> _screenBackup(BackupRowCheck admit, {String? onlyType}) async {
     const page = 500;
     final tables = (await customSelect(
       "SELECT name FROM bk.sqlite_master WHERE type = 'table' "
@@ -2089,6 +2125,7 @@ class FhirAntDb extends FhirDb {
               .toSet();
       if (!columns.contains('resource')) continue;
       final keyed = columns.contains('resource_type') && columns.contains('id');
+      if (onlyType != null && !keyed) continue;
       // A delete's tombstone (`deleted` set) is never read as a resource:
       // fhir_db's HistoryEntry.fromRow gives it no resource whatever its
       // JSON holds (fhir_dao.dart, 0.15.2), and that JSON is a skeleton that
@@ -2099,8 +2136,13 @@ class FhirAntDb extends FhirDb {
         final rows = await customSelect(
           'SELECT rowid AS r, resource'
           '${keyed ? ', resource_type, id' : ''} FROM bk."$table" '
-          'WHERE rowid > ?$live ORDER BY rowid LIMIT $page',
-          variables: [Variable.withInt(after)],
+          'WHERE rowid > ?$live'
+          '${onlyType == null ? '' : ' AND resource_type = ?'} '
+          'ORDER BY rowid LIMIT $page',
+          variables: [
+            Variable.withInt(after),
+            if (onlyType != null) Variable.withString(onlyType),
+          ],
         ).get();
         if (rows.isEmpty) break;
         for (final row in rows) {
@@ -2276,6 +2318,35 @@ class FhirAntDb extends FhirDb {
   /// ([versionSavers]): in the version itself on a server
   /// ([savesSaverInVersion]).
   ///
+  /// Saves [resource] only if the newest version held of it (a delete's
+  /// record included) is still [judged]: null for a record never held.
+  /// Throws [ChangedMeanwhile], writing nothing, when it is not. The read
+  /// and the save are one transaction.
+  ///
+  /// For a request that reads a record, decides from what it read whether
+  /// the change is allowed, and then saves: [judged] is the version read
+  /// before deciding, so a change that landed in between is not written
+  /// over unjudged (review 2026-12-28: an amendment and a label change sent
+  /// together left a signed note without its amendment).
+  Future<fhir.Resource> saveResourceIfStill(
+    fhir.Resource resource, {
+    required String? judged,
+    String? ifMatchVersion,
+    bool mergeTags = true,
+  }) =>
+      transaction(() async {
+        final now = await latestVersionId(
+          resource.resourceTypeString,
+          resource.id?.valueString ?? '',
+        );
+        if (now != judged) throw ChangedMeanwhile(judged: judged, now: now);
+        return saveResource(
+          resource,
+          ifMatchVersion: ifMatchVersion,
+          mergeTags: mergeTags,
+        );
+      });
+
   /// Outside a zone that carries [keepLocalSaveZoneKey] (a sync's own
   /// writes), the local-save extensions are dropped (local_save.dart).
   Future<fhir.Resource> saveResource(
@@ -4413,6 +4484,24 @@ class NoCipherInThisBuild implements Exception {
   String toString() =>
       'This build of SQLite has no cipher (PRAGMA cipher answers nothing): a '
       'backup would be written in the clear, so none is written.';
+}
+
+/// Thrown by [FhirAntDb.saveResourceIfStill]: the record changed between
+/// the version the caller judged ([judged]) and the save ([now] is the
+/// newest version held, null for none). Nothing was written.
+class ChangedMeanwhile implements Exception {
+  /// Creates one.
+  const ChangedMeanwhile({required this.judged, required this.now});
+
+  /// The newest version when the caller decided, or null for none.
+  final String? judged;
+
+  /// The newest version at the save, or null for none.
+  final String? now;
+
+  @override
+  String toString() =>
+      'ChangedMeanwhile: judged ${judged ?? 'none'}, now ${now ?? 'none'}';
 }
 
 /// A version on a page of type or system history (`getSystemHistory` /

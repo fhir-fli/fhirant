@@ -885,12 +885,15 @@ const noteReasonUrl =
 /// so no one names themselves its author by sending it:
 /// - a new note is the caller's own (their Practitioner among its
 ///   authors, and the signer when signed); an administrator may bring in
-///   anyone's (an import);
+///   anyone's (an import), but not under the id of a deleted draft
+///   someone else wrote;
+/// - a signed note names its signer (authenticator) and holds its words
+///   in itself (attachment.data), whoever sends it;
 /// - a draft (docStatus preliminary or none) is changed only by one of
-///   its authors;
+///   its authors, an administrator not excepted;
 /// - a signed note (final or amended) is changed only by its signer (the
-///   authenticator, else the authors), only as an amendment: docStatus
-///   amended, status current, the same signer and patient, and a reason
+///   authenticator), only as an amendment: docStatus amended, status
+///   current, the same signer, authors, patient and visit, and a reason
 ///   ([noteReasonUrl]);
 /// - the signer, or an administrator (who stands for health information
 ///   management here), may mark it entered in error: status and docStatus
@@ -899,7 +902,12 @@ const noteReasonUrl =
 ///   entered-in-error "marks that the entire series should not be
 ///   considered as valid"), with a reason, its content otherwise word for
 ///   word;
-/// - a note marked entered in error is not changed again;
+/// - a note marked entered in error is not changed again, its tags and
+///   security labels aside;
+/// - tags and security labels alone are changed by the note's writer or
+///   an administrator;
+/// - a note says it replaces another (relatesTo) only for a draft its own
+///   author wrote;
 /// - sending what is held again changes nothing and passes.
 /// Deletes: [deleteRefusal].
 /// Set, as a zone value, while this store writes what came down from the
@@ -947,14 +955,29 @@ Future<String?> _noteRefusal(
     return false;
   }
 
-  Future<bool> signerIsOwn(fhir.DocumentReference d) => d.authenticator != null
-      ? anyOwn([d.authenticator])
-      : anyOwn([...?d.author]);
+  // The signer is the authenticator alone. An author list stood in for
+  // it when a signed note named none, so a person made a colleague its
+  // signer by listing them as an author (review 2026-12-28).
+  Future<bool> signerIsOwn(fhir.DocumentReference d) =>
+      anyOwn([d.authenticator]);
 
+  // What a note must look like whoever sends it, a copy of another
+  // server's and an administrator's import included.
   final retracting = _isRetracted(note);
   if (retracting && !_isFullyRetracted(note)) {
     return 'A note marked entered in error has status and docStatus both '
         'entered-in-error.';
+  }
+  if (_isSigned(note)) {
+    final signer = note.authenticator?.reference?.valueString;
+    if (signer == null || signer.isEmpty) {
+      return 'A signed note names its signer: its authenticator.';
+    }
+    if (!_wordsAreInline(note)) {
+      return 'A signed note holds its words (content.attachment.data); it '
+          'does not point to them (content.attachment.url), where they '
+          'could change without the note changing.';
+    }
   }
   final reasonMissing =
       (retracting || note.docStatus?.valueString == 'amended') &&
@@ -962,8 +985,58 @@ Future<String?> _noteRefusal(
   const reason = ' with a reason of its own ($noteReasonUrl, one, its '
       'text not the reason the note gave before).';
 
+  // A note that says it replaces another (relatesTo.code replaces) hides
+  // that one in a reader that follows the link. A signed note is amended
+  // in place and never replaced; a draft is replaced by its own author.
+  if (!copied) {
+    for (final r in note.relatesTo ?? <fhir.DocumentReferenceRelatesTo>[]) {
+      if (r.code.valueString != 'replaces') continue;
+      final target = _typedReference(
+        r.target.reference?.valueString ?? '',
+        'DocumentReference',
+      );
+      if (target == null || target.id == id) continue;
+      final other = bundled.containsKey('DocumentReference/${target.id}')
+          ? bundled['DocumentReference/${target.id}']
+          : await db.getResource(
+              fhir.R4ResourceType.DocumentReference,
+              target.id,
+            );
+      if (other is! fhir.DocumentReference) continue;
+      if (_isSigned(other) || _isRetracted(other)) {
+        return 'A signed note is amended in place; another note does not '
+            'replace it.';
+      }
+      if (!await anyOwn([...?other.author])) {
+        return 'A note replaces only a draft its own author wrote.';
+      }
+    }
+  }
+
   if (before == null) {
-    if (admin || copied) return null;
+    if (reasonMissing) {
+      return 'An amended note, or one marked entered in error, says why,'
+          '$reason';
+    }
+    if (copied) return null;
+    // The id of a deleted draft is taken again only by that draft's
+    // author: the new note sits on top of the draft's versions in its
+    // history (review 2026-12-28).
+    if (!creating && id != null) {
+      for (final v in await db.getHistory(
+        fhir.R4ResourceType.DocumentReference,
+        id,
+      )) {
+        final was = v.resource;
+        if (was is! fhir.DocumentReference) continue;
+        if (!await anyOwn([...?was.author])) {
+          return 'The id of a deleted draft note is used again only by '
+              "that draft's author.";
+        }
+        break;
+      }
+    }
+    if (admin) return null;
     if (!await anyOwn([...?note.author])) {
       return 'A person writes only their own notes: their own Practitioner '
           'is among its authors.';
@@ -972,10 +1045,6 @@ Future<String?> _noteRefusal(
       return 'A person signs only as themselves: the authenticator of a '
           'signed note is their own Practitioner.';
     }
-    if (reasonMissing) {
-      return 'An amended note, or one marked entered in error, says why,'
-          '$reason';
-    }
     return null;
   }
   // Tags, security labels and profiles only: infrastructure, not what the
@@ -983,30 +1052,49 @@ Future<String?> _noteRefusal(
   // hl7.fhir.r4b.core 4.3.0, read 2026-12-28): "The tags can be updated
   // without changing the stated version of the resource"; "The security
   // labels can be updated without changing the stated version of the
-  // resource". On a signed note, or one marked entered in error, its signer
-  // or an administrator changes them ($meta-add, $meta-delete), without an
-  // amendment.
-  if ((_isSigned(before) || _isRetracted(before)) &&
-      _sameApartFromLabels(before, note)) {
-    if (admin || copied || await signerIsOwn(before)) return null;
-    return 'The tags and security labels of a signed note are changed only '
-        'by its signer or an administrator.';
+  // resource". Its writer (a signed note's signer, a draft's author) or an
+  // administrator changes them ($meta-add, $meta-delete), without an
+  // amendment, on a note marked entered in error too: who may see a note
+  // can still need changing after it is withdrawn.
+  if (_sameApartFromLabels(before, note)) {
+    if (admin || copied) return null;
+    final own = _isSigned(before) || _isRetracted(before)
+        ? await signerIsOwn(before)
+        : await anyOwn([...?before.author]);
+    if (own) return null;
+    return 'The tags and security labels of a note are changed only by '
+        'its writer or an administrator.';
   }
   if (_isRetracted(before)) {
     return 'A note marked entered in error is not changed again.';
   }
   if (!_isSigned(before)) {
-    if (admin || copied) return null;
-    if (!await anyOwn([...?before.author]) ||
-        !await anyOwn([...?note.author])) {
-      return 'A draft note is changed only by its author.';
+    // An administrator marks a draft entered in error, as a signed note;
+    // its words are not an administrator's to change (review 2026-12-28:
+    // one rewrote a colleague's draft and signed it in their name).
+    if (admin && retracting) {
+      if (reasonMissing) {
+        return 'A note marked entered in error says why,$reason';
+      }
+      if (!_sameApartFromStatus(before, note)) {
+        return 'Marking a note entered in error changes only its status, '
+            'docStatus and reason.';
+      }
+      return null;
     }
-    if (_isSigned(note) && !await signerIsOwn(note)) {
-      return 'A person signs only as themselves: the authenticator of a '
-          'signed note is their own Practitioner.';
+    if (!copied) {
+      if (!await anyOwn([...?before.author]) ||
+          !await anyOwn([...?note.author])) {
+        return 'A draft note is changed only by its author.';
+      }
+      if (_isSigned(note) && !await signerIsOwn(note)) {
+        return 'A person signs only as themselves: the authenticator of a '
+            'signed note is their own Practitioner.';
+      }
     }
     if (reasonMissing) {
-      return 'A note marked entered in error says why,$reason';
+      return 'An amended note, or one marked entered in error, says why,'
+          '$reason';
     }
     return null;
   }
@@ -1039,10 +1127,16 @@ Future<String?> _noteRefusal(
     return 'An amended note keeps its signer and its authors; who amended '
         'it is kept with the version.';
   }
-  if (note.subject?.reference?.valueString !=
-      before.subject?.reference?.valueString) {
-    return 'An amended note stays about the same patient; a note on the '
-        'wrong patient is marked entered in error and written again.';
+  // The whole subject, not its reference alone: a subject given by
+  // identifier moved a note to another patient (review 2026-12-28). The
+  // visit and the patient details recorded with it stay too.
+  if (_jsonOf(note.subject) != _jsonOf(before.subject) ||
+      _jsonOf(note.context?.sourcePatientInfo) !=
+          _jsonOf(before.context?.sourcePatientInfo) ||
+      _encountersKey(note) != _encountersKey(before)) {
+    return 'An amended note stays about the same patient and visit; a note '
+        'on the wrong patient is marked entered in error and written '
+        'again.';
   }
   if (reasonMissing) return 'An amended note says why,$reason';
   return null;
@@ -1080,12 +1174,14 @@ Future<String?> deleteRefusal(
   return 'A draft note is deleted only by its author.';
 }
 
-/// Why a restore may not write [resource], or null. A signed note, or one
-/// marked entered in error, already held is not overwritten with other
-/// content: only its signer changes it, by an amendment with a reason
-/// (Grey 2026-12-28). HL7 EHR-S FM R2.1.1 RI.1.1.2#02 (build.fhir.org
-/// ehrsfm-ig, read 2026-12-28, verbatim): "The system SHALL maintain the
-/// original and all previously amended versions of the Record Entry,
+/// Why a restore may not write [resource], or null. A note already held,
+/// a draft included, is not overwritten with other content: only its
+/// writer changes it, a signed one by an amendment with a reason (Grey
+/// 2026-12-28; review 2026-12-28: a restore, an administrator's act,
+/// rewrote a colleague's draft). HL7 EHR-S FM R2.1.1 RI.1.1.2#02
+/// (build.fhir.org ehrsfm-ig, read 2026-12-28, verbatim): "The system
+/// SHALL maintain the original and all previously amended versions of the
+/// Record Entry,
 /// retaining each version instance without alteration." The same content
 /// restores.
 Future<String?> restoreRefusal(fhir.Resource resource, FhirAntDb db) async {
@@ -1094,10 +1190,9 @@ Future<String?> restoreRefusal(fhir.Resource resource, FhirAntDb db) async {
   if (id == null) return null;
   final held = await db.getResource(fhir.R4ResourceType.DocumentReference, id);
   if (held is! fhir.DocumentReference) return null;
-  if (!_isSigned(held) && !_isRetracted(held)) return null;
   if (_sameContent(held, resource)) return null;
-  return 'A signed note held here is not overwritten by a restore; its '
-      'signer amends it.';
+  return 'A note held here is not overwritten by a restore; its writer '
+      'changes it.';
 }
 
 /// Why a restore may not add [resource], a past version from a backup's
@@ -1184,16 +1279,27 @@ bool _hasNewNoteReason(
   return reason != null && reason != _noteReason(before);
 }
 
-/// The signer as references, sorted: the authenticator, else the authors.
-String _signerKey(fhir.DocumentReference d) {
-  final refs = d.authenticator != null
-      ? [d.authenticator!.reference?.valueString]
-      : [
-          for (final a in d.author ?? <fhir.Reference>[])
-            a.reference?.valueString,
-        ];
-  return (refs.map((r) => r ?? '').toList()..sort()).join('|');
-}
+/// The signer: the authenticator's reference ('' when it names none).
+String _signerKey(fhir.DocumentReference d) =>
+    d.authenticator?.reference?.valueString ?? '';
+
+/// Whether every piece of [d]'s content is held in the note itself
+/// (attachment.data) and none is pointed to (attachment.url). Words held
+/// elsewhere, a Binary for one, change without the note changing.
+bool _wordsAreInline(fhir.DocumentReference d) => d.content.every(
+      (c) => c.attachment.data != null && c.attachment.url == null,
+    );
+
+/// [x] as canonical JSON text, '' for none: equal exactly when every
+/// element is.
+String _jsonOf(fhir.FhirBase? x) =>
+    x == null ? '' : jsonEncode(_canonical(x.toJson()));
+
+/// The visits [d] was written in (context.encounter), in any order.
+String _encountersKey(fhir.DocumentReference d) => ([
+      for (final e in d.context?.encounter ?? <fhir.Reference>[]) _jsonOf(e),
+    ]..sort())
+        .join('|');
 
 /// [d]'s authors, in any order, each as written.
 String _authorsKey(fhir.DocumentReference d) => ([

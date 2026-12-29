@@ -114,17 +114,43 @@ class BackupService {
       );
     }
     final failures = <String>[];
+    Future<bool> tombstone(String table, String type, String id) async {
+      if (await restoreTombstoneAllowed(type, id, db)) return true;
+      failures.add('Left out a delete of $type/$id ($table): a signed '
+          'note held here is never deleted.');
+      return false;
+    }
+
+    // What the store holds of a note, checked again inside the merge: a
+    // note written or signed here while the backup's files were scanned.
+    Future<bool> noteStill(String table, String json) async {
+      final fhir.Resource resource;
+      try {
+        resource = fhir.Resource.fromJsonString(json);
+      } catch (_) {
+        return false;
+      }
+      final why = switch (table) {
+        'resources' => await restoreRefusal(resource, db),
+        'resources_history' => await restoreHistoryRefusal(resource, db),
+        _ => null,
+      };
+      if (why == null) return true;
+      failures.add('Left out ${_key(resource)} ($table): $why');
+      return false;
+    }
+
     try {
       final restored = await db.restoreEncrypted(
         path,
         passphrase,
         withServerState: withServerState,
-        admitTombstone: (table, type, id) async {
-          if (await restoreTombstoneAllowed(type, id, db)) return true;
-          failures.add('Left out a delete of $type/$id ($table): a signed '
-              'note held here is never deleted.');
-          return false;
-        },
+        admitTombstone: tombstone,
+        recheckInMerge: (
+          resourceType: 'DocumentReference',
+          row: noteStill,
+          tombstone: tombstone,
+        ),
         admit: (table, json) async {
           final fhir.Resource resource;
           try {
