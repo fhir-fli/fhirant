@@ -3,6 +3,8 @@ export 'src/auth/bootstrap.dart';
 export 'src/auth/device_join.dart'
     show DeviceInvitation, deviceInvitationLifetime, deviceJoinScopes;
 export 'src/auth/password_watch.dart' show PasswordWatch;
+export 'src/auth/request_authorization.dart' show wholeHistoryIsOwnBy;
+export 'src/auth/role_scopes.dart' show clinicianWriteTypes;
 export 'src/console/device_console.dart';
 export 'src/fhirant_server.dart';
 export 'src/handlers/handlers.dart';
