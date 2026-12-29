@@ -119,8 +119,11 @@ void main() {
         '<a href="https://www.who.int">WHO</a>.</p>',
       );
       final (status, body) = await send(
-          'PUT', '/DocumentReference/n1', note(xhtml),
-          as: clinician);
+        'PUT',
+        '/DocumentReference/n1',
+        note(xhtml),
+        as: clinician,
+      );
       expect(status, 201, reason: '$body');
       final (_, read) = await send('GET', '/DocumentReference/n1', '');
       final data = (((read['content'] as List).first as Map)['attachment']

@@ -920,9 +920,10 @@ Future<bool> _isOwnPractitionerRef(
 /// context includes DocumentReference, valueCodeableConcept: "Captures the
 /// reason for the current state of the resource"). An amended or retracted
 /// note carries it with the reason typed in its text. HL7 EHR-S FM R2.1.1
-/// RI.1.3.2: "The system SHALL provide the ability to tag a Record Entry
-/// as an amendment, a correction of erroneous information and the reason"
-/// (build.fhir.org ehrsfm-ig, read 2026-12-28).
+/// RI.1.3.2#02: "The system SHALL provide the ability to tag a Record
+/// Entry as an amendment, a correction of erroneous information and the
+/// reason, or an augmentation to supplement content." (build.fhir.org
+/// ehrsfm-ig, read 2026-12-28).
 const noteReasonUrl =
     'http://hl7.org/fhir/StructureDefinition/event-statusReason';
 
