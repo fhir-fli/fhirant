@@ -1080,40 +1080,42 @@ void main() {
     // and the amendment lands while it is held. Wherever that falls, the
     // amendment stays: the request sees it and is judged against it, or
     // is told the note changed (409).
-    test('a label change by PUT held at any of its reads of the note',
-        () async {
-      final answers = <int>[];
-      for (var read = 1;; read++) {
-        final id = 'read$read';
-        expect(await put(note(id), me), 201);
-        final afterRead = holding.holdAfterRead(id, read);
-        final labelling = labelWays['PUT']!(id);
-        final reached = await Future.any([
-          afterRead.then((_) => true),
-          labelling.then((_) => false),
-        ]).timeout(const Duration(seconds: 20));
-        if (!reached) {
-          // It makes fewer reads than this: every one has been held.
-          holding.holdNoRead();
-          expect(await labelling, 200);
-          break;
+    for (final way in ['PUT', 'PATCH', r'$meta-add', r'$meta-delete']) {
+      test('a label change by $way held at any of its reads of the note',
+          () async {
+        final answers = <int>[];
+        for (var read = 1;; read++) {
+          final id = 'read${way.replaceAll(r'$', '')}$read';
+          expect(await put(note(id), me), 201);
+          final afterRead = holding.holdAfterRead(id, read);
+          final labelling = labelWays[way]!(id);
+          final reached = await Future.any([
+            afterRead.then((_) => true),
+            labelling.then((_) => false),
+          ]).timeout(const Duration(seconds: 20));
+          if (!reached) {
+            // It makes fewer reads than this: every one has been held.
+            holding.holdNoRead();
+            expect(await labelling, 200);
+            break;
+          }
+          expect(
+            await put(amended(id, 'Typo', words: 'Amended words'), me),
+            200,
+            reason: 'read $read',
+          );
+          holding.letGo();
+          final answer = await labelling;
+          answers.add(answer);
+          expect(answer, anyOf(403, 409), reason: 'read $read');
+          final now = await held(id);
+          expect(now['docStatus'], 'amended', reason: 'read $read');
+          expect(wordsOf(now), 'Amended words', reason: 'read $read');
         }
-        expect(
-          await put(amended(id, 'Typo', words: 'Amended words'), me),
-          200,
-          reason: 'read $read',
-        );
-        holding.letGo();
-        final answer = await labelling;
-        answers.add(answer);
-        expect(answer, anyOf(403, 409), reason: 'read $read');
-        final now = await held(id);
-        expect(now['docStatus'], 'amended', reason: 'read $read');
-        expect(wordsOf(now), 'Amended words', reason: 'read $read');
-      }
-      // One of the reads is the one the request was judged on.
-      expect(answers, contains(409));
-    });
+        // One of the reads is the one the request was judged on.
+        expect(answers, contains(409));
+      });
+    }
 
     // Third review, 2026-12-28.
 
@@ -1551,6 +1553,18 @@ void main() {
       // The link gone, it is signed.
       expect(await delete('repl', them), anyOf(200, 204));
       expect(await put(signing, me), 200);
+    });
+
+    test('a note that adds to a draft does not stop its signing', () async {
+      final adding = note('add', author: 'them', docStatus: 'preliminary')
+        ..['relatesTo'] = [
+          {
+            'code': 'appends',
+            'target': {'reference': 'DocumentReference/draft'},
+          },
+        ];
+      expect(await put(adding, them), 201);
+      expect(await put(note('draft'), me), 200);
     });
 
     Map<String, dynamic> replacing(String id, String target, String author) =>

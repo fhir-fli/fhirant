@@ -778,6 +778,65 @@ void main() {
       expect(await notesAbout('p2'), isEmpty);
     });
 
+    test('the search rows of what a record contains come with it', () async {
+      Future<int> containedRows(FhirAntDb d) async {
+        var n = 0;
+        for (final table in FhirDb.searchTableNames) {
+          final row = await d
+              .customSelect(
+                'SELECT count(*) AS c FROM "$table" '
+                "WHERE resource_type LIKE '#%'",
+              )
+              .getSingle();
+          n += row.read<int>('c');
+        }
+        return n;
+      }
+
+      final source = FhirAntDb(NativeDatabase.memory());
+      await source.initialize();
+      final File file;
+      final int inBackup;
+      try {
+        await source.saveResource(
+          fhir.Resource.fromJson({
+            'resourceType': 'MedicationRequest',
+            'id': 'mr1',
+            'status': 'active',
+            'intent': 'order',
+            'subject': {'reference': 'Patient/p1'},
+            'medicationReference': {'reference': '#med'},
+            'contained': [
+              {
+                'resourceType': 'Medication',
+                'id': 'med',
+                'code': {
+                  'coding': [
+                    {'system': 'http://example.org/meds', 'code': 'amox'},
+                  ],
+                },
+              },
+            ],
+          }),
+        );
+        inBackup = await containedRows(source);
+        file = await BackupService.createFile(
+          source,
+          'correct horse',
+          '${dir.path}/backup.sqlite',
+        );
+      } finally {
+        await source.close();
+      }
+      expect(inBackup, greaterThan(0));
+      await BackupService.restoreFile(
+        db,
+        file.path,
+        passphrase: 'correct horse',
+      );
+      expect(await containedRows(db), inBackup);
+    });
+
     test('adds no history row marked neither kept nor deleted', () async {
       final source = FhirAntDb(NativeDatabase.memory());
       await source.initialize();
