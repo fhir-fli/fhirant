@@ -1106,9 +1106,15 @@ void main() {
           (await mainServerDb.getHistory(fhir.R4ResourceType.Patient, 'ld'))
               .first;
       expect(tomb.deleted, isTrue);
+      // A delete's time goes up in milliseconds (`UpVersion.deletedAt`), so
+      // that is what is kept of it; the phone's own record of the delete
+      // holds the microsecond too (fhir_db 0.17.1).
       expect(
         DateTime.parse(localSave(tomb.meta)['saved-at']! as String),
-        deletedAt,
+        DateTime.fromMillisecondsSinceEpoch(
+          deletedAt.millisecondsSinceEpoch,
+          isUtc: true,
+        ),
       );
       expect(localSave(tomb.meta)['saved-by'], _amina.id);
     });

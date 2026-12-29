@@ -12,7 +12,7 @@ class MockFhirAntDb extends Mock implements FhirAntDb {}
 class MockRequest extends Mock implements Request {}
 
 /// [entries] cut to the page the call asked for, as the store does.
-List<HistoryEntry> _page(List<HistoryEntry> entries, Invocation i) {
+List<E> _page<E extends HistoryEntry>(List<E> entries, Invocation i) {
   final count = i.namedArguments[#count] as int?;
   final offset = i.namedArguments[#offset] as int? ?? 0;
   final from = entries.skip(offset);
@@ -28,18 +28,26 @@ HistoryEntry? _versionOf(List<HistoryEntry> entries, String versionId) {
 }
 
 /// History entries for stored versions, as the database hands them to the
-/// handlers.
-List<HistoryEntry> _entries(List<fhir.Resource> resources) => [
-      for (final r in resources)
-        HistoryEntry(
-          resourceType: r.resourceTypeString,
-          id: r.id!.valueString!,
-          versionId: r.meta?.versionId?.valueString ?? '1',
-          lastUpdated: r.meta?.lastUpdated?.valueDateTime ?? DateTime.now(),
-          deleted: false,
-          resource: r,
-        ),
+/// handlers: a type or system page carries each version's save time in
+/// microseconds, which is its `lastUpdated`.
+List<PagedVersion> _entries(List<fhir.Resource> resources) => [
+      for (final r in resources) _paged(r),
     ];
+
+PagedVersion _paged(fhir.Resource r) {
+  final at = r.meta?.lastUpdated?.valueDateTime ?? DateTime.now();
+  return PagedVersion(
+    HistoryEntry(
+      resourceType: r.resourceTypeString,
+      id: r.id!.valueString!,
+      versionId: r.meta?.versionId?.valueString ?? '1',
+      lastUpdated: at,
+      deleted: false,
+      resource: r,
+    ),
+    stamp: at.microsecondsSinceEpoch,
+  );
+}
 
 void main() {
   setUpAll(() {
