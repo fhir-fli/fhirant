@@ -602,6 +602,12 @@ void main() {
       ]) {
         await source.saveResource(fhir.Resource.fromJson(n));
       }
+      // A past version signed with no signer, under a current one in
+      // shape.
+      await source.saveResource(
+        fhir.Resource.fromJson(note('past', {'authenticator': null})),
+      );
+      await source.saveResource(fhir.Resource.fromJson(note('past', {})));
       file = await BackupService.createFile(
         source,
         'correct horse',
@@ -621,6 +627,14 @@ void main() {
         (await db.getHistory(fhir.R4ResourceType.DocumentReference, id))
             .isNotEmpty;
     expect(await has('good'), isTrue);
+    expect(
+      await db.getHistory(fhir.R4ResourceType.DocumentReference, 'past'),
+      hasLength(1),
+    );
+    expect(
+      result.failures.where((f) => f.contains('DocumentReference/past')),
+      hasLength(1),
+    );
     for (final id in ['nosigner', 'noreason', 'half']) {
       expect(await has(id), isFalse, reason: id);
       expect(

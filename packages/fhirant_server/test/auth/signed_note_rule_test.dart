@@ -852,6 +852,11 @@ void main() {
             ],
           };
       expect(await put(pointing('u1', 'final'), me), 403);
+      // Nor both: words held, and a pointer beside them.
+      final both = note('u3');
+      (((both['content'] as List).first as Map)['attachment'] as Map)['url'] =
+          'Binary/words';
+      expect(await put(both, me), 403);
       expect(await put(pointing('u2', 'preliminary'), me), 201);
       expect(await put(pointing('u2', 'final'), me), 403);
       for (final token in [admin, relay]) {
@@ -1266,6 +1271,14 @@ void main() {
         () async {
       expect(await put(note('theirDraft', author: 'them'), admin), 403);
       expect((await held('theirDraft'))['docStatus'], 'preliminary');
+      // A draft that names its signer-to-be already: the status alone is
+      // what an administrator would change.
+      final ready = note('ready', author: 'them', docStatus: 'preliminary')
+        ..['authenticator'] = {'reference': 'Practitioner/them'};
+      expect(await put(ready, them), 201);
+      expect(await put({...ready, 'docStatus': 'final'}, admin), 403);
+      expect((await held('ready'))['docStatus'], 'preliminary');
+      expect(await put({...ready, 'docStatus': 'final'}, them), 200);
     });
 
     test('an amendment stays with the patient details recorded', () async {
