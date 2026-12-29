@@ -105,6 +105,17 @@ void main() {
       '1|1|Patient|p1',
       'nan|1|1|Patient|p1',
       '1|nan|1|Patient|p1',
+      // A millisecond past the last one a date holds.
+      '8640000000000001|1|1|Patient|p1',
+      '99999999999999999999|1|1|Patient|p1',
+      '1|99999999999999999999|1|Patient|p1',
+      // Numbers the server never writes this way.
+      '-1|1|1|Patient|p1',
+      '+1|1|1|Patient|p1',
+      ' 1|1|1|Patient|p1',
+      '0x10|1|1|Patient|p1',
+      '1|-1|1|Patient|p1',
+      '1|0x10|1|Patient|p1',
       '1|1|1|NotAType|p1',
       '1|1|1|Patient|bad id',
       '1|1|bad version|Patient|p1',
@@ -137,9 +148,16 @@ void main() {
       );
     }
     final paged = <String>[];
+    String? secondSavedAt;
     var url = '/Patient/_history?_count=5';
     for (;;) {
       final page = await get(url);
+      for (final e in page['entry'] as List? ?? const []) {
+        if (key(e) == 'Patient/same/2') {
+          final meta = ((e as Map)['resource'] as Map)['meta'] as Map;
+          secondSavedAt = meta['lastUpdated'] as String;
+        }
+      }
       paged.addAll(
         (page['entry'] as List? ?? const [])
             .map(key)
@@ -160,6 +178,18 @@ void main() {
           .map(key)
           .where((k) => k.startsWith('Patient/same/')),
       ['Patient/same/12'],
+    );
+
+    // At version 2's own save time, version 3, saved a microsecond later
+    // in the same millisecond, does not exist yet.
+    final then = await get(
+      '/Patient/_history?_at=${Uri.encodeQueryComponent(secondSavedAt!)}',
+    );
+    expect(
+      (then['entry'] as List)
+          .map(key)
+          .where((k) => k.startsWith('Patient/same/')),
+      ['Patient/same/2'],
     );
   });
 

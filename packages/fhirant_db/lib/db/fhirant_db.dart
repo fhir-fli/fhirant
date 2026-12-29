@@ -2393,7 +2393,7 @@ class FhirAntDb extends FhirDb {
         ],
       ).getSingleOrNull();
       if (last == null || last.read<bool>('deleted') != true) return null;
-      // The tombstone as fhir_db 0.16.7 deleteResource writes it
+      // The tombstone as fhir_db 0.17.1 deleteResource writes it
       // (fhir_dao.dart): the next version, meta with the DELETED tag.
       final next = '${BigInt.parse(latest) + BigInt.one}';
       final now = await versionStamp();
@@ -2724,8 +2724,10 @@ class FhirAntDb extends FhirDb {
   /// version's save time in microseconds (fhir_db 0.17.0), which orders the
   /// versions saved in one millisecond. The type and time
   /// predicates are written inside each half so both
-  /// `(resource_type, last_updated)` indexes serve them; the variables are
-  /// the same in each half ([_historyVariables] repeats them).
+  /// `(resource_type, last_updated)` indexes serve the type and the
+  /// `_since` time (the `_at` time is a `stamp`, which those indexes do
+  /// not hold); the variables are the same in each half
+  /// ([_historyVariables] repeats them).
   static String _versionsSql(String where) =>
       '(SELECT resource_type, id, version_id, resource, last_updated, '
       'stamp, deleted FROM resources_history$where '
