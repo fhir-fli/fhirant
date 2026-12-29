@@ -220,7 +220,7 @@ void main() {
       final plan = await db
           .customSelect(
             'EXPLAIN QUERY PLAN SELECT rowid FROM resources '
-            'ORDER BY last_updated DESC, version_id DESC, '
+            'ORDER BY last_updated DESC, stamp DESC, version_id DESC, '
             'resource_type DESC, id DESC',
           )
           .get();
@@ -241,8 +241,8 @@ void main() {
     });
 
     test(
-        'versions sharing a millisecond and a version id are paged in type '
-        'and id order, none repeated or skipped', () async {
+        'versions sharing a millisecond and a version id are paged in save, '
+        'type and id order, none repeated or skipped', () async {
       // One call, so most share a millisecond; each a first version.
       await db.saveResources([
         for (var i = 0; i < 12; i++)
@@ -255,7 +255,7 @@ void main() {
       );
 
       for (final type in [null, 'Patient']) {
-        final paged = <HistoryEntry>[];
+        final paged = <PagedVersion>[];
         for (var offset = 0;; offset += 3) {
           final page = type == null
               ? await db.getSystemHistory(count: 3, offset: offset)
@@ -275,6 +275,8 @@ void main() {
         final expected = [...all]..sort((a, b) {
             final byTime = b.lastUpdated.compareTo(a.lastUpdated);
             if (byTime != 0) return byTime;
+            final byStamp = b.stamp.compareTo(a.stamp);
+            if (byStamp != 0) return byStamp;
             final byVersion = b.versionId.compareTo(a.versionId);
             if (byVersion != 0) return byVersion;
             final byType = b.resourceType.compareTo(a.resourceType);
@@ -286,7 +288,7 @@ void main() {
 
         // The same pages by position: each starts after the last row of
         // the one before.
-        final byPosition = <HistoryEntry>[];
+        final byPosition = <PagedVersion>[];
         HistoryPosition? after;
         for (;;) {
           final page = type == null
@@ -302,6 +304,101 @@ void main() {
         }
         expect(byPosition.map(key).toList(), expected.map(key).toList());
       }
+    });
+
+    test(
+        'versions sharing a save time to the microsecond are paged by '
+        'version id, type and id, none repeated or skipped', () async {
+      await db.saveResources([
+        for (var i = 0; i < 12; i++)
+          fhir.Patient(id: 'p${i.toString().padLeft(2, '0')}'.toFhirId),
+        for (var i = 0; i < 8; i++) fhir.Organization(id: 'o$i'.toFhirId),
+      ]);
+      await db.saveResource(
+        fhir.Patient(id: 'p03'.toFhirId, active: true.toFhirBoolean),
+      );
+      // fhir_db gives every save its own microsecond; rows copied in from
+      // another store by a restore can share one. Put every row on one.
+      final stamp = DateTime.utc(2026, 12, 28).microsecondsSinceEpoch;
+      for (final table in ['resources', 'resources_history']) {
+        await db.customStatement(
+          'UPDATE $table SET stamp = $stamp, last_updated = ${stamp ~/ 1000}',
+        );
+      }
+
+      String key(HistoryEntry e) => '${e.resourceType}/${e.id}/${e.versionId}';
+      for (final type in [null, 'Patient']) {
+        Future<List<PagedVersion>> page({
+          int? count,
+          int? offset,
+          HistoryPosition? after,
+        }) =>
+            type == null
+                ? db.getSystemHistory(
+                    count: count,
+                    offset: offset,
+                    after: after,
+                  )
+                : db.getTypeHistory(
+                    fhir.R4ResourceType.Patient,
+                    count: count,
+                    offset: offset,
+                    after: after,
+                  );
+        final all = await page();
+        expect(all.map((e) => e.stamp).toSet(), {stamp});
+        final expected = [...all]..sort((a, b) {
+            final byVersion = b.versionId.compareTo(a.versionId);
+            if (byVersion != 0) return byVersion;
+            final byType = b.resourceType.compareTo(a.resourceType);
+            if (byType != 0) return byType;
+            return b.id.compareTo(a.id);
+          });
+        expect(all.map(key).toList(), expected.map(key).toList());
+        expect(all.map(key).toSet(), hasLength(type == null ? 21 : 13));
+
+        final byOffset = <PagedVersion>[];
+        for (var offset = 0;; offset += 3) {
+          final p = await page(count: 3, offset: offset);
+          if (p.isEmpty) break;
+          byOffset.addAll(p);
+        }
+        expect(byOffset.map(key).toList(), expected.map(key).toList());
+
+        final byPosition = <PagedVersion>[];
+        HistoryPosition? after;
+        for (;;) {
+          final p = await page(count: 3, after: after);
+          if (p.isEmpty) break;
+          byPosition.addAll(p);
+          after = HistoryPosition.of(p.last);
+        }
+        expect(byPosition.map(key).toList(), expected.map(key).toList());
+      }
+
+      // The other page query (the one `_at` and a compartment use): the
+      // current version of each record, in the same order.
+      final at = DateTime.utc(2100);
+      final current = await db.getSystemHistory(at: at);
+      final currentExpected = [...current]..sort((a, b) {
+          final byVersion = b.versionId.compareTo(a.versionId);
+          if (byVersion != 0) return byVersion;
+          final byType = b.resourceType.compareTo(a.resourceType);
+          if (byType != 0) return byType;
+          return b.id.compareTo(a.id);
+        });
+      expect(current.map(key).toList(), currentExpected.map(key).toList());
+      expect(current.map(key).toSet(), hasLength(20));
+      final currentPaged = <PagedVersion>[];
+      for (var offset = 0;; offset += 3) {
+        final p = await db.getSystemHistory(at: at, count: 3, offset: offset);
+        if (p.isEmpty) break;
+        currentPaged.addAll(p);
+      }
+      expect(
+        currentPaged.map(key).toList(),
+        currentExpected.map(key).toList(),
+      );
     });
 
     test('a position pages with _since, and not with _at or an offset',
@@ -330,6 +427,202 @@ void main() {
       expect(
         () => db.getSystemHistory(offset: 2, after: position),
         throwsArgumentError,
+      );
+    });
+  });
+
+  // R4B http.html §3.1.0.12 (hl7.org/fhir/R4B/http.html, read 2026-12-28):
+  // history is "sorted with oldest versions last". `last_updated` holds
+  // milliseconds and the version id is text, so the versions of one record
+  // saved in one millisecond listed 9 above 10, and `_at` gave each of
+  // them as current. fhir_db 0.17.0 keeps `stamp`, the save time in
+  // microseconds; type and system history order by it here.
+  group('schema 52: history keeps save order inside one millisecond', () {
+    late FhirAntDb db;
+
+    setUp(() async {
+      db = FhirAntDb(NativeDatabase.memory());
+      await db.initialize();
+    });
+
+    tearDown(() async => db.close());
+
+    fhir.Patient patient(int n) => fhir.Patient(
+          id: 'a'.toFhirId,
+          name: [fhir.HumanName(family: 'Version $n'.toFhirString)],
+        );
+
+    // The next stamps fall a microsecond apart just after a millisecond
+    // starts (the store clock never runs back), so the saves that follow
+    // share that millisecond.
+    Future<void> clockAtMillisecondStart() => db.customStatement(
+          'UPDATE store_clock SET last_stamp = '
+          '${DateTime.utc(2099).microsecondsSinceEpoch}',
+        );
+
+    List<String> versions(Iterable<HistoryEntry> history) => [
+          for (final e in history)
+            if (e.deleted) 'deleted ${e.versionId}' else e.versionId,
+        ];
+
+    Future<void> twelveInOneMillisecond() async {
+      await db.saveResource(fhir.Organization(id: 'before'.toFhirId));
+      await clockAtMillisecondStart();
+      for (var n = 1; n <= 12; n++) {
+        await db.saveResource(patient(n));
+      }
+      final shared = await db
+          .customSelect(
+            'SELECT count(DISTINCT last_updated) AS ms, '
+            'count(DISTINCT stamp) AS us FROM (SELECT last_updated, stamp '
+            "FROM resources WHERE resource_type = 'Patient' UNION ALL "
+            'SELECT last_updated, stamp FROM resources_history '
+            "WHERE resource_type = 'Patient')",
+          )
+          .getSingle();
+      expect(shared.read<int>('ms'), 1, reason: 'one millisecond');
+      expect(shared.read<int>('us'), 12, reason: 'twelve save times');
+    }
+
+    final newestFirst = [for (var n = 12; n >= 1; n--) '$n'];
+
+    test('twelve versions of one record list newest first, whole and paged',
+        () async {
+      await twelveInOneMillisecond();
+      expect(versions(await db.getSystemHistory()), [...newestFirst, '1']);
+      expect(
+        versions(await db.getTypeHistory(fhir.R4ResourceType.Patient)),
+        newestFirst,
+      );
+
+      final byOffset = <PagedVersion>[];
+      for (var offset = 0;; offset += 5) {
+        final page = await db.getTypeHistory(
+          fhir.R4ResourceType.Patient,
+          count: 5,
+          offset: offset,
+        );
+        if (page.isEmpty) break;
+        byOffset.addAll(page);
+      }
+      expect(versions(byOffset), newestFirst);
+
+      final byPosition = <PagedVersion>[];
+      HistoryPosition? after;
+      for (;;) {
+        final page = await db.getSystemHistory(count: 5, after: after);
+        if (page.isEmpty) break;
+        byPosition.addAll(page);
+        after = HistoryPosition.of(page.last);
+      }
+      expect(versions(byPosition), [...newestFirst, '1']);
+    });
+
+    test('a compartment page lists them newest first too', () async {
+      await twelveInOneMillisecond();
+      expect(
+        versions(
+          await db.getTypeHistory(
+            fhir.R4ResourceType.Patient,
+            compartment: const CompartmentScope('Patient', 'a'),
+          ),
+        ),
+        newestFirst,
+      );
+    });
+
+    test('_at gives one current version of each record', () async {
+      await twelveInOneMillisecond();
+      final at = DateTime.utc(2100);
+      final now = await db.getTypeHistory(fhir.R4ResourceType.Patient, at: at);
+      expect(versions(now), ['12']);
+      expect(
+        await db.countTypeHistory(fhir.R4ResourceType.Patient, at: at),
+        1,
+      );
+      final all = await db.getSystemHistory(at: at);
+      expect(
+        [for (final e in all) '${e.resourceType}/${e.id}/${e.versionId}'],
+        unorderedEquals(['Patient/a/12', 'Organization/before/1']),
+      );
+      expect(await db.countSystemHistory(at: at), 2);
+    });
+
+    test('_at cuts at the microsecond', () async {
+      await twelveInOneMillisecond();
+      final all = await db.getTypeHistory(fhir.R4ResourceType.Patient);
+      final second = all.singleWhere((e) => e.versionId == '2');
+      // Version 2's own microsecond: version 3, a microsecond later in the
+      // same millisecond, was not yet saved.
+      final then = await db.getTypeHistory(
+        fhir.R4ResourceType.Patient,
+        at: DateTime.fromMicrosecondsSinceEpoch(second.stamp, isUtc: true),
+      );
+      expect(versions(then), ['2']);
+      // The same cut inside a compartment.
+      final inCompartment = await db.getTypeHistory(
+        fhir.R4ResourceType.Patient,
+        at: DateTime.fromMicrosecondsSinceEpoch(second.stamp, isUtc: true),
+        compartment: const CompartmentScope('Patient', 'a'),
+      );
+      expect(versions(inCompartment), ['2']);
+      expect(
+        await db.countTypeHistory(
+          fhir.R4ResourceType.Patient,
+          at: DateTime.fromMicrosecondsSinceEpoch(second.stamp, isUtc: true),
+          compartment: const CompartmentScope('Patient', 'a'),
+        ),
+        1,
+      );
+      // A patient outside the compartment, current at a later time, is
+      // left out of it.
+      await db.saveResource(fhir.Patient(id: 'b'.toFhirId));
+      final later = DateTime.utc(2100);
+      expect(
+        [
+          for (final e in await db.getTypeHistory(
+            fhir.R4ResourceType.Patient,
+            at: later,
+          ))
+            '${e.id}/${e.versionId}',
+        ],
+        unorderedEquals(['a/12', 'b/1']),
+      );
+      expect(
+        [
+          for (final e in await db.getTypeHistory(
+            fhir.R4ResourceType.Patient,
+            at: later,
+            compartment: const CompartmentScope('Patient', 'a'),
+          ))
+            '${e.id}/${e.versionId}',
+        ],
+        ['a/12'],
+      );
+      expect(
+        await db.countTypeHistory(
+          fhir.R4ResourceType.Patient,
+          at: later,
+          compartment: const CompartmentScope('Patient', 'a'),
+        ),
+        1,
+      );
+    });
+
+    test('a second delete record written here in that millisecond lists first',
+        () async {
+      await clockAtMillisecondStart();
+      for (var n = 1; n <= 10; n++) {
+        await db.saveResource(patient(n));
+      }
+      await db.deleteResource(fhir.R4ResourceType.Patient, 'a');
+      expect(
+        await db.addTombstoneOverDelete(fhir.R4ResourceType.Patient, 'a'),
+        '12',
+      );
+      expect(
+        versions(await db.getTypeHistory(fhir.R4ResourceType.Patient)),
+        ['deleted 12', 'deleted 11', for (var n = 10; n >= 1; n--) '$n'],
       );
     });
   });

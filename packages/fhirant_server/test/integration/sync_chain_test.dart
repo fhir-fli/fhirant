@@ -427,7 +427,15 @@ void main() {
         final t = await tombstone(db);
         expect(t.deleted, isTrue);
         final s = localSaveOf({'meta': t.meta})!;
-        expect(DateTime.parse(s.savedAt), deletedAt);
+        // To the millisecond a delete's time goes up in
+        // (`UpVersion.deletedAt`).
+        expect(
+          DateTime.parse(s.savedAt),
+          DateTime.fromMillisecondsSinceEpoch(
+            deletedAt.millisecondsSinceEpoch,
+            isUtc: true,
+          ),
+        );
         expect(s.savedBy, a.person.id);
       }
     });

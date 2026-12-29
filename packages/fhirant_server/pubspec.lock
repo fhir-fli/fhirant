@@ -174,10 +174,10 @@ packages:
     dependency: "direct main"
     description:
       name: fhir_db
-      sha256: c37b2258e227bc29362debab41d95d1b8f09da8057c97b0abec9adf1a7e015a8
+      sha256: aecf983618894e16d4ece53e6a7459a9453c4c38051fed7a514af09b9e477c25
       url: "https://pub.dev"
     source: hosted
-    version: "0.16.8"
+    version: "0.17.1"
   fhir_mapping:
     dependency: transitive
     description:
@@ -230,10 +230,10 @@ packages:
     dependency: transitive
     description:
       name: fhir_r4_db
-      sha256: b68b2a99b94a0253c62cff49e884bb4ac44b880baa601d6146b81d3e2d5343ec
+      sha256: cffff9cae5b6eeacfbba9ddb092606d8ec6a29ce1c174c10890a43a7ebd54d77
       url: "https://pub.dev"
     source: hosted
-    version: "0.19.0"
+    version: "0.20.0"
   fhir_r4_mapping:
     dependency: "direct main"
     description:

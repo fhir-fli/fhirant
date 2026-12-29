@@ -43,7 +43,7 @@ class FhirAntDb extends FhirDb {
   bool savesSaverInVersion = false;
 
   @override
-  int get schemaVersion => 51;
+  int get schemaVersion => 52;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -886,8 +886,9 @@ class FhirAntDb extends FhirDb {
   /// `resource_key` (`Patient/123`), not `resource_type` + `id` columns:
   /// [restoreEncrypted] treats a table with those two columns as part of
   /// the FHIR record.
-  /// The order of type and system history (newest first, ties broken by
-  /// version, type and id) as an index on each half of the versions, so a
+  /// The order of type and system history ([_historyOrder]: newest first,
+  /// ties broken by version, type and id) as an index on each half of the
+  /// versions, so a
   /// page is a merge of two index scans and the rows of that page alone.
   /// Without them each page sorted every version the store holds: 3.8-5.5 s
   /// a page of 500 on the 929,047 versions of MIMIC-IV, 5-191 ms with them,
@@ -896,11 +897,12 @@ class FhirAntDb extends FhirDb {
   Future<void> _createHistoryOrderIndexes() async {
     await customStatement(
       'CREATE INDEX IF NOT EXISTS idx_resources_history_order ON '
-      'resources_history (last_updated, version_id, resource_type, id)',
+      'resources_history (last_updated, stamp, version_id, resource_type, '
+      'id)',
     );
     await customStatement(
       'CREATE INDEX IF NOT EXISTS idx_resources_order ON '
-      'resources (last_updated, version_id, resource_type, id)',
+      'resources (last_updated, stamp, version_id, resource_type, id)',
     );
   }
 
@@ -2391,7 +2393,7 @@ class FhirAntDb extends FhirDb {
         ],
       ).getSingleOrNull();
       if (last == null || last.read<bool>('deleted') != true) return null;
-      // The tombstone as fhir_db 0.16.7 deleteResource writes it
+      // The tombstone as fhir_db 0.17.1 deleteResource writes it
       // (fhir_dao.dart): the next version, meta with the DELETED tag.
       final next = '${BigInt.parse(latest) + BigInt.one}';
       final now = await versionStamp();
@@ -2399,7 +2401,8 @@ class FhirAntDb extends FhirDb {
           Zone.current[keepLocalSaveZoneKey] == true ? tombstoneMeta : null;
       await customStatement(
         'INSERT INTO resources_history (resource_type, id, version_id, '
-        'resource, last_updated, deleted) VALUES (?, ?, ?, ?, ?, 1)',
+        'resource, last_updated, stamp, deleted) '
+        'VALUES (?, ?, ?, ?, ?, ?, 1)',
         [
           type,
           id,
@@ -2418,6 +2421,7 @@ class FhirAntDb extends FhirDb {
             },
           }),
           now.millisecondsSinceEpoch,
+          now.microsecondsSinceEpoch,
         ],
       );
       final person = _saver;
@@ -2549,7 +2553,7 @@ class FhirAntDb extends FhirDb {
   /// from the reference index of the current version, so the history of a
   /// resource that has since been deleted, or moved out of the compartment,
   /// is not in a compartment-confined view.
-  Future<List<HistoryEntry>> getTypeHistory(
+  Future<List<PagedVersion>> getTypeHistory(
     fhir.R4ResourceType resourceType, {
     DateTime? since,
     DateTime? at,
@@ -2591,7 +2595,7 @@ class FhirAntDb extends FhirDb {
   /// caller may see. [only], for a caller who may read some types alone,
   /// keeps just those types, and the records [alsoKeys] (`Type/id`) they
   /// may read in a type they may not (their own staff records).
-  Future<List<HistoryEntry>> getSystemHistory({
+  Future<List<PagedVersion>> getSystemHistory({
     DateTime? since,
     DateTime? at,
     int? count,
@@ -2716,21 +2720,32 @@ class FhirAntDb extends FhirDb {
   /// Every version the store holds, as one row set with the history
   /// table's columns: superseded versions and tombstones from
   /// `resources_history`, the current versions from `resources` (fhir_r4_db
-  /// schema 14 stores each current version there only). The type and time
+  /// schema 14 stores each current version there only). `stamp` is the
+  /// version's save time in microseconds (fhir_db 0.17.0), which orders the
+  /// versions saved in one millisecond. The type and time
   /// predicates are written inside each half so both
-  /// `(resource_type, last_updated)` indexes serve them; the variables are
-  /// the same in each half ([_historyVariables] repeats them).
+  /// `(resource_type, last_updated)` indexes serve the type and the
+  /// `_since` time (the `_at` time is a `stamp`, which those indexes do
+  /// not hold); the variables are the same in each half
+  /// ([_historyVariables] repeats them).
   static String _versionsSql(String where) =>
       '(SELECT resource_type, id, version_id, resource, last_updated, '
-      'deleted FROM resources_history$where '
+      'stamp, deleted FROM resources_history$where '
       'UNION ALL '
       'SELECT resource_type, id, version_id, resource, last_updated, '
-      '0 AS deleted FROM resources$where)';
+      'stamp, 0 AS deleted FROM resources$where)';
 
-  /// The rows of type or system history as SQL: `_at` is a join to the
-  /// latest `last_updated` per resource at or before that instant, `_since`
-  /// a range; the page is `LIMIT/OFFSET` on the ordered rows, and the count
-  /// is `count(*)` over the same rows.
+  /// The rows of type or system history as SQL: `_at` is, for each
+  /// resource, the first version in history order among those saved at or
+  /// before that instant, to the microsecond (as fhir_db 0.17.0
+  /// `getHistory` cuts `_at`: a version saved later in the millisecond
+  /// `_at` names was not yet current); `_since` is a range. The page is
+  /// `LIMIT/OFFSET` on the ordered rows, and the count is `count(*)` over
+  /// the same rows.
+  ///
+  /// `_at` was a join to the latest `last_updated` per resource, which
+  /// holds milliseconds: a resource saved twice in one millisecond came
+  /// back as two current versions.
   String _historySql({
     required String select,
     required String? resourceType,
@@ -2749,15 +2764,14 @@ class FhirAntDb extends FhirDb {
       if (notTypes != null) notTypes,
     ].join(' AND ');
     if (at != null) {
-      final inner = [if (typeCond.isNotEmpty) typeCond, 'last_updated <= ?'];
+      final inner = [if (typeCond.isNotEmpty) typeCond, 'stamp <= ?'];
       final sub = _versionsSql(' WHERE ${inner.join(' AND ')}');
-      final rh = _versionsSql(typeCond.isEmpty ? '' : ' WHERE $typeCond');
-      return 'SELECT $select FROM $rh rh INNER JOIN ( '
-          'SELECT resource_type, id, MAX(last_updated) AS max_lu '
-          'FROM $sub GROUP BY resource_type, id) sub '
-          'ON rh.resource_type = sub.resource_type AND rh.id = sub.id '
-          'AND rh.last_updated = sub.max_lu'
-          '${member == null ? '' : ' WHERE $member'}';
+      return 'SELECT $select FROM ( '
+          'SELECT v.*, ROW_NUMBER() OVER ( '
+          'PARTITION BY v.resource_type, v.id '
+          'ORDER BY v.last_updated DESC, v.stamp DESC, v.version_id DESC '
+          ') AS rn FROM $sub v) rh WHERE rh.rn = 1'
+          '${member == null ? '' : ' AND $member'}';
     }
     final inner = [
       if (typeCond.isNotEmpty) typeCond,
@@ -2773,9 +2787,9 @@ class FhirAntDb extends FhirDb {
   }
 
   /// The variables of [_historySql], in order: the `_at` form binds the
-  /// outer union's type (twice) then the inner union's type and instant
-  /// (twice); the range form binds type, `_since` and [after]'s four
-  /// columns twice; then the compartment's focal id twice.
+  /// type and the instant (in microseconds) twice; the range form binds
+  /// type, `_since` and [after]'s five columns twice; then the
+  /// compartment's focal id twice.
   List<Variable<Object>> _historyVariables({
     required String? resourceType,
     required DateTime? since,
@@ -2786,19 +2800,18 @@ class FhirAntDb extends FhirDb {
     final type =
         resourceType == null ? null : Variable.withString(resourceType);
     return [
-      if (at != null) ...[
-        for (var half = 0; half < 2; half++)
-          if (type != null) type,
+      if (at != null)
         for (var half = 0; half < 2; half++) ...[
           if (type != null) type,
-          Variable.withInt(at.millisecondsSinceEpoch),
-        ],
-      ] else
+          Variable.withInt(at.microsecondsSinceEpoch),
+        ]
+      else
         for (var half = 0; half < 2; half++) ...[
           if (type != null) type,
           if (since != null) Variable.withInt(since.millisecondsSinceEpoch),
           if (after != null) ...[
             Variable.withInt(after.lastUpdated.millisecondsSinceEpoch),
+            Variable.withInt(after.stamp),
             Variable.withString(after.versionId),
             Variable.withString(after.resourceType),
             Variable.withString(after.id),
@@ -2812,12 +2825,16 @@ class FhirAntDb extends FhirDb {
   }
 
   /// The order of a history page: newest first (R4B http.html §3.1.0.12,
-  /// "sorted with oldest versions last"), then version, type and id, so
-  /// the order is total and `OFFSET` pages neither repeat nor skip a
-  /// version that shares its millisecond and version id with another
-  /// (2,786 such groups in the MIMIC-IV load, measured 2026-11-20).
-  static const _historyOrder = 'rh.last_updated DESC, rh.version_id DESC, '
-      'rh.resource_type DESC, rh.id DESC';
+  /// "sorted with oldest versions last"), by `last_updated` and, inside one
+  /// millisecond, by `stamp`, the save time in microseconds (fhir_db
+  /// 0.17.0; the version id is text, and ordered alone it put version 9
+  /// above version 10 of a record saved twice in a millisecond). Then
+  /// version, type and id, so the order is total and `OFFSET` pages neither
+  /// repeat nor skip a version that shares its instant and version id with
+  /// another (2,786 groups shared a millisecond and version id in the
+  /// MIMIC-IV load, measured 2026-11-20).
+  static const _historyOrder = 'rh.last_updated DESC, rh.stamp DESC, '
+      'rh.version_id DESC, rh.resource_type DESC, rh.id DESC';
 
   /// A page of type or system history in [_historyOrder]: the keys of the
   /// page from the two order indexes ([_createHistoryOrderIndexes]), merged,
@@ -2841,29 +2858,29 @@ class FhirAntDb extends FhirDb {
       if (notTypes != null) notTypes,
       if (since != null) 'last_updated >= ?',
       if (after != null)
-        '(last_updated, version_id, resource_type, id) < (?, ?, ?, ?)',
+        '(last_updated, stamp, version_id, resource_type, id) < (?, ?, ?, ?, ?)',
     ];
     final cond = where.isEmpty ? '' : ' WHERE ${where.join(' AND ')}';
     return 'WITH k AS ( '
-        "SELECT 'h' AS src, rowid AS rid, last_updated AS lu, "
+        "SELECT 'h' AS src, rowid AS rid, last_updated AS lu, stamp AS st, "
         'version_id AS vid, resource_type AS t, id AS i '
         'FROM resources_history$cond '
         'UNION ALL '
-        "SELECT 'r', rowid, last_updated, version_id, resource_type, id "
-        'FROM resources$cond '
-        'ORDER BY 3 DESC, 4 DESC, 5 DESC, 6 DESC$limit) '
+        "SELECT 'r', rowid, last_updated, stamp, version_id, resource_type, "
+        'id FROM resources$cond '
+        'ORDER BY 3 DESC, 4 DESC, 5 DESC, 6 DESC, 7 DESC$limit) '
         'SELECT h.resource_type, h.id, h.version_id, h.resource, '
-        'h.last_updated, h.deleted, k.lu, k.vid, k.t, k.i '
+        'h.last_updated, h.stamp, h.deleted, k.lu, k.st, k.vid, k.t, k.i '
         'FROM k JOIN resources_history h '
         "ON k.src = 'h' AND h.rowid = k.rid "
         'UNION ALL '
         'SELECT r.resource_type, r.id, r.version_id, r.resource, '
-        'r.last_updated, 0, k.lu, k.vid, k.t, k.i '
+        'r.last_updated, r.stamp, 0, k.lu, k.st, k.vid, k.t, k.i '
         "FROM k JOIN resources r ON k.src = 'r' AND r.rowid = k.rid "
-        'ORDER BY 7 DESC, 8 DESC, 9 DESC, 10 DESC';
+        'ORDER BY 8 DESC, 9 DESC, 10 DESC, 11 DESC, 12 DESC';
   }
 
-  Future<List<HistoryEntry>> _historyPage({
+  Future<List<PagedVersion>> _historyPage({
     String? resourceType,
     DateTime? since,
     DateTime? at,
@@ -2920,8 +2937,8 @@ class FhirAntDb extends FhirDb {
       readsFrom: {resources, resourcesHistory, referenceSearchParameters},
     ).get();
     return [
-      for (final row in rows)
-        HistoryEntry.fromRow(resourcesHistory.map(row.data), r4Model),
+      for (final data in rows.map((row) => resourcesHistory.map(row.data)))
+        PagedVersion(HistoryEntry.fromRow(data, r4Model), stamp: data.stamp),
     ];
   }
 
@@ -4343,22 +4360,44 @@ class NoCipherInThisBuild implements Exception {
       'backup would be written in the clear, so none is written.';
 }
 
+/// A version on a page of type or system history (`getSystemHistory` /
+/// `getTypeHistory`), with the [stamp] the store orders it by.
+class PagedVersion extends HistoryEntry {
+  /// The version [e], ordered by [stamp].
+  PagedVersion(HistoryEntry e, {required this.stamp})
+      : super(
+          resourceType: e.resourceType,
+          id: e.id,
+          versionId: e.versionId,
+          lastUpdated: e.lastUpdated,
+          deleted: e.deleted,
+          resource: e.resource,
+          meta: e.meta,
+        );
+
+  /// The version's save time in microseconds since the epoch, as its row
+  /// holds it (fhir_db 0.17.0 `stamp`).
+  final int stamp;
+}
+
 /// Where a history page ends: the order key of its last version
-/// (`last_updated`, version id, type, id), so the next page starts after it
-/// (`getSystemHistory` / `getTypeHistory` `after`).
+/// (`last_updated`, `stamp`, version id, type, id), so the next page starts
+/// after it (`getSystemHistory` / `getTypeHistory` `after`).
 class HistoryPosition {
-  /// A position by its four parts.
+  /// A position by its five parts.
   const HistoryPosition({
     required this.lastUpdated,
+    required this.stamp,
     required this.versionId,
     required this.resourceType,
     required this.id,
   });
 
   /// The position of [entry].
-  HistoryPosition.of(HistoryEntry entry)
+  HistoryPosition.of(PagedVersion entry)
       : this(
           lastUpdated: entry.lastUpdated,
+          stamp: entry.stamp,
           versionId: entry.versionId,
           resourceType: entry.resourceType,
           id: entry.id,
@@ -4366,6 +4405,10 @@ class HistoryPosition {
 
   /// The version's `meta.lastUpdated`, to the millisecond the store keeps.
   final DateTime lastUpdated;
+
+  /// The version's save time in microseconds since the epoch
+  /// ([PagedVersion.stamp]), which orders the versions of one millisecond.
+  final int stamp;
 
   /// The version id.
   final String versionId;
