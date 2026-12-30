@@ -459,6 +459,86 @@ void main() {
       expect(await create(copiedFrom(signedBy: themId)), 403);
     });
 
+    // Review 2026-12-30: the check was skipped for the record being
+    // written when it was skipped for notes held already.
+    test("no colleague's identifier sits beside the agent or the signer",
+        () async {
+      const mine = {'system': 'urn:ietf:rfc:3986', 'value': nursePerson};
+      const theirs = {'system': 'urn:ietf:rfc:3986', 'value': otherPerson};
+      Map<String, dynamic> beside(
+        Map<String, dynamic> agentId,
+        Map<String, dynamic> signerId,
+      ) {
+        final body = copiedFrom(
+          agents: [
+            {
+              ...agent(),
+              'who': {'reference': 'Practitioner/$meId', 'identifier': agentId},
+            },
+          ],
+          signedBy: meId,
+        );
+        ((body['signature'] as List).single as Map<String, dynamic>)['who'] = {
+          'reference': 'Practitioner/$meId',
+          'identifier': signerId,
+        };
+        return body;
+      }
+
+      expect(await create(beside(theirs, mine)), 403);
+      expect(await create(beside(mine, theirs)), 403);
+      expect(await create(beside(mine, mine)), 201);
+    });
+
+    // The target note is held: whose it is, its reference says.
+    test('a target note keeps its signer when their record changes', () async {
+      const licence = {'system': 'https://example.org/licence', 'value': 'L-1'};
+      Map<String, dynamic> staff({required bool licensed}) => {
+            'resourceType': 'Practitioner',
+            'id': meId,
+            'identifier': [
+              {'system': personIdSystem, 'value': nursePerson},
+              if (licensed) licence,
+            ],
+          };
+      expect(
+        (await send('PUT', '/Practitioner/$meId', nurse, staff(licensed: true)))
+            .$1,
+        200,
+      );
+      expect(
+        (await send(
+          'PUT',
+          '/DocumentReference/lic',
+          nurse,
+          note('lic')
+            ..['author'] = [
+              {'reference': 'Practitioner/$meId', 'identifier': licence},
+            ]
+            ..['authenticator'] = {
+              'reference': 'Practitioner/$meId',
+              'identifier': licence,
+            },
+        ))
+            .$1,
+        201,
+      );
+      expect(
+        (await send(
+          'PUT',
+          '/Practitioner/$meId',
+          admin,
+          staff(licensed: false),
+        ))
+            .$1,
+        200,
+      );
+      expect(
+        await create(copiedFrom(targets: ['DocumentReference/lic'])),
+        201,
+      );
+    });
+
     test('a PUT makes a new one, as a phone sends it up', () async {
       expect(
         (await send('PUT', '/Provenance/fromPhone', nurse, {

@@ -2434,6 +2434,25 @@ void main() {
       final gone =
           await send('POST', '/Practitioner', clerk, staff(null, theirPerson));
       expect(why(gone.$2), why(absent.$2));
+      expect(absent.$1, 403);
+      expect(gone.$1, 403);
+      // By a PUT, a transaction and a batch too: kept (and deleted),
+      // against never kept.
+      expect((await putStaff(admin, staff(leadId, leadPerson))).$1, 201);
+      Future<List<String>> answers(String id, String person) async => [
+            why((await putStaff(clerk, staff(id, person))).$2),
+            for (final type in ['transaction', 'batch'])
+              for (final entry in [
+                putEntry(staff(id, person)),
+                posted(staff(null, person)),
+              ])
+                why((await bundle(clerk, type, [entry])).$2)
+                    .replaceAll(id, 'ID'),
+          ];
+      final never = await answers(farId, farPerson);
+      expect(never.join(), isNot(contains('kept')));
+      expect(await answers(leadId, leadPerson), never);
+      expect(await answers(themId, theirPerson), never);
       // Their own, kept already: told so.
       final own = await send(
         'POST',
@@ -2614,8 +2633,112 @@ void main() {
       expect(await put(withLicence(note('l1')), me), 200);
       expect(await put(withLicence(amended('l2', 'Typo')), me), 200);
       expect(await put(withLicence(retracted('l3')), me), 200);
+      // Withdrawn, it is still theirs to label.
+      expect(
+        (await send('POST', r'/DocumentReference/l3/$meta-add', me, {
+          'resourceType': 'Parameters',
+          'parameter': [
+            {
+              'name': 'meta',
+              'valueMeta': {
+                'tag': [
+                  {'system': 'http://example.org/tags', 'code': 't'},
+                ],
+              },
+            },
+          ],
+        }))
+            .$1,
+        200,
+      );
       // A note written new names what the record carries now.
       expect(await put(withLicence(note('l4')), me), 403);
+    });
+
+    test("a held draft stays its author's when their record changes", () async {
+      expect(
+        (await putStaff(me, staff(meId, myPerson, more: [licence]))).$1,
+        200,
+      );
+      Map<String, dynamic> mine(String id, {String words = 'Started'}) =>
+          note(id, docStatus: 'preliminary', words: words)
+            ..['author'] = [
+              {'reference': 'Practitioner/$meId', 'identifier': licence},
+            ];
+      for (final id in ['d1', 'd2', 'd3', 'd4', 'd5', 'd6']) {
+        expect(await put(mine(id), me), 201);
+      }
+      expect(
+        await put(retracted('d5')..['author'] = mine('d5')['author'], me),
+        200,
+      );
+      expect((await putStaff(admin, staff(meId, myPerson))).$1, 200);
+      // Sent again unchanged, changed, deleted, its id used again,
+      // replaced by another note of theirs, and labelled once withdrawn.
+      expect(await put(mine('d1'), me), 200);
+      // What is written now names what the record carries now.
+      expect(await put(mine('d2', words: 'More'), me), 403);
+      expect(
+        await put(note('d2', docStatus: 'preliminary', words: 'More'), me),
+        200,
+      );
+      expect(await delete('d3', me), 204);
+      expect(await put(note('d3', docStatus: 'preliminary'), me), 201);
+      expect(
+        await put(
+          note('d7', docStatus: 'preliminary')
+            ..['relatesTo'] = [
+              {
+                'code': 'replaces',
+                'target': {'reference': 'DocumentReference/d4'},
+              },
+            ],
+          me,
+        ),
+        201,
+      );
+      expect(
+        (await send('POST', r'/DocumentReference/d5/$meta-add', me, {
+          'resourceType': 'Parameters',
+          'parameter': [
+            {
+              'name': 'meta',
+              'valueMeta': {
+                'tag': [
+                  {'system': 'http://example.org/tags', 'code': 't'},
+                ],
+              },
+            },
+          ],
+        }))
+            .$1,
+        200,
+      );
+      // An administrator's own draft is theirs as its author: they
+      // change its words as they withdraw it, which they may not do to a
+      // colleague's.
+      expect(
+        (await putStaff(boss, staff(bossId, bossPerson, more: [licence]))).$1,
+        201,
+      );
+      expect(
+        await put(
+          note('bd', docStatus: 'preliminary', author: bossId)
+            ..['author'] = [
+              {'reference': 'Practitioner/$bossId', 'identifier': licence},
+            ],
+          boss,
+        ),
+        201,
+      );
+      expect((await putStaff(boss, staff(bossId, bossPerson))).$1, 200);
+      expect(
+        await put(retracted('bd', words: 'Not this', author: bossId), boss),
+        200,
+      );
+      // A colleague gains nothing by it.
+      expect(await delete('d6', them), 403);
+      expect(await put(mine('d6', words: 'Theirs now'), them), 403);
     });
 
     test('an identifier beside the signer is one the record carries, whole',
@@ -2703,6 +2826,17 @@ void main() {
             .$1,
         200,
       );
+      // The role by POST and the record by PUT, in either order.
+      const mixId = '00000000-0000-4000-8000-0000000000ab';
+      final mix = await person('mix', 'urn:uuid:$mixId');
+      final (mixed, mixSaid) = await bundle(mix, 'transaction', [
+        posted(
+          role('ignored')
+            ..['practitioner'] = {'reference': 'Practitioner/$mixId'},
+        ),
+        putEntry(staff(mixId, 'urn:uuid:$mixId')),
+      ]);
+      expect(mixed, 200, reason: why(mixSaid));
       // By POST too, and a role on a colleague's record is not theirs.
       expect((await send('DELETE', '/PractitionerRole/nr', admin)).$1, 204);
       expect((await send('DELETE', '/Practitioner/$newId', admin)).$1, 204);

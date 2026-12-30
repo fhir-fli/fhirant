@@ -786,8 +786,9 @@ Future<String?> _whoseRecordRefusal(
             "anyone else's is an administrator's to change.";
       }
     case fhir.PractitionerRole():
-      // Its Practitioner is held: a transaction writes a staff record
-      // before the roles that name it (bundle_handler.dart).
+      // Its Practitioner is held: a transaction writes its roles after
+      // its other records (bundle_handler.dart); a batch and a history
+      // Bundle run in the order they give.
       if (!await _namesOwnPractitioner(resource, principal, db) ||
           (id != null &&
               !creating &&
@@ -884,9 +885,12 @@ Future<String?> _copiedFromRefusal(
       }
     }
   }
-  // The note is held, or written by an entry of its own, checked there.
-  Future<bool> isOwn(fhir.Reference? reference) =>
-      _isOwnPractitionerRef(principal, db, bundled, reference, held: true);
+  // [held]: a reference of the target note, which is held or written by
+  // an entry of its own and checked there; this record's own references
+  // are checked whole (review 2026-12-30: with one flag for both, a
+  // colleague's person id went beside the agent's reference).
+  Future<bool> isOwn(fhir.Reference? reference, {bool held = false}) =>
+      _isOwnPractitionerRef(principal, db, bundled, reference, held: held);
 
   // The note as this Bundle leaves it, or as held here; none when the
   // reference names a version (see above).
@@ -916,7 +920,10 @@ Future<String?> _copiedFromRefusal(
     if (signed == null ||
         (docStatus != 'final' && docStatus != 'amended') ||
         signed.status.valueString == 'entered-in-error' ||
-        !(await _anyOwn([...?signed.author, signed.authenticator], isOwn))) {
+        !(await _anyOwn(
+          [...?signed.author, signed.authenticator],
+          (r) => isOwn(r, held: true),
+        ))) {
       return '${only}Its target is the signed note (DocumentReference, '
           'docStatus final or amended) whose author or authenticator is '
           'your own Practitioner.';

@@ -159,11 +159,13 @@ Future<Response> _processTransaction(
   // Bundle's order ("entries in the response bundle SHALL be in the same
   // order as the entries in the request").
   //
-  // Among the entries of one method a PractitionerRole runs last: it is
-  // its person's own only when their Practitioner was held before it
-  // (request_authorization.dart, wholeHistoryIsOwnBy), so a first upload
-  // with the role ahead of the staff record was refused, and one in the
-  // other order was not (review 2026-12-29).
+  // A PractitionerRole that is created or updated runs after every other
+  // create and update ([_runRank]): it is its person's own only when
+  // their Practitioner was held before it (request_authorization.dart,
+  // wholeHistoryIsOwnBy), so a first upload with the role ahead of the
+  // staff record was refused, and one in the other order was not (review
+  // 2026-12-29); so was a role by POST with its staff record by PUT
+  // (review 2026-12-30).
   //
   // A history Bundle ([_historyAsTransaction]) runs oldest version first
   // instead: it is "sorted with oldest versions last" (http.html
@@ -172,13 +174,9 @@ Future<Response> _processTransaction(
       ? List<int>.generate(bundle.entry!.length, (i) => i).reversed.toList()
       : (List<int>.generate(bundle.entry!.length, (i) => i)
         ..sort((a, b) {
-          final byMethod = _methodRank(bundle.entry![a].request!.method)
-              .compareTo(_methodRank(bundle.entry![b].request!.method));
-          if (byMethod != 0) return byMethod;
-          int last(int i) =>
-              bundle.entry![i].resource is fhir.PractitionerRole ? 1 : 0;
-          final byType = last(a).compareTo(last(b));
-          return byType != 0 ? byType : a.compareTo(b);
+          final byRank =
+              _runRank(bundle.entry![a]).compareTo(_runRank(bundle.entry![b]));
+          return byRank != 0 ? byRank : a.compareTo(b);
         }));
   final bundled = _bundledResources(
     bundle.entry!,
@@ -793,8 +791,17 @@ int _methodRank(fhir.HTTPVerb method) => switch (method) {
       fhir.HTTPVerb.dELETE => 0,
       fhir.HTTPVerb.pOST => 1,
       fhir.HTTPVerb.pUT || fhir.HTTPVerb.pATCH => 2,
-      _ => 3,
+      _ => 4,
     };
+
+/// Where [entry] runs in a transaction: by its method ([_methodRank]),
+/// with the create or update of a PractitionerRole after every other
+/// create and update, and before the reads.
+int _runRank(fhir.BundleEntry entry) {
+  final rank = _methodRank(entry.request!.method);
+  final writes = rank == 1 || rank == 2;
+  return writes && entry.resource is fhir.PractitionerRole ? 3 : rank;
+}
 
 /// A fresh id for every POST entry that carries a resource, by entry index.
 /// The id a client put on a POST body is not used: http.html create, "If an
