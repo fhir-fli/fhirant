@@ -1101,6 +1101,52 @@ void main() {
     }
   });
 
+  // Review 2026-12-30: the ground server sends up the versions that lost
+  // there as history. The newest of them was taken as what the ground
+  // server last sent, so the value that stood there, and lost to the
+  // cloud's, was listed nowhere.
+  test(
+      'a value that stood at the ground server and lost to the cloud is '
+      'listed, when a save that lost below was saved later than it', () async {
+    final a = await newPhone('A');
+    final b = await newPhone('B');
+    await savePatient(a.db, {'gender': 'unknown', 'birthDate': '2000-01-01'});
+    await syncPhone(a);
+    await syncPhone(b);
+    expect(await syncGround(), isNull);
+    await savePatient(b.db, {'gender': 'female', 'birthDate': '2000-01-01'});
+    await savePatient(a.db, {'gender': 'male', 'birthDate': '2000-01-01'});
+    await syncPhone(a);
+    await savePatient(cloudDb, {'gender': 'other', 'birthDate': '2000-01-01'});
+    // B's gender loses below to A's later save; its birth date stands.
+    await savePatient(b.db, {'gender': 'female', 'birthDate': '2001-02-02'});
+    await syncPhone(b);
+    for (var round = 0; round < 3; round++) {
+      expect(await syncGround(), isNull);
+      await syncPhone(a);
+      await syncPhone(b);
+    }
+    for (final db in everyStore()) {
+      final p = (await patient(db))!;
+      expect((p['gender'], p['birthDate']), ('other', '2001-02-02'));
+    }
+    final atCloud = (await cloudDb.syncClashes()).single;
+    expect(
+      (atCloud.field, atCloud.keptFromBelow, atCloud.below, atCloud.above),
+      ('gender', false, '"male"', '"other"'),
+    );
+    expect(
+      {
+        for (final c in await groundDb.syncClashes())
+          (c.field, c.keptFromBelow, c.below, c.above),
+      },
+      {
+        ('gender', false, '"female"', '"male"'),
+        ('gender', false, '"male"', '"other"'),
+      },
+    );
+  });
+
   // Review 2026-12-30: a record a sync read as not held has no version
   // for `If-Match` to name, so one made in between was written over.
   test(
