@@ -588,8 +588,10 @@ const personIdSystem = 'urn:ietf:rfc:3986';
 /// - a Practitioner that is not the caller's own (carrying their person
 ///   id and no one else's), that was ever someone else's or no one's
 ///   ([wholeHistoryIsOwn]: a delete does not end what a record was, so
-///   no one takes over a deleted record's id and with it its history), or
-///   that is a second one carrying their id;
+///   no one takes over a deleted record's id and with it its history);
+///   a second one carrying their id cannot be: a record carrying a person
+///   id is kept at that id ([staffRecordIdRefusal], which holds every
+///   caller, an administrator and a relaying server too);
 /// - a PractitionerRole whose practitioner is not the caller's own
 ///   Practitioner, or that was ever not theirs.
 ///
@@ -598,9 +600,9 @@ const personIdSystem = 'urn:ietf:rfc:3986';
 /// people does on a phone (Grey 2026-12-26). OpenMRS keeps "Add Users",
 /// "Edit Users" and "Manage Providers" apart from its administrator
 /// (PrivilegeConstants), and DHIS2 has F_USER_ADD_WITHIN_MANAGED_GROUP.
-/// Two things stay: a Practitioner carries at most one person id and no
-/// other Practitioner carries it, and the person id on a stored one does
-/// not change, so no one's record is handed to someone else.
+/// Two things stay: a Practitioner carries at most one person id, at that
+/// person's id ([staffRecordIdRefusal]), and the person id on a stored
+/// one does not change, so no one's record is handed to someone else.
 Future<String?> _recordRefusal(
   Principal principal,
   fhir.Resource resource,
@@ -611,6 +613,8 @@ Future<String?> _recordRefusal(
   // Before system authority and the servers that relay records: an
   // administrator, and a copy of what another server took, are held to
   // part of it too.
+  final staffId = await staffRecordIdRefusal(resource, db, creating: creating);
+  if (staffId != null) return staffId;
   if (resource is fhir.DocumentReference) {
     return _noteRefusal(
       principal,
@@ -695,12 +699,6 @@ Future<String?> _recordRefusal(
             "author or signer; giving it a person id is an administrator's "
             'to do.';
       }
-      if (added.isNotEmpty) {
-        if (await _anotherCarries(db, added.single, id, creating: creating)) {
-          return 'A person has one Practitioner record, and one carrying '
-              'their person id is kept already; change that one.';
-        }
-      }
     case fhir.PractitionerRole() when principal.canAddPeople:
       return null;
     case fhir.Practitioner():
@@ -722,19 +720,6 @@ Future<String?> _recordRefusal(
         return 'Notes held here already name Practitioner/$id as their '
             'author or signer; that record comes in with them, by a sync '
             'or from an administrator.';
-      }
-      // Before whether [id] is someone else's: one who has their record
-      // gets the same answer for an id held and one not held, so a write
-      // does not tell them which staff records exist (second review of
-      // 2026-12-26).
-      if (await _anotherCarries(
-        db,
-        principal.personId!,
-        id,
-        creating: creating,
-      )) {
-        return 'A person has one Practitioner record, and one carrying '
-            'their person id is kept already; change that one.';
       }
       // Against the record as it stood: they add no value under
       // [personIdSystem] but their own id and take none away, so no one
@@ -1459,6 +1444,8 @@ Future<String?> deleteRefusal(
 /// with its reason (review 2026-12-28: a restore stored a signed note
 /// with no signer and an amended one with no reason).
 Future<String?> restoreRefusal(fhir.Resource resource, FhirAntDb db) async {
+  final staffId = await staffRecordIdRefusal(resource, db, creating: false);
+  if (staffId != null) return staffId;
   if (resource is! fhir.DocumentReference) return null;
   final shape = _restoredNoteShapeRefusal(resource);
   if (shape != null) return shape;
@@ -1507,6 +1494,8 @@ Future<String?> restoreHistoryRefusal(
   fhir.Resource resource,
   FhirAntDb db,
 ) async {
+  final staffId = await staffRecordIdRefusal(resource, db, creating: false);
+  if (staffId != null) return staffId;
   if (resource is! fhir.DocumentReference) return null;
   final shape = _restoredNoteShapeRefusal(resource);
   if (shape != null) return shape;
@@ -1803,21 +1792,78 @@ Set<String> _personIdsOf(fhir.Practitioner practitioner) => {
           if (i.value?.valueString case final v?) v,
     };
 
-/// Whether a Practitioner other than [id] (any, when [creating]) carries
-/// [person] under [personIdSystem].
-Future<bool> _anotherCarries(
-  FhirAntDb db,
-  String person,
-  String? id, {
+/// The record id of the staff record of the person [personId] (a person
+/// id, [isPersonId]): the UUID itself. A FHIR id (R4B datatypes.html
+/// `id`: letters, digits, "-" and ".", at most 64 characters).
+String staffRecordIdOf(String personId) =>
+    personId.substring('urn:uuid:'.length);
+
+/// The person id [resource] carries when it is a Practitioner carrying
+/// exactly one, written as accounts carry it; null otherwise.
+String? _onePersonIdOf(fhir.Resource resource) {
+  if (resource is! fhir.Practitioner) return null;
+  final people = _personIdsOf(resource).where(isPersonIdValue).toList();
+  return people.length == 1 && isPersonId(people.single) ? people.single : null;
+}
+
+/// [resource] with the id a create gives it: a new one, or for a
+/// Practitioner carrying a person id that person's
+/// ([staffRecordIdOf]). R4B http.html create (as resource_handler.dart
+/// has it): the server populates the id; which id is the server's to
+/// choose.
+fhir.Resource withCreatedId(fhir.Resource resource) {
+  final person = _onePersonIdOf(resource);
+  if (person == null) return resource.newId();
+  return fhir.Resource.fromJson({
+    ...resource.toJson(),
+    'id': staffRecordIdOf(person),
+  });
+}
+
+/// Why the Practitioner [resource] may not be stored by anyone, or null:
+/// a staff record that carries a person id has that id as its own record
+/// id ([staffRecordIdOf]), and carries one (Grey 2026-12-29). An
+/// administrator approves a person on a phone by their person id
+/// (`person_phones`: person id, phone, name), and never saw the id of
+/// the staff record that person's notes name; a clinician made their own
+/// record at the id a colleague's had on another server, before it
+/// arrived here, and was the signer of that colleague's notes (review
+/// 2026-12-29). With one id for both, the id notes name is the id that
+/// was approved. A create ([creating]) is given that id
+/// ([withCreatedId]) and is refused when a record was ever kept at it.
+Future<String?> staffRecordIdRefusal(
+  fhir.Resource resource,
+  FhirAntDb db, {
   required bool creating,
 }) async {
-  final carrying = await db.search(
-    resourceType: fhir.R4ResourceType.Practitioner,
-    searchParameters: {
-      'identifier': ['$personIdSystem|$person'],
-    },
-  );
-  return carrying.any((p) => creating || p.id?.valueString != id);
+  if (resource is! fhir.Practitioner) return null;
+  final people = _personIdsOf(resource).where(isPersonIdValue).toList();
+  if (people.isEmpty) return null;
+  if (people.length > 1) {
+    return 'A Practitioner record is one person: it carries at most one '
+        'person id ($personIdSystem).';
+  }
+  // Lower case, as accounts carry it (auth/person_grant.dart): RFC 9562
+  // §4 lets one UUID be written in either case, and a copy in capitals
+  // passed the one-record check (sixth review of 2026-12-26).
+  if (!isPersonId(people.single)) {
+    return 'A person id on a Practitioner record is a urn:uuid in lower '
+        'case, as the person signs in with.';
+  }
+  final id = staffRecordIdOf(people.single);
+  if (creating) {
+    final kept = await db.getHistory(fhir.R4ResourceType.Practitioner, id);
+    if (kept.isNotEmpty) {
+      return 'A person has one Practitioner record, and one carrying '
+          'their person id is kept already; change that one.';
+    }
+    return null;
+  }
+  if (resource.id?.valueString != id) {
+    return 'A Practitioner record that carries a person id has that id as '
+        'its own: this one is Practitioner/$id.';
+  }
+  return null;
 }
 
 /// Whether [practitioner] carries [principal]'s person id and no other

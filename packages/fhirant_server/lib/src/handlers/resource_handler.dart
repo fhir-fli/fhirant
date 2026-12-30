@@ -1385,7 +1385,7 @@ Future<Response> postResourceHandler(
       // the id, meta.versionId and meta.lastUpdated with the new correct
       // values." A POST used to keep the client's id and update the resource
       // that had it, answering 201 (REVIEW-2026-09-08 row 21).
-      var resourceWithId = resource.newId();
+      var resourceWithId = withCreatedId(resource);
       // R4 subscription.html: a client creates a Subscription as `requested`,
       // and the SERVER decides whether it can process it. Deciding before the
       // save means the stored status is the server's answer, never the client's
@@ -2073,7 +2073,7 @@ Future<Response> _resolveAndPut(
   }
   final fhir.Resource withId;
   if (target == null) {
-    withId = resource.newId();
+    withId = withCreatedId(resource);
   } else if (resource.id?.valueString == target) {
     withId = resource;
   } else {

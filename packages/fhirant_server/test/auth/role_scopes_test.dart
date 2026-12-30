@@ -297,6 +297,9 @@ void main() {
     late String other;
     const nursePerson = 'urn:uuid:00000000-0000-4000-8000-00000000000a';
     const otherPerson = 'urn:uuid:00000000-0000-4000-8000-00000000000b';
+    // Their staff records' ids: their person ids (staffRecordIdOf).
+    const meId = '00000000-0000-4000-8000-00000000000a';
+    const themId = '00000000-0000-4000-8000-00000000000b';
 
     Future<String> person(String username, String personId) async {
       final token = await issueTestToken(db, username: username);
@@ -499,35 +502,35 @@ void main() {
 
     test("a person writes their own staff records and no one else's", () async {
       expect(
-        (await send('PUT', '/Practitioner/me', clinician,
-                practitioner('me', nursePerson)))
+        (await send('PUT', '/Practitioner/$meId', clinician,
+                practitioner(meId, nursePerson)))
             .$1,
         201,
       );
       expect(
-        (await send('PUT', '/PractitionerRole/r1', clinician, role('r1', 'me')))
+        (await send('PUT', '/PractitionerRole/r1', clinician, role('r1', meId)))
             .$1,
         201,
       );
       // Someone else's.
       expect(
-        (await send('PUT', '/Practitioner/them', clinician,
-                practitioner('them', otherPerson)))
+        (await send('PUT', '/Practitioner/$themId', clinician,
+                practitioner(themId, otherPerson)))
             .$1,
         403,
       );
-      await send('PUT', '/Practitioner/them', other,
-          practitioner('them', otherPerson));
+      await send('PUT', '/Practitioner/$themId', other,
+          practitioner(themId, otherPerson));
       expect(
         (await send(
-                'PUT', '/PractitionerRole/r2', clinician, role('r2', 'them')))
+                'PUT', '/PractitionerRole/r2', clinician, role('r2', themId)))
             .$1,
         403,
       );
       // Taking over another's record by writing one's own id into it.
       expect(
-        (await send('PUT', '/Practitioner/them', clinician,
-                practitioner('them', nursePerson)))
+        (await send('PUT', '/Practitioner/$themId', clinician,
+                practitioner(themId, nursePerson)))
             .$1,
         403,
       );
@@ -535,13 +538,13 @@ void main() {
       // onto one's own.
       expect(
         (await send(
-                'PUT', '/PractitionerRole/r1', clinician, role('r1', 'them')))
+                'PUT', '/PractitionerRole/r1', clinician, role('r1', themId)))
             .$1,
         403,
       );
-      await send('PUT', '/PractitionerRole/r3', other, role('r3', 'them'));
+      await send('PUT', '/PractitionerRole/r3', other, role('r3', themId));
       expect(
-        (await send('PUT', '/PractitionerRole/r3', clinician, role('r3', 'me')))
+        (await send('PUT', '/PractitionerRole/r3', clinician, role('r3', meId)))
             .$1,
         403,
       );
@@ -554,8 +557,8 @@ void main() {
       );
       // The administrator writes anyone's.
       expect(
-        (await send('PUT', '/Practitioner/them', admin,
-                practitioner('them', otherPerson)))
+        (await send('PUT', '/Practitioner/$themId', admin,
+                practitioner(themId, otherPerson)))
             .$1,
         200,
       );
@@ -625,8 +628,8 @@ void main() {
 
     test("a label on another person's staff record is a change to it",
         () async {
-      await send('PUT', '/Practitioner/them', other,
-          practitioner('them', otherPerson));
+      await send('PUT', '/Practitioner/$themId', other,
+          practitioner(themId, otherPerson));
       final meta = {
         'resourceType': 'Parameters',
         'parameter': [
@@ -641,40 +644,43 @@ void main() {
         ],
       };
       expect(
-        (await send('POST', r'/Practitioner/them/$meta-add', clinician, meta))
+        (await send(
+                'POST', '/Practitioner/$themId/\$meta-add', clinician, meta))
             .$1,
         403,
       );
       expect(
         (await send(
           'POST',
-          r'/Practitioner/them/$meta-delete',
+          '/Practitioner/$themId/\$meta-delete',
           clinician,
           meta,
         ))
             .$1,
         403,
       );
-      await send('PUT', '/Practitioner/me', clinician,
-          practitioner('me', nursePerson));
+      await send('PUT', '/Practitioner/$meId', clinician,
+          practitioner(meId, nursePerson));
       expect(
-        (await send('POST', r'/Practitioner/me/$meta-add', clinician, meta)).$1,
+        (await send('POST', '/Practitioner/$meId/\$meta-add', clinician, meta))
+            .$1,
         200,
       );
     });
 
     test('a person has one Practitioner, carrying their id alone', () async {
       final both = {
-        ...practitioner('me', nursePerson),
+        ...practitioner(meId, nursePerson),
         'identifier': [
           {'system': personIdSystem, 'value': nursePerson},
           {'system': personIdSystem, 'value': otherPerson},
         ],
       };
-      expect((await send('PUT', '/Practitioner/me', clinician, both)).$1, 403);
       expect(
-        (await send('PUT', '/Practitioner/me', clinician,
-                practitioner('me', nursePerson)))
+          (await send('PUT', '/Practitioner/$meId', clinician, both)).$1, 403);
+      expect(
+        (await send('PUT', '/Practitioner/$meId', clinician,
+                practitioner(meId, nursePerson)))
             .$1,
         201,
       );
@@ -692,8 +698,8 @@ void main() {
       );
       // Changing the one kept goes through.
       expect(
-        (await send('PUT', '/Practitioner/me', clinician, {
-          ...practitioner('me', nursePerson),
+        (await send('PUT', '/Practitioner/$meId', clinician, {
+          ...practitioner(meId, nursePerson),
           'active': true,
         }))
             .$1,
@@ -702,11 +708,11 @@ void main() {
     });
 
     test('a role names its Practitioner in any form of reference', () async {
-      await send('PUT', '/Practitioner/me', clinician,
-          practitioner('me', nursePerson));
+      await send('PUT', '/Practitioner/$meId', clinician,
+          practitioner(meId, nursePerson));
       for (final (id, ref) in [
-        ('r1', 'http://localhost:8080/Practitioner/me'),
-        ('r2', 'Practitioner/me/_history/1'),
+        ('r1', 'http://localhost:8080/Practitioner/$meId'),
+        ('r2', 'Practitioner/$meId/_history/1'),
       ]) {
         expect(
           (await send('PUT', '/PractitionerRole/$id', clinician, {

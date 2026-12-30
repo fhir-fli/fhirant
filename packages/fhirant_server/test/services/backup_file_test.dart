@@ -746,6 +746,55 @@ void main() {
             .map((r) => r.id!.valueString!)
             .toList();
 
+    // Grey 2026-12-29 (request_authorization.dart, staffRecordIdRefusal).
+    test(
+        'brings no version of a staff record kept under another id than '
+        "its person's", () async {
+      fhir.Resource staff(String id, String name) => fhir.Resource.fromJson({
+            'resourceType': 'Practitioner',
+            'id': id,
+            'identifier': [
+              {
+                'system': 'urn:ietf:rfc:3986',
+                'value': 'urn:uuid:00000000-0000-4000-8000-00000000000a',
+              },
+            ],
+            'name': [
+              {'text': name},
+            ],
+          });
+      const own = '00000000-0000-4000-8000-00000000000a';
+      final source = FhirAntDb(NativeDatabase.memory());
+      await source.initialize();
+      final File file;
+      try {
+        for (final id in ['elsewhere', own]) {
+          await source.saveResource(staff(id, 'First'));
+          await source.saveResource(staff(id, 'Second'));
+        }
+        file = await BackupService.createFile(
+          source,
+          'correct horse',
+          '${dir.path}/backup.sqlite',
+        );
+      } finally {
+        await source.close();
+      }
+      await BackupService.restoreFile(
+        db,
+        file.path,
+        passphrase: 'correct horse',
+      );
+      expect(
+        await db.getHistory(fhir.R4ResourceType.Practitioner, 'elsewhere'),
+        isEmpty,
+      );
+      expect(
+        await db.getHistory(fhir.R4ResourceType.Practitioner, own),
+        hasLength(2),
+      );
+    });
+
     test('adds no search rows for a record it does not hold', () async {
       final source = FhirAntDb(NativeDatabase.memory());
       await source.initialize();

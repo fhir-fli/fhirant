@@ -796,7 +796,7 @@ Map<int, String> _assignPostIds(List<fhir.BundleEntry> entries) {
     if (entry.request?.method != fhir.HTTPVerb.pOST) continue;
     final resource = entry.resource;
     if (resource == null) continue;
-    ids[i] = resource.newId().id!.valueString!;
+    ids[i] = withCreatedId(resource).id!.valueString!;
   }
   return ids;
 }
@@ -1452,7 +1452,7 @@ Future<_BundleOperation?> _processBundleEntry(
       final withId = fhir.Resource.fromJson(resourceJson);
       final resourceToSave = await _activated(
         assignedId == null
-            ? withId.newId()
+            ? withCreatedId(withId)
             : withId.copyWith(id: assignedId.toFhirId),
         subscriptions,
         principal,
@@ -1569,7 +1569,7 @@ Future<_BundleOperation?> _processBundleEntry(
           );
         }
         if (putId == null) {
-          bodyResource = bodyResource.newId();
+          bodyResource = withCreatedId(bodyResource);
           putId = bodyResource.id!.valueString!;
         } else if (bodyResource.id?.valueString != putId) {
           bodyResource = fhir.Resource.fromJson({

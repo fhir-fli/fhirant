@@ -1507,7 +1507,7 @@ void main() {
       () async {
     await save(groundDb, {
       'resourceType': 'Practitioner',
-      'id': 'me',
+      'id': '00000000-0000-4000-8000-00000000000a',
       'identifier': [
         {
           'system': 'urn:ietf:rfc:3986',
@@ -1518,7 +1518,9 @@ void main() {
     await save(groundDb, {
       'resourceType': 'PractitionerRole',
       'id': 'r1',
-      'practitioner': {'reference': 'Practitioner/me'},
+      'practitioner': {
+        'reference': 'Practitioner/00000000-0000-4000-8000-00000000000a'
+      },
     });
     await save(groundDb, {
       'resourceType': 'Provenance',
@@ -1529,14 +1531,19 @@ void main() {
       'recorded': '2026-12-27T10:00:00Z',
       'agent': [
         {
-          'who': {'reference': 'Practitioner/me'},
+          'who': {
+            'reference': 'Practitioner/00000000-0000-4000-8000-00000000000a'
+          },
         },
       ],
     });
     expect(await syncGround(), isNull);
     expect(await groundDb.syncRefused(cloudBase), isEmpty);
     expect(
-      await cloudDb.getResource(fhir.R4ResourceType.Practitioner, 'me'),
+      await cloudDb.getResource(
+        fhir.R4ResourceType.Practitioner,
+        '00000000-0000-4000-8000-00000000000a',
+      ),
       isNotNull,
     );
     expect(
@@ -1556,6 +1563,8 @@ void main() {
   test("a phone's copied-from record reaches the ground and the cloud",
       () async {
     final a = await newPhone('A');
+    // Their staff record's id: their person id (staffRecordIdOf).
+    final me = a.person.id.substring('urn:uuid:'.length);
     Map<String, dynamic> note(String id) => {
           'resourceType': 'DocumentReference',
           'id': id,
@@ -1563,9 +1572,9 @@ void main() {
           'docStatus': 'final',
           'subject': {'reference': 'Patient/p1'},
           'author': [
-            {'reference': 'Practitioner/me'},
+            {'reference': 'Practitioner/$me'},
           ],
-          'authenticator': {'reference': 'Practitioner/me'},
+          'authenticator': {'reference': 'Practitioner/$me'},
           'content': [
             {
               'attachment': {'contentType': 'text/plain', 'data': 'bm90ZQ=='},
@@ -1574,7 +1583,7 @@ void main() {
         };
     await save(a.db, {
       'resourceType': 'Practitioner',
-      'id': 'me',
+      'id': me,
       'identifier': [
         {'system': 'urn:ietf:rfc:3986', 'value': a.person.id},
       ],
@@ -1600,7 +1609,7 @@ void main() {
               },
             ],
           },
-          'who': {'reference': 'Practitioner/me'},
+          'who': {'reference': 'Practitioner/$me'},
         },
       ],
       'entity': [

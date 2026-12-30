@@ -35,14 +35,17 @@ const _amina = PhonePerson(
   id: 'urn:uuid:6f1c2c1e-0f0a-4c3b-9d0e-111111111111',
   name: 'Amina Okello',
 );
+const _aminaId = '6f1c2c1e-0f0a-4c3b-9d0e-111111111111';
 const _okot = PhonePerson(
   id: 'urn:uuid:6f1c2c1e-0f0a-4c3b-9d0e-222222222222',
   name: 'Okot Ojok',
 );
+const _okotId = '6f1c2c1e-0f0a-4c3b-9d0e-222222222222';
 const _akello = PhonePerson(
   id: 'urn:uuid:6f1c2c1e-0f0a-4c3b-9d0e-333333333333',
   name: 'Akello Grace',
 );
+const _akelloId = '6f1c2c1e-0f0a-4c3b-9d0e-333333333333';
 
 /// Answers 503 to the next `$sync-up` once [failNext] is set: the main
 /// server out of reach for one call.
@@ -340,10 +343,10 @@ void main() {
           'docStatus': docStatus,
           'subject': {'reference': 'Patient/p1'},
           'author': [
-            {'reference': 'Practitioner/amina'},
+            {'reference': 'Practitioner/$_aminaId'},
           ],
           if (docStatus != 'preliminary')
-            'authenticator': {'reference': 'Practitioner/amina'},
+            'authenticator': {'reference': 'Practitioner/$_aminaId'},
           'content': [
             {
               'attachment': {
@@ -359,7 +362,7 @@ void main() {
         );
     await saveOnA({
       'resourceType': 'Practitioner',
-      'id': 'amina',
+      'id': _aminaId,
       'identifier': [
         {'system': personIdSystem, 'value': _amina.id},
       ],
@@ -393,9 +396,9 @@ void main() {
           'status': 'current',
           'docStatus': 'final',
           'author': [
-            {'reference': 'Practitioner/amina'},
+            {'reference': 'Practitioner/$_aminaId'},
           ],
-          'authenticator': {'reference': 'Practitioner/amina'},
+          'authenticator': {'reference': 'Practitioner/$_aminaId'},
           'content': [
             {
               'attachment': {
@@ -412,7 +415,7 @@ void main() {
     await saveOnA(
       fhir.Resource.fromJson({
         'resourceType': 'Practitioner',
-        'id': 'amina',
+        'id': _aminaId,
         'identifier': [
           {'system': personIdSystem, 'value': _amina.id},
         ],
@@ -483,10 +486,10 @@ void main() {
               },
             ],
           'author': [
-            {'reference': 'Practitioner/amina'},
+            {'reference': 'Practitioner/$_aminaId'},
           ],
           if (docStatus != 'preliminary')
-            'authenticator': {'reference': 'Practitioner/amina'},
+            'authenticator': {'reference': 'Practitioner/$_aminaId'},
           'content': [
             {
               'attachment': {
@@ -498,7 +501,7 @@ void main() {
         };
     await saveOnA({
       'resourceType': 'Practitioner',
-      'id': 'amina',
+      'id': _aminaId,
       'identifier': [
         {'system': personIdSystem, 'value': _amina.id},
       ],
@@ -564,7 +567,7 @@ void main() {
           ),
       fhir.Practitioner.fromJson({
         'resourceType': 'Practitioner',
-        'id': 'amina',
+        'id': _aminaId,
         'identifier': [
           {'system': personIdSystem, 'value': _amina.id},
         ],
@@ -576,7 +579,7 @@ void main() {
       fhir.PractitionerRole.fromJson({
         'resourceType': 'PractitionerRole',
         'id': 'amina-role',
-        'practitioner': {'reference': 'Practitioner/amina'},
+        'practitioner': {'reference': 'Practitioner/$_aminaId'},
         'code': [
           {'text': 'Nurse'},
         ],
@@ -591,9 +594,9 @@ void main() {
           'reference': 'Patient/a8f59b39-fd98-51c1-98cc-09c3315fbad8',
         },
         'author': [
-          {'reference': 'Practitioner/amina'},
+          {'reference': 'Practitioner/$_aminaId'},
         ],
-        'authenticator': {'reference': 'Practitioner/amina'},
+        'authenticator': {'reference': 'Practitioner/$_aminaId'},
         'content': [
           {
             'attachment': {
@@ -700,7 +703,7 @@ void main() {
       final staff = <fhir.Resource>[
         fhir.Practitioner.fromJson({
           'resourceType': 'Practitioner',
-          'id': 'okot',
+          'id': _okotId,
           'identifier': [
             {'system': personIdSystem, 'value': _okot.id},
           ],
@@ -711,7 +714,7 @@ void main() {
         fhir.PractitionerRole.fromJson({
           'resourceType': 'PractitionerRole',
           'id': 'okot-role',
-          'practitioner': {'reference': 'Practitioner/okot'},
+          'practitioner': {'reference': 'Practitioner/$_okotId'},
           'code': [
             {'text': 'Nurse'},
           ],
@@ -737,13 +740,14 @@ void main() {
             '${r.resourceTypeString}/${r.id}',
       ];
       if (canAddPeople) {
-        expect(arrived, ['Practitioner/okot', 'PractitionerRole/okot-role']);
+        expect(
+            arrived, ['Practitioner/$_okotId', 'PractitionerRole/okot-role']);
         expect(job.report.waiting, isEmpty);
       } else {
         expect(arrived, isEmpty);
         expect(
           {for (final w in job.report.waiting) w.split(':').first},
-          {'Practitioner/okot', 'PractitionerRole/okot-role'},
+          {'Practitioner/$_okotId', 'PractitionerRole/okot-role'},
         );
         expect(
           job.report.waiting,
@@ -2773,7 +2777,7 @@ void main() {
         'comes down', () async {
       await save(mainServerDb, {'id': 'p2'}, by: null);
       await saveAs(mainServerDb, observation('o1'), null);
-      await saveAs(mainServerDb, staffOf(_okot, 'okot'), null);
+      await saveAs(mainServerDb, staffOf(_okot, _okotId), null);
       final a = await newPhone();
       await enrol(a, role: 'registration');
       await save(a.db, {'id': 'p1'});
@@ -2785,20 +2789,20 @@ void main() {
       expect(await saversAbove('p1'), {'1': _amina.id});
       expect(await read(a.db, 'p2'), isNotNull);
       expect(await held(a.db, 'Observation', 'o1'), isNull);
-      expect(await held(a.db, 'Practitioner', 'okot'), isNull);
+      expect(await held(a.db, 'Practitioner', _okotId), isNull);
     });
 
     test("a clerk's own staff records go up, and come down when changed",
         () async {
       final a = await newPhone();
       await enrol(a, role: 'registration');
-      await saveAs(a.db, staffOf(_amina, 'amina'), _amina);
-      await saveAs(a.db, roleOf('amina-role', 'amina'), _amina);
+      await saveAs(a.db, staffOf(_amina, _aminaId), _amina);
+      await saveAs(a.db, roleOf('amina-role', _aminaId), _amina);
       final up = await syncNow(a);
       expect(up.error, isNull);
       expect(up.report.failures, isEmpty);
       expect(up.report.waiting, isEmpty);
-      expect(await held(mainServerDb, 'Practitioner', 'amina'), isNotNull);
+      expect(await held(mainServerDb, 'Practitioner', _aminaId), isNotNull);
       expect(
         await held(mainServerDb, 'PractitionerRole', 'amina-role'),
         isNotNull,
@@ -2807,7 +2811,7 @@ void main() {
       await saveAs(
         mainServerDb,
         fhir.Practitioner.fromJson({
-          ...staffOf(_amina, 'amina').toJson(),
+          ...staffOf(_amina, _aminaId).toJson(),
           'name': [
             {'text': 'Amina N. Okello'},
           ],
@@ -2818,7 +2822,7 @@ void main() {
       expect(down.error, isNull);
       expect(down.report.failures, isEmpty);
       expect(
-        (await held(a.db, 'Practitioner', 'amina'))!.toJson()['name'],
+        (await held(a.db, 'Practitioner', _aminaId))!.toJson()['name'],
         [
           {'text': 'Amina N. Okello'},
         ],
@@ -2826,15 +2830,15 @@ void main() {
     });
 
     test('a clerk who may add people takes every staff record down', () async {
-      await saveAs(mainServerDb, staffOf(_okot, 'okot'), null);
-      await saveAs(mainServerDb, roleOf('okot-role', 'okot'), null);
+      await saveAs(mainServerDb, staffOf(_okot, _okotId), null);
+      await saveAs(mainServerDb, roleOf('okot-role', _okotId), null);
       await saveAs(mainServerDb, observation('o1'), null);
       final a = await newPhone();
       await enrol(a, role: 'registration', canAddPeople: true);
       final job = await syncNow(a);
       expect(job.error, isNull);
       expect(job.report.failures, isEmpty);
-      expect(await held(a.db, 'Practitioner', 'okot'), isNotNull);
+      expect(await held(a.db, 'Practitioner', _okotId), isNotNull);
       expect(await held(a.db, 'PractitionerRole', 'okot-role'), isNotNull);
       expect(await held(a.db, 'Observation', 'o1'), isNull);
     });
@@ -2843,15 +2847,15 @@ void main() {
         () async {
       final a = await newPhone([_amina, _okot]);
       await enrol(a, role: 'registration');
-      await saveAs(mainServerDb, staffOf(_amina, 'amina'), null);
-      await saveAs(mainServerDb, staffOf(_okot, 'okot'), null);
-      await saveAs(mainServerDb, staffOf(_akello, 'akello'), null);
+      await saveAs(mainServerDb, staffOf(_amina, _aminaId), null);
+      await saveAs(mainServerDb, staffOf(_okot, _okotId), null);
+      await saveAs(mainServerDb, staffOf(_akello, _akelloId), null);
       final job = await syncNow(a);
       expect(job.error, isNull);
       expect(job.report.failures, isEmpty);
-      expect(await held(a.db, 'Practitioner', 'amina'), isNotNull);
-      expect(await held(a.db, 'Practitioner', 'okot'), isNotNull);
-      expect(await held(a.db, 'Practitioner', 'akello'), isNull);
+      expect(await held(a.db, 'Practitioner', _aminaId), isNotNull);
+      expect(await held(a.db, 'Practitioner', _okotId), isNotNull);
+      expect(await held(a.db, 'Practitioner', _akelloId), isNull);
     });
 
     test(
@@ -2915,19 +2919,19 @@ void main() {
     test(
         "when a clinician becomes a clerk, others' staff records leave the "
         'phone and their own stays', () async {
-      await saveAs(mainServerDb, staffOf(_amina, 'amina'), null);
-      await saveAs(mainServerDb, staffOf(_okot, 'okot'), null);
-      await saveAs(mainServerDb, roleOf('okot-role', 'okot'), null);
+      await saveAs(mainServerDb, staffOf(_amina, _aminaId), null);
+      await saveAs(mainServerDb, staffOf(_okot, _okotId), null);
+      await saveAs(mainServerDb, roleOf('okot-role', _okotId), null);
       final a = await newPhone();
       await enrol(a);
       expect((await syncNow(a)).error, isNull);
-      expect(await held(a.db, 'Practitioner', 'okot'), isNotNull);
+      expect(await held(a.db, 'Practitioner', _okotId), isNotNull);
       await setRole(_amina, 'registration');
       final job = await syncNow(a);
       expect(job.error, isNull);
       expect(job.report.failures, isEmpty);
-      expect(await held(a.db, 'Practitioner', 'amina'), isNotNull);
-      expect(await held(a.db, 'Practitioner', 'okot'), isNull);
+      expect(await held(a.db, 'Practitioner', _aminaId), isNotNull);
+      expect(await held(a.db, 'Practitioner', _okotId), isNull);
       expect(await held(a.db, 'PractitionerRole', 'okot-role'), isNull);
     });
 
@@ -2988,19 +2992,19 @@ void main() {
         'record', () async {
       final a = await newPhone([_amina, _okot]);
       await enrol(a, role: 'registration');
-      await saveAs(mainServerDb, staffOf(_amina, 'amina'), null);
-      await saveAs(mainServerDb, staffOf(_okot, 'okot'), null);
+      await saveAs(mainServerDb, staffOf(_amina, _aminaId), null);
+      await saveAs(mainServerDb, staffOf(_okot, _okotId), null);
       await save(mainServerDb, {'id': 'p8'}, by: null);
       expect((await syncNow(a, people: [_okot])).error, isNull);
-      expect(await held(a.db, 'Practitioner', 'okot'), isNotNull);
+      expect(await held(a.db, 'Practitioner', _okotId), isNotNull);
       // The main server refuses Amina Okot's record; it is his, and he is
       // on this phone: it stays.
       expect((await syncNow(a, people: [_amina])).error, isNull);
-      expect(await held(a.db, 'Practitioner', 'okot'), isNotNull);
-      expect(await held(a.db, 'Practitioner', 'amina'), isNotNull);
+      expect(await held(a.db, 'Practitioner', _okotId), isNotNull);
+      expect(await held(a.db, 'Practitioner', _aminaId), isNotNull);
       await save(mainServerDb, {'id': 'p9'}, by: null);
       expect((await syncNow(a, people: [_okot])).error, isNull);
-      expect(await held(a.db, 'Practitioner', 'okot'), isNotNull);
+      expect(await held(a.db, 'Practitioner', _okotId), isNotNull);
     });
 
     test(
@@ -3008,10 +3012,10 @@ void main() {
         'history or its roles', () async {
       final a = await newPhone();
       await enrol(a, role: 'registration');
-      await saveAs(mainServerDb, staffOf(_okot, 'okot'), null);
-      await saveAs(mainServerDb, roleOf('okot-role', 'okot'), null);
+      await saveAs(mainServerDb, staffOf(_okot, _okotId), null);
+      await saveAs(mainServerDb, roleOf('okot-role', _okotId), null);
       final del = await toMainServer.delete(
-        Uri.parse('$mainServerBase/Practitioner/okot'),
+        Uri.parse('$mainServerBase/Practitioner/$_okotId'),
         headers: {'Authorization': 'Bearer $mainServerAdmin'},
       );
       expect(del.statusCode, anyOf(200, 204), reason: del.body);
@@ -3023,14 +3027,14 @@ void main() {
       );
       final h = {'Authorization': 'Bearer ${grant.token}'};
       final put = await toMainServer.put(
-        Uri.parse('$mainServerBase/Practitioner/okot'),
+        Uri.parse('$mainServerBase/Practitioner/$_okotId'),
         headers: {...h, 'Content-Type': 'application/fhir+json'},
-        body: jsonEncode(staffOf(_amina, 'okot').toJson()),
+        body: jsonEncode(staffOf(_amina, _okotId).toJson()),
       );
       expect(put.statusCode, 403, reason: put.body);
       for (final path in [
-        'Practitioner/okot',
-        'Practitioner/okot/_history',
+        'Practitioner/$_okotId',
+        'Practitioner/$_okotId/_history',
         'PractitionerRole/okot-role',
       ]) {
         final r = await toMainServer.get(
@@ -3053,12 +3057,12 @@ void main() {
         () async {
       final a = await newPhone();
       await enrol(a, role: 'registration');
-      await saveAs(mainServerDb, roleOf('early-role', 'amina'), null);
+      await saveAs(mainServerDb, roleOf('early-role', _aminaId), null);
       await Future<void>.delayed(const Duration(milliseconds: 5));
-      await saveAs(mainServerDb, staffOf(_amina, 'amina'), null);
+      await saveAs(mainServerDb, staffOf(_amina, _aminaId), null);
       final job = await syncNow(a);
       expect(job.error, isNull);
-      expect(await held(a.db, 'Practitioner', 'amina'), isNotNull);
+      expect(await held(a.db, 'Practitioner', _aminaId), isNotNull);
       expect(await held(a.db, 'PractitionerRole', 'early-role'), isNull);
       final grant = await personGrantAt(
         toMainServer,
@@ -3209,8 +3213,8 @@ void main() {
         () async {
       final a = await newPhone();
       await enrol(a, role: 'registration');
-      await saveAs(mainServerDb, staffOf(_amina, 'amina'), null);
-      await saveAs(mainServerDb, staffOf(_okot, 'okot'), null);
+      await saveAs(mainServerDb, staffOf(_amina, _aminaId), null);
+      await saveAs(mainServerDb, staffOf(_okot, _okotId), null);
       final grant = await personGrantAt(
         toMainServer,
         Uri.parse('$mainServerBase/'),
@@ -3222,7 +3226,7 @@ void main() {
         'Content-Type': 'application/fhir+json',
       };
       final answers = <String>[];
-      for (final id in ['okot', 'nosuch']) {
+      for (final id in [_okotId, 'nosuch']) {
         final r = await toMainServer.put(
           Uri.parse('$mainServerBase/Practitioner/$id'),
           headers: h,
@@ -3246,15 +3250,15 @@ void main() {
         'the phone', () async {
       final a = await newPhone();
       await enrol(a, role: 'registration');
-      await saveAs(a.db, staffOf(_amina, 'amina'), _amina);
+      await saveAs(a.db, staffOf(_amina, _aminaId), _amina);
       expect((await syncNow(a)).error, isNull);
-      expect(await held(mainServerDb, 'Practitioner', 'amina'), isNotNull);
+      expect(await held(mainServerDb, 'Practitioner', _aminaId), isNotNull);
       // The main server restored from a backup made before it arrived.
-      await mainServerDb.removeLocally(['Practitioner/amina']);
+      await mainServerDb.removeLocally(['Practitioner/$_aminaId']);
       final again = await syncNow(a);
       expect(again.error, isNull);
       expect(again.report.failures, isEmpty);
-      expect(await held(a.db, 'Practitioner', 'amina'), isNotNull);
+      expect(await held(a.db, 'Practitioner', _aminaId), isNotNull);
     });
 
     test(
@@ -3264,13 +3268,13 @@ void main() {
       await enrol(a, role: 'registration');
       // Okot has an account at the main server.
       await enrol(await newPhone([_okot]));
-      await saveAs(mainServerDb, staffOf(_amina, 'amina'), null);
+      await saveAs(mainServerDb, staffOf(_amina, _aminaId), null);
       expect((await syncNow(a)).error, isNull);
-      expect(await held(a.db, 'Practitioner', 'amina'), isNotNull);
+      expect(await held(a.db, 'Practitioner', _aminaId), isNotNull);
       await saveAs(
         mainServerDb,
         fhir.Practitioner.fromJson({
-          ...staffOf(_amina, 'amina').toJson(),
+          ...staffOf(_amina, _aminaId).toJson(),
           'identifier': [
             {'system': personIdSystem, 'value': _amina.id},
             {'system': personIdSystem, 'value': 'https://example.org/staff/7'},
@@ -3281,7 +3285,7 @@ void main() {
       final job = await syncNow(a);
       expect(job.error, isNull);
       expect(
-        (await held(a.db, 'Practitioner', 'amina'))!.toJson()['identifier'],
+        (await held(a.db, 'Practitioner', _aminaId))!.toJson()['identifier'],
         hasLength(2),
       );
       final grant = await personGrantAt(
@@ -3291,7 +3295,7 @@ void main() {
         _amina,
       );
       final r = await toMainServer.get(
-        Uri.parse('$mainServerBase/Practitioner/amina/_history'),
+        Uri.parse('$mainServerBase/Practitioner/$_aminaId/_history'),
         headers: {'Authorization': 'Bearer ${grant.token}'},
       );
       expect(r.statusCode, 200, reason: r.body);
@@ -3299,7 +3303,7 @@ void main() {
       await saveAs(
         mainServerDb,
         fhir.Practitioner.fromJson({
-          ...staffOf(_amina, 'amina').toJson(),
+          ...staffOf(_amina, _aminaId).toJson(),
           'identifier': [
             {'system': personIdSystem, 'value': _amina.id},
             {'system': personIdSystem, 'value': _okot.id},
@@ -3308,7 +3312,7 @@ void main() {
         null,
       );
       final r2 = await toMainServer.get(
-        Uri.parse('$mainServerBase/Practitioner/amina'),
+        Uri.parse('$mainServerBase/Practitioner/$_aminaId'),
         headers: {'Authorization': 'Bearer ${grant.token}'},
       );
       expect(r2.statusCode, 404, reason: r2.body);
@@ -3427,7 +3431,7 @@ void main() {
         'whether or not that person has an account yet', () async {
       final a = await newPhone();
       await enrol(a, role: 'registration');
-      await saveAs(mainServerDb, staffOf(_amina, 'amina'), null);
+      await saveAs(mainServerDb, staffOf(_amina, _aminaId), null);
       final grant = await personGrantAt(
         toMainServer,
         Uri.parse('$mainServerBase/'),
@@ -3450,14 +3454,14 @@ void main() {
               ],
             }),
           );
-      expect((await put('amina', [_amina.id, _okot.id])).statusCode, 403);
+      expect((await put(_aminaId, [_amina.id, _okot.id])).statusCode, 403);
       expect((await put('amina-2', [_amina.id, _okot.id])).statusCode, 403);
       expect(
-        (await put('amina', [_amina.id, 'https://example.org/x'])).statusCode,
+        (await put(_aminaId, [_amina.id, 'https://example.org/x'])).statusCode,
         403,
       );
       // Their own record unchanged stays theirs to write.
-      expect((await put('amina', [_amina.id])).statusCode, 200);
+      expect((await put(_aminaId, [_amina.id])).statusCode, 200);
     });
 
     test(
@@ -3470,7 +3474,7 @@ void main() {
         mainServerDb,
         fhir.Practitioner.fromJson({
           'resourceType': 'Practitioner',
-          'id': 'okot',
+          'id': _okotId,
           'identifier': [
             {'system': personIdSystem, 'value': _okot.id},
             {'system': personIdSystem, 'value': 'https://example.org/staff/7'},
@@ -3503,22 +3507,23 @@ void main() {
             }),
           );
       expect(
-        (await put('okot', [_okot.id, 'https://example.org/staff/7']))
+        (await put(_okotId, [_okot.id, 'https://example.org/staff/7']))
             .statusCode,
         200,
       );
-      expect((await put('okot', [_okot.id])).statusCode, 403);
+      expect((await put(_okotId, [_okot.id])).statusCode, 403);
       // A record that is no one's yet gets one person id, not two.
       expect(
-        (await put('new-1', [_akello.id, 'https://example.org/y'])).statusCode,
+        (await put(_akelloId, [_akello.id, 'https://example.org/y']))
+            .statusCode,
         403,
       );
-      expect((await put('new-2', [_akello.id])).statusCode, 201);
+      expect((await put(_akelloId, [_akello.id])).statusCode, 201);
       // Nor a second one later, whether or not the first has an account:
       // Akello has none here.
       expect(await mainServerDb.getUserByPersonId(_akello.id), isNull);
       expect(
-        (await put('new-2', [_akello.id, _okot.id])).statusCode,
+        (await put(_akelloId, [_akello.id, _okot.id])).statusCode,
         403,
       );
       // A copy of an existing person id in capitals (RFC 9562 §4: the
@@ -3528,7 +3533,7 @@ void main() {
         403,
       );
       const another = 'urn:uuid:00000000-0000-4000-8000-000000000000';
-      expect((await put('new-2', [_akello.id, another])).statusCode, 403);
+      expect((await put(_akelloId, [_akello.id, another])).statusCode, 403);
     });
 
     test(
@@ -3593,8 +3598,8 @@ void main() {
       await enrol(a, role: 'registration');
       await save(mainServerDb, {'id': 'p2'}, by: null);
       await saveAs(mainServerDb, observation('o1'), null);
-      await saveAs(mainServerDb, staffOf(_amina, 'amina'), null);
-      await saveAs(mainServerDb, staffOf(_okot, 'okot'), null);
+      await saveAs(mainServerDb, staffOf(_amina, _aminaId), null);
+      await saveAs(mainServerDb, staffOf(_okot, _okotId), null);
       final grant = await personGrantAt(
         toMainServer,
         Uri.parse('$mainServerBase/'),
@@ -3611,22 +3616,22 @@ void main() {
         for (final e in (jsonDecode(history.body)['entry'] as List? ?? []))
           '${e['resource']?['resourceType']}/${e['resource']?['id']}',
       };
-      expect(keys, containsAll(['Patient/p2', 'Practitioner/amina']));
+      expect(keys, containsAll(['Patient/p2', 'Practitioner/$_aminaId']));
       expect(
         keys.where(
           (k) =>
               !k.startsWith('Patient/') &&
               !k.startsWith('RelatedPerson/') &&
               !k.startsWith('List/') &&
-              k != 'Practitioner/amina',
+              k != 'Practitioner/$_aminaId',
         ),
         isEmpty,
       );
-      expect((await get('Practitioner/amina')).statusCode, 200);
-      expect((await get('Practitioner/amina/_history')).statusCode, 200);
+      expect((await get('Practitioner/$_aminaId')).statusCode, 200);
+      expect((await get('Practitioner/$_aminaId/_history')).statusCode, 200);
       // Someone else's staff record reads as one not held (R4B
       // security.html, read 2026-12-26).
-      expect((await get('Practitioner/okot')).statusCode, 404);
+      expect((await get('Practitioner/$_okotId')).statusCode, 404);
       expect((await get('Observation/o1')).statusCode, 403);
       expect((await get('Practitioner?_id=okot')).statusCode, 403);
     });

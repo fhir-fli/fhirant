@@ -20,6 +20,10 @@ void main() {
   late String clerk;
   const nursePerson = 'urn:uuid:00000000-0000-4000-8000-00000000000a';
   const otherPerson = 'urn:uuid:00000000-0000-4000-8000-00000000000b';
+  // Their staff records' ids: their person ids (staffRecordIdOf).
+  const meId = '00000000-0000-4000-8000-00000000000a';
+  const themId = '00000000-0000-4000-8000-00000000000b';
+  const nbId = '00000000-0000-4000-8000-00000000000c';
   const participantType =
       'http://terminology.hl7.org/CodeSystem/provenance-participant-type';
 
@@ -62,7 +66,7 @@ void main() {
     String? patient = 'p1',
     String docStatus = 'final',
     String status = 'current',
-    String? author = 'me',
+    String? author = meId,
     String? authenticator,
   }) =>
       {
@@ -92,7 +96,7 @@ void main() {
       };
 
   Map<String, dynamic> agent({
-    String who = 'me',
+    String who = meId,
     String? type = 'author',
     String? onBehalfOf,
   }) =>
@@ -116,7 +120,7 @@ void main() {
       {
         'role': role,
         'what': {'reference': what},
-        if (withAgent) 'agent': [agent(who: 'them')],
+        if (withAgent) 'agent': [agent(who: themId)],
       };
 
   Map<String, dynamic> copiedFrom({
@@ -180,9 +184,9 @@ void main() {
     expect(
       (await send(
         'PUT',
-        '/Practitioner/me',
+        '/Practitioner/$meId',
         nurse,
-        practitioner('me', nursePerson),
+        practitioner(meId, nursePerson),
       ))
           .$1,
       201,
@@ -190,17 +194,17 @@ void main() {
     expect(
       (await send(
         'PUT',
-        '/Practitioner/them',
+        '/Practitioner/$themId',
         other,
-        practitioner('them', otherPerson),
+        practitioner(themId, otherPerson),
       ))
           .$1,
       201,
     );
     for (final (id, body) in [
       ('mine', note('mine')),
-      ('src', note('src', author: 'them')),
-      ('theirs', note('theirs', author: 'them')),
+      ('src', note('src', author: themId)),
+      ('theirs', note('theirs', author: themId)),
       ('draft', note('draft', docStatus: 'preliminary')),
       // Marked entered in error the way the note rule asks: status and
       // docStatus both (_noteRefusal).
@@ -233,8 +237,8 @@ void main() {
           ],
         },
       ),
-      ('signedForMe', note('signedForMe', author: 'them', authenticator: 'me')),
-      ('elsewhere', note('elsewhere', patient: 'p2', author: 'them')),
+      ('signedForMe', note('signedForMe', author: themId, authenticator: meId)),
+      ('elsewhere', note('elsewhere', patient: 'p2', author: themId)),
       ('mineOnP2', note('mineOnP2', patient: 'p2')),
       ('noSubject', note('noSubject', patient: null)),
     ]) {
@@ -283,7 +287,7 @@ void main() {
               {
                 ...agent(),
                 'who': {
-                  'reference': 'https://other.example/fhir/Practitioner/me',
+                  'reference': 'https://other.example/fhir/Practitioner/$meId',
                 },
               },
             ],
@@ -314,7 +318,7 @@ void main() {
             agents: [
               {
                 ...agent(),
-                'who': {'reference': 'Practitioner/me/_history/1'},
+                'who': {'reference': 'Practitioner/$meId/_history/1'},
               },
             ],
           ),
@@ -364,24 +368,24 @@ void main() {
             'fullUrl': 'urn:uuid:7d0f3c2a-1b4e-4f6a-9c8d-2e5f6a7b8c94',
             'resource': copiedFrom(
               targets: ['urn:uuid:7d0f3c2a-1b4e-4f6a-9c8d-2e5f6a7b8c95'],
-              agents: [agent(who: 'nb')],
+              agents: [agent(who: nbId)],
             ),
             'request': {'method': 'POST', 'url': 'Provenance'},
           },
           {
             'fullUrl': 'urn:uuid:7d0f3c2a-1b4e-4f6a-9c8d-2e5f6a7b8c95',
-            'resource': note(null, author: 'nb'),
+            'resource': note(null, author: nbId),
             'request': {'method': 'POST', 'url': 'DocumentReference'},
           },
           {
             'resource': {
               'resourceType': 'Practitioner',
-              'id': 'nb',
+              'id': nbId,
               'identifier': [
                 {'system': personIdSystem, 'value': newPerson},
               ],
             },
-            'request': {'method': 'PUT', 'url': 'Practitioner/nb'},
+            'request': {'method': 'PUT', 'url': 'Practitioner/$nbId'},
           },
         ],
       };
@@ -451,8 +455,8 @@ void main() {
     });
 
     test("a signature is the signer's own", () async {
-      expect(await create(copiedFrom(signedBy: 'me')), 201);
-      expect(await create(copiedFrom(signedBy: 'them')), 403);
+      expect(await create(copiedFrom(signedBy: meId)), 201);
+      expect(await create(copiedFrom(signedBy: themId)), 403);
     });
 
     test('a PUT makes a new one, as a phone sends it up', () async {
@@ -637,13 +641,13 @@ void main() {
 
   group('the agent', () {
     test('is the signer alone, as author, for no one else', () async {
-      expect(await create(copiedFrom(agents: [agent(who: 'them')])), 403);
+      expect(await create(copiedFrom(agents: [agent(who: themId)])), 403);
       expect(
-        await create(copiedFrom(agents: [agent(), agent(who: 'them')])),
+        await create(copiedFrom(agents: [agent(), agent(who: themId)])),
         403,
       );
       expect(
-        await create(copiedFrom(agents: [agent(onBehalfOf: 'them')])),
+        await create(copiedFrom(agents: [agent(onBehalfOf: themId)])),
         403,
       );
       expect(await create(copiedFrom(agents: [agent(type: null)])), 403);

@@ -331,6 +331,29 @@ void main() {
       }
     });
 
+    // Grey 2026-12-29 (request_authorization.dart, staffRecordIdRefusal).
+    test("a staff record comes in only at its person's id", () async {
+      const person = 'urn:uuid:00000000-0000-4000-8000-00000000000a';
+      Map<String, dynamic> staff(String id) => {
+            'resourceType': 'Practitioner',
+            'id': id,
+            'identifier': [
+              {'system': 'urn:ietf:rfc:3986', 'value': person},
+            ],
+          };
+      final refused = await restore([staff('elsewhere')]);
+      expect(refused.saved, 0);
+      expect(refused.failures.single, contains('has that id as its own'));
+      expect(
+        await db.getResource(fhir.R4ResourceType.Practitioner, 'elsewhere'),
+        isNull,
+      );
+      final taken =
+          await restore([staff('00000000-0000-4000-8000-00000000000a')]);
+      expect(taken.failures, isEmpty);
+      expect(taken.saved, 1);
+    });
+
     test('is not overwritten by a restore with other content', () async {
       final result =
           await restore([note('signed', 'final', 'Something else.')]);
