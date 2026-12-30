@@ -59,6 +59,18 @@ const syncTombstoneMetaKey = 'fhirant.sync.tombstones';
 /// phone's sync never sets it.
 const syncTombstoneOverDeleteKey = 'fhirant.sync.tombstoneOverDelete';
 
+/// The request context key of the entries (`Set<int>`, by entry index) a
+/// sync writes for a record it read as not held, or as deleted: the
+/// oldest of each such record's entries. An entry's `If-Match` names the
+/// version the sync read (bundle_handler.dart `_historyAsTransaction`),
+/// and a record not held has none to name; this is the same guard for
+/// it. The entry is refused (412) when the record is held by the time it
+/// is written, so the sync reads and settles again, and a record made
+/// here in between is never replaced unseen (review 2026-12-30: a note
+/// made there in between was written over, asked about as a new note).
+/// Only a request made in process carries it.
+const syncExpectAbsentKey = 'fhirant.sync.expectAbsent';
+
 /// When, and by whom, a version was first saved, and whether that time was
 /// ahead of the storing server's clock (fhirant_db local_save.dart,
 /// `localClockAheadUrl`).

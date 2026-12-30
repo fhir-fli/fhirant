@@ -1407,6 +1407,9 @@ class Synchronizer {
     // The deletes written over a record read as deleted
     // (syncTombstoneOverDeleteKey).
     final overDeleted = <int>{};
+    // The oldest entry of each record read as not held here
+    // (syncExpectAbsentKey).
+    final expectAbsent = <int>{};
     // Of a note's versions (a server takes its history), only the last
     // is the note as the level above leaves it: it is asked about against
     // the note held here before, and the ones before it are written as
@@ -1430,6 +1433,7 @@ class Synchronizer {
         }
       }
       var present = w.replaces != null && !w.replaces!.deleted;
+      if (!present && vs.isNotEmpty) expectAbsent.add(at + vs.length - 1);
       for (final (i, v) in vs.indexed) {
         if (v.json == null && !present) overDeleted.add(at + vs.length - 1 - i);
         present = v.json != null;
@@ -1507,6 +1511,7 @@ class Synchronizer {
             syncWrittenHookKey: keepPairs,
             syncTombstoneMetaKey: tombstones,
             if (upAs == null) syncTombstoneOverDeleteKey: overDeleted,
+            syncExpectAbsentKey: expectAbsent,
             if (judges.isNotEmpty) syncNoteJudgeKey: judges,
           },
         ),

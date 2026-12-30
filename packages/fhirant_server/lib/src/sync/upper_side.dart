@@ -1223,6 +1223,9 @@ Future<({String? refusal, int status, int? entry})> _write(
   // The deletes written over a record read as deleted
   // (syncTombstoneOverDeleteKey).
   final overDeleted = <int>{};
+  // The oldest entry of each record read as not held
+  // (syncExpectAbsentKey).
+  final expectAbsent = <int>{};
   // How each note's entry is asked about (syncNoteJudgeKey), by entry
   // index.
   final judges = <int, NoteJudge>{};
@@ -1233,6 +1236,9 @@ Future<({String? refusal, int status, int? entry})> _write(
       if (j != null) judges[at + p.writes.length - 1 - i] = j;
     }
     var present = p.current != null && !p.current!.deleted;
+    if (!present && p.writes.isNotEmpty) {
+      expectAbsent.add(at + p.writes.length - 1);
+    }
     for (final (i, w) in p.writes.indexed) {
       if (w.json == null && !present) {
         overDeleted.add(at + p.writes.length - 1 - i);
@@ -1285,6 +1291,7 @@ Future<({String? refusal, int status, int? entry})> _write(
         syncWrittenHookKey: keepTimes,
         syncTombstoneMetaKey: tombstones,
         if (overDeletes) syncTombstoneOverDeleteKey: overDeleted,
+        syncExpectAbsentKey: expectAbsent,
         if (judges.isNotEmpty) syncNoteJudgeKey: judges,
       },
     );

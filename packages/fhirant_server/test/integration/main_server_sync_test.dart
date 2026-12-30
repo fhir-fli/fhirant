@@ -4236,6 +4236,30 @@ void main() {
     });
 
     test(
+        "an administrator's withdrawal of a draft, made on a phone from "
+        "an older version, stands over the author's later edit", () async {
+      final ps = await threePhones();
+      final d = await newPhone([_akello]);
+      await enrol(d, role: 'admin');
+      await staff(d, _akello);
+      await clean(d, 'draft to d');
+      await saveOn(ps['a']!, _amina, shared('preliminary', 'W2'));
+      await clean(ps['a']!, 'edited');
+      await saveOn(
+        d,
+        _akello,
+        shared(
+          'entered-in-error',
+          'W1',
+          reason: 'wrong patient',
+          status: 'entered-in-error',
+        ),
+      );
+      await clean(d, 'withdrawn');
+      await endsAs({...ps, 'd': d}, 'withdrawn W1', kept: ['preliminary W2']);
+    });
+
+    test(
         'a save that lost to a withdrawn draft does not make the draft a '
         'signed note: its author still labels it', () async {
       final ps = await threePhones();

@@ -1680,6 +1680,9 @@ Future<_BundleOperation?> _processEntry(
       if (lookup is StoredOutsideCompartment) {
         throw _entryRefusal(lookup, entryIndex);
       }
+      if (lookup is StoredFound && _syncExpectsAbsent(context, entryIndex)) {
+        throw _heldMeanwhile(entryIndex, resourceType, putId);
+      }
 
       // Conditional update: ifMatch, checked INSIDE the store's write
       // (`saveResource(ifMatchVersion:)`, the same compare-and-swap as
@@ -1875,6 +1878,11 @@ Future<_BundleOperation?> _processEntry(
       status = '200';
 
     case fhir.HTTPVerb.dELETE:
+      if (resourceId != null &&
+          _syncExpectsAbsent(context, entryIndex) &&
+          await dbInterface.getResource(resourceTypeEnum, resourceId) != null) {
+        throw _heldMeanwhile(entryIndex, resourceType, resourceId);
+      }
       // A sync between our servers keeps a delete of a record deleted
       // here already as a second tombstone (syncTombstoneOverDeleteKey).
       if (resourceId != null &&
@@ -2561,3 +2569,20 @@ Future<String?> _subjectOfDeleted(
   }
   return null;
 }
+
+/// Whether a sync read the record of entry [entryIndex] as not held
+/// ([syncExpectAbsentKey]).
+bool _syncExpectsAbsent(Map<String, Object?> context, int entryIndex) =>
+    context[syncWrittenHookKey] is SyncWrittenHook &&
+    context[syncExpectAbsentKey] is Set<int> &&
+    (context[syncExpectAbsentKey]! as Set<int>).contains(entryIndex);
+
+/// The refusal of an entry whose record a sync read as not held, and is
+/// held now: the sync reads again.
+BundleEntryException _heldMeanwhile(int entryIndex, String type, String id) =>
+    BundleEntryException(
+      412,
+      'Bundle entry $entryIndex: $type/$id is held now, and was not when '
+      'the sync read it',
+      code: fhir.IssueType.conflict,
+    );

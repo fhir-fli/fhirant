@@ -65,11 +65,19 @@ class _Phone {
   final PhonePerson person;
   late final MainServerSync sync;
   Future<void> Function()? beforeDown;
+
+  /// Run once, just before the next history Bundle the phone's sync
+  /// writes on the phone: after it read what the phone holds.
+  Future<void> Function()? beforeWrite;
   bool failDown = false;
 }
 
 void main() {
   late FhirAntDb cloudDb;
+
+  /// Run once, the next time the cloud's `$sync-up` reads its clock:
+  /// after it read what the cloud holds, before it writes.
+  void Function()? atCloudClock;
 
   /// How far the cloud's `$sync-up` clock runs behind (a test sets it).
   var cloudBehind = Duration.zero;
@@ -97,7 +105,12 @@ void main() {
       cloudDb,
       jwtSecret: testJwtSecret,
       breachedPasswords: null,
-      syncClock: () => DateTime.now().subtract(cloudBehind),
+      syncClock: () {
+        final hook = atCloudClock;
+        atCloudClock = null;
+        hook?.call();
+        return DateTime.now().subtract(cloudBehind);
+      },
     );
     await cloud.startHttps(
       port,
@@ -224,6 +237,7 @@ void main() {
       breachedPasswords: null,
       keepStorageFree: false,
     );
+    final router = server.createRouter().call;
     final n = (phones.length + 1).toString().padLeft(12, '0');
     final phone = _Phone(
       name,
@@ -235,7 +249,14 @@ void main() {
     );
     phone.sync = MainServerSync(
       db,
-      router: server.createRouter().call,
+      router: (request) async {
+        final hook = phone.beforeWrite;
+        if (hook != null && request.context[syncWrittenHookKey] != null) {
+          phone.beforeWrite = null;
+          await hook();
+        }
+        return router(request);
+      },
       localBase: Uri.parse('http://127.0.0.1'),
       client: (certificate) =>
           _Hooked(AuditForwarder.pinnedClient(certificate), phone),
@@ -1074,6 +1095,49 @@ void main() {
     expect((await patient(groundDb))!['gender'], 'male');
     await syncPhone(a);
     for (final db in [groundDb, a.db]) {
+      final p = (await patient(db))!;
+      expect(p['gender'], 'male');
+      expect(p['birthDate'], '1990-01-01');
+    }
+  });
+
+  // Review 2026-12-30: a record a sync read as not held has no version
+  // for `If-Match` to name, so one made in between was written over.
+  test(
+      'a record made on a phone while its sync brings the same record '
+      'down is not written over', () async {
+    await savePatient(groundDb, {'gender': 'male'});
+    final a = await newPhone('A');
+    a.beforeWrite = () => savePatient(a.db, {'birthDate': '1990-01-01'});
+    final job = await startPhone(a);
+    await job!.done;
+    expect((await patient(a.db))!['birthDate'], '1990-01-01');
+    await syncPhone(a);
+    await syncPhone(a);
+    for (final db in [groundDb, a.db]) {
+      final p = (await patient(db))!;
+      expect(p['gender'], 'male');
+      expect(p['birthDate'], '1990-01-01');
+    }
+  });
+
+  test(
+      'a record made on the cloud while the ground server sends the same '
+      'record up is not written over', () async {
+    await savePatient(groundDb, {'gender': 'male'});
+    atCloudClock = () => unawaited(
+          cloudDb.saveResource(
+            fhir.Resource.fromJson({
+              'resourceType': 'Patient',
+              'id': 'p1',
+              'birthDate': '1990-01-01',
+            }),
+          ),
+        );
+    await syncGround();
+    expect(atCloudClock, isNull);
+    expect(await syncGround(), isNull);
+    for (final db in [cloudDb, groundDb]) {
       final p = (await patient(db))!;
       expect(p['gender'], 'male');
       expect(p['birthDate'], '1990-01-01');

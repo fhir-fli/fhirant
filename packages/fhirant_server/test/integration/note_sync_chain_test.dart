@@ -787,6 +787,18 @@ void main() {
           base: base,
         ),
       ],
+      // What a server that keeps the rule may send (its signer's
+      // amendment): this caller is no one's signer.
+      [
+        UpVersion(
+          json: {
+            ...note('amended', 'Other words', reason: 'typo'),
+            'meta': {'lastUpdated': now.toIso8601String()},
+          },
+          changed: const {},
+          base: base,
+        ),
+      ],
       [
         UpVersion(
           json: null,
