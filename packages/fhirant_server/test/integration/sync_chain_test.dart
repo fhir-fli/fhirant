@@ -1519,7 +1519,7 @@ void main() {
       'resourceType': 'PractitionerRole',
       'id': 'r1',
       'practitioner': {
-        'reference': 'Practitioner/00000000-0000-4000-8000-00000000000a'
+        'reference': 'Practitioner/00000000-0000-4000-8000-00000000000a',
       },
     });
     await save(groundDb, {
@@ -1532,7 +1532,7 @@ void main() {
       'agent': [
         {
           'who': {
-            'reference': 'Practitioner/00000000-0000-4000-8000-00000000000a'
+            'reference': 'Practitioner/00000000-0000-4000-8000-00000000000a',
           },
         },
       ],

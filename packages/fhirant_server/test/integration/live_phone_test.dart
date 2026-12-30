@@ -903,7 +903,11 @@ void main() {
         for (final e in events.all.whereType<LiveApplied>()) ...e.keys,
       ],
       isNot(
-          anyOf(contains('Observation/o1'), contains('Practitioner/$_okotId'))),
+        anyOf(
+          contains('Observation/o1'),
+          contains('Practitioner/$_okotId'),
+        ),
+      ),
     );
     expect(
       await b.db.getResource(fhir.R4ResourceType.Observation, 'o1'),

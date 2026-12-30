@@ -741,7 +741,9 @@ void main() {
       ];
       if (canAddPeople) {
         expect(
-            arrived, ['Practitioner/$_okotId', 'PractitionerRole/okot-role']);
+          arrived,
+          ['Practitioner/$_okotId', 'PractitionerRole/okot-role'],
+        );
         expect(job.report.waiting, isEmpty);
       } else {
         expect(arrived, isEmpty);
