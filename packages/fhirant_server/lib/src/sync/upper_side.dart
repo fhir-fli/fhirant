@@ -17,7 +17,12 @@ import 'dart:convert';
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart'
-    show auditForwarderReceiverKey, authenticationOffKey, outcomeResponse;
+    show
+        NoteJudge,
+        auditForwarderReceiverKey,
+        authenticationOffKey,
+        outcomeResponse,
+        syncNoteJudgeKey;
 import 'package:fhirant_server/src/sync/clash_rows.dart';
 import 'package:fhirant_server/src/sync/decide.dart';
 import 'package:fhirant_server/src/sync/record_times.dart';
@@ -520,6 +525,7 @@ class _Plan {
     required this.upOf,
     required this.stamps,
     required this.copies,
+    required this.judges,
     required this.sentAs,
     this.sentAsBefore,
   });
@@ -529,6 +535,7 @@ class _Plan {
         upOf = const [],
         stamps = const [],
         copies = const [],
+        judges = const [],
         sentAs = null,
         sentAsBefore = null,
         current = null,
@@ -547,6 +554,14 @@ class _Plan {
   /// Whether each of [writes] is a copy of a version as sent (fhirant_db
   /// `localSentCopyUrl`): history, not the record as it stood.
   final List<bool> copies;
+
+  /// For a note, how each of [writes] is asked about where it is written
+  /// (request_authorization.dart [NoteJudge]): a version sent, as a change
+  /// to the version it was made from; what stood written again, and a
+  /// server's copy of a version as sent to it, not at all. Null for a
+  /// write asked about as a change to what is held: any other record's,
+  /// and a note's whose base is not a version here.
+  final List<NoteJudge?> judges;
 
   /// The index in [writes] of the one holding the newest version sent
   /// that the lower side builds on next (`sentAs`).
@@ -761,7 +776,11 @@ _Plan _plan(
   // at 0 are not the same save.
   final newestSent = <String, int>{};
   if (callerIsServer) {
-    for (final up in ups) {
+    for (final (i, up) in ups.indexed) {
+      // Not a copy: a version that lost below can be the later save (a
+      // note that lost to a signed one, decide.dart), and a value older
+      // than it did not lose to it (review 2026-12-30).
+      if (copies != null && copies[i]) continue;
       final u = up.distrustingAfter(now);
       for (final MapEntry(key: f, value: at) in u.changed.entries) {
         if ((newestSent[f] ?? at) <= at) newestSent[f] = at;
@@ -800,6 +819,17 @@ _Plan _plan(
   final upOf = <int>[];
   final stamps = <LocalStamp>[];
   final copied = <bool>[];
+  // For a note, the version the next one sent was made from, when known:
+  // first [base], as held here (nothing, for a note the lower side made
+  // and this server never held), then each version sent that is not a
+  // server's copy. Not known for a base that is no version here: its
+  // first version is asked about as a change to what is held.
+  final isNote = key.startsWith('DocumentReference/');
+  final baseAt =
+      base == null ? -1 : versions.indexWhere((v) => v.versionId == base);
+  var madeFromKnown = isNote && (base == null ? versions.isEmpty : baseAt >= 0);
+  var madeFrom = baseAt >= 0 ? versions[baseAt].json : null;
+  final judges = <NoteJudge?>[];
   // Where the newest version sent (not a server's copy) is kept: an index
   // in [writes]; -1 for the version held here before this call; null for
   // [base], when no version sent changed anything.
@@ -824,6 +854,7 @@ _Plan _plan(
       writes.add((json: u.json, times: RecordTimes.none));
       upOf.add(sentIndex?[i] ?? i);
       copied.add(true);
+      judges.add(isNote ? const NoteJudge.unjudged() : null);
       stamps.add(
         _trusting(upStamp(up, callerId, fromServer: stampsTrusted), now),
       );
@@ -847,6 +878,7 @@ _Plan _plan(
     final deleteOverDelete = stampsTrusted && up.deleted && !before.present;
     Write? heldAgain;
     if (own < 0 &&
+        !d.unfiled &&
         (deleteOverDelete || !(dWrites.isEmpty && same(before.json)))) {
       own = 0;
       dWrites.insert(0, (json: u.json, times: RecordTimes.none));
@@ -857,9 +889,24 @@ _Plan _plan(
         dWrites.add(heldAgain);
       }
     }
-    sentAt = own < 0 ? heldAt : writes.length + own;
+    // A delete kept nowhere ([Decision.unfiled]) is no version to build
+    // on: the lower side builds on what it did before.
+    if (!d.unfiled) sentAt = own < 0 ? heldAt : writes.length + own;
     for (var w = 0; w < dWrites.length; w++) {
       copied.add(w < dWrites.length - 1);
+      judges.add(
+        !isNote
+            ? null
+            : w != own
+                ? const NoteJudge.unjudged()
+                // A base that is no version here: as a change to what
+                // was held before it, which a copy written since is not.
+                : NoteJudge.madeFrom(madeFromKnown ? madeFrom : before.json),
+      );
+    }
+    if (isNote) {
+      madeFromKnown = true;
+      madeFrom = u.json;
     }
     writes.addAll(dWrites);
     upOf.addAll([for (final _ in dWrites) sentIndex?[i] ?? i]);
@@ -931,6 +978,7 @@ _Plan _plan(
     writes.add((json: held.json, times: held.times));
     upOf.add(upOf.last);
     copied.add(false);
+    judges.add(isNote ? const NoteJudge.unjudged() : null);
     stamps.add(
       heldNow ??
           (held.json != null
@@ -970,6 +1018,7 @@ _Plan _plan(
     upOf: upOf,
     stamps: stamps,
     copies: copied,
+    judges: judges,
     sentAs: sentAt != null && sentAt >= 0 ? sentAt : null,
     sentAsBefore: sentAt == null ? base : current?.versionId,
   );
@@ -1109,8 +1158,15 @@ Future<({String? refusal, int status, int? entry})> _write(
   // The deletes written over a record read as deleted
   // (syncTombstoneOverDeleteKey).
   final overDeleted = <int>{};
+  // How each note's entry is asked about (syncNoteJudgeKey), by entry
+  // index.
+  final judges = <int, NoteJudge>{};
   for (final p in plans) {
     final at = entries.length;
+    for (final (i, j) in p.judges.indexed) {
+      // historyEntries lists them newest first.
+      if (j != null) judges[at + p.writes.length - 1 - i] = j;
+    }
     var present = p.current != null && !p.current!.deleted;
     for (final (i, w) in p.writes.indexed) {
       if (w.json == null && !present) {
@@ -1164,6 +1220,7 @@ Future<({String? refusal, int status, int? entry})> _write(
         syncWrittenHookKey: keepTimes,
         syncTombstoneMetaKey: tombstones,
         if (overDeletes) syncTombstoneOverDeleteKey: overDeleted,
+        if (judges.isNotEmpty) syncNoteJudgeKey: judges,
       },
     );
   } on SyncFailure catch (e) {

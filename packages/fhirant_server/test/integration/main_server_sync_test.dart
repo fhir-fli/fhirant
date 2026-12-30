@@ -382,23 +382,32 @@ void main() {
     expect((held! as fhir.DocumentReference).docStatus?.valueString, 'amended');
   });
 
+  // Until 2026-12-30 a signed note that came down signed with other words
+  // was refused too. It no longer is (request_authorization.dart
+  // `_downRefusal`): the level above may itself be overruled by the one
+  // above it, and then hands down a signed note in place of the signed
+  // note it served (note_sync_chain_test.dart, where the phone stayed on
+  // the old one for good). The refusal kept little: the same words could
+  // come down marked amended, with any reason.
   test(
-      'a signed note rewritten or deleted above, as no rule there lets it '
-      'be, is not copied down (found by review, 2026-12-28: an '
-      'administrator may point a sync at any server)', () async {
+      'a signed note made a draft or deleted above, as no rule there lets '
+      'it be, is not copied down; one signed again there is (found by '
+      'review, 2026-12-28: an administrator may point a sync at any '
+      'server)', () async {
     final a = await newPhone();
     final b = await newPhone([_okot]);
     await enrol(a);
     await enrol(b);
-    fhir.Resource note(String id, String words) => fhir.Resource.fromJson({
+    fhir.Resource note(String id, String words, {bool signed = true}) =>
+        fhir.Resource.fromJson({
           'resourceType': 'DocumentReference',
           'id': id,
           'status': 'current',
-          'docStatus': 'final',
+          'docStatus': signed ? 'final' : 'preliminary',
           'author': [
             {'reference': 'Practitioner/$_aminaId'},
           ],
-          'authenticator': {'reference': 'Practitioner/$_aminaId'},
+          if (signed) 'authenticator': {'reference': 'Practitioner/$_aminaId'},
           'content': [
             {
               'attachment': {
@@ -423,11 +432,15 @@ void main() {
     );
     await saveOnA(note('kept', 'As signed'));
     await saveOnA(note('gone', 'As signed'));
+    await saveOnA(note('again', 'As signed'));
     expect((await syncNow(a)).report.waiting, isEmpty);
     expect((await syncNow(b)).report.failures, isEmpty);
     // Straight to the store above, past every rule: what a server that
     // does not keep it would send.
-    await mainServerDb.saveResource(note('kept', 'Rewritten'));
+    await mainServerDb.saveResource(
+      note('kept', 'Rewritten', signed: false),
+    );
+    await mainServerDb.saveResource(note('again', 'Signed again'));
     await mainServerDb.deleteResource(
       fhir.R4ResourceType.DocumentReference,
       'gone',
@@ -458,6 +471,12 @@ void main() {
         reason: id,
       );
     }
+    expect(
+      words(
+        await b.db.getResource(fhir.R4ResourceType.DocumentReference, 'again'),
+      ),
+      'Signed again',
+    );
   });
 
   test(
@@ -3636,6 +3655,497 @@ void main() {
       expect((await get('Practitioner/$_okotId')).statusCode, 404);
       expect((await get('Observation/o1')).statusCode, 403);
       expect((await get('Practitioner?_id=okot')).statusCode, 403);
+    });
+  });
+  group(
+      'a note saved on two phones ends the same everywhere '
+      '(Grey 2026-12-30)', () {
+    // Measured 2026-12-30 on 8436e5b: in 7 of 10 of these runs a phone
+    // ended holding another note than the main server, refused at every
+    // later sync.
+    Map<String, dynamic> shared(
+      String docStatus,
+      String words, {
+      PhonePerson? signer,
+      String? reason,
+      String status = 'current',
+    }) =>
+        {
+          'resourceType': 'DocumentReference',
+          'id': 'sh',
+          if (reason != null)
+            'extension': [
+              {
+                'url': noteReasonUrl,
+                'valueCodeableConcept': {'text': reason},
+              },
+            ],
+          'status': status,
+          'docStatus': docStatus,
+          'subject': {'reference': 'Patient/p1'},
+          'author': [
+            {'reference': 'Practitioner/$_aminaId'},
+            {'reference': 'Practitioner/$_okotId'},
+          ],
+          if (signer != null)
+            'authenticator': {
+              'reference': 'Practitioner/${signer.id.substring(9)}',
+            },
+          'content': [
+            {
+              'attachment': {
+                'contentType': 'text/plain',
+                'data': base64Encode(utf8.encode(words)),
+              },
+            },
+          ],
+        };
+
+    // `docStatus words`, or `withdrawn words`; null for none.
+    String? told(fhir.Resource? r) {
+      if (r is! fhir.DocumentReference) return null;
+      final words = utf8.decode(
+        base64Decode(r.content.first.attachment.data!.valueString!),
+      );
+      return r.status.valueString == 'entered-in-error'
+          ? 'withdrawn $words'
+          : '${r.docStatus?.valueString} $words';
+    }
+
+    Future<String?> heldBy(FhirAntDb db) async => told(
+          await db.getResource(fhir.R4ResourceType.DocumentReference, 'sh'),
+        );
+
+    Future<void> saveOn(
+      _Phone p,
+      PhonePerson by,
+      Map<String, dynamic> json,
+    ) async {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      await runZoned(
+        () => p.db.saveResource(fhir.Resource.fromJson(json)),
+        zoneValues: {savedByZoneKey: by.id},
+      );
+    }
+
+    Future<void> deleteOn(_Phone p, PhonePerson by) async {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      await runZoned(
+        () => p.db.deleteResource(fhir.R4ResourceType.DocumentReference, 'sh'),
+        zoneValues: {savedByZoneKey: by.id},
+      );
+    }
+
+    // One sync in which nothing is refused, held back or left for later.
+    Future<SyncJob> clean(_Phone p, String why) async {
+      final j = await syncNow(p);
+      expect(j.error, isNull, reason: why);
+      expect(j.report.failures, isEmpty, reason: why);
+      expect(j.report.waiting, isEmpty, reason: why);
+      expect(j.report.retryLater, isEmpty, reason: why);
+      return j;
+    }
+
+    Future<void> staff(_Phone p, PhonePerson who) => saveOn(p, who, {
+          'resourceType': 'Practitioner',
+          'id': who.id.substring(9),
+          'identifier': [
+            {'system': personIdSystem, 'value': who.id},
+          ],
+        });
+
+    // Phones a (Amina), b (Okot) and c (Amina again), each holding the
+    // draft W1 that Amina and Okot both wrote.
+    Future<Map<String, _Phone>> threePhones() async {
+      final a = await newPhone();
+      final b = await newPhone([_okot]);
+      final c = await newPhone();
+      await enrol(a);
+      await enrol(b);
+      await enrol(c);
+      await staff(a, _amina);
+      await staff(b, _okot);
+      await saveOn(a, _amina, {'resourceType': 'Patient', 'id': 'p1'});
+      await clean(b, 'setup b');
+      await clean(a, 'setup a');
+      await saveOn(a, _amina, shared('preliminary', 'W1'));
+      await clean(a, 'draft up');
+      await clean(b, 'draft to b');
+      await clean(c, 'draft to c');
+      expect(await heldBy(c.db), 'preliminary W1');
+      return {'a': a, 'b': b, 'c': c};
+    }
+
+    // The main server's administrator marks the note entered in error.
+    Future<void> withdrawOnMain() async {
+      final held = (await mainServerDb.getResource(
+        fhir.R4ResourceType.DocumentReference,
+        'sh',
+      ))!
+          .toJson()
+        ..remove('meta');
+      held['status'] = 'entered-in-error';
+      held['docStatus'] = 'entered-in-error';
+      held['extension'] = [
+        {
+          'url': noteReasonUrl,
+          'valueCodeableConcept': {'text': 'wrong patient'},
+        },
+      ];
+      final r = await toMainServer.put(
+        Uri.parse('$mainServerBase/DocumentReference/sh'),
+        headers: {
+          'Authorization': 'Bearer $mainServerAdmin',
+          'Content-Type': 'application/fhir+json',
+        },
+        body: jsonEncode(held),
+      );
+      expect(r.statusCode, 200, reason: r.body);
+    }
+
+    // The words of every version of the note the main server keeps, and
+    // `deleted` for each delete.
+    Future<List<String?>> keptAbove() async => [
+          for (final v in await mainServerDb.getHistory(
+            fhir.R4ResourceType.DocumentReference,
+            'sh',
+          ))
+            v.resource == null ? 'deleted' : told(v.resource),
+        ];
+
+    // Every phone syncs twice more: nothing is refused or held back, the
+    // second round moves nothing, and the main server and every phone
+    // hold [note]. The main server's history holds each of [kept].
+    Future<void> endsAs(
+      Map<String, _Phone> phones,
+      String note, {
+      List<String> kept = const [],
+      bool listed = true,
+    }) async {
+      for (final round in [1, 2]) {
+        for (final e in phones.entries) {
+          final j = await clean(e.value, 'round $round, phone ${e.key}');
+          if (round == 2) {
+            expect(
+              [
+                j.report.writtenToPeer,
+                j.report.writtenHere,
+                j.report.deletedOnPeer,
+                j.report.deletedHere,
+              ],
+              [0, 0, 0, 0],
+              reason: 'phone ${e.key} still moves the note',
+            );
+          }
+        }
+      }
+      expect(await heldBy(mainServerDb), note, reason: 'main server');
+      for (final e in phones.entries) {
+        expect(await heldBy(e.value.db), note, reason: 'phone ${e.key}');
+      }
+      expect(await keptAbove(), containsAll(kept));
+      final rows = [
+        for (final c in await mainServerDb.syncClashes())
+          if (c.key == 'DocumentReference/sh') c,
+      ];
+      expect(rows, listed ? isNotEmpty : isEmpty);
+    }
+
+    for (final first in ['a', 'b']) {
+      for (final later in ['edit', 'signature']) {
+        test(
+            'signed on one phone, edited by its other author on another '
+            '(phone $first syncs first, the $later saved later)', () async {
+          final ps = await threePhones();
+          Future<void> sign() => saveOn(
+                ps['a']!,
+                _amina,
+                shared('final', 'W1', signer: _amina),
+              );
+          Future<void> edit() =>
+              saveOn(ps['b']!, _okot, shared('preliminary', 'W2'));
+          if (later == 'edit') {
+            await sign();
+            await edit();
+          } else {
+            await edit();
+            await sign();
+          }
+          for (final n in first == 'a' ? ['a', 'b'] : ['b', 'a']) {
+            await clean(ps[n]!, 'phone $n');
+          }
+          await endsAs(ps, 'final W1', kept: ['preliminary W2']);
+        });
+      }
+    }
+
+    for (final first in ['a', 'c']) {
+      test('one person signs on two phones (phone $first syncs first)',
+          () async {
+        final ps = await threePhones();
+        await saveOn(ps['a']!, _amina, shared('final', 'Wa', signer: _amina));
+        await saveOn(ps['c']!, _amina, shared('final', 'Wc', signer: _amina));
+        for (final n in first == 'a' ? ['a', 'c'] : ['c', 'a']) {
+          await clean(ps[n]!, 'phone $n');
+        }
+        await endsAs(
+          ps,
+          first == 'a' ? 'final Wa' : 'final Wc',
+          kept: ['final Wa', 'final Wc'],
+        );
+      });
+    }
+
+    // Signed W1 and held by every phone.
+    Future<Map<String, _Phone>> signedEverywhere() async {
+      final ps = await threePhones();
+      await saveOn(ps['a']!, _amina, shared('final', 'W1', signer: _amina));
+      for (final n in ['a', 'b', 'c']) {
+        await clean(ps[n]!, 'signed to $n');
+      }
+      expect(await heldBy(ps['b']!.db), 'final W1');
+      return ps;
+    }
+
+    for (final sameReason in [true, false]) {
+      for (final later in ['a', 'c']) {
+        test(
+            'one signer amends on two phones '
+            '(${sameReason ? 'the same reason' : 'different reasons'}, '
+            "phone $later's saved later, phone a syncs first)", () async {
+          final ps = await signedEverywhere();
+          Future<void> onA() => saveOn(
+                ps['a']!,
+                _amina,
+                shared('amended', 'Wa', signer: _amina, reason: 'typo'),
+              );
+          Future<void> onC() => saveOn(
+                ps['c']!,
+                _amina,
+                shared(
+                  'amended',
+                  'Wc',
+                  signer: _amina,
+                  reason: sameReason ? 'typo' : 'dose',
+                ),
+              );
+          if (later == 'a') {
+            await onC();
+            await onA();
+          } else {
+            await onA();
+            await onC();
+          }
+          await clean(ps['a']!, 'phone a');
+          await clean(ps['c']!, 'phone c');
+          // The later amendment stands; the earlier is in the history.
+          await endsAs(
+            ps,
+            later == 'a' ? 'amended Wa' : 'amended Wc',
+            kept: ['amended Wa', 'amended Wc', 'final W1'],
+          );
+        });
+      }
+    }
+
+    test(
+        'signed with other words on a second phone, then amended there, '
+        'both sent in one sync', () async {
+      final ps = await threePhones();
+      await saveOn(ps['a']!, _amina, shared('final', 'Wa', signer: _amina));
+      await clean(ps['a']!, 'phone a');
+      await saveOn(ps['c']!, _amina, shared('final', 'Wc', signer: _amina));
+      await saveOn(
+        ps['c']!,
+        _amina,
+        shared('amended', 'Wc2', signer: _amina, reason: 'dose'),
+      );
+      await clean(ps['c']!, 'phone c');
+      // The second signing lost and is history; her amendment amends the
+      // note that stands.
+      await endsAs(ps, 'amended Wc2', kept: ['final Wa', 'final Wc']);
+      final copies = [
+        for (final v in await mainServerDb.getHistory(
+          fhir.R4ResourceType.DocumentReference,
+          'sh',
+        ))
+          if (v.resource != null && isSentCopy(v.resource!.toJson()))
+            told(v.resource),
+      ];
+      expect(copies, ['final Wc']);
+    });
+
+    test('a phone that missed an amendment takes the withdrawal', () async {
+      final ps = await signedEverywhere();
+      await saveOn(
+        ps['a']!,
+        _amina,
+        shared('amended', 'W3', signer: _amina, reason: 'typo'),
+      );
+      await clean(ps['a']!, 'amendment up');
+      await withdrawOnMain();
+      await endsAs(ps, 'withdrawn W3', listed: false);
+    });
+
+    test(
+        'a phone that missed two amendments takes a third that gives the '
+        "first one's reason again", () async {
+      final ps = await signedEverywhere();
+      for (final (words, reason) in [
+        ('W2', 'typo'),
+        ('W3', 'dose'),
+        ('W4', 'typo'),
+      ]) {
+        await saveOn(
+          ps['a']!,
+          _amina,
+          shared('amended', words, signer: _amina, reason: reason),
+        );
+        await clean(ps['a']!, '$words up');
+        if (words == 'W2') await clean(ps['b']!, 'W2 to b');
+      }
+      await endsAs(ps, 'amended W4', listed: false);
+    });
+
+    test('withdrawn on the main server, amended on a phone meanwhile',
+        () async {
+      final ps = await signedEverywhere();
+      await withdrawOnMain();
+      await saveOn(
+        ps['a']!,
+        _amina,
+        shared('amended', 'W3', signer: _amina, reason: 'typo'),
+      );
+      await clean(ps['a']!, 'amendment up');
+      // The withdrawal stands, whichever was saved later; the amendment
+      // is kept.
+      await endsAs(ps, 'withdrawn W1', kept: ['amended W3']);
+    });
+
+    for (final first in ['a', 'c']) {
+      test(
+          'withdrawn by its signer on one phone, amended on another '
+          '(phone $first syncs first)', () async {
+        final ps = await signedEverywhere();
+        await saveOn(
+          ps['c']!,
+          _amina,
+          shared('amended', 'Wc', signer: _amina, reason: 'typo'),
+        );
+        await saveOn(
+          ps['a']!,
+          _amina,
+          shared(
+            'entered-in-error',
+            'W1',
+            signer: _amina,
+            reason: 'wrong patient',
+            status: 'entered-in-error',
+          ),
+        );
+        for (final n in first == 'a' ? ['a', 'c'] : ['c', 'a']) {
+          await clean(ps[n]!, 'phone $n');
+        }
+        await endsAs(ps, 'withdrawn W1', kept: ['amended Wc']);
+      });
+    }
+
+    for (final first in ['a', 'b']) {
+      for (final later in ['delete', 'signature']) {
+        test(
+            'a draft deleted on one phone and signed on another '
+            '(phone $first syncs first, the $later saved later)', () async {
+          final ps = await threePhones();
+          Future<void> sign() => saveOn(
+                ps['a']!,
+                _amina,
+                shared('final', 'W1', signer: _amina),
+              );
+          Future<void> delete() => deleteOn(ps['b']!, _okot);
+          if (later == 'delete') {
+            await sign();
+            await delete();
+          } else {
+            await delete();
+            await sign();
+          }
+          for (final n in first == 'a' ? ['a', 'b'] : ['b', 'a']) {
+            await clean(ps[n]!, 'phone $n');
+          }
+          // A signed note is never deleted: not as the record, and, once
+          // it stands signed, not for a moment in its history.
+          await endsAs(ps, 'final W1');
+          if (first == 'a') {
+            expect(await keptAbove(), isNot(contains('deleted')));
+          }
+        });
+      }
+    }
+
+    for (final first in ['a', 'b']) {
+      test(
+          'a draft withdrawn by one author and signed by the other '
+          '(phone $first syncs first)', () async {
+        final ps = await threePhones();
+        await saveOn(ps['a']!, _amina, shared('final', 'W1', signer: _amina));
+        await saveOn(
+          ps['b']!,
+          _okot,
+          shared(
+            'entered-in-error',
+            'W1',
+            reason: 'wrong patient',
+            status: 'entered-in-error',
+          ),
+        );
+        for (final n in first == 'a' ? ['a', 'b'] : ['b', 'a']) {
+          await clean(ps[n]!, 'phone $n');
+        }
+        // Okot never signed it: his withdrawal of the draft does not
+        // withdraw the note Amina signed. When it reached the main server
+        // first, the draft was withdrawn, and stays so.
+        await endsAs(
+          ps,
+          first == 'a' ? 'final W1' : 'withdrawn W1',
+          kept: ['final W1', 'withdrawn W1'],
+        );
+      });
+    }
+
+    group('a save that was never its sender\'s to make still waits', () {
+      // Akello, on a fourth phone, is not one of the note's authors.
+      Future<_Phone> akellos(Map<String, _Phone> ps) async {
+        final d = await newPhone([_akello]);
+        await enrol(d);
+        await staff(d, _akello);
+        await clean(d, 'setup d');
+        expect(await heldBy(d.db), isNotNull);
+        return d;
+      }
+
+      test('with nothing changed above', () async {
+        final ps = await threePhones();
+        final d = await akellos(ps);
+        await saveOn(d, _akello, shared('preliminary', 'Wd'));
+        final j = await syncNow(d);
+        expect(j.report.waiting.single, contains('only by its author'));
+        expect(await heldBy(mainServerDb), 'preliminary W1');
+        expect(await keptAbove(), isNot(contains('preliminary Wd')));
+      });
+
+      test('with the note signed above meanwhile', () async {
+        final ps = await threePhones();
+        final d = await akellos(ps);
+        await saveOn(d, _akello, shared('preliminary', 'Wd'));
+        await saveOn(ps['a']!, _amina, shared('final', 'W1', signer: _amina));
+        await clean(ps['a']!, 'signature up');
+        final j = await syncNow(d);
+        expect(j.report.waiting.single, contains('only by its author'));
+        expect(await heldBy(mainServerDb), 'final W1');
+        // Not kept in the note's history either: it was no save of the
+        // note's by anyone who could make one.
+        expect(await keptAbove(), isNot(contains('preliminary Wd')));
+      });
     });
   });
 }

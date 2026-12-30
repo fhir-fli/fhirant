@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:fhirant_server/src/sync/decide.dart';
 import 'package:fhirant_server/src/sync/record_times.dart';
 import 'package:fhirant_server/src/sync/sync_version.dart';
@@ -556,6 +558,228 @@ void main() {
       expect(times[2].deletedAt, 30);
       expect(times[3].fields, {'gender': 40, 'birthDate': 10});
       expect(changedTimes(times[0], times[1]), {'gender': 20});
+    });
+  });
+
+  group(
+      'a note is settled by how it stands before its save time '
+      '(Grey 2026-12-30)', () {
+    const reasonUrl =
+        'http://hl7.org/fhir/StructureDefinition/event-statusReason';
+    Map<String, dynamic> note(
+      String docStatus,
+      String words, {
+      String? signer = 'a',
+      String? reason,
+      List<String> authors = const ['a', 'b'],
+      String patient = 'p1',
+    }) =>
+        {
+          'resourceType': 'DocumentReference',
+          'id': 'n',
+          if (reason != null)
+            'extension': [
+              {
+                'url': reasonUrl,
+                'valueCodeableConcept': {'text': reason},
+              },
+            ],
+          'status':
+              docStatus == 'entered-in-error' ? 'entered-in-error' : 'current',
+          'docStatus': docStatus,
+          'subject': {'reference': 'Patient/$patient'},
+          'author': [
+            for (final a in authors) {'reference': 'Practitioner/$a'},
+          ],
+          if (signer != null)
+            'authenticator': {'reference': 'Practitioner/$signer'},
+          'content': [
+            {
+              'attachment': {
+                'contentType': 'text/plain',
+                'data': base64Encode(utf8.encode(words)),
+              },
+            },
+          ],
+        };
+    // [up] saved at [at] against [above] saved at 50, both changed since
+    // the lower side had the note: which one stands.
+    String stands(
+      Map<String, dynamic> above,
+      Map<String, dynamic> up, {
+      required int at,
+    }) {
+      final fields = {
+        for (final name in {...above.keys, ...up.keys})
+          if (!sameJson(above[name], up[name])) name,
+      };
+      final d = decide(
+        held(above, {for (final f in above.keys) f: 50}),
+        UpVersion(json: up, changed: {for (final f in fields) f: at}),
+        changedAbove: fields,
+      );
+      final kept = sameJson(d.after.json, up) ? 'sent' : 'held';
+      // What lost is written before what stands, or is what stood.
+      expect(d.clashes, isNotEmpty);
+      expect(d.writes.last.json, kept == 'sent' ? up : above);
+      return kept;
+    }
+
+    final draft = note('preliminary', 'D', signer: null);
+    final signed = note('final', 'S');
+    final withdrawn = note('entered-in-error', 'S', reason: 'wrong patient');
+
+    test('a signed note stands over a later draft, and a later signing', () {
+      expect(stands(signed, note('preliminary', 'D2', signer: null), at: 90),
+          'held');
+      expect(stands(signed, note('final', 'S2'), at: 90), 'held');
+    });
+
+    test('a signed note sent stands over a later draft held', () {
+      expect(stands(draft, signed, at: 10), 'sent');
+    });
+
+    test("its signer's amendment is settled by its save time", () {
+      final amended = note('amended', 'A', reason: 'typo');
+      expect(stands(signed, amended, at: 90), 'sent');
+      expect(stands(signed, amended, at: 10), 'held');
+    });
+
+    test('an amendment that is not of the note held loses, whatever its time',
+        () {
+      for (final other in [
+        note('amended', 'A', reason: 'typo', signer: 'b'),
+        note('amended', 'A', reason: 'typo', authors: ['a']),
+        note('amended', 'A', reason: 'typo', patient: 'p2'),
+        note('amended', 'A'),
+        {...note('amended', 'A', reason: 'typo'), 'status': 'superseded'},
+      ]) {
+        expect(stands(signed, other, at: 90), 'held', reason: '$other');
+      }
+    });
+
+    test('a withdrawn note stands over anything later', () {
+      for (final later in [
+        note('amended', 'A', reason: 'typo'),
+        note('entered-in-error', 'S', reason: 'wrong visit'),
+        note('preliminary', 'D2', signer: null),
+      ]) {
+        expect(stands(withdrawn, later, at: 90), 'held', reason: '$later');
+      }
+    });
+
+    test(
+        'a withdrawal stands over a later amendment, when it names the '
+        "note's signer", () {
+      final amended = note('amended', 'A', reason: 'typo');
+      expect(stands(amended, withdrawn, at: 10), 'sent');
+      expect(
+        stands(
+          amended,
+          note('entered-in-error', 'D', reason: 'x', signer: null),
+          at: 90,
+        ),
+        'held',
+      );
+      expect(
+        stands(
+          amended,
+          note('entered-in-error', 'S', reason: 'x', signer: 'b'),
+          at: 90,
+        ),
+        'held',
+      );
+    });
+
+    test('a withdrawn draft stands over a later draft', () {
+      expect(
+        stands(
+          draft,
+          note('entered-in-error', 'D', reason: 'x', signer: null),
+          at: 10,
+        ),
+        'sent',
+      );
+    });
+
+    test('tags and labels alone are settled by time, on a withdrawn note too',
+        () {
+      Map<String, dynamic> tagged(String code) => {
+            ...withdrawn,
+            'meta': {
+              'tag': [
+                {'code': code},
+              ],
+            },
+          };
+      Decision at(int t) => decide(
+            held(tagged('one'), {'meta': 50}),
+            UpVersion(json: tagged('two'), changed: {'meta': t}),
+            changedAbove: {'meta'},
+          );
+      expect(at(90).after.json, tagged('two'));
+      expect(at(10).after.json, tagged('one'));
+    });
+
+    test(
+        'with nothing changed above, the version sent is taken as any '
+        'record is (who may send it is asked where it is written)', () {
+      final d = decide(
+        held(signed, {'content': 50}),
+        UpVersion(
+          json: note('preliminary', 'D2', signer: null),
+          changed: {'content': 10},
+        ),
+        changedAbove: const {},
+      );
+      expect(d.after.json!['docStatus'], 'preliminary');
+    });
+
+    test(
+        'a delete loses to a signed or withdrawn note and is written '
+        'nowhere; to a draft it is settled by time', () {
+      Decision deleting(Map<String, dynamic> above, int at) => decide(
+            held(above, {'content': 50}),
+            UpVersion(json: null, changed: const {}, deletedAt: at),
+            changedAbove: {'content'},
+          );
+      for (final above in [signed, withdrawn]) {
+        final d = deleting(above, 90);
+        expect(d.writes, isEmpty);
+        expect(d.unfiled, isTrue);
+        expect(d.after.json, above);
+        expect(d.clashes.single.field, '(deleted)');
+        expect(d.clashes.single.keptFromBelow, isFalse);
+      }
+      final later = deleting(draft, 90);
+      expect(later.after.present, isFalse);
+      expect(later.unfiled, isFalse);
+      final earlier = deleting(draft, 10);
+      expect(earlier.after.json, draft);
+      expect(earlier.writes, hasLength(2));
+      expect(earlier.unfiled, isFalse);
+    });
+
+    test(
+        'a signed or withdrawn note stands over a later delete held; a '
+        'draft does not', () {
+      Decision over(Map<String, dynamic> up) => decide(
+            held(null, {'content': 5}, deletedAt: 50),
+            UpVersion(json: up, changed: {'content': 10}),
+            changedAbove: {'(deleted)'},
+          );
+      expect(over(signed).after.json, signed);
+      expect(over(withdrawn).after.json, withdrawn);
+      expect(over(draft).after.present, isFalse);
+    });
+
+    test('another record type is settled by time alone', () {
+      final d = decide(
+        held(order({'note': 'final'}), {'note': 50}),
+        UpVersion(json: order({'note': 'x'}), changed: {'note': 90}),
+        changedAbove: {'note'},
+      );
+      expect(d.after.json!['note'], 'x');
     });
   });
 }

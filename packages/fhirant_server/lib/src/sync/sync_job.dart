@@ -5,7 +5,7 @@ import 'dart:math';
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart'
-    show syncDownZoneKey;
+    show NoteJudge, syncDownZoneKey, syncNoteJudgeKey;
 import 'package:fhirant_server/src/services/storage_floor.dart';
 import 'package:fhirant_server/src/sync/clash_rows.dart';
 import 'package:fhirant_server/src/sync/clock_check.dart';
@@ -470,10 +470,17 @@ List<DownVersion> notHeldHere(
 /// the version here it replaces (null when this side does not hold it),
 /// and the versions to write here, oldest first: on a phone the newest
 /// alone; on a server each version above it does not hold yet.
+///
+/// [madeFrom]: for a note, the version here its first version that is no
+/// copy is a change to (request_authorization.dart [NoteJudge]): the one
+/// that last stood above ([SyncPair.stood]), not a version of this side's
+/// that lost there. Null when that is the version it replaces, or is not
+/// known.
 typedef _Down = ({
   DownRecord record,
   _Here? replaces,
   List<DownVersion> versions,
+  NoteJudge? madeFrom,
 });
 
 /// One sync of this server, the lower side, with the level above it, the
@@ -1116,9 +1123,24 @@ class Synchronizer {
         // ([_down]) still takes it, here or on the next run (measured: the
         // settled record never came).
         final remote = r.sentAs ?? pairs[b.key]?.remote;
-        await db.setSyncPair(peer, b.key, local: b.last, remote: remote);
-        pairs[b.key] =
-            (local: b.last, remote: remote, took: pairs[b.key]?.took);
+        // What was sent stands above when the level above kept it as its
+        // current version; when another save stands there, the version
+        // that last stood stays ([SyncPair.stood]).
+        final stood =
+            r.versionId != null && r.versionId == r.sentAs ? b.last : null;
+        await db.setSyncPair(
+          peer,
+          b.key,
+          local: b.last,
+          remote: remote,
+          stood: stood,
+        );
+        pairs[b.key] = (
+          local: b.last,
+          remote: remote,
+          took: pairs[b.key]?.took,
+          stood: stood ?? pairs[b.key]?.stood,
+        );
         through.add(b.key);
       }
       await db.clearSyncRefused(peer, through.toList());
@@ -1308,7 +1330,42 @@ class Synchronizer {
         already.add((key: key, current: current, rec: rec));
         continue;
       }
-      writes.add((record: rec, replaces: current, versions: toWrite));
+      // A note whose version here lost above is changed from the version
+      // that last stood there.
+      NoteJudge? madeFrom;
+      final stood = pair?.stood;
+      if (key.startsWith('DocumentReference/') &&
+          stood != null &&
+          current != null &&
+          stood != current.versionId) {
+        try {
+          final here =
+              versionsHere.isEmpty ? await local.history(key) : versionsHere;
+          final at = here.indexWhere((v) => v.versionId == stood);
+          if (at >= 0) madeFrom = NoteJudge.madeFrom(here[at].json);
+        } on SyncFailure catch (e) {
+          report.failures.add('$key: read here: $e');
+          _touched.add(key);
+          continue;
+        }
+      }
+      // A server takes a note's history, and a version kept above as
+      // history only may come before the first that is not: that one is a
+      // change to the version held here now, not to the copy before it.
+      if (madeFrom == null &&
+          upAs == null &&
+          key.startsWith('DocumentReference/') &&
+          versionsHere.isNotEmpty) {
+        madeFrom = NoteJudge.madeFrom(versionsHere.last.json);
+      }
+      writes.add(
+        (
+          record: rec,
+          replaces: current,
+          versions: toWrite,
+          madeFrom: madeFrom,
+        ),
+      );
     }
     // One commit for them all (measured 2026-12-15: two writes each,
     // outside a transaction, for 501 records).
@@ -1320,6 +1377,7 @@ class Synchronizer {
           local: a.current?.versionId,
           remote: a.rec.versionId,
           took: upAs == null ? a.rec.versionId : null,
+          stood: a.current?.versionId,
         );
       }
     });
@@ -1407,9 +1465,27 @@ class Synchronizer {
     // The deletes written over a record read as deleted
     // (syncTombstoneOverDeleteKey).
     final overDeleted = <int>{};
+    // How each note's entry is asked about (syncNoteJudgeKey), by entry
+    // index: a version kept above as history only, not at all; the first
+    // of the others as a change to the version that last stood above,
+    // each later one as a change to the one before it.
+    final judges = <int, NoteJudge>{};
     for (final w in writes) {
       final at = entries.length;
       final vs = w.versions;
+      if (w.record.key.startsWith('DocumentReference/')) {
+        var from = w.madeFrom;
+        for (final (i, v) in vs.indexed) {
+          // historyEntries lists them newest first.
+          final entry = at + vs.length - 1 - i;
+          if (v.json == null ? v.sentCopy : isSentCopy(v.json)) {
+            judges[entry] = const NoteJudge.unjudged();
+            continue;
+          }
+          if (from != null) judges[entry] = from;
+          from = NoteJudge.madeFrom(v.json);
+        }
+      }
       var present = w.replaces != null && !w.replaces!.deleted;
       for (final (i, v) in vs.indexed) {
         if (v.json == null && !present) overDeleted.add(at + vs.length - 1 - i);
@@ -1471,6 +1547,7 @@ class Synchronizer {
           local: versionIds[key],
           remote: w.record.versionId,
           took: upAs == null ? w.record.versionId : null,
+          stood: versionIds[key],
         );
       }
     }
@@ -1488,6 +1565,7 @@ class Synchronizer {
             syncWrittenHookKey: keepPairs,
             syncTombstoneMetaKey: tombstones,
             if (upAs == null) syncTombstoneOverDeleteKey: overDeleted,
+            if (judges.isNotEmpty) syncNoteJudgeKey: judges,
           },
         ),
         zoneValues: {syncDownZoneKey: true},

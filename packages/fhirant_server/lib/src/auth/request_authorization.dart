@@ -1085,6 +1085,103 @@ const Symbol syncDownZoneKey = #fhirant.syncDown;
 
 bool get _writingSyncDown => Zone.current[syncDownZoneKey] == true;
 
+/// How one write of a note by a sync is asked about (Grey 2026-12-30). A
+/// sync settles two saves of one note made apart (sync/decide.dart) and
+/// writes the one that lost into the history, then the one that stands
+/// again. Asked as changes to whatever was current, those writes were
+/// refused, and the phone that sent the second save was refused at every
+/// sync after (measured 2026-12-30: 18 of 23 runs). So:
+/// - a version someone saved is asked about as a change to the version it
+///   was made from ([base]; null: from nothing), which is what its writer
+///   saw and was allowed or not allowed to change;
+/// - a write that is no one's save now is not asked about ([unjudged]):
+///   what stood written again after a version that lost, or a version a
+///   server below kept as history only and asked about there.
+/// The sync puts one for each such Bundle entry on the request's context
+/// ([syncNoteJudgeKey]), which only a request made in process carries;
+/// the Bundle handler sets it as a zone value ([noteJudgeZoneKey]) around
+/// that entry.
+class NoteJudge {
+  /// For a version saved as a change to [base].
+  const NoteJudge.madeFrom(this.base) : unjudged = false;
+
+  /// For a write that is no one's save now.
+  const NoteJudge.unjudged()
+      : base = null,
+        unjudged = true;
+
+  /// The version the write was made from; null for none.
+  final Map<String, dynamic>? base;
+
+  /// Whether the write is not asked about.
+  final bool unjudged;
+}
+
+/// The request context key of a sync's [NoteJudge]s
+/// (`Map<int, NoteJudge>`, by entry index), beside its
+/// `syncWrittenHookKey`, without which it is not read.
+const syncNoteJudgeKey = 'fhirant.sync.noteJudges';
+
+/// The zone value holding the [NoteJudge] of the Bundle entry being
+/// written. A zone value, so no request can carry it.
+const Symbol noteJudgeZoneKey = #fhirant.noteJudge;
+
+/// The [NoteJudge] of the entry being written, when a sync gave one.
+NoteJudge? get _noteJudge => switch (Zone.current[noteJudgeZoneKey]) {
+      final NoteJudge judge => judge,
+      _ => null,
+    };
+
+/// [json] as a note; null for none, or one that does not read as one.
+fhir.DocumentReference? _noteOf(Map<String, dynamic>? json) {
+  if (json == null) return null;
+  try {
+    return fhir.DocumentReference.fromJson(json);
+  } on Object {
+    return null;
+  }
+}
+
+/// Why a sync may not write [note] here as it came down from the level
+/// above, where [before] last stood as that level held it; or null. The
+/// level above asked who wrote each version and how each changed the one
+/// before it, and settled the saves made apart (sync/decide.dart). A
+/// phone takes only the newest version, and a level above may itself be
+/// overruled by the one above it, so a version that stood here can be
+/// replaced by one that is no change to it (measured 2026-12-30: a phone
+/// that missed an amendment was refused the withdrawal after it; review
+/// 2026-12-30: a note signed at the ground server and signed otherwise on
+/// the cloud comes down final over final). What is asked here is what
+/// holds through all of that:
+/// - the shape every note has here ([_noteShapeRefusal]), an amended or
+///   withdrawn one with a reason;
+/// - a note that stood signed or withdrawn here does not come down a
+///   draft (sync/decide.dart: nothing unsigned stands over one), nor
+///   deleted ([deleteRefusal]).
+/// An administrator may point a sync at any server (review 2026-12-28),
+/// so this is asked of every level above.
+String? _downRefusal(
+  fhir.DocumentReference? before,
+  fhir.DocumentReference note,
+) {
+  final shape = _noteShapeRefusal(note);
+  if (shape != null) return shape;
+  if (before != null && _sameApartFromLabels(before, note)) return null;
+  final retracting = _isRetracted(note);
+  if ((retracting || note.docStatus?.valueString == 'amended') &&
+      _noteReason(note) == null) {
+    return 'An amended note, or one marked entered in error, says why '
+        '($noteReasonUrl, one).';
+  }
+  if (before != null &&
+      (_isSigned(before) || _isRetracted(before)) &&
+      !_isSigned(note) &&
+      !retracting) {
+    return 'A signed note does not become a draft again.';
+  }
+  return null;
+}
+
 /// Why [principal] may not store [note], or null (Grey 2026-12-28: notes
 /// are changed only by the person who wrote them). Sources read
 /// 2026-12-28: AHIMA, Amendments in the Electronic Health Record Toolkit
@@ -1156,7 +1253,16 @@ Future<String?> _noteRefusal(
   final live = creating || id == null
       ? null
       : await db.getResource(fhir.R4ResourceType.DocumentReference, id);
-  final before = live is fhir.DocumentReference ? live : null;
+  // A sync's write: not asked about, or asked about as a change to the
+  // version it was made from ([NoteJudge]).
+  final judge = _noteJudge;
+  if (judge != null && judge.unjudged) return null;
+  final before = judge != null
+      ? _noteOf(judge.base)
+      : live is fhir.DocumentReference
+          ? live
+          : null;
+  if (_writingSyncDown) return _downRefusal(before, note);
 
   // [held]: the references of a note held already, or of another note
   // than the one being written ([_isOwnPractitionerRef]).
@@ -1194,10 +1300,13 @@ Future<String?> _noteRefusal(
     final versions = noteId == null
         ? const <HistoryEntry>[]
         : await db.getHistory(fhir.R4ResourceType.DocumentReference, noteId);
+    // Not a version kept as history only (fhirant_db `localSentCopyUrl`):
+    // a save that lost to this note was never the note (review
+    // 2026-12-30).
     final earlier = [
       for (final v in versions)
         if (v.resource case final fhir.DocumentReference r
-            when !_isRetracted(r))
+            when !_isRetracted(r) && !isSentCopy(r.toJson()))
           r,
     ];
     final wasSigned =
@@ -1336,6 +1445,8 @@ Future<String?> _noteRefusal(
       )) {
         final was = v.resource;
         if (was is! fhir.DocumentReference) continue;
+        // As it stood, not a save that lost to it (review 2026-12-30).
+        if (isSentCopy(was.toJson())) continue;
         if (!await anyOwn([...?was.author], held: true)) {
           return 'The id of a deleted draft note is used again only by '
               "that draft's author.";
@@ -1443,13 +1554,7 @@ Future<String?> _noteRefusal(
     return 'An amended note keeps its signer and its authors; who amended '
         'it is kept with the version.';
   }
-  // The whole subject, not its reference alone: a subject given by
-  // identifier moved a note to another patient (review 2026-12-28). The
-  // visit and the patient details recorded with it stay too.
-  if (_jsonOf(note.subject) != _jsonOf(before.subject) ||
-      _jsonOf(note.context?.sourcePatientInfo) !=
-          _jsonOf(before.context?.sourcePatientInfo) ||
-      _encountersKey(note) != _encountersKey(before)) {
+  if (!_sameSubjectAndVisit(before, note)) {
     return 'An amended note stays about the same patient and visit; a note '
         'on the wrong patient is marked entered in error and written '
         'again.';
@@ -1477,13 +1582,20 @@ Future<String?> deleteRefusal(
   FhirAntDb db,
 ) async {
   if (principal == null || type != 'DocumentReference') return null;
-  final held = await db.getResource(fhir.R4ResourceType.DocumentReference, id);
-  if (held is! fhir.DocumentReference) return null;
+  final live = await db.getResource(fhir.R4ResourceType.DocumentReference, id);
+  if (live is! fhir.DocumentReference) return null;
+  const never = 'A signed note is never deleted; its signer marks it '
+      'entered in error instead.';
   // By anyone, a copy of another server's included: none deletes one.
-  if (_isSigned(held) || _isRetracted(held)) {
-    return 'A signed note is never deleted; its signer marks it entered in '
-        'error instead.';
-  }
+  if (_isSigned(live) || _isRetracted(live)) return never;
+  // A sync's write ([NoteJudge]): what stood deleted, written again after
+  // a version that lost, is no one's delete now; a delete someone saved
+  // is asked about as a delete of the version it was made from.
+  final judge = _noteJudge;
+  if (judge != null && judge.unjudged) return null;
+  final held = judge == null ? live : _noteOf(judge.base);
+  if (held == null) return null;
+  if (_isSigned(held) || _isRetracted(held)) return never;
   if (_relaysRecords(principal) ||
       _writingSyncDown ||
       principal.authenticationOff) {
@@ -1620,6 +1732,61 @@ Future<bool> restoreTombstoneAllowed(
   final held = await db.getResource(fhir.R4ResourceType.DocumentReference, id);
   return held is! fhir.DocumentReference;
 }
+
+/// How [json] stands, for a sync settling two saves of one note
+/// (sync/decide.dart): 2 a note withdrawn (status or docStatus
+/// entered-in-error, [_isRetracted]), 1 a signed one (docStatus final or
+/// amended, [_isSigned]), 0 a draft, a delete, or no note at all.
+int noteStanding(Map<String, dynamic>? json) {
+  if (json == null || json['resourceType'] != 'DocumentReference') return 0;
+  if (json['status'] == 'entered-in-error' ||
+      json['docStatus'] == 'entered-in-error') {
+    return 2;
+  }
+  return json['docStatus'] == 'final' || json['docStatus'] == 'amended' ? 1 : 0;
+}
+
+/// Whether [note] names the signer [held] names, the same way
+/// ([_signerKey]), and [held] names one.
+bool noteSameSigner(Map<String, dynamic> held, Map<String, dynamic> note) {
+  try {
+    final a = fhir.DocumentReference.fromJson(held);
+    final b = fhir.DocumentReference.fromJson(note);
+    return a.authenticator != null && _signerKey(a) == _signerKey(b);
+  } on Object {
+    return false;
+  }
+}
+
+/// Whether [note] has the shape of an amendment of the signed note
+/// [held], as [_noteRefusal] asks it of one: docStatus amended, status
+/// current, the same signer, authors, patient and visit, and a reason.
+/// Not that the reason differs from [held]'s: that is asked of the
+/// version the amendment was made from, which its writer saw.
+bool noteAmends(Map<String, dynamic> held, Map<String, dynamic> note) {
+  try {
+    final a = fhir.DocumentReference.fromJson(held);
+    final b = fhir.DocumentReference.fromJson(note);
+    return b.docStatus?.valueString == 'amended' &&
+        b.status.valueString == 'current' &&
+        a.authenticator != null &&
+        _signerKey(a) == _signerKey(b) &&
+        _authorsKey(a) == _authorsKey(b) &&
+        _sameSubjectAndVisit(a, b) &&
+        _noteReason(b) != null;
+  } on Object {
+    return false;
+  }
+}
+
+/// The whole subject, not its reference alone: a subject given by
+/// identifier moved a note to another patient (review 2026-12-28). The
+/// visit and the patient details recorded with it too.
+bool _sameSubjectAndVisit(fhir.DocumentReference a, fhir.DocumentReference b) =>
+    _jsonOf(a.subject) == _jsonOf(b.subject) &&
+    _jsonOf(a.context?.sourcePatientInfo) ==
+        _jsonOf(b.context?.sourcePatientInfo) &&
+    _encountersKey(a) == _encountersKey(b);
 
 bool _isSigned(fhir.DocumentReference d) {
   final s = d.docStatus?.valueString;

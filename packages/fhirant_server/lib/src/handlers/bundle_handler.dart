@@ -1214,7 +1214,53 @@ Future<void> _requireBodyInCompartment(
   );
 }
 
+/// [_processEntry], with how a sync's own write of a note is asked about
+/// ([NoteJudge]) set around it: read only beside the sync's written hook,
+/// which a request from the network cannot carry.
 Future<_BundleOperation?> _processBundleEntry(
+  fhir.BundleEntry entry,
+  FhirAntDb dbInterface,
+  String baseUrl,
+  int entryIndex,
+  Map<String, String> urnMap,
+  SubscriptionService subscriptions,
+  Principal? principal, {
+  required String handling,
+  String? assignedId,
+  bool transaction = false,
+  FileScanner? fileScanner,
+  _HeldCreates? held,
+  Map<String, Object> context = const {},
+  BundledRecords bundled = BundledRecords.none,
+}) {
+  Future<_BundleOperation?> run() => _processEntry(
+        entry,
+        dbInterface,
+        baseUrl,
+        entryIndex,
+        urnMap,
+        subscriptions,
+        principal,
+        handling: handling,
+        assignedId: assignedId,
+        transaction: transaction,
+        fileScanner: fileScanner,
+        held: held,
+        context: context,
+        bundled: bundled,
+      );
+  final judge = switch (context[syncNoteJudgeKey]) {
+    final Map<int, NoteJudge> judges
+        when context[syncWrittenHookKey] is SyncWrittenHook =>
+      judges[entryIndex],
+    _ => null,
+  };
+  return judge == null
+      ? run()
+      : runZoned(run, zoneValues: {noteJudgeZoneKey: judge});
+}
+
+Future<_BundleOperation?> _processEntry(
   fhir.BundleEntry entry,
   FhirAntDb dbInterface,
   String baseUrl,
