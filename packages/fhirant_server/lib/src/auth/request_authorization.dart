@@ -1109,6 +1109,7 @@ class NoteJudge {
   /// version as their base, and signed it).
   const NoteJudge.madeFrom(this.base, {this.standsOver})
       : unjudged = false,
+        fromServer = false,
         relayed = false;
 
   /// For the note as a server that keeps the rule itself leaves it, in
@@ -1120,10 +1121,12 @@ class NoteJudge {
   const NoteJudge.relayed(this.base)
       : unjudged = false,
         relayed = true,
+        fromServer = true,
         standsOver = null;
 
   /// For a write that is no one's save now: history, or what stood.
-  const NoteJudge.unjudged()
+  /// [fromServer]: one of another server's versions, sent up to this one.
+  const NoteJudge.unjudged({this.fromServer = false})
       : base = null,
         standsOver = null,
         relayed = false,
@@ -1138,6 +1141,13 @@ class NoteJudge {
 
   /// Whether the write is another server's, asked only what a copy is.
   final bool relayed;
+
+  /// Whether this is how a server's version is asked about: honoured
+  /// only for a caller that keeps records and passes them on
+  /// ([_relaysRecords]); any other caller's write is asked about as a
+  /// request of its own (review 2026-12-30: an app registered to send
+  /// the access log, with a note scope, replaced a signed note).
+  final bool fromServer;
 
   /// Whether the write is not asked about.
   final bool unjudged;
@@ -1166,6 +1176,48 @@ fhir.DocumentReference? _noteOf(Map<String, dynamic>? json) {
   } on Object {
     return null;
   }
+}
+
+/// The judge this write was given, when [principal] is one it is honoured
+/// for ([NoteJudge.fromServer]).
+NoteJudge? _noteJudgeFor(Principal principal) {
+  final judge = _noteJudge;
+  if (judge == null || !judge.fromServer || _relaysRecords(principal)) {
+    return judge;
+  }
+  return null;
+}
+
+/// Why a server that keeps records may not leave [note] here in place of
+/// [before], the note held before its versions were written; or null.
+/// What a copy is asked ([_downRefusal]), and, since what was held here
+/// is the note as it stood (no version of this server's own that lost):
+/// a signed note stays its signer's, about the same patient and visit,
+/// amended or marked entered in error; a note marked entered in error
+/// changes in its labels only (review 2026-12-30: a ground server's
+/// upload made a withdrawn note on the cloud signed again).
+String? _relayedRefusal(
+  fhir.DocumentReference? before,
+  fhir.DocumentReference note,
+) {
+  final down = _downRefusal(before, note);
+  if (down != null || before == null) return down;
+  if (_isRetracted(before)) {
+    return _sameApartFromLabels(before, note)
+        ? null
+        : 'A note marked entered in error is not changed again.';
+  }
+  if (_isSigned(before) && !_isRetracted(note)) {
+    if (_sameApartFromLabels(before, note)) return null;
+    if (note.docStatus?.valueString != 'amended' ||
+        _signerKey(note) != _signerKey(before) ||
+        _authorsKey(note) != _authorsKey(before) ||
+        !_sameSubjectAndVisit(before, note)) {
+      return 'A signed note is amended by its signer, or marked entered '
+          'in error.';
+    }
+  }
+  return null;
 }
 
 /// Why a sync may not write [note] here as it came down from the level
@@ -1284,16 +1336,28 @@ Future<String?> _noteRefusal(
       : await db.getResource(fhir.R4ResourceType.DocumentReference, id);
   // A sync's write: not asked about, or asked about as a change to the
   // version it was made from ([NoteJudge]).
-  final judge = _noteJudge;
+  final judge = _noteJudgeFor(principal);
   if (judge != null && judge.unjudged) return null;
-  final before = judge != null
+  final madeFrom = judge != null
       ? _noteOf(judge.base)
       : live is fhir.DocumentReference
           ? live
           : null;
-  if (_writingSyncDown || (judge != null && judge.relayed)) {
-    return _downRefusal(before, note);
-  }
+  if (judge != null && judge.relayed) return _relayedRefusal(madeFrom, note);
+  if (_writingSyncDown) return _downRefusal(madeFrom, note);
+  // A sync's version that is to stand over a signed note held here, and
+  // was not made from a signed note (made from the draft, or sent with
+  // nothing it was made from), is asked about as a change to the note as
+  // it stands: an amendment or a withdrawal of that note, by its signer,
+  // with a reason of its own (review 2026-12-30: sent with no base, an
+  // amendment gave the reason the note gave already, and a withdrawal put
+  // other words on it).
+  final standing = _noteOf(judge?.standsOver);
+  final before = standing != null &&
+          _isSigned(standing) &&
+          (madeFrom == null || !_isSigned(madeFrom))
+      ? standing
+      : madeFrom;
 
   // [held]: the references of a note held already, or of another note
   // than the one being written ([_isOwnPractitionerRef]).
@@ -1472,31 +1536,43 @@ Future<String?> _noteRefusal(
     }
   }
 
+  // The id of a deleted draft is taken again only by that draft's
+  // author: the new note sits on top of the draft's versions in its
+  // history (review 2026-12-28).
+  Future<String?> deletedDraftRefusal() async {
+    if (creating || id == null) return null;
+    for (final v in await db.getHistory(
+      fhir.R4ResourceType.DocumentReference,
+      id,
+    )) {
+      final was = v.resource;
+      if (was is! fhir.DocumentReference) continue;
+      // As it stood, not a save that lost to it (review 2026-12-30).
+      if (isSentCopy(was.toJson())) continue;
+      if (!await anyOwn([...?was.author], held: true)) {
+        return 'The id of a deleted draft note is used again only by '
+            "that draft's author.";
+      }
+      break;
+    }
+    return null;
+  }
+
+  // A sync's version made from a version of a note deleted here since
+  // (review 2026-12-30: an author taken off a draft, then deleted, signed
+  // it from the version that still named him).
+  if (before != null && judge != null && live == null && !copied) {
+    final taken = await deletedDraftRefusal();
+    if (taken != null) return taken;
+  }
   if (before == null) {
     if (reasonMissing) {
       return 'An amended note, or one marked entered in error, says why,'
           '$reason';
     }
     if (copied) return null;
-    // The id of a deleted draft is taken again only by that draft's
-    // author: the new note sits on top of the draft's versions in its
-    // history (review 2026-12-28).
-    if (!creating && id != null) {
-      for (final v in await db.getHistory(
-        fhir.R4ResourceType.DocumentReference,
-        id,
-      )) {
-        final was = v.resource;
-        if (was is! fhir.DocumentReference) continue;
-        // As it stood, not a save that lost to it (review 2026-12-30).
-        if (isSentCopy(was.toJson())) continue;
-        if (!await anyOwn([...?was.author], held: true)) {
-          return 'The id of a deleted draft note is used again only by '
-              "that draft's author.";
-        }
-        break;
-      }
-    }
+    final taken = await deletedDraftRefusal();
+    if (taken != null) return taken;
     // An administrator too: another person's note comes in by a sync or
     // a restore, never written in their name by someone else (review
     // 2026-12-28: an administrator made a new signed note naming any
@@ -1625,16 +1701,23 @@ Future<String?> deleteRefusal(
   FhirAntDb db,
 ) async {
   if (principal == null || type != 'DocumentReference') return null;
-  final live = await db.getResource(fhir.R4ResourceType.DocumentReference, id);
-  if (live is! fhir.DocumentReference) return null;
   const never = 'A signed note is never deleted; its signer marks it '
       'entered in error instead.';
+  final judge = _noteJudgeFor(principal);
+  // The last of a sync's versions of a note that stood signed before
+  // them, whatever they left it as (review 2026-12-30: two deletes sent
+  // together, the first as history, left a signed note deleted).
+  if (judge != null && !judge.unjudged) {
+    final from = _noteOf(judge.base);
+    if (from != null && (_isSigned(from) || _isRetracted(from))) return never;
+  }
+  final live = await db.getResource(fhir.R4ResourceType.DocumentReference, id);
+  if (live is! fhir.DocumentReference) return null;
   // A sync's write ([NoteJudge]): a delete in the history of a note, or
   // what stood deleted written again after a version that lost, is no
   // one's delete now (review 2026-12-30: the cloud's own delete, which a
   // signed note had beaten there, came down in its history and was
   // refused at the ground server for good).
-  final judge = _noteJudge;
   if (judge != null && judge.unjudged) return null;
   // By anyone, a copy of another server's included: none deletes one.
   if (_isSigned(live) || _isRetracted(live)) return never;
@@ -1797,6 +1880,32 @@ int noteStanding(Map<String, dynamic>? json) {
     return 2;
   }
   return json['docStatus'] == 'final' || json['docStatus'] == 'amended' ? 1 : 0;
+}
+
+/// [held], a signed note, marked entered in error as [withdrawal] marks
+/// its own: [held] with the status, docStatus and reason
+/// ([noteReasonUrl]) of [withdrawal].
+Map<String, dynamic> noteWithdrawnAs(
+  Map<String, dynamic> held,
+  Map<String, dynamic> withdrawal,
+) {
+  List<Object?> extensions(Map<String, dynamic> json, {required bool reason}) =>
+      [
+        if (json['extension'] case final List<Object?> all)
+          for (final e in all)
+            if ((e is Map && e['url'] == noteReasonUrl) == reason) e,
+      ];
+  final extension = [
+    ...extensions(withdrawal, reason: true),
+    ...extensions(held, reason: false),
+  ];
+  return {
+    for (final e in held.entries)
+      if (e.key != 'extension') e.key: e.value,
+    if (extension.isNotEmpty) 'extension': extension,
+    'status': withdrawal['status'],
+    'docStatus': withdrawal['docStatus'],
+  };
 }
 
 /// Whether [note] names the signer [held] names, the same way

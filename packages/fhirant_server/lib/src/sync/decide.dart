@@ -15,7 +15,7 @@
 library;
 
 import 'package:fhirant_server/src/auth/request_authorization.dart'
-    show noteAmends, noteSameSigner, noteStanding;
+    show noteAmends, noteSameSigner, noteStanding, noteWithdrawnAs;
 import 'package:fhirant_server/src/sync/record_times.dart';
 
 /// The resource types decided field by field: records whose fields stand
@@ -456,6 +456,29 @@ Decision decide(Held held, UpVersion up, {Set<String>? changedAbove}) {
   if (!fieldByFieldTypes.contains(type)) {
     final wins = nothingAbove ||
         (_noteWins(current, upJson) ?? up.latest > held.times.latest);
+    // A withdrawal taken over a signed note it was not made from
+    // withdraws the note as it stands: its words, authors and patient
+    // stay, and the status, docStatus and reason come from below (the
+    // rule where it is written: "its words stay as signed"; review
+    // 2026-12-30: sent with no base, a withdrawal put other words and
+    // another patient on a signed note).
+    if (wins &&
+        !nothingAbove &&
+        noteStanding(current) == 1 &&
+        noteStanding(upJson) == 2) {
+      final merged = noteWithdrawnAs(current, upJson);
+      if (!sameContent(merged, upJson)) {
+        final times = _overlay(held.times, up, upJson);
+        return Decision(
+          [(json: merged, times: times)],
+          Held(merged, times, exists: true),
+          clashes: [
+            ..._differing(current, merged, true, up, held.times),
+            ..._differing(merged, upJson, false, up, held.times),
+          ],
+        );
+      }
+    }
     if (wins) {
       final times = _overlay(held.times, up, upJson);
       if (sameContent(upJson, current)) {

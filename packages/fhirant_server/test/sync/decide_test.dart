@@ -672,7 +672,32 @@ void main() {
         'a withdrawal stands over a later amendment, when it names the '
         "note's signer", () {
       final amended = note('amended', 'A', reason: 'typo');
-      expect(stands(amended, withdrawn, at: 10), 'sent');
+      // It withdraws the note as it stands: the amended words, with the
+      // status and the reason of the withdrawal; the withdrawal as sent
+      // is not what is written.
+      final d = decide(
+        held(amended, {'content': 50, 'docStatus': 50, 'extension': 50}),
+        UpVersion(
+          json: withdrawn,
+          changed: {'status': 10, 'docStatus': 10, 'extension': 10},
+        ),
+        changedAbove: {'content', 'docStatus', 'extension'},
+      );
+      expect(d.writes, hasLength(1));
+      expect(
+        sameJson(d.after.json, {
+          ...amended,
+          'status': 'entered-in-error',
+          'docStatus': 'entered-in-error',
+          'extension': withdrawn['extension'],
+        }),
+        isTrue,
+        reason: '${d.after.json}',
+      );
+      expect(
+        {for (final c in d.clashes) (c.field, c.keptFromBelow)},
+        containsAll([('docStatus', true), ('extension', true)]),
+      );
       expect(
         stands(
           amended,
@@ -786,13 +811,39 @@ void main() {
       expect(over(draft).after.present, isFalse);
     });
 
-    test('another record type is settled by time alone', () {
+    test(
+        'another record type is settled by time alone, whatever its '
+        'docStatus says', () {
+      // A Composition has a status too; none of this is asked of it.
+      Map<String, dynamic> other(String status, String title) => {
+            'resourceType': 'Composition',
+            'id': 'c',
+            'status': status,
+            'docStatus': status,
+            'title': title,
+          };
+      Decision at(Map<String, dynamic> above, Map<String, dynamic> up, int t) =>
+          decide(
+            held(above, {'status': 50, 'title': 50}),
+            UpVersion(json: up, changed: {'status': t, 'title': t}),
+            changedAbove: {'status', 'title'},
+          );
+      final signedOne = other('final', 'S');
+      final draftOne = other('preliminary', 'D');
+      final gone = other('entered-in-error', 'E');
+      // A later draft over a signed one, and over a withdrawn one.
+      expect(at(signedOne, draftOne, 90).after.json, draftOne);
+      expect(at(gone, draftOne, 90).after.json, draftOne);
+      // An earlier signed one under a draft.
+      expect(at(draftOne, signedOne, 10).after.json, draftOne);
+      // A later delete over a signed one is written.
       final d = decide(
-        held(order({'note': 'final'}), {'note': 50}),
-        UpVersion(json: order({'note': 'x'}), changed: {'note': 90}),
-        changedAbove: {'note'},
+        held(signedOne, {'status': 50}),
+        const UpVersion(json: null, changed: {}, deletedAt: 90),
+        changedAbove: {'status'},
       );
-      expect(d.after.json!['note'], 'x');
+      expect(d.unfiled, isFalse);
+      expect(d.after.present, isFalse);
     });
   });
 }

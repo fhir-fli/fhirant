@@ -942,7 +942,13 @@ _Plan _plan(
         !isNote
             ? null
             : w != own
-                ? const NoteJudge.unjudged()
+                // What stood, written again; or the note held with the
+                // sender's withdrawal put on it (decide.dart), which is
+                // the sender's withdrawal of that note.
+                ? (w == dWrites.length - 1 &&
+                        !sameContent(dWrites[w].json, before.json)
+                    ? NoteJudge.madeFrom(before.json, standsOver: before.json)
+                    : const NoteJudge.unjudged())
                 // A base that is no version here: as a change to what
                 // was held before it. One that is to stand is its
                 // sender's to write over what is held, too.
@@ -1046,7 +1052,7 @@ _Plan _plan(
   // copy is, against the note held before ([NoteJudge.relayed]).
   if (isNote && stampsTrusted) {
     for (var w = 0; w < judges.length; w++) {
-      judges[w] = const NoteJudge.unjudged();
+      judges[w] = const NoteJudge.unjudged(fromServer: true);
     }
     if (judges.isNotEmpty && !sameJson(writes.last.json, heldAtFirst.json)) {
       judges.last = NoteJudge.relayed(heldAtFirst.json);

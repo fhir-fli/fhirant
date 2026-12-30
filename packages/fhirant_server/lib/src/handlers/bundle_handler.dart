@@ -1882,6 +1882,17 @@ Future<_BundleOperation?> _processEntry(
           context[syncTombstoneOverDeleteKey] is Set<int> &&
           (context[syncTombstoneOverDeleteKey]! as Set<int>)
               .contains(entryIndex)) {
+        // A second delete is a delete too: of the note that stood before
+        // the sync's versions (request_authorization.dart NoteJudge).
+        final overRefused = await deleteRefusal(
+          principal,
+          resourceType,
+          resourceId,
+          dbInterface,
+        );
+        if (overRefused != null) {
+          throw await _refusalOf(forbidden(overRefused), entryIndex);
+        }
         final over = await dbInterface.addTombstoneOverDelete(
           resourceTypeEnum,
           resourceId,

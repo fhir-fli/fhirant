@@ -15,8 +15,10 @@ import 'package:fhirant_server/src/auth/request_authorization.dart'
     show noteReasonUrl;
 import 'package:fhirant_server/src/fhirant_server.dart';
 import 'package:fhirant_server/src/sync/audit_forwarder.dart';
+import 'package:fhirant_server/src/sync/decide.dart' show UpVersion;
 import 'package:fhirant_server/src/sync/main_server_sync.dart';
 import 'package:fhirant_server/src/sync/sync_job.dart';
+import 'package:fhirant_server/src/sync/sync_wire.dart';
 import 'package:http/http.dart' as http;
 import 'package:test/test.dart';
 
@@ -116,6 +118,7 @@ void main() {
     FhirAntDb lower,
     String name, {
     List<String> scopes = const [auditForwardScope, deviceRecordsScope],
+    bool device = true,
   }) async {
     final identity = await DeviceIdentity.load(lower);
     final client = AuditForwarder.pinnedClient(certificate);
@@ -132,7 +135,7 @@ void main() {
           'name': name,
           'jwks': identity.publicJwks,
           'system_scopes': scopes,
-          'device': true,
+          'device': device,
           'audit_forwarder': true,
         }),
       );
@@ -568,5 +571,244 @@ void main() {
       'current/final reason= copy=false words="W1"',
     );
     expect(await keptOn(groundDb), hasLength(1));
+  });
+
+  // Review 2026-12-30 (the second), each measured on acb99af as taken by
+  // the level that should have refused it. A level that keeps the rule
+  // does none of these; the level beside it refuses one that does.
+  const other = '6f1c2c1e-0f0a-4c3b-9d0e-222222222222';
+  final withdrawn = note(
+    'entered-in-error',
+    'W1',
+    reason: 'wrong patient',
+    status: 'entered-in-error',
+  );
+  const signedW1 = 'current/final reason= copy=false words="W1"';
+
+  group('a ground server that sends up what no rule allows', () {
+    Future<void> refusedAbove(String why) async {
+      await syncGround();
+      final refused = await groundDb.syncRefused(cloudBase);
+      expect(refused, hasLength(1));
+      expect(refused.single.answer, contains(why));
+    }
+
+    test('a note withdrawn on the cloud is not signed again from below',
+        () async {
+      await save(groundDb, note('final', 'W1'));
+      expect(await syncGround(), isNull);
+      await save(groundDb, withdrawn);
+      expect(await syncGround(), isNull);
+      await save(groundDb, note('final', 'W1'));
+      await refusedAbove('entered in error is not changed again');
+      expect(
+        describe(await held(cloudDb)),
+        'entered-in-error/entered-in-error reason=wrong patient copy=false '
+        'words="W1"',
+      );
+    });
+
+    test(
+        'a signed note is not given another signer, other words or '
+        'another patient from below; its amendment and its withdrawal '
+        'are taken', () async {
+      await save(groundDb, note('final', 'W1'));
+      expect(await syncGround(), isNull);
+      for (final changed in [
+        {
+          ...note('final', 'W2'),
+          'authenticator': {'reference': 'Practitioner/$other'},
+        },
+        {
+          ...note('amended', 'W2', reason: 'typo'),
+          'authenticator': {'reference': 'Practitioner/$other'},
+        },
+        {
+          ...note('amended', 'W2', reason: 'typo'),
+          'subject': {'reference': 'Patient/p2'},
+        },
+        {
+          ...note('amended', 'W2', reason: 'typo'),
+          'author': [
+            {'reference': 'Practitioner/$other'},
+          ],
+        },
+        note('final', 'W2'),
+      ]) {
+        await save(groundDb, changed);
+        await refusedAbove('amended by its signer');
+        expect(describe(await held(cloudDb)), signedW1);
+      }
+      await save(groundDb, note('amended', 'W2', reason: 'typo'));
+      await endsAs('current/amended reason=typo words="W2"');
+      await save(groundDb, {
+        ...withdrawn,
+        'content': note('amended', 'W2')['content'],
+      });
+      await endsAs(
+        'entered-in-error/entered-in-error reason=wrong patient words="W2"',
+      );
+    });
+
+    test('a signed note is not deleted from below by two deletes', () async {
+      await save(groundDb, note('final', 'W1'));
+      expect(await syncGround(), isNull);
+      await groundDb.deleteResource(
+        fhir.R4ResourceType.DocumentReference,
+        'sh',
+      );
+      await groundDb.addTombstoneOverDelete(
+        fhir.R4ResourceType.DocumentReference,
+        'sh',
+      );
+      await refusedAbove('never deleted');
+      expect(describe(await held(cloudDb)), signedW1);
+      expect(await keptOn(cloudDb), hasLength(1));
+    });
+
+    test(
+        'two deletes of a signed note in one call, the first sent as '
+        'history, delete nothing', () async {
+      await save(groundDb, note('final', 'W1'));
+      expect(await syncGround(), isNull);
+      final client = AuditForwarder.pinnedClient(cloudCertificate);
+      addTearDown(client.close);
+      final grant = await deviceGrant(
+        client,
+        Uri.parse(cloudBase),
+        await DeviceIdentity.load(groundDb),
+        scopes: MainServerSync.scopes,
+      );
+      final now = DateTime.now().toUtc();
+      final reply = await client.post(
+        Uri.parse('$cloudBase/\$sync-up'),
+        headers: {
+          'Authorization': 'Bearer ${grant.token}',
+          'Content-Type': 'application/fhir+json',
+        },
+        body: jsonEncode(
+          upRequest([
+            (
+              key: 'DocumentReference/sh',
+              version: UpVersion(
+                json: null,
+                changed: const {},
+                deletedAt: now.millisecondsSinceEpoch + 10,
+                deletedSavedAt: now.toIso8601String(),
+                sentCopy: true,
+                base: await cloudDb.latestVersionId('DocumentReference', 'sh'),
+              ),
+            ),
+            (
+              key: 'DocumentReference/sh',
+              version: UpVersion(
+                json: null,
+                changed: const {},
+                deletedAt: now.millisecondsSinceEpoch + 20,
+                deletedSavedAt: now.toIso8601String(),
+              ),
+            ),
+          ]),
+        ),
+      );
+      expect(reply.statusCode, 200, reason: reply.body);
+      expect(reply.body, contains('never deleted'));
+      expect(describe(await held(cloudDb)), signedW1);
+      expect(await keptOn(cloudDb), hasLength(1));
+    });
+  });
+
+  test(
+      'a signed note deleted above, in two deletes, is not deleted on a '
+      'server below', () async {
+    await save(groundDb, note('final', 'W1'));
+    expect(await syncGround(), isNull);
+    await cloudDb.deleteResource(fhir.R4ResourceType.DocumentReference, 'sh');
+    await cloudDb.addTombstoneOverDelete(
+      fhir.R4ResourceType.DocumentReference,
+      'sh',
+    );
+    expect(await syncGround(), contains('never deleted'));
+    expect(describe(await held(groundDb)), signedW1);
+    expect(await keptOn(groundDb), hasLength(1));
+  });
+
+  test(
+      'an app registered to send the access log, with a scope for notes, '
+      'is no server: its versions are asked about as its own requests',
+      () async {
+    await save(cloudDb, {'resourceType': 'Patient', 'id': 'p1'});
+    await save(cloudDb, note('final', 'W1'));
+    final appDb = FhirAntDb(NativeDatabase.memory());
+    await appDb.initialize();
+    addTearDown(appDb.close);
+    const scopes = [auditForwardScope, 'system/DocumentReference.cruds'];
+    await registerAt(
+      cloudBase,
+      cloudCertificate,
+      cloudAdmin,
+      appDb,
+      'An app',
+      scopes: scopes,
+      device: false,
+    );
+    final client = AuditForwarder.pinnedClient(cloudCertificate);
+    addTearDown(client.close);
+    final grant = await deviceGrant(
+      client,
+      Uri.parse(cloudBase),
+      await DeviceIdentity.load(appDb),
+      scopes: scopes,
+    );
+    final now = DateTime.now().toUtc();
+    Future<http.Response> up(List<UpVersion> versions) async => client.post(
+          Uri.parse('$cloudBase/\$sync-up'),
+          headers: {
+            'Authorization': 'Bearer ${grant.token}',
+            'Content-Type': 'application/fhir+json',
+          },
+          body: jsonEncode(
+            upRequest([
+              for (final v in versions)
+                (key: 'DocumentReference/sh', version: v),
+            ]),
+          ),
+        );
+    final base = await cloudDb.latestVersionId('DocumentReference', 'sh');
+    for (final versions in [
+      [
+        UpVersion(
+          json: {
+            ...note('final', 'Other words'),
+            'authenticator': {'reference': 'Practitioner/$other'},
+            'meta': {'lastUpdated': now.toIso8601String()},
+          },
+          changed: const {},
+          base: base,
+        ),
+      ],
+      [
+        UpVersion(
+          json: null,
+          changed: const {},
+          deletedAt: now.millisecondsSinceEpoch + 10,
+          deletedSavedAt: now.toIso8601String(),
+          sentCopy: true,
+          base: base,
+        ),
+        UpVersion(
+          json: null,
+          changed: const {},
+          deletedAt: now.millisecondsSinceEpoch + 20,
+          deletedSavedAt: now.toIso8601String(),
+        ),
+      ],
+    ]) {
+      final reply = await up(versions);
+      expect(reply.statusCode, 200, reason: reply.body);
+      expect(reply.body, contains('"valueInteger":403'));
+      expect(describe(await held(cloudDb)), signedW1);
+      expect(await keptOn(cloudDb), hasLength(1));
+    }
   });
 }
