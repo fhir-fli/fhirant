@@ -178,4 +178,225 @@ void main() {
     );
     expect([for (final c in clashes) c.wire], isEmpty);
   });
+
+  group('a note (Grey 2026-12-30)', () {
+    const reasonUrl =
+        'http://hl7.org/fhir/StructureDefinition/event-statusReason';
+    Map<String, dynamic> note(
+      String docStatus,
+      String words, {
+      String? reason,
+    }) =>
+        {
+          'resourceType': 'DocumentReference',
+          'id': 'n',
+          if (reason != null)
+            'extension': [
+              {
+                'url': reasonUrl,
+                'valueCodeableConcept': {'text': reason},
+              },
+            ],
+          'status':
+              docStatus == 'entered-in-error' ? 'entered-in-error' : 'current',
+          'docStatus': docStatus,
+          'author': [
+            {'reference': 'Practitioner/a'},
+          ],
+          if (docStatus != 'preliminary')
+            'authenticator': {'reference': 'Practitioner/a'},
+          'content': [
+            {
+              'attachment': {'contentType': 'text/plain', 'data': words},
+            },
+          ],
+        };
+    SyncVersion at(String id, int ms, Map<String, dynamic>? json) =>
+        SyncVersion(id, DateTime.fromMillisecondsSinceEpoch(ms), json);
+    final draft = note('preliminary', 'RA==');
+    final signed = note('final', 'RA==');
+    Map<String, int> all(Map<String, dynamic> json, int ms) => {
+          for (final f in json.keys)
+            if (f != 'resourceType' && f != 'id') f: ms,
+        };
+
+    test(
+        'a delete that loses to a signed note is written nowhere, and the '
+        'lower side builds on what it did before', () {
+      final p = planNote(
+        'DocumentReference/n',
+        [UpVersion(json: null, changed: const {}, deletedAt: t - 1000)],
+        [at('1', t - 9000, draft), at('2', t - 5000, signed)],
+        now,
+        callerIsServer: false,
+        base: '1',
+      );
+      expect(p.writes, isEmpty);
+      expect(p.sentAsBefore, '1');
+      expect(p.clashes.single.field, '(deleted)');
+    });
+
+    test(
+        'each version sent is asked about as a change to the one it was '
+        'made from; what stood, written again, is not asked about', () {
+      // A draft edit made on the draft, after it was signed here: it
+      // loses, is kept as sent, and the signed note is written again.
+      final edit = note('preliminary', 'RTI=');
+      final p = planNote(
+        'DocumentReference/n',
+        [
+          UpVersion(json: edit, changed: {'content': t - 1000})
+        ],
+        [at('1', t - 9000, draft), at('2', t - 5000, signed)],
+        now,
+        callerIsServer: false,
+        base: '1',
+      );
+      expect(p.writes, [edit, signed]);
+      expect(p.copies, [true, false]);
+      expect(p.judges[0]!.unjudged, isFalse);
+      expect(p.judges[0]!.base, draft);
+      // Kept as history: not asked whether it may stand.
+      expect(p.judges[0]!.standsOver, isNull);
+      expect(p.judges[1]!.unjudged, isTrue);
+    });
+
+    test(
+        'a version that is to stand is also asked about as its sender\'s '
+        'to write over the note held (review 2026-12-30)', () {
+      final edit = note('preliminary', 'RTI=');
+      final later = note('preliminary', 'RTM=');
+      final p = planNote(
+        'DocumentReference/n',
+        [
+          UpVersion(json: later, changed: {'content': t - 1000})
+        ],
+        [at('1', t - 9000, draft), at('2', t - 5000, edit)],
+        now,
+        callerIsServer: false,
+        base: '1',
+      );
+      expect(p.writes.last, later);
+      expect(p.judges.last!.base, draft);
+      expect(p.judges.last!.standsOver, edit);
+      expect(p.judges.last!.relayed, isFalse);
+    });
+
+    test(
+        'a note sent with no base is asked about as a new note, though '
+        'one is held (review 2026-12-30: its first answer was lost)', () {
+      final p = planNote(
+        'DocumentReference/n',
+        [UpVersion(json: draft, changed: all(draft, t - 9000))],
+        [at('1', t - 9000, draft), at('2', t - 5000, signed)],
+        now,
+        callerIsServer: false,
+      );
+      // It loses to the signed note, and is kept as sent.
+      expect(p.writes, [draft, signed]);
+      expect(p.judges[0]!.unjudged, isFalse);
+      expect(p.judges[0]!.base, isNull);
+    });
+
+    test(
+        "of a trusted server's versions only the note as they leave it "
+        'is asked about, as a copy is, against the note held before '
+        '(review 2026-12-30)', () {
+      final first = note('amended', 'RTI=', reason: 'typo');
+      final second = note('amended', 'RTM=', reason: 'typo');
+      final p = planNote(
+        'DocumentReference/n',
+        [
+          UpVersion(json: first, changed: all(first, t - 3000)),
+          UpVersion(json: second, changed: all(second, t - 1000)),
+        ],
+        [at('1', t - 9000, signed)],
+        now,
+        callerIsServer: true,
+        base: '1',
+      );
+      expect(p.writes, [first, second]);
+      expect(p.judges[0]!.unjudged, isTrue);
+      expect(p.judges[1]!.relayed, isTrue);
+      expect(p.judges[1]!.base, signed);
+    });
+
+    test(
+        'a version whose base is no version here is asked about as a '
+        'change to what was held before it', () {
+      final amended = note('amended', 'RTI=', reason: 'typo');
+      final p = planNote(
+        'DocumentReference/n',
+        [UpVersion(json: amended, changed: all(amended, t - 1000))],
+        [at('1', t - 9000, draft), at('2', t - 5000, signed)],
+        now,
+        callerIsServer: false,
+        base: 'not-here',
+      );
+      expect(p.writes.last, amended);
+      expect(p.judges.last!.unjudged, isFalse);
+      expect(p.judges.last!.base, signed);
+    });
+
+    test(
+        "a server's copy that ends what it sent is followed by what is "
+        'held, neither asked about', () {
+      final lost = note('preliminary', 'RTI=');
+      final p = planNote(
+        'DocumentReference/n',
+        [
+          UpVersion(json: lost, changed: {'content': t - 1000})
+        ],
+        [at('1', t - 9000, draft), at('2', t - 5000, signed)],
+        now,
+        callerIsServer: true,
+        base: '2',
+        copies: [true],
+      );
+      expect(p.writes, [lost, signed]);
+      expect(p.copies, [true, false]);
+      expect([for (final j in p.judges) j!.unjudged], [true, true]);
+    });
+
+    test(
+        "a server's withdrawal that loses here is listed, though a save "
+        'that lost to it below was made later (review 2026-12-30)', () {
+      // Below: withdrawn at -3 s; an amendment made at -1 s lost to it
+      // and is its copy. Here the note was withdrawn for another reason.
+      final below = note('entered-in-error', 'RA==', reason: 'wrong visit');
+      final amended = note('amended', 'RTI=', reason: 'typo');
+      final here = note('entered-in-error', 'RA==', reason: 'wrong patient');
+      final p = planNote(
+        'DocumentReference/n',
+        [
+          UpVersion(
+            json: below,
+            changed: {
+              'status': t - 3000,
+              'docStatus': t - 3000,
+              'extension': t - 3000,
+            },
+          ),
+          UpVersion(
+            json: amended,
+            changed: {
+              'docStatus': t - 1000,
+              'extension': t - 1000,
+              'content': t - 1000,
+            },
+          ),
+        ],
+        [at('1', t - 9000, signed), at('2', t - 5000, here)],
+        now,
+        callerIsServer: true,
+        base: '1',
+        copies: [false, true],
+      );
+      expect(p.writes.last, here);
+      expect(
+        [for (final c in p.clashes) (c.field, c.keptFromBelow)],
+        contains(('extension', false)),
+      );
+    });
+  });
 }

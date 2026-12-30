@@ -556,11 +556,12 @@ class _Plan {
   final List<bool> copies;
 
   /// For a note, how each of [writes] is asked about where it is written
-  /// (request_authorization.dart [NoteJudge]): a version sent, as a change
-  /// to the version it was made from; what stood written again, and a
-  /// server's copy of a version as sent to it, not at all. Null for a
-  /// write asked about as a change to what is held: any other record's,
-  /// and a note's whose base is not a version here.
+  /// (request_authorization.dart [NoteJudge]). A phone's version: as a
+  /// change to the version it was made from (to what was held before it,
+  /// when its base is not a version here), and, when it is to stand, as
+  /// its sender's to write over what is held; what stood, written again:
+  /// not at all. A trusted server's: only the last, as a copy is. Null
+  /// for any other record's write.
   final List<NoteJudge?> judges;
 
   /// The index in [writes] of the one holding the newest version sent
@@ -652,6 +653,47 @@ List<Clash> planClashes(
       saverOf: saverOf ?? (_) => caller,
       base: base,
     ).clashes;
+
+/// What [_plan] makes of [ups], one call's versions of the note [key]:
+/// each write's content, whether it is kept as history only, and how it
+/// is asked about ([_Plan.judges]); the values listed as lost; and the
+/// version the lower side builds on next when no write holds it.
+@visibleForTesting
+({
+  List<Map<String, dynamic>?> writes,
+  List<bool> copies,
+  List<NoteJudge?> judges,
+  List<Clash> clashes,
+  String? sentAsBefore,
+}) planNote(
+  String key,
+  List<UpVersion> ups,
+  List<SyncVersion> versions,
+  DateTime now, {
+  required bool callerIsServer,
+  String? base,
+  List<bool>? copies,
+}) {
+  final p = _plan(
+    key,
+    ups,
+    (versions: versions, refusal: null, status: 200),
+    now,
+    caller: 'caller',
+    callerIsServer: callerIsServer,
+    stampsTrusted: callerIsServer,
+    saverOf: (_) => 'someone',
+    base: base,
+    copies: copies,
+  );
+  return (
+    writes: [for (final w in p.writes) w.json],
+    copies: p.copies,
+    judges: p.judges,
+    clashes: p.result?.clashes ?? p.clashes,
+    sentAsBefore: p.result?.sentAs ?? p.sentAsBefore,
+  );
+}
 
 /// When, and by whom, each version [_plan] writes for [ups] was first
 /// saved, in the order it writes them.
@@ -821,14 +863,16 @@ _Plan _plan(
   final copied = <bool>[];
   // For a note, the version the next one sent was made from, when known:
   // first [base], as held here (nothing, for a note the lower side made
-  // and this server never held), then each version sent that is not a
-  // server's copy. Not known for a base that is no version here: its
-  // first version is asked about as a change to what is held.
+  // without one: review 2026-12-30, a new note whose first answer was
+  // lost waited for good once a co-author signed it), then each version
+  // sent. Not known for a base that is no version here: its first version
+  // is asked about as a change to what is held.
   final isNote = key.startsWith('DocumentReference/');
   final baseAt =
       base == null ? -1 : versions.indexWhere((v) => v.versionId == base);
-  var madeFromKnown = isNote && (base == null ? versions.isEmpty : baseAt >= 0);
+  var madeFromKnown = isNote && (base == null || baseAt >= 0);
   var madeFrom = baseAt >= 0 ? versions[baseAt].json : null;
+  final heldAtFirst = held;
   final judges = <NoteJudge?>[];
   // Where the newest version sent (not a server's copy) is kept: an index
   // in [writes]; -1 for the version held here before this call; null for
@@ -900,8 +944,12 @@ _Plan _plan(
             : w != own
                 ? const NoteJudge.unjudged()
                 // A base that is no version here: as a change to what
-                // was held before it, which a copy written since is not.
-                : NoteJudge.madeFrom(madeFromKnown ? madeFrom : before.json),
+                // was held before it. One that is to stand is its
+                // sender's to write over what is held, too.
+                : NoteJudge.madeFrom(
+                    madeFromKnown ? madeFrom : before.json,
+                    standsOver: w < dWrites.length - 1 ? null : before.json,
+                  ),
       );
     }
     if (isNote) {
@@ -992,6 +1040,17 @@ _Plan _plan(
                     clockAhead: false,
                   )),
     );
+  }
+  // A server that keeps the rule itself (the cloud's main server) sends
+  // its history: only the note as that leaves it is asked about, as a
+  // copy is, against the note held before ([NoteJudge.relayed]).
+  if (isNote && stampsTrusted) {
+    for (var w = 0; w < judges.length; w++) {
+      judges[w] = const NoteJudge.unjudged();
+    }
+    if (judges.isNotEmpty && !sameJson(writes.last.json, heldAtFirst.json)) {
+      judges.last = NoteJudge.relayed(heldAtFirst.json);
+    }
   }
   final current = versions.isEmpty ? null : versions.last;
   if (writes.isEmpty) {

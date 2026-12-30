@@ -59,7 +59,7 @@ class FhirAntDb extends FhirDb {
   bool savesSaverInVersion = false;
 
   @override
-  int get schemaVersion => 53;
+  int get schemaVersion => 52;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -938,7 +938,6 @@ class FhirAntDb extends FhirDb {
         local_version TEXT,
         remote_version TEXT,
         took_version TEXT,
-        stood_version TEXT,
         PRIMARY KEY (peer, resource_key)
       )
     ''');
@@ -1553,8 +1552,7 @@ class FhirAntDb extends FhirDb {
     String resourceKey,
   ) async {
     final row = await customSelect(
-      'SELECT local_version, remote_version, took_version, stood_version '
-      'FROM sync_pairs '
+      'SELECT local_version, remote_version, took_version FROM sync_pairs '
       'WHERE peer = ? AND resource_key = ?',
       variables: [Variable.withString(peer), Variable.withString(resourceKey)],
     ).getSingleOrNull();
@@ -1578,8 +1576,8 @@ class FhirAntDb extends FhirDb {
       );
     }
     final rows = await customSelect(
-      'SELECT resource_key, local_version, remote_version, took_version, '
-      'stood_version FROM sync_pairs '
+      'SELECT resource_key, local_version, remote_version, took_version '
+      'FROM sync_pairs '
       'WHERE peer = ? AND resource_key IN '
       '(${List.filled(resourceKeys.length, '?').join(', ')})',
       variables: [
@@ -1596,30 +1594,25 @@ class FhirAntDb extends FhirDb {
         local: row.read<String?>('local_version'),
         remote: row.read<String?>('remote_version'),
         took: row.read<String?>('took_version'),
-        stood: row.read<String?>('stood_version'),
       );
 
   /// Records the versions a `$sync` with [peer] left [resourceKey] at
-  /// ([SyncPair]). Without [took], the version taken stays as it was;
-  /// without [stood], the version that stood above does.
+  /// ([SyncPair]). Without [took], the version taken stays as it was.
   Future<void> setSyncPair(
     String peer,
     String resourceKey, {
     required String? local,
     required String? remote,
     String? took,
-    String? stood,
   }) async {
     await customStatement(
       'INSERT INTO sync_pairs (peer, resource_key, local_version, '
-      'remote_version, took_version, stood_version) '
-      'VALUES (?, ?, ?, ?, ?, ?) '
+      'remote_version, took_version) VALUES (?, ?, ?, ?, ?) '
       'ON CONFLICT(peer, resource_key) DO UPDATE SET '
       'local_version = excluded.local_version, '
       'remote_version = excluded.remote_version'
-      '${took == null ? '' : ', took_version = excluded.took_version'}'
-      '${stood == null ? '' : ', stood_version = excluded.stood_version'}',
-      [peer, resourceKey, local, remote, took, stood],
+      '${took == null ? '' : ', took_version = excluded.took_version'}',
+      [peer, resourceKey, local, remote, took],
     );
   }
 

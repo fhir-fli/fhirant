@@ -494,4 +494,79 @@ void main() {
       contains('current/final reason= copy=true words="Wg"'),
     );
   });
+
+  // Review 2026-12-30, each measured on 8e3083a as refused at every sync
+  // of the ground server with the cloud.
+  for (final between in [false, true]) {
+    test(
+        'two amendments giving the same reason, each made on the signed '
+        'note, go up to the cloud '
+        '(${between ? 'one sync between them' : 'together'})', () async {
+      await save(groundDb, note('final', 'W1'));
+      expect(await syncGround(), isNull);
+      // As two phones of the signer's leave the ground server: the second
+      // was an amendment of the signed note, not of the first.
+      await save(groundDb, note('amended', 'Wa', reason: 'typo'));
+      if (between) expect(await syncGround(), isNull);
+      await save(groundDb, note('amended', 'Wc', reason: 'typo'));
+      await endsAs('current/amended reason=typo words="Wc"');
+      expect(
+        await keptOn(cloudDb),
+        contains('current/amended reason=typo copy=false words="Wa"'),
+      );
+    });
+  }
+
+  for (final above in ['deleted', 'edited']) {
+    test(
+        'a draft signed below and $above on the cloud: the signed note '
+        'stands, and what the cloud did comes down as history', () async {
+      await save(groundDb, note('preliminary', 'W1', signed: false));
+      expect(await syncGround(), isNull);
+      await save(groundDb, note('final', 'Wa'));
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      if (above == 'deleted') {
+        await cloudDb.deleteResource(
+          fhir.R4ResourceType.DocumentReference,
+          'sh',
+        );
+      } else {
+        await save(cloudDb, note('preliminary', 'Wd', signed: false));
+      }
+      await endsAs('current/final reason= words="Wa"');
+      expect(
+        await keptOn(groundDb),
+        contains(
+          above == 'deleted'
+              ? 'deleted'
+              : 'current/preliminary reason= copy=false words="Wd"',
+        ),
+      );
+      // And the note still moves: withdrawn on the cloud, it is withdrawn
+      // below.
+      await save(
+        cloudDb,
+        note('entered-in-error', 'Wa',
+            reason: 'wrong patient', status: 'entered-in-error'),
+      );
+      await endsAs(
+        'entered-in-error/entered-in-error reason=wrong patient words="Wa"',
+      );
+    });
+  }
+
+  test(
+      'a signed note made a draft above, in two saves, is not copied down '
+      'to a server either', () async {
+    await save(groundDb, note('final', 'W1'));
+    expect(await syncGround(), isNull);
+    await save(cloudDb, note('preliminary', 'D1', signed: false));
+    await save(cloudDb, note('preliminary', 'D2', signed: false));
+    await syncGround();
+    expect(
+      describe(await held(groundDb)),
+      'current/final reason= copy=false words="W1"',
+    );
+    expect(await keptOn(groundDb), hasLength(1));
+  });
 }

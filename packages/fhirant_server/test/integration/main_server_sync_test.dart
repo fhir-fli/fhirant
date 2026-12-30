@@ -433,6 +433,7 @@ void main() {
     await saveOnA(note('kept', 'As signed'));
     await saveOnA(note('gone', 'As signed'));
     await saveOnA(note('again', 'As signed'));
+    await saveOnA(note('noreason', 'As signed'));
     expect((await syncNow(a)).report.waiting, isEmpty);
     expect((await syncNow(b)).report.failures, isEmpty);
     // Straight to the store above, past every rule: what a server that
@@ -441,6 +442,12 @@ void main() {
       note('kept', 'Rewritten', signed: false),
     );
     await mainServerDb.saveResource(note('again', 'Signed again'));
+    await mainServerDb.saveResource(
+      fhir.Resource.fromJson({
+        ...note('noreason', 'Amended').toJson(),
+        'docStatus': 'amended',
+      }),
+    );
     await mainServerDb.deleteResource(
       fhir.R4ResourceType.DocumentReference,
       'gone',
@@ -448,7 +455,11 @@ void main() {
     final down = await syncNow(b);
     expect(
       {for (final f in down.report.failures) f.split(':').first},
-      {'DocumentReference/kept', 'DocumentReference/gone'},
+      {
+        'DocumentReference/kept',
+        'DocumentReference/gone',
+        'DocumentReference/noreason',
+      },
     );
     String? words(fhir.Resource? r) => r == null
         ? null
@@ -462,7 +473,7 @@ void main() {
                   .valueString!,
             ),
           );
-    for (final id in ['kept', 'gone']) {
+    for (final id in ['kept', 'gone', 'noreason']) {
       expect(
         words(
           await b.db.getResource(fhir.R4ResourceType.DocumentReference, id),
@@ -4112,6 +4123,86 @@ void main() {
       });
     }
 
+    test(
+        "an administrator's withdrawal made on a phone stands over the "
+        "signer's amendment made meanwhile", () async {
+      final ps = await threePhones();
+      final d = await newPhone([_akello]);
+      await enrol(d, role: 'admin');
+      await staff(d, _akello);
+      await saveOn(ps['a']!, _amina, shared('final', 'W1', signer: _amina));
+      await clean(ps['a']!, 'signed');
+      await clean(d, 'signed to d');
+      await saveOn(
+        ps['a']!,
+        _amina,
+        shared('amended', 'W2', signer: _amina, reason: 'typo'),
+      );
+      await saveOn(
+        d,
+        _akello,
+        shared(
+          'entered-in-error',
+          'W1',
+          signer: _amina,
+          reason: 'wrong patient',
+          status: 'entered-in-error',
+        ),
+      );
+      await clean(ps['a']!, 'amended');
+      await clean(d, 'withdrawn');
+      await endsAs({...ps, 'd': d}, 'withdrawn W1', kept: ['amended W2']);
+    });
+
+    test(
+        'a save that lost to a withdrawn draft does not make the draft a '
+        'signed note: its author still labels it', () async {
+      final ps = await threePhones();
+      final withdrawn = shared(
+        'entered-in-error',
+        'W1',
+        reason: 'wrong patient',
+        status: 'entered-in-error',
+      );
+      await saveOn(ps['a']!, _amina, withdrawn);
+      await clean(ps['a']!, 'withdrawn');
+      await saveOn(ps['b']!, _okot, shared('final', 'W1', signer: _okot));
+      await clean(ps['b']!, 'signed, and lost');
+      await clean(ps['a']!, 'nothing to take');
+      await saveOn(ps['a']!, _amina, {
+        ...withdrawn,
+        'meta': {
+          'tag': [
+            {'system': 'http://example.org/tags', 'code': 'reviewed'},
+          ],
+        },
+      });
+      await endsAs(ps, 'withdrawn W1', kept: ['final W1']);
+      final held = await mainServerDb.getResource(
+        fhir.R4ResourceType.DocumentReference,
+        'sh',
+      );
+      expect(held!.meta?.tag?.single.code?.valueString, 'reviewed');
+    });
+
+    test(
+        'the id of a deleted draft is its author\'s to use again, whatever '
+        'a save that lost to the delete named as its authors', () async {
+      final ps = await threePhones();
+      await saveOn(ps['b']!, _okot, {
+        ...shared('preliminary', 'W2'),
+        'author': [
+          {'reference': 'Practitioner/$_okotId'},
+        ],
+      });
+      await deleteOn(ps['a']!, _amina);
+      await clean(ps['a']!, 'deleted');
+      await clean(ps['b']!, 'edit lost');
+      await clean(ps['a']!, 'nothing to take');
+      await saveOn(ps['a']!, _amina, shared('preliminary', 'W3'));
+      await endsAs(ps, 'preliminary W3', kept: ['preliminary W2']);
+    });
+
     group('a save that was never its sender\'s to make still waits', () {
       // Akello, on a fourth phone, is not one of the note's authors.
       Future<_Phone> akellos(Map<String, _Phone> ps) async {
@@ -4131,6 +4222,61 @@ void main() {
         expect(j.report.waiting.single, contains('only by its author'));
         expect(await heldBy(mainServerDb), 'preliminary W1');
         expect(await keptAbove(), isNot(contains('preliminary Wd')));
+      });
+
+      test('deleted by an author the other author had taken off the draft',
+          () async {
+        final ps = await threePhones();
+        await saveOn(ps['b']!, _okot, {
+          ...shared('preliminary', 'W2'),
+          'author': [
+            {'reference': 'Practitioner/$_okotId'},
+          ],
+        });
+        await clean(ps['b']!, 'Amina taken off');
+        await deleteOn(ps['a']!, _amina);
+        final j = await syncNow(ps['a']!);
+        expect(j.report.waiting.single, contains('deleted only by its author'));
+        expect(await heldBy(mainServerDb), 'preliminary W2');
+      });
+
+      test('deleted by someone made its author only after they deleted it',
+          () async {
+        final ps = await threePhones();
+        final d = await akellos(ps);
+        await saveOn(ps['a']!, _amina, {
+          ...shared('preliminary', 'W2'),
+          'author': [
+            {'reference': 'Practitioner/$_aminaId'},
+            {'reference': 'Practitioner/$_okotId'},
+            {'reference': 'Practitioner/$_akelloId'},
+          ],
+        });
+        await clean(ps['a']!, 'Akello made an author');
+        await deleteOn(d, _akello);
+        final j = await syncNow(d);
+        expect(j.report.waiting.single, contains('deleted only by its author'));
+        expect(await heldBy(mainServerDb), 'preliminary W2');
+      });
+
+      // Review 2026-12-30: with the version it was made from as the only
+      // one asked about, this was taken, and the draft he was taken off
+      // stood signed in his name.
+      test('signed by an author the other author had taken off the draft',
+          () async {
+        final ps = await threePhones();
+        await saveOn(ps['a']!, _amina, {
+          ...shared('preliminary', 'W2'),
+          'author': [
+            {'reference': 'Practitioner/$_aminaId'},
+          ],
+        });
+        await clean(ps['a']!, 'Okot taken off');
+        await saveOn(ps['b']!, _okot, shared('final', 'Wk', signer: _okot));
+        final j = await syncNow(ps['b']!);
+        expect(j.report.waiting.single, contains('only by its writer'));
+        expect(await heldBy(mainServerDb), 'preliminary W2');
+        expect(await keptAbove(), isNot(contains('final Wk')));
       });
 
       test('with the note signed above meanwhile', () async {

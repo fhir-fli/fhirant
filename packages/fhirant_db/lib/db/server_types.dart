@@ -458,15 +458,4 @@ class PersonPhone {
 /// version whose history this side holds through (`$sync-down` `since`).
 /// They differ when the peer kept what was sent as a copy, or had saved
 /// versions this side has not taken yet: those come down from [took].
-/// [stood], the newest version here that was the record as the peer held
-/// it: one taken down, or one sent up that the peer kept as its current
-/// version. A version sent up that lost there to another save is past it;
-/// what then comes down is a change to [stood], not to that version (Grey
-/// 2026-12-30, the note rule: fhirant_server request_authorization.dart
-/// `NoteJudge`).
-typedef SyncPair = ({
-  String? local,
-  String? remote,
-  String? took,
-  String? stood,
-});
+typedef SyncPair = ({String? local, String? remote, String? took});

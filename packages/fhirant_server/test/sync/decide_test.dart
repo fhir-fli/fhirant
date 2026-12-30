@@ -736,6 +736,19 @@ void main() {
     });
 
     test(
+        'a delete of a signed note with nothing changed above is settled '
+        'as any delete is (it is refused where it is written)', () {
+      final d = decide(
+        held(signed, {'content': 50}),
+        const UpVersion(json: null, changed: {}, deletedAt: 90),
+        changedAbove: const {},
+      );
+      expect(d.unfiled, isFalse);
+      expect(d.after.present, isFalse);
+      expect(d.writes, hasLength(1));
+    });
+
+    test(
         'a delete loses to a signed or withdrawn note and is written '
         'nowhere; to a draft it is settled by time', () {
       Decision deleting(Map<String, dynamic> above, int at) => decide(

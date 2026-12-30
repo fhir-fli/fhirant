@@ -65,7 +65,6 @@ void main() {
           local: '2',
           remote: '5',
           took: null,
-          stood: null,
         ),
       );
       expect(
@@ -74,7 +73,6 @@ void main() {
           local: '9',
           remote: null,
           took: null,
-          stood: null,
         ),
       );
     });
@@ -92,7 +90,7 @@ void main() {
       await db.setSyncPair('http://a', 'Patient/x', local: '2', remote: '6');
       expect(
         await db.syncPair('http://a', 'Patient/x'),
-        (local: '2', remote: '6', took: '4', stood: null),
+        (local: '2', remote: '6', took: '4'),
       );
       await db.setSyncPair(
         'http://a',
@@ -103,46 +101,8 @@ void main() {
       );
       expect(
         (await db.syncPairs('http://a', ['Patient/x']))['Patient/x'],
-        (local: '3', remote: '7', took: '7', stood: null),
+        (local: '3', remote: '7', took: '7'),
       );
-    });
-
-    test(
-        'the version that last stood above is kept until one is given '
-        '(Grey 2026-12-30, the note rule)', () async {
-      await db.setSyncPair(
-        'http://a',
-        'DocumentReference/n',
-        local: '1',
-        remote: '4',
-        took: '4',
-        stood: '1',
-      );
-      // A version sent up that lost there: the pair moves, what stood
-      // does not.
-      await db.setSyncPair(
-        'http://a',
-        'DocumentReference/n',
-        local: '2',
-        remote: '6',
-      );
-      expect(
-        await db.syncPair('http://a', 'DocumentReference/n'),
-        (local: '2', remote: '6', took: '4', stood: '1'),
-      );
-      await db.setSyncPair(
-        'http://a',
-        'DocumentReference/n',
-        local: '3',
-        remote: '7',
-        stood: '3',
-      );
-      expect(
-        (await db.syncPairs(
-            'http://a', ['DocumentReference/n']))['DocumentReference/n'],
-        (local: '3', remote: '7', took: '4', stood: '3'),
-      );
-      expect(await db.syncPair('http://b', 'DocumentReference/n'), isNull);
     });
 
     test('many pairs are read in one query, by peer', () async {
@@ -152,8 +112,8 @@ void main() {
       expect(
         await db.syncPairs('http://a', ['Patient/x', 'Patient/y', 'Patient/z']),
         {
-          'Patient/x': (local: '1', remote: '2', took: null, stood: null),
-          'Patient/y': (local: null, remote: '3', took: null, stood: null),
+          'Patient/x': (local: '1', remote: '2', took: null),
+          'Patient/y': (local: null, remote: '3', took: null),
         },
       );
       expect(await db.syncPairs('http://a', const []), isEmpty);
