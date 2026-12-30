@@ -159,6 +159,12 @@ Future<Response> _processTransaction(
   // Bundle's order ("entries in the response bundle SHALL be in the same
   // order as the entries in the request").
   //
+  // Among the entries of one method a PractitionerRole runs last: it is
+  // its person's own only when their Practitioner was held before it
+  // (request_authorization.dart, wholeHistoryIsOwnBy), so a first upload
+  // with the role ahead of the staff record was refused, and one in the
+  // other order was not (review 2026-12-29).
+  //
   // A history Bundle ([_historyAsTransaction]) runs oldest version first
   // instead: it is "sorted with oldest versions last" (http.html
   // §3.1.0.12), so from the end.
@@ -168,7 +174,11 @@ Future<Response> _processTransaction(
         ..sort((a, b) {
           final byMethod = _methodRank(bundle.entry![a].request!.method)
               .compareTo(_methodRank(bundle.entry![b].request!.method));
-          return byMethod != 0 ? byMethod : a.compareTo(b);
+          if (byMethod != 0) return byMethod;
+          int last(int i) =>
+              bundle.entry![i].resource is fhir.PractitionerRole ? 1 : 0;
+          final byType = last(a).compareTo(last(b));
+          return byType != 0 ? byType : a.compareTo(b);
         }));
   final bundled = _bundledResources(
     bundle.entry!,
@@ -879,9 +889,27 @@ Map<String, dynamic> _resolveUrnReferences(
     final value = entry.value;
     // Narrative.div is R4B's only xhtml element (every StructureDefinition
     // in hl7.fhir.r4b.core 4.3.0), so a `div` string is narrative.
-    result[entry.key] = entry.key == 'div' && value is String
-        ? _resolveNarrativeLinks(value, urnMap)
-        : _resolveValue(value, urnMap);
+    //
+    // An element named `value` is never a link. R4B http.html, verbatim
+    // from the copy read 2026-12-29 (hl7.org/fhir/R4B/http.html): "Servers
+    // SHALL replace all matching links in the bundle, whether they are
+    // found in the resource ids, resource references, elements of type
+    // uri, url, oid, uuid, and <a href="" & <img src="" in the narrative."
+    // In the 186 resources and complex types of hl7.fhir.r4b.core 4.3.0
+    // every element named `value` is a decimal, dateTime, string, Quantity,
+    // CodeableConcept or markdown (counted 2026-12-29). Identifier.value
+    // is a string: a staff record's person id (urn:uuid:..., which is its
+    // usual fullUrl too) became `Practitioner/<id>` and the record was no
+    // longer its person's (review 2026-12-29).
+    if (value is String) {
+      result[entry.key] = switch (entry.key) {
+        'div' => _resolveNarrativeLinks(value, urnMap),
+        'value' => value,
+        _ => _resolveValue(value, urnMap),
+      };
+    } else {
+      result[entry.key] = _resolveValue(value, urnMap);
+    }
   }
   return result;
 }

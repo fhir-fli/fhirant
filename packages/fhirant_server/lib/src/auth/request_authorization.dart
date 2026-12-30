@@ -613,8 +613,32 @@ Future<String?> _recordRefusal(
   // Before system authority and the servers that relay records: an
   // administrator, and a copy of what another server took, are held to
   // part of it too.
-  final staffId = await staffRecordIdRefusal(resource, db, creating: creating);
+  final staffId = staffRecordIdRefusal(resource, creating: creating);
   if (staffId != null) return staffId;
+  final whose = await _whoseRecordRefusal(
+    principal,
+    resource,
+    db,
+    creating: creating,
+    bundled: bundled,
+  );
+  if (whose != null) return whose;
+  // After whose record it is: a caller who may not write a colleague's
+  // record is told so whether or not one is kept, so a create does not
+  // tell them which staff records exist (review 2026-12-29: one who
+  // cannot read staff records got one answer for a person whose record
+  // was kept and another for one whose was not).
+  return creating ? staffRecordKeptRefusal(resource, db) : null;
+}
+
+/// [_recordRefusal], apart from the id a staff record is kept at.
+Future<String?> _whoseRecordRefusal(
+  Principal principal,
+  fhir.Resource resource,
+  FhirAntDb db, {
+  required bool creating,
+  required BundledRecords bundled,
+}) async {
   if (resource is fhir.DocumentReference) {
     return _noteRefusal(
       principal,
@@ -625,7 +649,14 @@ Future<String?> _recordRefusal(
     );
   }
   if (_relaysRecords(principal)) return null;
-  final id = resource.id?.valueString;
+  // The id it is stored at: a create of a staff record carrying a person
+  // id is given that person's ([withCreatedId]), whatever id its body
+  // has. The rules below read the body's id, which a POST need not
+  // carry, and a create skipped them (review 2026-12-29: by POST a person
+  // took the id notes held here already named, and signed as it).
+  final createdAt = creating ? _onePersonIdOf(resource) : null;
+  final id =
+      createdAt == null ? resource.id?.valueString : staffRecordIdOf(createdAt);
   // An administrator and one who adds people bring in the staff record of
   // a signer whose notes came ahead of it; neither makes it their own
   // (review 2026-12-29: each took the id carrying their own person id and
@@ -633,7 +664,6 @@ Future<String?> _recordRefusal(
   final own = principal.personId;
   if (resource is fhir.Practitioner &&
       (principal.isSystem || principal.canAddPeople) &&
-      !creating &&
       id != null &&
       own != null &&
       _carriesAsOwn(resource, own) &&
@@ -714,8 +744,24 @@ Future<String?> _recordRefusal(
       // record, and a clinician with no record yet took the id, amended
       // the note and withdrew it). It comes in the way the notes did, by
       // a sync, a restore or an administrator.
+      //
+      // A record held at their id that carries no person id as it stands,
+      // and never carried anyone else's, is theirs to put their id on:
+      // under [staffRecordIdRefusal] no one else's id can ever go there.
+      // One who adds people made a colleague's record at that id with no
+      // identifier, or an administrator saved it without one, and the
+      // person could send nothing that made it theirs (review
+      // 2026-12-29). When it never carried theirs either, notes that name
+      // it are not theirs for the taking, as with an id never held.
+      final whole = id == null
+          ? null
+          : await wholeHistoryIsOwn(principal, 'Practitioner', id, db);
+      final past = id == null || whole != false || own == null
+          ? null
+          : await _pastOf(db, id, own);
+      final toTake = past != null && !past.others;
       if (id != null &&
-          await wholeHistoryIsOwn(principal, 'Practitioner', id, db) == null &&
+          (whole == null || (toTake && !past.theirs)) &&
           await _notesName(db, id, bundled)) {
         return 'Notes held here already name Practitioner/$id as their '
             'author or signer; that record comes in with them, by a sync '
@@ -734,15 +780,14 @@ Future<String?> _recordRefusal(
       final now = _personIdsOf(resource);
       if (now.difference(was).any((v) => v != principal.personId) ||
           was.difference(now).isNotEmpty ||
-          (id != null &&
-              !creating &&
-              await wholeHistoryIsOwn(principal, 'Practitioner', id, db) ==
-                  false)) {
+          (id != null && !creating && whole == false && !toTake)) {
         return 'A person writes only their own Practitioner record, the one '
             "carrying their person id ($personIdSystem) and no one else's; "
             "anyone else's is an administrator's to change.";
       }
     case fhir.PractitionerRole():
+      // Its Practitioner is held: a transaction writes a staff record
+      // before the roles that name it (bundle_handler.dart).
       if (!await _namesOwnPractitioner(resource, principal, db) ||
           (id != null &&
               !creating &&
@@ -839,8 +884,9 @@ Future<String?> _copiedFromRefusal(
       }
     }
   }
+  // The note is held, or written by an entry of its own, checked there.
   Future<bool> isOwn(fhir.Reference? reference) =>
-      _isOwnPractitionerRef(principal, db, bundled, reference);
+      _isOwnPractitionerRef(principal, db, bundled, reference, held: true);
 
   // The note as this Bundle leaves it, or as held here; none when the
   // reference names a version (see above).
@@ -963,8 +1009,9 @@ Future<bool> _isOwnPractitionerRef(
   Principal principal,
   FhirAntDb db,
   BundledRecords bundled,
-  fhir.Reference? reference,
-) async {
+  fhir.Reference? reference, {
+  bool held = false,
+}) async {
   final named = _typedReference(
     reference?.reference?.valueString ?? '',
     'Practitioner',
@@ -989,8 +1036,13 @@ Future<bool> _isOwnPractitionerRef(
   // the resource are allowed - but not required - to check that the
   // identifier matches the literal reference". The display beside it is
   // free text and is not checked: a reader shows the name from the record.
+  //
+  // In what is being written ([held] false). A note held already is whose
+  // its reference says: the staff record later dropped an identifier a
+  // signed note had beside its signer, and the signer could no longer
+  // amend, withdraw or resend it (review 2026-12-29).
   final beside = reference?.identifier;
-  if (beside == null) return true;
+  if (beside == null || held) return true;
   final record = made is fhir.Practitioner
       ? made
       : await db.getResource(fhir.R4ResourceType.Practitioner, named.id);
@@ -1099,9 +1151,15 @@ Future<String?> _noteRefusal(
       : await db.getResource(fhir.R4ResourceType.DocumentReference, id);
   final before = live is fhir.DocumentReference ? live : null;
 
-  Future<bool> anyOwn(List<fhir.Reference?> refs) async {
+  // [held]: the references of a note held already, or of another note
+  // than the one being written ([_isOwnPractitionerRef]).
+  Future<bool> anyOwn(
+    List<fhir.Reference?> refs, {
+    bool held = false,
+  }) async {
     for (final r in refs) {
-      if (r != null && await _isOwnPractitionerRef(principal, db, bundled, r)) {
+      if (r != null &&
+          await _isOwnPractitionerRef(principal, db, bundled, r, held: held)) {
         return true;
       }
     }
@@ -1111,8 +1169,8 @@ Future<String?> _noteRefusal(
   // The signer is the authenticator alone. An author list stood in for
   // it when a signed note named none, so a person made a colleague its
   // signer by listing them as an author (review 2026-12-28).
-  Future<bool> signerIsOwn(fhir.DocumentReference d) =>
-      anyOwn([d.authenticator]);
+  Future<bool> signerIsOwn(fhir.DocumentReference d, {bool held = false}) =>
+      anyOwn([d.authenticator], held: held);
 
   // The writer of a note as it stands: a signed or withdrawn note's
   // signer, a draft's author.
@@ -1123,8 +1181,8 @@ Future<String?> _noteRefusal(
   // in withdrawn, with no earlier version here, is its signer's when it
   // names one.
   Future<bool> writerIsOwn(fhir.DocumentReference d) async {
-    if (_isSigned(d)) return signerIsOwn(d);
-    if (!_isRetracted(d)) return anyOwn([...?d.author]);
+    if (_isSigned(d)) return signerIsOwn(d, held: true);
+    if (!_isRetracted(d)) return anyOwn([...?d.author], held: true);
     final noteId = d.id?.valueString;
     final versions = noteId == null
         ? const <HistoryEntry>[]
@@ -1137,7 +1195,9 @@ Future<String?> _noteRefusal(
     ];
     final wasSigned =
         earlier.isEmpty ? d.authenticator != null : earlier.any(_isSigned);
-    return wasSigned ? signerIsOwn(d) : anyOwn([...?d.author]);
+    return wasSigned
+        ? signerIsOwn(d, held: true)
+        : anyOwn([...?d.author], held: true);
   }
 
   // A note that stands as signed by someone: signed, or withdrawn with a
@@ -1247,7 +1307,7 @@ Future<String?> _noteRefusal(
         return 'A signed note is amended in place; another note does not '
             'replace it.';
       }
-      if (!await anyOwn([...?other.author])) {
+      if (!await anyOwn([...?other.author], held: true)) {
         return 'A note replaces only a draft its own author wrote.';
       }
     }
@@ -1269,7 +1329,7 @@ Future<String?> _noteRefusal(
       )) {
         final was = v.resource;
         if (was is! fhir.DocumentReference) continue;
-        if (!await anyOwn([...?was.author])) {
+        if (!await anyOwn([...?was.author], held: true)) {
           return 'The id of a deleted draft note is used again only by '
               "that draft's author.";
         }
@@ -1315,7 +1375,7 @@ Future<String?> _noteRefusal(
     // one rewrote a colleague's draft and signed it in their name).
     // Someone else's draft: their own they change as its author, below
     // (review 2026-12-29).
-    if (admin && retracting && !await anyOwn([...?before.author])) {
+    if (admin && retracting && !await anyOwn([...?before.author], held: true)) {
       if (reasonMissing) {
         return 'A note marked entered in error says why,$reason';
       }
@@ -1326,7 +1386,7 @@ Future<String?> _noteRefusal(
       return null;
     }
     if (!copied) {
-      if (!await anyOwn([...?before.author]) ||
+      if (!await anyOwn([...?before.author], held: true) ||
           !await anyOwn([...?note.author])) {
         return 'A draft note is changed only by its author.';
       }
@@ -1347,7 +1407,7 @@ Future<String?> _noteRefusal(
   }
   // Signed.
   if (retracting) {
-    if (!admin && !copied && !await signerIsOwn(before)) {
+    if (!admin && !copied && !await signerIsOwn(before, held: true)) {
       return 'A signed note is marked entered in error only by its signer '
           'or an administrator.';
     }
@@ -1362,7 +1422,7 @@ Future<String?> _noteRefusal(
   }
   // An administrator who signed it amends it as its signer (review
   // 2026-12-29: one could write and sign a note and not correct it).
-  if (!copied && !await signerIsOwn(before)) {
+  if (!copied && !await signerIsOwn(before, held: true)) {
     return 'A signed note is changed only by its signer, as an amendment; '
         'an administrator may mark it entered in error.';
   }
@@ -1423,7 +1483,13 @@ Future<String?> deleteRefusal(
     return null;
   }
   for (final r in [...?held.author]) {
-    if (await _isOwnPractitionerRef(principal, db, BundledRecords.none, r)) {
+    if (await _isOwnPractitionerRef(
+      principal,
+      db,
+      BundledRecords.none,
+      r,
+      held: true,
+    )) {
       return null;
     }
   }
@@ -1444,7 +1510,7 @@ Future<String?> deleteRefusal(
 /// with its reason (review 2026-12-28: a restore stored a signed note
 /// with no signer and an amended one with no reason).
 Future<String?> restoreRefusal(fhir.Resource resource, FhirAntDb db) async {
-  final staffId = await staffRecordIdRefusal(resource, db, creating: false);
+  final staffId = staffRecordIdRefusal(resource, creating: false);
   if (staffId != null) return staffId;
   if (resource is! fhir.DocumentReference) return null;
   final shape = _restoredNoteShapeRefusal(resource);
@@ -1494,7 +1560,7 @@ Future<String?> restoreHistoryRefusal(
   fhir.Resource resource,
   FhirAntDb db,
 ) async {
-  final staffId = await staffRecordIdRefusal(resource, db, creating: false);
+  final staffId = staffRecordIdRefusal(resource, creating: false);
   if (staffId != null) return staffId;
   if (resource is! fhir.DocumentReference) return null;
   final shape = _restoredNoteShapeRefusal(resource);
@@ -1830,12 +1896,12 @@ fhir.Resource withCreatedId(fhir.Resource resource) {
 /// arrived here, and was the signer of that colleague's notes (review
 /// 2026-12-29). With one id for both, the id notes name is the id that
 /// was approved. A create ([creating]) is given that id
-/// ([withCreatedId]) and is refused when a record was ever kept at it.
-Future<String?> staffRecordIdRefusal(
-  fhir.Resource resource,
-  FhirAntDb db, {
+/// ([withCreatedId]), and is refused when a record was ever kept at it
+/// ([staffRecordKeptRefusal]).
+String? staffRecordIdRefusal(
+  fhir.Resource resource, {
   required bool creating,
-}) async {
+}) {
   if (resource is! fhir.Practitioner) return null;
   final people = _personIdsOf(resource).where(isPersonIdValue).toList();
   if (people.isEmpty) return null;
@@ -1851,19 +1917,59 @@ Future<String?> staffRecordIdRefusal(
         'case, as the person signs in with.';
   }
   final id = staffRecordIdOf(people.single);
-  if (creating) {
-    final kept = await db.getHistory(fhir.R4ResourceType.Practitioner, id);
-    if (kept.isNotEmpty) {
-      return 'A person has one Practitioner record, and one carrying '
-          'their person id is kept already; change that one.';
-    }
-    return null;
-  }
-  if (resource.id?.valueString != id) {
+  if (!creating && resource.id?.valueString != id) {
     return 'A Practitioner record that carries a person id has that id as '
         'its own: this one is Practitioner/$id.';
   }
   return null;
+}
+
+/// Why a create of the Practitioner [resource] may not be stored, or
+/// null: a record was ever kept at the id its person id gives it
+/// ([withCreatedId]), deleted or not, carrying that person id or none.
+/// The person's record is that one, changed by a PUT at its id (a
+/// conditional update that matches nothing is that PUT, R4B http.html:
+/// resource_handler.dart). Asked after whose record it is
+/// ([_recordRefusal]). A create sent again after a lost answer is
+/// answered so too; one that may be sent twice is conditional
+/// (If-None-Exist on the person id), or a PUT at the id.
+Future<String?> staffRecordKeptRefusal(
+  fhir.Resource resource,
+  FhirAntDb db,
+) async {
+  final person = _onePersonIdOf(resource);
+  if (person == null) return null;
+  final kept = await db.getHistory(
+    fhir.R4ResourceType.Practitioner,
+    staffRecordIdOf(person),
+  );
+  return kept.isEmpty
+      ? null
+      : 'A person has one Practitioner record, and one is kept at the id '
+          'of their person id already; change that one.';
+}
+
+/// What the versions of Practitioner/[id] held here carried: whether any
+/// carried [person]'s id as its own ([_carriesAsOwn]), and whether any
+/// carried another person's.
+Future<({bool theirs, bool others})> _pastOf(
+  FhirAntDb db,
+  String id,
+  String person,
+) async {
+  var theirs = false;
+  var others = false;
+  for (final v in await db.getHistory(fhir.R4ResourceType.Practitioner, id)) {
+    final r = v.resource;
+    // A delete's row carries no resource (fhir_db HistoryEntry).
+    if (r is! fhir.Practitioner) continue;
+    if (_carriesAsOwn(r, person)) {
+      theirs = true;
+    } else if (_personIdsOf(r).any(isPersonIdValue)) {
+      others = true;
+    }
+  }
+  return (theirs: theirs, others: others);
 }
 
 /// Whether [practitioner] carries [principal]'s person id and no other

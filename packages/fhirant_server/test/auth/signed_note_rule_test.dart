@@ -31,8 +31,12 @@ void main() {
   const meId = '00000000-0000-4000-8000-00000000000a';
   const themId = '00000000-0000-4000-8000-00000000000b';
 
-  Future<String> person(String username, String personId) async {
-    final token = await issueTestToken(db, username: username);
+  Future<String> person(
+    String username,
+    String personId, {
+    String role = 'clinician',
+  }) async {
+    final token = await issueTestToken(db, username: username, role: role);
     final account = (await db.getUserByUsername(username))!;
     await db.customStatement(
       'UPDATE users SET person_id = ? WHERE id = ?',
@@ -2278,6 +2282,624 @@ void main() {
         ),
         403,
       );
+    });
+  });
+
+  group('found by review, 2026-12-29 (sixth)', () {
+    const newPerson = 'urn:uuid:00000000-0000-4000-8000-00000000000c';
+    const newId = '00000000-0000-4000-8000-00000000000c';
+    const leadPerson = 'urn:uuid:00000000-0000-4000-8000-00000000000d';
+    const leadId = '00000000-0000-4000-8000-00000000000d';
+    const bossPerson = 'urn:uuid:00000000-0000-4000-8000-00000000000e';
+    const bossId = '00000000-0000-4000-8000-00000000000e';
+    const farPerson = 'urn:uuid:00000000-0000-4000-8000-00000000000f';
+    const farId = '00000000-0000-4000-8000-00000000000f';
+    const licence = {'system': 'https://example.org/licence', 'value': 'L-1'};
+    late String relay;
+    late String newbie;
+    late String lead;
+    late String boss;
+
+    Map<String, dynamic> staff(
+      String? id,
+      String? person, {
+      List<Map<String, dynamic>> more = const [],
+      String? name,
+    }) =>
+        {
+          'resourceType': 'Practitioner',
+          if (id != null) 'id': id,
+          if (person != null || more.isNotEmpty)
+            'identifier': [
+              if (person != null) {'system': personIdSystem, 'value': person},
+              ...more,
+            ],
+          if (name != null)
+            'name': [
+              {'text': name},
+            ],
+        };
+
+    Future<(int, Map<String, dynamic>)> putStaff(
+      String token,
+      Map<String, dynamic> body,
+    ) =>
+        send('PUT', '/Practitioner/${body['id']}', token, body);
+
+    Future<(int, Map<String, dynamic>)> bundle(
+      String token,
+      String type,
+      List<Map<String, dynamic>> entries,
+    ) =>
+        send('POST', '/', token, {
+          'resourceType': 'Bundle',
+          'type': type,
+          'entry': entries,
+        });
+
+    Map<String, dynamic> posted(Map<String, dynamic> resource) => {
+          'resource': resource,
+          'request': {
+            'method': 'POST',
+            'url': resource['resourceType'] as String,
+          },
+        };
+
+    Map<String, dynamic> putEntry(Map<String, dynamic> resource) => {
+          'resource': resource,
+          'request': {
+            'method': 'PUT',
+            'url': '${resource['resourceType']}/${resource['id']}',
+          },
+        };
+
+    String why(Map<String, dynamic> answer) => jsonEncode(answer);
+
+    // The answer of one entry of a batch.
+    String entryStatus(Map<String, dynamic> answer, [int at = 0]) =>
+        (((answer['entry'] as List)[at] as Map)['response'] as Map)['status']
+            as String;
+
+    Future<Map<String, dynamic>> heldStaff(String id) async =>
+        (await send('GET', '/Practitioner/$id', admin)).$2;
+
+    setUp(() async {
+      relay = await issueTestToken(
+        db,
+        username: 'ground',
+        role: 'device',
+        scopes: [deviceRecordsScope],
+      );
+      newbie = await person('newbie', newPerson);
+      lead = await person('lead', leadPerson);
+      await db.customStatement(
+        "UPDATE users SET can_add_people = 1 WHERE username = 'lead'",
+      );
+      boss = await person('boss', bossPerson, role: 'admin');
+    });
+
+    // The check read the body's id, which a POST need not carry, and an
+    // administrator's or adder's create skipped it.
+    test('a create does not take a staff id that notes already name', () async {
+      for (final (who, token, person, id) in [
+        ('a clinician', newbie, newPerson, newId),
+        ('one who adds people', lead, leadPerson, leadId),
+        ('an administrator', boss, bossPerson, bossId),
+      ]) {
+        expect(
+          await put(note('ahead$id', author: id, authenticator: id), relay),
+          201,
+        );
+        for (final body in [
+          staff(null, person),
+          staff('another', person),
+          staff(id, person),
+        ]) {
+          final (status, answer) =
+              await send('POST', '/Practitioner', token, body);
+          expect(status, 403, reason: '$who, POST ${body['id']}');
+          expect(why(answer), contains('Notes held here already name'));
+        }
+        final (inOne, answer) =
+            await bundle(token, 'transaction', [posted(staff(null, person))]);
+        expect(inOne, 403, reason: '$who, transaction: ${why(answer)}');
+        final (_, each) =
+            await bundle(token, 'batch', [posted(staff(null, person))]);
+        expect(entryStatus(each), startsWith('403'), reason: '$who, batch');
+        expect((await send('GET', '/Practitioner/$id', admin)).$1, 404);
+        expect(
+          await put(amended('ahead$id', 'Typo', author: id), token),
+          403,
+          reason: who,
+        );
+      }
+    });
+
+    // One who cannot read staff records learned from the answer whether
+    // a colleague's record was kept.
+    test('a create answers the same whether or not a record is kept', () async {
+      final clerk = await person(
+        'clerk',
+        'urn:uuid:00000000-0000-4000-8000-0000000000c1',
+        role: 'registration',
+      );
+      expect((await send('GET', '/Practitioner/$themId', clerk)).$1, 404);
+      final held =
+          await send('POST', '/Practitioner', clerk, staff(null, theirPerson));
+      final absent =
+          await send('POST', '/Practitioner', clerk, staff(null, farPerson));
+      expect(held.$1, 403);
+      expect(why(held.$2), why(absent.$2));
+      expect((await send('DELETE', '/Practitioner/$themId', admin)).$1, 204);
+      final gone =
+          await send('POST', '/Practitioner', clerk, staff(null, theirPerson));
+      expect(why(gone.$2), why(absent.$2));
+      // Their own, kept already: told so.
+      final own = await send(
+        'POST',
+        '/Practitioner',
+        me,
+        staff(null, myPerson),
+      );
+      expect(own.$1, 403);
+      expect(why(own.$2), contains('one is kept at the id'));
+    });
+
+    // R4B http.html, conditional update: no match and an id the server
+    // gives is an update at that id, the PUT its person could send.
+    test('a conditional update that matches nothing is a PUT at the id',
+        () async {
+      expect((await putStaff(newbie, staff(newId, newPerson))).$1, 201);
+      final (status, answer) = await send(
+        'PUT',
+        '/Practitioner?identifier=urn:x|nothing',
+        newbie,
+        staff(null, newPerson, name: 'New Person'),
+      );
+      expect(status, 200, reason: why(answer));
+      expect(answer['id'], newId);
+      final (inOne, _) = await bundle(newbie, 'transaction', [
+        {
+          'resource': staff(null, newPerson, name: 'N. Person'),
+          'request': {
+            'method': 'PUT',
+            'url': 'Practitioner?identifier=urn:x|nothing',
+          },
+        },
+      ]);
+      expect(inOne, 200);
+      expect(((await heldStaff(newId))['meta'] as Map)['versionId'], '3');
+      // A colleague's is not theirs by this route either.
+      expect(
+        (await send(
+          'PUT',
+          '/Practitioner?identifier=urn:x|nothing',
+          newbie,
+          staff(null, theirPerson),
+        ))
+            .$1,
+        403,
+      );
+    });
+
+    // A person id is a urn:uuid, the usual fullUrl of the record that
+    // carries it; every string equal to a POST entry's fullUrl was taken
+    // for a link, Identifier.value too.
+    test("a first upload whose fullUrl is the person id keeps that person's id",
+        () async {
+      final (status, answer) = await bundle(newbie, 'transaction', [
+        {
+          'fullUrl': newPerson,
+          ...posted(staff(null, newPerson, more: [licence])),
+        },
+        putEntry(
+          note('first', author: newId)
+            ..['author'] = [
+              {'reference': newPerson},
+            ]
+            ..['authenticator'] = {
+              'reference': newPerson,
+              'identifier': {'system': personIdSystem, 'value': newPerson},
+            },
+        ),
+      ]);
+      expect(status, 200, reason: why(answer));
+      expect((await heldStaff(newId))['identifier'], [
+        {'system': personIdSystem, 'value': newPerson},
+        licence,
+      ]);
+      final first = (await send('GET', '/DocumentReference/first', admin)).$2;
+      expect(first['author'], [
+        {'reference': 'Practitioner/$newId'},
+      ]);
+      expect(first['authenticator'], {
+        'reference': 'Practitioner/$newId',
+        'identifier': {'system': personIdSystem, 'value': newPerson},
+      });
+      expect(
+        await put(
+          amended('first', 'Typo', author: newId)
+            ..['authenticator'] = first['authenticator'],
+          newbie,
+        ),
+        200,
+      );
+      // An administrator's, for a colleague not here yet.
+      final (byAdmin, said) = await bundle(admin, 'transaction', [
+        {'fullUrl': farPerson, ...posted(staff(null, farPerson))},
+      ]);
+      expect(byAdmin, 200, reason: why(said));
+      expect((await heldStaff(farId))['identifier'], [
+        {'system': personIdSystem, 'value': farPerson},
+      ]);
+    });
+
+    // One who adds people made a colleague's record at their id with no
+    // identifier, and the colleague could send nothing that made it
+    // theirs.
+    test("a record at their id that is no one's is theirs to put their id on",
+        () async {
+      expect((await putStaff(lead, staff(newId, null))).$1, 201);
+      expect(await put(note('mine', author: newId), newbie), 403);
+      final (created, answer) =
+          await send('POST', '/Practitioner', newbie, staff(null, newPerson));
+      expect(created, 403);
+      expect(why(answer), contains('one is kept at the id'));
+      // A colleague does not take it.
+      expect((await putStaff(them, staff(newId, theirPerson))).$1, 403);
+      expect((await putStaff(them, staff(newId, newPerson))).$1, 403);
+      expect((await putStaff(newbie, staff(newId, newPerson))).$1, 200);
+      expect(await put(note('mine', author: newId), newbie), 201);
+    });
+
+    test('nor when notes held here already name that record', () async {
+      // An outside signer's record, here with no person id, and their
+      // note: whose it is, is an administrator's to say.
+      expect((await putStaff(relay, staff(newId, null))).$1, 201);
+      expect(
+        await put(note('theirs2', author: newId, authenticator: newId), relay),
+        201,
+      );
+      final (status, answer) = await putStaff(newbie, staff(newId, newPerson));
+      expect(status, 403);
+      expect(why(answer), contains('Notes held here already name'));
+      expect(await put(amended('theirs2', 'Typo', author: newId), newbie), 403);
+      expect((await putStaff(admin, staff(newId, newPerson))).$1, 200);
+      expect(await put(amended('theirs2', 'Typo', author: newId), newbie), 200);
+    });
+
+    // An administrator saved a person's record without their person id.
+    test('a person puts their id back on their own record', () async {
+      expect((await putStaff(admin, staff(meId, null, name: 'Me'))).$1, 200);
+      // As it stands it is no one's: they sign nothing as it.
+      expect(await put(amended('signed', 'Typo'), me), 403);
+      expect(await put(note('more'), me), 403);
+      expect((await putStaff(them, staff(meId, myPerson))).$1, 403);
+      expect((await putStaff(me, staff(meId, myPerson, name: 'Me'))).$1, 200);
+      expect(await put(amended('signed', 'Typo'), me), 200);
+    });
+
+    // Written straight to the store: no request stores these any more.
+    test("a record that was ever someone else's is not theirs", () async {
+      for (final p in [theirPerson, newPerson]) {
+        await db.saveResource(
+          fhir.Resource.fromJson(staff(newId, p)),
+        );
+      }
+      expect(await put(note('mine', author: newId), newbie), 403);
+      expect(
+        (await putStaff(newbie, staff(newId, newPerson, name: 'N'))).$1,
+        403,
+      );
+      await db.saveResource(fhir.Resource.fromJson(staff(newId, null)));
+      expect((await putStaff(newbie, staff(newId, newPerson))).$1, 403);
+    });
+
+    // The signer's record later dropped an identifier a signed note had
+    // beside its signer, and the signer could no longer change the note.
+    test("a held note stays its signer's when their record changes", () async {
+      expect(
+        (await putStaff(me, staff(meId, myPerson, more: [licence]))).$1,
+        200,
+      );
+      Map<String, dynamic> withLicence(Map<String, dynamic> n) => n
+        ..['authenticator'] = {
+          'reference': 'Practitioner/$meId',
+          'identifier': licence,
+        };
+      for (final id in ['l1', 'l2', 'l3']) {
+        expect(await put(withLicence(note(id)), me), 201);
+      }
+      expect((await putStaff(admin, staff(meId, myPerson))).$1, 200);
+      expect(await put(withLicence(note('l1')), me), 200);
+      expect(await put(withLicence(amended('l2', 'Typo')), me), 200);
+      expect(await put(withLicence(retracted('l3')), me), 200);
+      // A note written new names what the record carries now.
+      expect(await put(withLicence(note('l4')), me), 403);
+    });
+
+    test('an identifier beside the signer is one the record carries, whole',
+        () async {
+      expect(
+        (await putStaff(
+          me,
+          staff(
+            meId,
+            myPerson,
+            more: [
+              licence,
+              {'system': 'https://example.org/empty'},
+            ],
+          ),
+        ))
+            .$1,
+        200,
+      );
+      Future<int> signedBeside(String id, Map<String, dynamic> beside) => put(
+            note(id)
+              ..['authenticator'] = {
+                'reference': 'Practitioner/$meId',
+                'identifier': beside,
+              },
+            me,
+          );
+      expect(await signedBeside('b1', licence), 201);
+      expect(
+        await signedBeside('b2', {'system': 'urn:other', 'value': 'L-1'}),
+        403,
+      );
+      expect(
+        await signedBeside('b3', {'system': 'https://example.org/empty'}),
+        403,
+      );
+      expect(await signedBeside('b4', {'value': 'L-1'}), 403);
+    });
+
+    test("an identifier beside the signer is read from the Bundle's record",
+        () async {
+      Map<String, dynamic> first(String id) => note(id, author: newId)
+        ..['authenticator'] = {
+          'reference': 'Practitioner/$newId',
+          'identifier': licence,
+        };
+      final (status, answer) = await bundle(newbie, 'transaction', [
+        putEntry(first('n1')),
+        putEntry(staff(newId, newPerson, more: [licence])),
+      ]);
+      expect(status, 200, reason: why(answer));
+      // The record the Bundle leaves, not the one held.
+      final (again, _) = await bundle(newbie, 'transaction', [
+        putEntry(first('n2')),
+        putEntry(staff(newId, newPerson)),
+      ]);
+      expect(again, 403);
+    });
+
+    test('a first upload goes in any order of its role, note and record',
+        () async {
+      Map<String, dynamic> role(String id, {String? code}) => {
+            'resourceType': 'PractitionerRole',
+            'id': id,
+            'practitioner': {'reference': 'Practitioner/$newId'},
+            if (code != null)
+              'code': [
+                {'text': code},
+              ],
+          };
+      final (status, answer) = await bundle(newbie, 'transaction', [
+        putEntry(role('nr')),
+        putEntry(note('nn', author: newId)),
+        putEntry(staff(newId, newPerson)),
+      ]);
+      expect(status, 200, reason: why(answer));
+      // And is theirs afterwards.
+      expect(
+        (await send(
+          'PUT',
+          '/PractitionerRole/nr',
+          newbie,
+          role('nr', code: 'Nurse'),
+        ))
+            .$1,
+        200,
+      );
+      // By POST too, and a role on a colleague's record is not theirs.
+      expect((await send('DELETE', '/PractitionerRole/nr', admin)).$1, 204);
+      expect((await send('DELETE', '/Practitioner/$newId', admin)).$1, 204);
+      const lateId = '00000000-0000-4000-8000-0000000000aa';
+      final late = await person('late', 'urn:uuid:$lateId');
+      final (posted2, said) = await bundle(late, 'transaction', [
+        posted(
+          role('ignored')
+            ..['practitioner'] = {'reference': 'Practitioner/$lateId'},
+        ),
+        posted(staff(null, 'urn:uuid:$lateId')),
+      ]);
+      expect(posted2, 200, reason: why(said));
+      final (other, _) = await bundle(late, 'transaction', [
+        putEntry(
+          role('nr2')..['practitioner'] = {'reference': 'Practitioner/$themId'},
+        ),
+        putEntry(staff(lateId, 'urn:uuid:$lateId', name: 'Late')),
+      ]);
+      expect(other, 403);
+    });
+
+    test("one who adds people brings in a signer's record, and edits one",
+        () async {
+      expect(
+        await put(note('far', author: farId, authenticator: farId), relay),
+        201,
+      );
+      // Never held: it comes in whole, its person id with it.
+      expect((await putStaff(lead, staff(farId, farPerson))).$1, 201);
+      // Held with no person id, and named by notes: its name is theirs
+      // to change, its person id an administrator's to give.
+      expect((await putStaff(relay, staff('visiting', null))).$1, 201);
+      expect(
+        await put(
+          note('v1', author: 'visiting', authenticator: 'visiting'),
+          relay,
+        ),
+        201,
+      );
+      expect(
+        (await putStaff(lead, staff('visiting', null, name: 'Dr V'))).$1,
+        200,
+      );
+    });
+
+    test("a note that comes in withdrawn is its signer's, or its author's",
+        () async {
+      // Naming a signer: theirs.
+      expect(
+        await put(
+          retracted('w1')
+            ..['authenticator'] = {
+              'reference': 'Practitioner/$themId',
+            },
+          relay,
+        ),
+        201,
+      );
+      // Naming none: its author's.
+      expect(
+        await put(retracted('w2')..remove('authenticator'), relay),
+        201,
+      );
+      Map<String, dynamic> tag() => {
+            'resourceType': 'Parameters',
+            'parameter': [
+              {
+                'name': 'meta',
+                'valueMeta': {
+                  'tag': [
+                    {'system': 'http://example.org/tags', 'code': 't'},
+                  ],
+                },
+              },
+            ],
+          };
+      Future<int> tagged(String id, String token) async => (await send(
+            'POST',
+            '/DocumentReference/$id/\$meta-add',
+            token,
+            tag(),
+          ))
+              .$1;
+      expect(await tagged('w1', me), 403);
+      expect(await tagged('w1', them), 200);
+      expect(await tagged('w2', them), 403);
+      expect(await tagged('w2', me), 200);
+    });
+
+    test('a note with a security label is withdrawn without repeating it',
+        () async {
+      expect(
+        (await send(
+          'POST',
+          r'/DocumentReference/signed/$meta-add',
+          me,
+          {
+            'resourceType': 'Parameters',
+            'parameter': [
+              {
+                'name': 'meta',
+                'valueMeta': {
+                  'security': [
+                    {
+                      'system':
+                          'http://terminology.hl7.org/CodeSystem/v3-Confidentiality',
+                      'code': 'R',
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ))
+            .$1,
+        200,
+      );
+      expect(await put(retracted('signed'), me), 200);
+    });
+
+    test('a create sent twice is conditional, or it is refused', () async {
+      Map<String, dynamic> create({required bool conditional}) => {
+            'resource': staff(null, newPerson),
+            'request': {
+              'method': 'POST',
+              'url': 'Practitioner',
+              if (conditional)
+                'ifNoneExist': 'identifier=$personIdSystem|$newPerson',
+            },
+          };
+      for (final (conditional, second) in [(true, 200), (false, 403)]) {
+        final entry = create(conditional: conditional);
+        if (conditional) {
+          expect((await bundle(newbie, 'transaction', [entry])).$1, 200);
+        }
+        expect(
+          (await bundle(newbie, 'transaction', [entry])).$1,
+          second,
+          reason: 'conditional: $conditional',
+        );
+      }
+      expect(
+        ((await heldStaff(newId))['meta'] as Map)['versionId'],
+        '1',
+      );
+    });
+
+    test('a batch create is given the id of its person', () async {
+      final (status, answer) =
+          await bundle(newbie, 'batch', [posted(staff(null, newPerson))]);
+      expect(status, 200, reason: why(answer));
+      expect(entryStatus(answer), startsWith('201'));
+      expect((await send('GET', '/Practitioner/$newId', admin)).$1, 200);
+    });
+
+    test(
+        'with authentication off the id of a staff record is still its '
+        "person's", () async {
+      final off = await createTestServer(devMode: true);
+      addTearDown(off.db.close);
+      Future<int> sendOff(String method, String path, Object body) async =>
+          (await off.handler(
+            testRequest(
+              method,
+              path,
+              body: jsonEncode(body),
+              headers: {'content-type': 'application/fhir+json'},
+            ),
+          ))
+              .statusCode;
+      expect(
+        await sendOff('PUT', '/Practitioner/x1', staff('x1', newPerson)),
+        403,
+      );
+      expect(
+        await sendOff('PUT', '/Practitioner/$newId', staff(newId, newPerson)),
+        201,
+      );
+    });
+
+    // No one is signed in there, so no one is a draft's author: the rule
+    // on deleting one is not asked (request_authorization.dart,
+    // deleteRefusal). A signed note is still never deleted.
+    test('with authentication off a draft is deleted, a signed note is not',
+        () async {
+      final off = await createTestServer(devMode: true);
+      addTearDown(off.db.close);
+      for (final n in [note('d1', docStatus: 'preliminary'), note('s1')]) {
+        await off.db.saveResource(fhir.Resource.fromJson(n));
+      }
+      Future<int> deleteOff(String id) async => (await off.handler(
+            testRequest('DELETE', '/DocumentReference/$id'),
+          ))
+              .statusCode;
+      expect(await deleteOff('d1'), 204);
+      expect(await deleteOff('s1'), 403);
     });
   });
 
