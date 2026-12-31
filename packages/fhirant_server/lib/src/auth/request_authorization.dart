@@ -2445,21 +2445,53 @@ Future<bool?> wholeHistoryIsOwn(
   return wholeHistoryIsOwnBy(person, type, id, db);
 }
 
+/// Whether [principal] reads [type]/[id] as their own staff record
+/// ([wholeHistoryIsOwnBy] with `toRead`); null when it was never held
+/// here.
+Future<bool?> readsAsOwnStaff(
+  Principal principal,
+  String type,
+  String id,
+  FhirAntDb db,
+) async {
+  final person = principal.personId;
+  if (person == null) return false;
+  return wholeHistoryIsOwnBy(person, type, id, db, toRead: true);
+}
+
 /// [wholeHistoryIsOwn] for the person [person], by their person id. On a
 /// phone (sync/main_server_sync.dart) [byTime] is false: its copies' save
 /// times are not the main server's to compare.
+///
+/// [toRead]: whether it is theirs to read. That is every record that is
+/// theirs to write, and one more: the Practitioner kept at the id of
+/// their person id ([staffRecordIdOf]) that carries no person id yet and
+/// never carried anyone else's, with a PractitionerRole naming it. An
+/// administrator makes a person's staff record before that person's
+/// phone has sent one; the person may put their id on it
+/// ([_whoseRecordRefusal]), and could not read it first. A sync settles
+/// what a phone sends against what the caller reads here
+/// (sync/upper_side.dart), so their first save replaced it whole, and
+/// each way of reading it for them told others what is held (reviews of
+/// 2026-12-30 and 2026-12-31). No one else's id can be put on a record
+/// at that id ([staffRecordIdRefusal]).
 Future<bool?> wholeHistoryIsOwnBy(
   String person,
   String type,
   String id,
   FhirAntDb db, {
   bool byTime = true,
+  bool toRead = false,
 }) async {
   final resourceType = fhir.R4ResourceType.fromString(type);
   if (resourceType == null) return false;
   final history = await db.getHistory(resourceType, id);
   if (history.isEmpty) return null;
   final firstSaved = history.last.lastUpdated;
+  final atOwnId = toRead &&
+      type == 'Practitioner' &&
+      isPersonId(person) &&
+      id == staffRecordIdOf(person);
   var any = false;
   for (final v in history) {
     if (v.deleted) continue;
@@ -2473,7 +2505,7 @@ Future<bool?> wholeHistoryIsOwnBy(
         // carried someone else's does. As it stands (the newest, read
         // first) it carries theirs.
         if (!_carriesAsOwn(p, person) &&
-            (!any || _personIdsOf(p).any(isPersonIdValue))) {
+            ((!any && !atOwnId) || _personIdsOf(p).any(isPersonIdValue))) {
           return false;
         }
       case final fhir.PractitionerRole role when type == 'PractitionerRole':
@@ -2488,6 +2520,7 @@ Future<bool?> wholeHistoryIsOwnBy(
                   named,
                   db,
                   byTime: byTime,
+                  toRead: toRead,
                 ) !=
                 true) {
           return false;

@@ -14,22 +14,16 @@ library;
 
 import 'dart:convert';
 
-import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
-import 'package:fhirant_server/src/auth/person_grant.dart' show isPersonId;
 import 'package:fhirant_server/src/auth/request_authorization.dart'
     show
         NoteJudge,
         auditForwarderReceiverKey,
         authenticationOffKey,
-        lastStoodAs,
         noteStanding,
         outcomeResponse,
-        staffRecordIdOf,
         syncNoteJudgeKey;
-import 'package:fhirant_server/src/middlewares/auth_middleware.dart'
-    show appRole;
 import 'package:fhirant_server/src/sync/clash_rows.dart';
 import 'package:fhirant_server/src/sync/decide.dart';
 import 'package:fhirant_server/src/sync/record_times.dart';
@@ -93,91 +87,33 @@ SyncClient _asCaller(Request request, Handler router) {
   );
 }
 
-/// This server itself, to read the history of one of [caller]'s own
-/// staff records that they read as not held ([_historiesHeld]); it writes
-/// nothing. The access log names the person the read was made for.
-SyncClient _asServer(Request request, Handler router, String caller) {
-  final origin = request.requestedUri;
-  const name = 'fhirant-sync-up';
-  return SyncClient(
-    LocalEndpoint(
-      router,
-      Uri(
-        scheme: origin.scheme,
-        host: origin.host,
-        port: origin.hasPort ? origin.port : null,
-      ),
-      {
-        'userId': -1,
-        'username': '$name for $caller',
-        'role': appRole,
-        'client_id': name,
-        'scopes': const [
-          'system/Practitioner.rs',
-          'system/PractitionerRole.rs',
-        ],
-      },
-    ),
-  );
-}
-
-/// Of [keys], the staff records that are [person]'s by their id: the
-/// Practitioner kept at the id of their person id ([staffRecordIdOf]),
-/// and a PractitionerRole that names it as it last stood here.
-Future<Set<String>> _ownStaffKeys(
-  FhirAntDb db,
-  String person,
-  Iterable<String> keys,
-) async {
-  final staff = 'Practitioner/${staffRecordIdOf(person)}';
-  final own = <String>{};
-  for (final key in keys) {
-    if (key == staff) {
-      own.add(key);
-    } else if (key.startsWith('PractitionerRole/')) {
-      final stood = await lastStoodAs(
-        db,
-        fhir.R4ResourceType.PractitionerRole,
-        key.substring('PractitionerRole/'.length),
-      );
-      if (stood is fhir.PractitionerRole &&
-          stood.practitioner?.reference?.valueString == staff) {
-        own.add(key);
-      }
-    }
-  }
-  return own;
-}
-
-/// [_histories] as the caller, and, for a staff record that is the
-/// caller's by its id ([_ownStaffKeys]) and that they read as not held,
-/// its history as this server reads it.
+/// [_histories] as the caller, and what of [keys] the store holds that
+/// the caller reads as not held.
 ///
-/// A person may write their own staff record before they may read it:
-/// one an administrator made for them, at their id, is not theirs to
-/// read until a version carries their person id (own_staff_read.dart).
-/// Their version was settled against nothing: it replaced the record
-/// whole, with no value merged and none listed (review 2026-12-30: an
-/// administrator's name and phone number on a clerk's staff record were
-/// gone after her first sync). Settled against what is held, her version
-/// is merged like any other, its oldest entry names the version read in
-/// `If-Match`, and whether she may write the result is still the write's
-/// own question, asked as her.
+/// A sync settles what is sent against what its caller reads here, and
+/// writes as its caller: nothing is read for them that they could not
+/// read themselves. (For a time this server read, as itself, a record the
+/// caller read as not held, so that a clerk's first save did not replace
+/// whole the staff record an administrator had made for her. Read for any
+/// record, that told a caller which records they may not read exist, how
+/// many versions each has and when it was saved, and confirmed a guess at
+/// its content; read for the caller's staff records picked out by id, it
+/// missed a role named by a full or versioned reference and confirmed
+/// guesses at a role that was once a colleague's: reviews of 2026-12-30
+/// and 2026-12-31. A person now reads the staff record they may write,
+/// request_authorization.dart [wholeHistoryIsOwnBy] `toRead`.)
 ///
-/// Those records and no other: read for any record the caller reads as
-/// not held, the answer told a caller which records they may not read
-/// exist, how many versions each has and when it was saved, and a guess
-/// at its content was confirmed (review 2026-12-30, second: a clerk on a
-/// colleague's staff record, a patient's token on another patient's
-/// signed note). Any other record the caller reads as not held is
+/// [heldUnread] is brought up to date for [keys]: each record the store
+/// holds that the caller reads as not held, with the version held. It is
 /// settled against nothing and written as the caller, which is refused
-/// or not as their own write would be, the same whether it is held.
-///
-/// [heldUnread] is brought up to date for [keys]: the records the store
-/// holds that the caller reads as not held and that are not theirs. Such
-/// a record is not written as one not held ([syncExpectAbsentKey]): that
-/// answered 412 where one not held answers the write's own refusal, at
-/// every sync (review 2026-12-30), and told the caller it is held.
+/// or not as their own write would be. Its oldest entry names that
+/// version in `If-Match`, not the mark of a record not held
+/// ([syncExpectAbsentKey]), which answered 412 where one not held
+/// answers the write's own refusal, at every sync, and told the caller it
+/// is held (review 2026-12-30). So one that becomes the caller's to
+/// write during the call is read and settled again, not written over
+/// (review 2026-12-31: a patient's token wrote over an Observation moved
+/// to its patient during the call, with nothing merged or listed).
 ///
 /// The store is read first, so a record made between that and the
 /// caller's read is caught by the write (`If-None-Match`) and settled
@@ -190,27 +126,18 @@ Future<
     _historiesHeld(
   FhirAntDb db,
   SyncClient caller,
-  SyncClient? server,
-  String? person,
   List<String> keys,
-  Set<String> heldUnread,
+  Map<String, String> heldUnread,
 ) async {
-  final own = person == null || server == null
-      ? const <String>{}
-      : await _ownStaffKeys(db, person, keys);
   final held = await storeHolds(db, keys);
   final out = await _histories(caller, keys);
-  final unseen = <String>[];
   for (final key in keys) {
     heldUnread.remove(key);
-    if (!(out[key]?.versions?.isEmpty ?? false)) continue;
-    if (own.contains(key)) {
-      unseen.add(key);
-    } else if (held.contains(key)) {
-      heldUnread.add(key);
+    final version = held[key];
+    if (version != null && (out[key]?.versions?.isEmpty ?? false)) {
+      heldUnread[key] = version;
     }
   }
-  if (unseen.isNotEmpty) out.addAll(await _histories(server!, unseen));
   return out;
 }
 
@@ -422,23 +349,8 @@ Future<Response> syncUpHandler(
   final claims = request.context['auth_user'];
   final caller =
       claims is Map<String, dynamic> ? claims : const <String, dynamic>{};
-  // A person id as accounts carry it; anything else names no staff record.
-  final person = switch (caller['person_id']) {
-    final String person when isPersonId(person) => person,
-    _ => null,
-  };
-  final server = person == null
-      ? null
-      : _asServer(request, router, '${caller['username'] ?? person}');
-  final heldUnread = <String>{};
-  final histories = await _historiesHeld(
-    db,
-    client,
-    server,
-    person,
-    keys,
-    heldUnread,
-  );
+  final heldUnread = <String, String>{};
+  final histories = await _historiesHeld(db, client, keys, heldUnread);
   final tombstones = await tombstoneMetas(db, keys);
   final now = clock();
   // Who saved what, by name, for the clashes kept for review.
@@ -549,14 +461,7 @@ Future<Response> syncUpHandler(
     );
     if (outcome.status == 412) {
       // Changed here meanwhile: read it again and settle once more.
-      history = (await _historiesHeld(
-        db,
-        client,
-        server,
-        person,
-        [key],
-        heldUnread,
-      ))[key]!;
+      history = (await _historiesHeld(db, client, [key], heldUnread))[key]!;
       tombstones[key] = (await tombstoneMetas(db, [key]))[key] ?? {};
       // Who saved and deleted what here, as read again: a save or delete
       // made here meanwhile is among it.
@@ -702,6 +607,7 @@ class _Plan {
     required this.stamps,
     required this.copies,
     required this.judges,
+    required this.restated,
     required this.sentAs,
     this.sentAsBefore,
   });
@@ -712,6 +618,7 @@ class _Plan {
         stamps = const [],
         copies = const [],
         judges = const [],
+        restated = const [],
         sentAs = null,
         sentAsBefore = null,
         current = null,
@@ -739,6 +646,11 @@ class _Plan {
   /// not at all. A trusted server's: only the last, as a copy is. Null
   /// for any other record's write.
   final List<NoteJudge?> judges;
+
+  /// Whether each of [writes] is a delete held here written again, after
+  /// a version sent that lost to it: this server's delete, not its
+  /// caller's (sync_version.dart `syncRestatedDeleteKey`).
+  final List<bool> restated;
 
   /// The index in [writes] of the one holding the newest version sent
   /// that the lower side builds on next (`sentAs`).
@@ -1050,6 +962,7 @@ _Plan _plan(
   var madeFrom = baseAt >= 0 ? versions[baseAt].json : null;
   final heldAtFirst = held;
   final judges = <NoteJudge?>[];
+  final restated = <bool>[];
   // Where the newest version sent (not a server's copy) is kept: an index
   // in [writes]; -1 for the version held here before this call; null for
   // [base], when no version sent changed anything.
@@ -1074,6 +987,7 @@ _Plan _plan(
       writes.add((json: u.json, times: RecordTimes.none));
       upOf.add(sentIndex?[i] ?? i);
       copied.add(true);
+      restated.add(false);
       judges.add(isNote ? const NoteJudge.unjudged() : null);
       stamps.add(
         _trusting(upStamp(up, callerId, fromServer: stampsTrusted), now),
@@ -1167,6 +1081,7 @@ _Plan _plan(
           sameContent(w.json, before.json);
       final redeletes =
           w.json == null && (!up.deleted || identical(w, heldAgain));
+      restated.add(redeletes);
       stamps.add(
         restoresHeld
             ? heldNow ?? heldStamp(before.json!, saverIdOf)
@@ -1221,6 +1136,7 @@ _Plan _plan(
     writes.add((json: held.json, times: held.times));
     upOf.add(upOf.last);
     copied.add(false);
+    restated.add(held.json == null);
     judges.add(isNote ? const NoteJudge.unjudged() : null);
     stamps.add(
       heldNow ??
@@ -1273,6 +1189,7 @@ _Plan _plan(
     stamps: stamps,
     copies: copied,
     judges: judges,
+    restated: restated,
     sentAs: sentAt != null && sentAt >= 0 ? sentAt : null,
     sentAsBefore: sentAt == null ? base : current?.versionId,
   );
@@ -1371,7 +1288,7 @@ Future<({String? refusal, int status, int? entry})> _write(
   List<_Plan> plans,
   DateTime now, {
   bool overDeletes = false,
-  Set<String> heldUnread = const {},
+  Map<String, String> heldUnread = const {},
 }) async {
   final byKey = {for (final p in plans) p.key: p};
   for (final p in plans) {
@@ -1416,6 +1333,9 @@ Future<({String? refusal, int status, int? entry})> _write(
   // The oldest entry of each record read as not held
   // (syncExpectAbsentKey).
   final expectAbsent = <int>{};
+  // The deletes that write again a delete held here
+  // (syncRestatedDeleteKey).
+  final restatedDeletes = <int>{};
   // How each note's entry is asked about (syncNoteJudgeKey), by entry
   // index.
   final judges = <int, NoteJudge>{};
@@ -1429,8 +1349,19 @@ Future<({String? refusal, int status, int? entry})> _write(
     // Not a record held here that the caller may not read (it reads as
     // not held): whether the caller may write it is the write's own
     // question, answered as for one not held ([_historiesHeld]).
-    if (!present && p.writes.isNotEmpty && !heldUnread.contains(p.key)) {
+    final unread = heldUnread[p.key];
+    if (!present && p.writes.isNotEmpty && unread == null) {
       expectAbsent.add(at + p.writes.length - 1);
+    }
+    // A delete held here, written again after a version that lost to it
+    // (syncRestatedDeleteKey): only for a record read as deleted, whose
+    // oldest entry is refused when it has been made again since.
+    if (p.current != null && p.current!.deleted && unread == null) {
+      for (final (i, w) in p.writes.indexed) {
+        if (w.json == null && p.restated[i]) {
+          restatedDeletes.add(at + p.writes.length - 1 - i);
+        }
+      }
     }
     for (final (i, w) in p.writes.indexed) {
       if (w.json == null && !present) {
@@ -1459,7 +1390,7 @@ Future<({String? refusal, int status, int? entry})> _write(
         ],
         ifMatch: p.current != null && !p.current!.deleted
             ? p.current!.versionId
-            : null,
+            : unread,
       ),
     );
     for (final (i, w) in p.writes.indexed) {
@@ -1485,6 +1416,7 @@ Future<({String? refusal, int status, int? entry})> _write(
         syncTombstoneMetaKey: tombstones,
         if (overDeletes) syncTombstoneOverDeleteKey: overDeleted,
         syncExpectAbsentKey: expectAbsent,
+        syncRestatedDeleteKey: restatedDeletes,
         if (judges.isNotEmpty) syncNoteJudgeKey: judges,
       },
     );

@@ -1351,9 +1351,17 @@ Future<_BundleOperation?> _processEntry(
       'Bundle entry $entryIndex: Invalid resource type: $resourceType',
     );
   }
+  // A delete this server holds, written again by a sync after a version
+  // that lost to it (syncRestatedDeleteKey): held to what the caller may
+  // write.
+  final restatedDelete = method == fhir.HTTPVerb.dELETE &&
+      resourceId != null &&
+      context[syncWrittenHookKey] is SyncWrittenHook &&
+      context[syncRestatedDeleteKey] is Set<int> &&
+      (context[syncRestatedDeleteKey]! as Set<int>).contains(entryIndex);
   await _authorizeEntry(
     principal,
-    method,
+    restatedDelete ? fhir.HTTPVerb.pUT : method,
     entryUri.path,
     entryIndex,
     dbInterface,

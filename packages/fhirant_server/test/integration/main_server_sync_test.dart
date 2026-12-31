@@ -4371,25 +4371,19 @@ void main() {
       }
       await staff(r, rita);
       await clean(r, 'her own staff record');
-      // The main server read that record as itself, for her: its access
-      // log says for whom (second review of 2026-12-30: the entry named
-      // no one).
+      // Nothing is read for her as the main server itself: she reads
+      // her own record (review 2026-12-31: a read made as the server was
+      // logged under no account, and for a record not held).
       await mainServer.auditQueue.drain();
-      final readFor = [
-        for (final e in await mainServerDb.getResourcesByType(
-          fhir.R4ResourceType.AuditEvent,
-        ))
-          ...RegExp('"fhirant-sync-up for ([^"]+)"')
-              .allMatches(jsonEncode(e.toJson()))
-              .map((m) => m.group(1)!),
-      ];
-      expect(readFor, isNotEmpty);
-      for (final name in readFor.toSet()) {
-        expect(
-          (await mainServerDb.getUserByUsername(name))?.personId,
-          rita.id,
-        );
-      }
+      expect(
+        [
+          for (final e in await mainServerDb.getResourcesByType(
+            fhir.R4ResourceType.AuditEvent,
+          ))
+            if (jsonEncode(e.toJson()).contains('fhirant-sync-up')) e.id,
+        ],
+        isEmpty,
+      );
       // Her id is put on the record the administrator made: what the
       // administrator entered stays (review 2026-12-30: her version
       // replaced the record whole, and nothing was listed).
@@ -4473,62 +4467,78 @@ void main() {
 
     // Her PractitionerRole too: one the administrator made, naming her
     // Practitioner, is hers by that, and is not replaced unseen.
-    test(
-        "a clerk's own PractitionerRole, made by the administrator, is "
-        'settled against what the main server holds: the one that lost '
-        'is kept and listed', () async {
-      const rita = PhonePerson(
-        id: 'urn:uuid:6f1c2c1e-0f0a-4c3b-9d0e-777777777777',
-        name: 'Rita Clerk',
-      );
-      final ritaId = rita.id.substring(9);
-      final r = await newPhone([rita]);
-      await enrol(r, role: 'registration');
-      Map<String, dynamic> role(String code) => {
-            'resourceType': 'PractitionerRole',
-            'id': 'rita-role',
-            'practitioner': {'reference': 'Practitioner/$ritaId'},
-            'code': [
-              {'text': code},
+    // However it names her Practitioner (review 2026-12-31: one naming it
+    // by a full or a versioned reference was replaced whole, with nothing
+    // listed).
+    for (final (form, reference) in [
+      ('its id', (String id) => 'Practitioner/$id'),
+      (
+        'a full address',
+        (String id) => 'https://example.org/fhir/Practitioner/$id'
+      ),
+      ('one version', (String id) => 'Practitioner/$id/_history/1'),
+    ]) {
+      test(
+          "a clerk's own PractitionerRole, made by the administrator and "
+          'naming her record by $form, is settled against what the main '
+          'server holds: the one that lost is kept and listed', () async {
+        const rita = PhonePerson(
+          id: 'urn:uuid:6f1c2c1e-0f0a-4c3b-9d0e-777777777777',
+          name: 'Rita Clerk',
+        );
+        final ritaId = rita.id.substring(9);
+        final r = await newPhone([rita]);
+        await enrol(r, role: 'registration');
+        Map<String, dynamic> role(String code, {bool above = false}) => {
+              'resourceType': 'PractitionerRole',
+              'id': 'rita-role',
+              'practitioner': {
+                'reference': above ? reference(ritaId) : 'Practitioner/$ritaId',
+              },
+              'code': [
+                {'text': code},
+              ],
+            };
+        await mainServerDb.saveResource(
+          fhir.Resource.fromJson({
+            'resourceType': 'Practitioner',
+            'id': ritaId,
+            'name': [
+              {'text': 'Rita, made by the administrator'},
             ],
-          };
-      await mainServerDb.saveResource(
-        fhir.Resource.fromJson({
-          'resourceType': 'Practitioner',
-          'id': ritaId,
-          'name': [
-            {'text': 'Rita, made by the administrator'},
+          }),
+        );
+        await mainServerDb.saveResource(
+          fhir.Resource.fromJson(
+            role('Clerk, as the administrator has it', above: true),
+          ),
+        );
+        await staff(r, rita);
+        await saveOn(r, rita, role('Clerk, as she has it'));
+        await clean(r, 'her own staff records');
+        final history = await mainServerDb.getResourceHistory(
+          fhir.R4ResourceType.PractitionerRole,
+          'rita-role',
+        );
+        expect(
+          [
+            for (final v in history)
+              ((v.toJson()['code'] as List).single as Map)['text'],
           ],
-        }),
-      );
-      await mainServerDb.saveResource(
-        fhir.Resource.fromJson(role('Clerk, as the administrator has it')),
-      );
-      await staff(r, rita);
-      await saveOn(r, rita, role('Clerk, as she has it'));
-      await clean(r, 'her own staff records');
-      final history = await mainServerDb.getResourceHistory(
-        fhir.R4ResourceType.PractitionerRole,
-        'rita-role',
-      );
-      expect(
-        [
-          for (final v in history)
-            ((v.toJson()['code'] as List).single as Map)['text'],
-        ],
-        containsAll([
-          'Clerk, as the administrator has it',
-          'Clerk, as she has it',
-        ]),
-      );
-      expect(
-        [
-          for (final c in await mainServerDb.syncClashes())
-            if (c.key == 'PractitionerRole/rita-role') c.field,
-        ],
-        ['code'],
-      );
-    });
+          containsAll([
+            'Clerk, as the administrator has it',
+            'Clerk, as she has it',
+          ]),
+        );
+        expect(
+          [
+            for (final c in await mainServerDb.syncClashes())
+              if (c.key == 'PractitionerRole/rita-role') c.field,
+          ],
+          contains('code'),
+        );
+      });
+    }
 
     // Second review of 2026-12-30: a staff record held deleted on the
     // main server was not read for a clerk, who reads it as never held,
@@ -4584,23 +4594,111 @@ void main() {
             expect(above, isNotNull);
             expect(rows, ['(deleted) keptFromBelow=true']);
           } else {
-            // The delete is the later act: it stands, and her save waits
-            // on the phone, listed there.
+            // The delete is the later act: it stands, on her phone too.
+            // Her save is kept as history and listed, and nothing waits
+            // (review 2026-12-31: the delete written again after her
+            // save was refused her, who may not delete, at every sync).
+            expect(j.report.waiting, isEmpty);
+            expect(j.report.retryLater, isEmpty);
             expect(above, isNull);
+            expect(rows, ['(deleted) keptFromBelow=false']);
             expect(
-              j.report.waiting.single,
-              contains('Practitioner/$ritaId'),
+              [
+                for (final v in await mainServerDb.getResourceHistory(
+                  fhir.R4ResourceType.Practitioner,
+                  ritaId,
+                ))
+                  jsonEncode(v.toJson()).contains(rita.id),
+              ],
+              contains(true),
+            );
+            expect(
+              await r.db.getResource(fhir.R4ResourceType.Practitioner, ritaId),
+              isNull,
             );
           }
         });
       }
     }
 
+    // Only the delete this server held is written again as its own: a
+    // delete the person made is theirs, and they may not delete.
+    test(
+        "a clerk's own staff record, deleted on the main server, then "
+        'saved and deleted by her: her delete is refused, and waits', () async {
+      const rita = PhonePerson(
+        id: 'urn:uuid:6f1c2c1e-0f0a-4c3b-9d0e-777777777777',
+        name: 'Rita',
+      );
+      final ritaId = rita.id.substring(9);
+      final r = await newPhone([rita]);
+      await enrol(r, role: 'registration');
+      await mainServerDb.saveResource(
+        fhir.Resource.fromJson({'resourceType': 'Practitioner', 'id': ritaId}),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      await mainServerDb.deleteResource(
+        fhir.R4ResourceType.Practitioner,
+        ritaId,
+      );
+      await staff(r, rita);
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      await runZoned(
+        () => r.db.deleteResource(fhir.R4ResourceType.Practitioner, ritaId),
+        zoneValues: {savedByZoneKey: rita.id},
+      );
+      final before = await mainServerDb.getResourceHistory(
+        fhir.R4ResourceType.Practitioner,
+        ritaId,
+      );
+      final j = await syncNow(r);
+      expect(j.report.waiting.single, contains('Practitioner/$ritaId'));
+      expect(
+        await mainServerDb.getResourceHistory(
+          fhir.R4ResourceType.Practitioner,
+          ritaId,
+        ),
+        hasLength(before.length),
+      );
+    });
+
+    // The record an administrator made for her comes down to her phone
+    // and stays there, before she has put her id on it (the phone takes
+    // off what its people may not read, by the same rule).
+    test(
+        "the staff record an administrator made at a clerk's id comes "
+        'down to her phone and stays', () async {
+      const rita = PhonePerson(
+        id: 'urn:uuid:6f1c2c1e-0f0a-4c3b-9d0e-777777777777',
+        name: 'Rita',
+      );
+      final ritaId = rita.id.substring(9);
+      final r = await newPhone([rita]);
+      await enrol(r, role: 'registration');
+      await mainServerDb.saveResource(
+        fhir.Resource.fromJson({
+          'resourceType': 'Practitioner',
+          'id': ritaId,
+          'name': [
+            {'text': 'Rita, made by the administrator'},
+          ],
+        }),
+      );
+      for (var i = 0; i < 3; i++) {
+        await clean(r, 'sync $i');
+        expect(
+          await r.db.getResource(fhir.R4ResourceType.Practitioner, ritaId),
+          isNotNull,
+          reason: 'after sync $i',
+        );
+      }
+    });
+
     // Second review of 2026-12-30: the main server read, as itself, the
     // history of any record its caller read as not held. Its answer then
     // told the caller which records they may not read exist, how many
     // versions each has and when it was saved, and confirmed a guess at
-    // its content. It reads so only the caller's own staff records.
+    // its content. It reads nothing as itself now.
     group(r'what $sync-up answers of a record its caller may not read', () {
       // `$sync-up` as [token] with [version]; the status and the answer,
       // with [id] taken out of it.
@@ -4776,6 +4874,163 @@ void main() {
             reason: what,
           );
         }
+        // A role that names her record now and named a colleague's
+        // before was never hers to read or write: nothing of it is
+        // answered, an exact copy of either version included (review
+        // 2026-12-31: a copy was confirmed with the role's version id).
+        final ritaId = rita.id.substring(9);
+        List<Map<String, dynamic>> once(String id) => [
+              for (final staff in [_okotId, ritaId])
+                {
+                  'resourceType': 'PractitionerRole',
+                  'id': id,
+                  'practitioner': {'reference': 'Practitioner/$staff'},
+                  'code': [
+                    {'text': 'Nurse'},
+                  ],
+                },
+            ];
+        final sends = await answers(token!, once, 'role-once', held: true);
+        const refused = '"name":"status","valueInteger":403';
+        expect(
+          [
+            for (final MapEntry(:key, :value) in sends.entries)
+              if (!value.contains(refused)) key,
+          ],
+          ['a delete'],
+        );
+        expect(
+          await up(
+            token!,
+            (
+              key: 'PractitionerRole/role-once',
+              version: UpVersion(
+                json: {
+                  ...once('role-once').first,
+                  'meta': {
+                    'lastUpdated': DateTime.now().toUtc().toIso8601String(),
+                  },
+                },
+                changed: const {},
+                base: '1',
+              ),
+            ),
+            'role-once',
+          ),
+          allOf(contains(refused), isNot(contains('versionId'))),
+        );
+      });
+
+      // The store is read again each time a record is settled again:
+      // one deleted during the call is answered as one deleted before it.
+      test(
+          "a patient's app, of another patient's record deleted while it "
+          'sends: answered as one deleted before', () async {
+        for (final id in ['p1', 'p2']) {
+          await mainServerDb.saveResource(
+            fhir.Resource.fromJson({'resourceType': 'Patient', 'id': id}),
+          );
+        }
+        final token = 'Bearer ${await issueTestToken(
+          mainServerDb,
+          username: 'patient-app',
+          role: 'patient',
+          scopes: ['patient/Observation.cruds', 'patient/Patient.crus'],
+          patientId: 'p1',
+        )}';
+        Map<String, dynamic> reading(String id, String patient) => {
+              'resourceType': 'Observation',
+              'id': id,
+              'status': 'final',
+              'code': {'text': 'Weight'},
+              'subject': {'reference': 'Patient/$patient'},
+            };
+        for (final id in ['gone-before', 'gone-meanwhile']) {
+          await mainServerDb.saveResource(
+            fhir.Resource.fromJson(reading(id, 'p2')),
+          );
+        }
+        await mainServerDb.deleteResource(
+          fhir.R4ResourceType.Observation,
+          'gone-before',
+        );
+        final before =
+            await up(token, copy(reading('gone-before', 'p1')), 'gone-before');
+        atMainClock = () => unawaited(
+              mainServerDb.deleteResource(
+                fhir.R4ResourceType.Observation,
+                'gone-meanwhile',
+              ),
+            );
+        final meanwhile = await up(
+          token,
+          copy(reading('gone-meanwhile', 'p1')),
+          'gone-meanwhile',
+        );
+        expect(atMainClock, isNull);
+        String shape(String answer) => answer.replaceAll(
+              RegExp('"(versionId|sentAs)","valueString":"[^"]*"'),
+              '"V"',
+            );
+        expect(shape(meanwhile), shape(before));
+      });
+
+      // Review 2026-12-31: written with no guard, it was replaced whole,
+      // by a version dated 2001, with nothing merged or listed.
+      test(
+          "a patient's app, of another patient's record moved to its own "
+          'patient while it sends: read and settled again, not written '
+          'over', () async {
+        for (final id in ['p1', 'p2']) {
+          await mainServerDb.saveResource(
+            fhir.Resource.fromJson({'resourceType': 'Patient', 'id': id}),
+          );
+        }
+        final token = 'Bearer ${await issueTestToken(
+          mainServerDb,
+          username: 'patient-app',
+          role: 'patient',
+          scopes: ['patient/Observation.cruds', 'patient/Patient.crus'],
+          patientId: 'p1',
+        )}';
+        Map<String, dynamic> reading(String patient, String value) => {
+              'resourceType': 'Observation',
+              'id': 'obs-moved',
+              'status': 'final',
+              'code': {'text': 'Weight'},
+              'subject': {'reference': 'Patient/$patient'},
+              'valueString': value,
+            };
+        await mainServerDb.saveResource(
+          fhir.Resource.fromJson(reading('p2', 'as first held')),
+        );
+        atMainClock = () => unawaited(
+              mainServerDb.saveResource(
+                fhir.Resource.fromJson(reading('p1', 'moved meanwhile')),
+              ),
+            );
+        final answer = await up(
+          token,
+          copy(reading('p1', 'sent'), at: DateTime.utc(2001)),
+          'obs-moved',
+        );
+        expect(atMainClock, isNull);
+        expect(answer, startsWith('200 '));
+        expect(
+          (await mainServerDb.getResource(
+            fhir.R4ResourceType.Observation,
+            'obs-moved',
+          ))!
+              .toJson()['valueString'],
+          'moved meanwhile',
+        );
+        expect(
+          [
+            for (final c in await mainServerDb.syncClashes())
+              if (c.key == 'Observation/obs-moved') c.field,
+          ],
+          isNotEmpty,
+        );
       });
 
       test(

@@ -668,6 +668,124 @@ void main() {
       );
     });
 
+    // Reviews of 2026-12-30 and 2026-12-31: a person could put their id on
+    // the staff record an administrator made for them, and could not read
+    // it first, so a sync that settles what they send against what they
+    // read replaced it whole.
+    test(
+        'a clerk reads the staff record kept at her own id before it '
+        "carries her person id, with its role, and no one else's", () async {
+      const ritaPerson = 'urn:uuid:00000000-0000-4000-8000-00000000000c';
+      const ritaId = '00000000-0000-4000-8000-00000000000c';
+      const saraPerson = 'urn:uuid:00000000-0000-4000-8000-00000000000d';
+      const saraId = '00000000-0000-4000-8000-00000000000d';
+      Future<String> clerkWith(String name, String personId) async {
+        final token =
+            await issueTestToken(db, username: name, role: 'registration');
+        final account = (await db.getUserByUsername(name))!;
+        await db.customStatement(
+          'UPDATE users SET person_id = ? WHERE id = ?',
+          [personId, account.id],
+        );
+        return token;
+      }
+
+      final rita = await clerkWith('rita', ritaPerson);
+      final sara = await clerkWith('sara', saraPerson);
+      Map<String, dynamic> staff(String id, [String? carries]) => {
+            'resourceType': 'Practitioner',
+            'id': id,
+            if (carries != null)
+              'identifier': [
+                {'system': personIdSystem, 'value': carries},
+              ],
+            'name': [
+              {'text': 'Made by the administrator'},
+            ],
+          };
+      Map<String, dynamic> role(String id, String reference) => {
+            'resourceType': 'PractitionerRole',
+            'id': id,
+            'practitioner': {'reference': reference},
+          };
+      for (final made in [
+        staff(ritaId),
+        staff(themId),
+        staff('no-ones'),
+        role('rita-plain', 'Practitioner/$ritaId'),
+        role('rita-full', 'https://example.org/fhir/Practitioner/$ritaId'),
+        role('rita-versioned', 'Practitioner/$ritaId/_history/1'),
+        role('theirs', 'Practitioner/$themId'),
+      ]) {
+        final (status, _) = await send(
+          'PUT',
+          '/${made['resourceType']}/${made['id']}',
+          admin,
+          made,
+        );
+        expect(status, 201, reason: '${made['id']}');
+      }
+      // At Sara's id, a record that carried another person's id once and
+      // carries none now (no route stores that; the store holds it).
+      await db.saveResource(fhir.Resource.fromJson(staff(saraId, otherPerson)));
+      await db.saveResource(fhir.Resource.fromJson(staff(saraId)));
+
+      for (final path in [
+        '/Practitioner/$ritaId',
+        '/Practitioner/$ritaId/_history',
+        '/Practitioner/$ritaId/_history/1',
+        '/PractitionerRole/rita-plain',
+        '/PractitionerRole/rita-full',
+        '/PractitionerRole/rita-versioned',
+        '/PractitionerRole/rita-full/_history',
+      ]) {
+        expect((await send('GET', path, rita)).$1, 200, reason: path);
+      }
+      for (final path in [
+        '/Practitioner/$themId',
+        '/Practitioner/no-ones',
+        '/Practitioner/never-held',
+        '/PractitionerRole/theirs',
+        '/PractitionerRole/theirs/_history',
+        '/Practitioner/$saraId',
+      ]) {
+        expect((await send('GET', path, rita)).$1, 404, reason: path);
+      }
+      for (final path in [
+        '/Practitioner/$saraId',
+        '/Practitioner/$saraId/_history',
+        '/Practitioner/$ritaId',
+        '/PractitionerRole/rita-plain',
+      ]) {
+        expect((await send('GET', path, sara)).$1, 404, reason: path);
+      }
+      // A history of every record gives her those and no other staff
+      // record.
+      final (status, all) = await send('GET', '/_history', rita);
+      expect(status, 200);
+      final staffKeys = {
+        for (final e in (all['entry'] as List? ?? const <dynamic>[]))
+          if ((e as Map)['resource'] case final Map<dynamic, dynamic> r)
+            if ('${r['resourceType']}'.startsWith('Practitioner'))
+              '${r['resourceType']}/${r['id']}',
+      };
+      expect(staffKeys, {
+        'Practitioner/$ritaId',
+        'PractitionerRole/rita-plain',
+        'PractitionerRole/rita-full',
+        'PractitionerRole/rita-versioned',
+      });
+      // It is hers to put her id on, and then to change.
+      final (put, _) = await send(
+        'PUT',
+        '/Practitioner/$ritaId',
+        rita,
+        staff(ritaId, ritaPerson),
+      );
+      expect(put, 200);
+      expect((await send('GET', '/Practitioner/$ritaId', rita)).$1, 200);
+    });
+
     test('a person has one Practitioner, carrying their id alone', () async {
       final both = {
         ...practitioner(meId, nursePerson),
