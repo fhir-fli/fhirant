@@ -65,11 +65,19 @@ class _Phone {
   final PhonePerson person;
   late final MainServerSync sync;
   Future<void> Function()? beforeDown;
+
+  /// Run once, just before the next history Bundle the phone's sync
+  /// writes on the phone: after it read what the phone holds.
+  Future<void> Function()? beforeWrite;
   bool failDown = false;
 }
 
 void main() {
   late FhirAntDb cloudDb;
+
+  /// Run once, the next time the cloud's `$sync-up` reads its clock:
+  /// after it read what the cloud holds, before it writes.
+  void Function()? atCloudClock;
 
   /// How far the cloud's `$sync-up` clock runs behind (a test sets it).
   var cloudBehind = Duration.zero;
@@ -97,7 +105,12 @@ void main() {
       cloudDb,
       jwtSecret: testJwtSecret,
       breachedPasswords: null,
-      syncClock: () => DateTime.now().subtract(cloudBehind),
+      syncClock: () {
+        final hook = atCloudClock;
+        atCloudClock = null;
+        hook?.call();
+        return DateTime.now().subtract(cloudBehind);
+      },
     );
     await cloud.startHttps(
       port,
@@ -224,6 +237,7 @@ void main() {
       breachedPasswords: null,
       keepStorageFree: false,
     );
+    final router = server.createRouter().call;
     final n = (phones.length + 1).toString().padLeft(12, '0');
     final phone = _Phone(
       name,
@@ -235,7 +249,14 @@ void main() {
     );
     phone.sync = MainServerSync(
       db,
-      router: server.createRouter().call,
+      router: (request) async {
+        final hook = phone.beforeWrite;
+        if (hook != null && request.context[syncWrittenHookKey] != null) {
+          phone.beforeWrite = null;
+          await hook();
+        }
+        return router(request);
+      },
       localBase: Uri.parse('http://127.0.0.1'),
       client: (certificate) =>
           _Hooked(AuditForwarder.pinnedClient(certificate), phone),
@@ -1080,6 +1101,180 @@ void main() {
     }
   });
 
+  // Review 2026-12-30: the ground server sends up the versions that lost
+  // there as history. The newest of them was taken as what the ground
+  // server last sent, so the value that stood there, and lost to the
+  // cloud's, was listed nowhere.
+  test(
+      'a value that stood at the ground server and lost to the cloud is '
+      'listed, when a save that lost below was saved later than it', () async {
+    final a = await newPhone('A');
+    final b = await newPhone('B');
+    await savePatient(a.db, {'gender': 'unknown', 'birthDate': '2000-01-01'});
+    await syncPhone(a);
+    await syncPhone(b);
+    expect(await syncGround(), isNull);
+    await savePatient(b.db, {'gender': 'female', 'birthDate': '2000-01-01'});
+    await savePatient(a.db, {'gender': 'male', 'birthDate': '2000-01-01'});
+    await syncPhone(a);
+    await savePatient(cloudDb, {'gender': 'other', 'birthDate': '2000-01-01'});
+    // B's gender loses below to A's later save; its birth date stands.
+    await savePatient(b.db, {'gender': 'female', 'birthDate': '2001-02-02'});
+    await syncPhone(b);
+    for (var round = 0; round < 3; round++) {
+      expect(await syncGround(), isNull);
+      await syncPhone(a);
+      await syncPhone(b);
+    }
+    for (final db in everyStore()) {
+      final p = (await patient(db))!;
+      expect((p['gender'], p['birthDate']), ('other', '2001-02-02'));
+    }
+    final atCloud = (await cloudDb.syncClashes()).single;
+    expect(
+      (atCloud.field, atCloud.keptFromBelow, atCloud.below, atCloud.above),
+      ('gender', false, '"male"', '"other"'),
+    );
+    expect(
+      {
+        for (final c in await groundDb.syncClashes())
+          (c.field, c.keptFromBelow, c.below, c.above),
+      },
+      {
+        ('gender', false, '"female"', '"male"'),
+        ('gender', false, '"male"', '"other"'),
+      },
+    );
+  });
+
+  // Review 2026-12-30: a record a sync read as not held has no version
+  // for `If-Match` to name, so one made in between was written over.
+  test(
+      'a record made on a phone while its sync brings the same record '
+      'down is not written over', () async {
+    await savePatient(groundDb, {'gender': 'male'});
+    final a = await newPhone('A');
+    a.beforeWrite = () => savePatient(a.db, {'birthDate': '1990-01-01'});
+    final job = await startPhone(a);
+    await job!.done;
+    expect((await patient(a.db))!['birthDate'], '1990-01-01');
+    await syncPhone(a);
+    await syncPhone(a);
+    for (final db in [groundDb, a.db]) {
+      final p = (await patient(db))!;
+      expect(p['gender'], 'male');
+      expect(p['birthDate'], '1990-01-01');
+    }
+  });
+
+  test(
+      'a record made on the cloud while the ground server sends the same '
+      'record up is not written over', () async {
+    await savePatient(groundDb, {'gender': 'male'});
+    atCloudClock = () => unawaited(
+          cloudDb.saveResource(
+            fhir.Resource.fromJson({
+              'resourceType': 'Patient',
+              'id': 'p1',
+              'birthDate': '1990-01-01',
+            }),
+          ),
+        );
+    await syncGround();
+    expect(atCloudClock, isNull);
+    expect(await syncGround(), isNull);
+    for (final db in [cloudDb, groundDb]) {
+      final p = (await patient(db))!;
+      expect(p['gender'], 'male');
+      expect(p['birthDate'], '1990-01-01');
+    }
+  });
+
+  test(
+      'a record deleted on a phone and made there again while its sync '
+      'brings it down made again above is not written over', () async {
+    final a = await newPhone('A');
+    await savePatient(groundDb, {'gender': 'male'});
+    await syncPhone(a);
+    await groundDb.deleteResource(fhir.R4ResourceType.Patient, 'p1');
+    await syncPhone(a);
+    expect(await patient(a.db), isNull);
+    await savePatient(groundDb, {'gender': 'female'});
+    a.beforeWrite = () => savePatient(a.db, {'birthDate': '1990-01-01'});
+    final job = await startPhone(a);
+    await job!.done;
+    expect(a.beforeWrite, isNull);
+    expect((await patient(a.db))!['birthDate'], '1990-01-01');
+    await syncPhone(a);
+    await syncPhone(a);
+    for (final db in [groundDb, a.db]) {
+      final p = (await patient(db))!;
+      expect((p['gender'], p['birthDate']), ('female', '1990-01-01'));
+    }
+  });
+
+  test(
+      'a record deleted on the cloud and made there again while the '
+      'ground server sends it up changed is not written over', () async {
+    await savePatient(groundDb, {'gender': 'male'});
+    expect(await syncGround(), isNull);
+    await cloudDb.deleteResource(fhir.R4ResourceType.Patient, 'p1');
+    await savePatient(groundDb, {'gender': 'male', 'birthDate': '1990-01-01'});
+    atCloudClock = () => unawaited(
+          cloudDb.saveResource(
+            fhir.Resource.fromJson({
+              'resourceType': 'Patient',
+              'id': 'p1',
+              'deceasedBoolean': false,
+            }),
+          ),
+        );
+    await syncGround();
+    expect(atCloudClock, isNull);
+    expect(await syncGround(), isNull);
+    expect(await syncGround(), isNull);
+    for (final db in [cloudDb, groundDb]) {
+      final p = (await patient(db))!;
+      expect(
+        (p['birthDate'], p['deceasedBoolean']),
+        ('1990-01-01', false),
+      );
+    }
+  });
+
+  // Review 2026-12-30: after one 412 the second settling was written
+  // with what the first read had found.
+  test(
+      'a record deleted on the cloud, then made there again, both while '
+      'the ground server sends it up changed, is not written over', () async {
+    await savePatient(groundDb, {'gender': 'male'});
+    expect(await syncGround(), isNull);
+    await savePatient(groundDb, {'gender': 'male', 'birthDate': '1990-01-01'});
+    atCloudClock = () {
+      unawaited(cloudDb.deleteResource(fhir.R4ResourceType.Patient, 'p1'));
+      atCloudClock = () => unawaited(
+            cloudDb.saveResource(
+              fhir.Resource.fromJson({
+                'resourceType': 'Patient',
+                'id': 'p1',
+                'deceasedBoolean': false,
+              }),
+            ),
+          );
+    };
+    await syncGround();
+    expect(atCloudClock, isNull);
+    expect(await syncGround(), isNull);
+    expect(await syncGround(), isNull);
+    for (final db in [cloudDb, groundDb]) {
+      final p = (await patient(db))!;
+      expect(
+        (p['birthDate'], p['deceasedBoolean']),
+        ('1990-01-01', false),
+      );
+    }
+  });
+
   test(
       'a phone that saves a record again, unchanged, during its own sync '
       'still gets the change made above', () async {
@@ -1507,7 +1702,7 @@ void main() {
       () async {
     await save(groundDb, {
       'resourceType': 'Practitioner',
-      'id': 'me',
+      'id': '00000000-0000-4000-8000-00000000000a',
       'identifier': [
         {
           'system': 'urn:ietf:rfc:3986',
@@ -1518,7 +1713,9 @@ void main() {
     await save(groundDb, {
       'resourceType': 'PractitionerRole',
       'id': 'r1',
-      'practitioner': {'reference': 'Practitioner/me'},
+      'practitioner': {
+        'reference': 'Practitioner/00000000-0000-4000-8000-00000000000a',
+      },
     });
     await save(groundDb, {
       'resourceType': 'Provenance',
@@ -1529,14 +1726,19 @@ void main() {
       'recorded': '2026-12-27T10:00:00Z',
       'agent': [
         {
-          'who': {'reference': 'Practitioner/me'},
+          'who': {
+            'reference': 'Practitioner/00000000-0000-4000-8000-00000000000a',
+          },
         },
       ],
     });
     expect(await syncGround(), isNull);
     expect(await groundDb.syncRefused(cloudBase), isEmpty);
     expect(
-      await cloudDb.getResource(fhir.R4ResourceType.Practitioner, 'me'),
+      await cloudDb.getResource(
+        fhir.R4ResourceType.Practitioner,
+        '00000000-0000-4000-8000-00000000000a',
+      ),
       isNotNull,
     );
     expect(
@@ -1556,6 +1758,8 @@ void main() {
   test("a phone's copied-from record reaches the ground and the cloud",
       () async {
     final a = await newPhone('A');
+    // Their staff record's id: their person id (staffRecordIdOf).
+    final me = a.person.id.substring('urn:uuid:'.length);
     Map<String, dynamic> note(String id) => {
           'resourceType': 'DocumentReference',
           'id': id,
@@ -1563,8 +1767,9 @@ void main() {
           'docStatus': 'final',
           'subject': {'reference': 'Patient/p1'},
           'author': [
-            {'reference': 'Practitioner/me'},
+            {'reference': 'Practitioner/$me'},
           ],
+          'authenticator': {'reference': 'Practitioner/$me'},
           'content': [
             {
               'attachment': {'contentType': 'text/plain', 'data': 'bm90ZQ=='},
@@ -1573,7 +1778,7 @@ void main() {
         };
     await save(a.db, {
       'resourceType': 'Practitioner',
-      'id': 'me',
+      'id': me,
       'identifier': [
         {'system': 'urn:ietf:rfc:3986', 'value': a.person.id},
       ],
@@ -1599,7 +1804,7 @@ void main() {
               },
             ],
           },
-          'who': {'reference': 'Practitioner/me'},
+          'who': {'reference': 'Practitioner/$me'},
         },
       ],
       'entity': [

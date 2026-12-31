@@ -4,6 +4,13 @@ import 'dart:io';
 
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
+import 'package:fhirant_server/src/auth/request_authorization.dart'
+    show
+        restoreAlreadyHeld,
+        restoreHistoryRefusal,
+        restoreRefusal,
+        restoreTombstoneAllowed,
+        restoreVersionAlreadyHeld;
 import 'package:fhirant_server/src/services/file_scanner.dart';
 import 'package:fhirant_server/src/utils/backup_crypto.dart';
 import 'package:fhirant_server/src/utils/file_refusal.dart';
@@ -112,11 +119,51 @@ class BackupService {
       );
     }
     final failures = <String>[];
+    Future<bool> tombstone(String table, String type, String id) async {
+      if (await restoreTombstoneAllowed(type, id, db)) return true;
+      failures.add('Left out a delete of $type/$id ($table): a note held '
+          'here keeps the history it has.');
+      return false;
+    }
+
+    // What the store holds of a note, checked again inside the merge: a
+    // note written or signed here while the backup's files were scanned.
+    Future<bool> noteStill(String table, String json) async {
+      final fhir.Resource resource;
+      try {
+        resource = fhir.Resource.fromJsonString(json);
+      } catch (_) {
+        return false;
+      }
+      // Held with the same content: left as it is, nothing to report.
+      if (table == 'resources' && await restoreAlreadyHeld(resource, db)) {
+        return false;
+      }
+      if (table == 'resources_history' &&
+          await restoreVersionAlreadyHeld(resource, db)) {
+        return false;
+      }
+      final why = switch (table) {
+        'resources' => await restoreRefusal(resource, db),
+        'resources_history' => await restoreHistoryRefusal(resource, db),
+        _ => null,
+      };
+      if (why == null) return true;
+      failures.add('Left out ${_key(resource)} ($table): $why');
+      return false;
+    }
+
     try {
       final restored = await db.restoreEncrypted(
         path,
         passphrase,
         withServerState: withServerState,
+        admitTombstone: tombstone,
+        recheckInMerge: (
+          resourceType: 'DocumentReference',
+          row: noteStill,
+          tombstone: tombstone,
+        ),
         admit: (table, json) async {
           final fhir.Resource resource;
           try {
@@ -128,7 +175,26 @@ class BackupService {
                 'readable resource: $e');
             return false;
           }
-          final why = await _refusal(scanner, resource);
+          // A note held with the same content is left as it is: the
+          // merge would write it again as a new version.
+          if (table == 'resources' && await restoreAlreadyHeld(resource, db)) {
+            return false;
+          }
+          // A past version a held note has already, the same way.
+          if (table == 'resources_history' &&
+              await restoreVersionAlreadyHeld(resource, db)) {
+            return false;
+          }
+          // A current version is written over what is held
+          // ([restoreRefusal]); a past version is added to a held note's
+          // history ([restoreHistoryRefusal]).
+          final why = (switch (table) {
+                'resources' => await restoreRefusal(resource, db),
+                'resources_history' =>
+                  await restoreHistoryRefusal(resource, db),
+                _ => null,
+              }) ??
+              await _refusal(scanner, resource);
           if (why == null) return true;
           failures.add('Left out ${_key(resource)} ($table): $why');
           return false;
@@ -317,6 +383,19 @@ class BackupService {
             final resource = entry.resource;
             if (resource == null) {
               failures.add('Bundle entry has no resource');
+              continue;
+            }
+            // Against the store as this restore has left it so far: a note
+            // the backup signs in one entry is held signed for the next.
+            final held = await restoreRefusal(resource, db);
+            if (held != null) {
+              failures.add('Left out ${_key(resource)}: $held');
+              continue;
+            }
+            // A note held with the same content is here as the backup
+            // has it: counted, and not written again as a new version.
+            if (await restoreAlreadyHeld(resource, db)) {
+              saved++;
               continue;
             }
             try {

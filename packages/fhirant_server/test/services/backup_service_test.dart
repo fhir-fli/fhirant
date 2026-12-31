@@ -276,6 +276,213 @@ void main() {
     );
   });
 
+  group('a signed note held here', () {
+    Map<String, dynamic> note(String id, String docStatus, String text) => {
+          'resourceType': 'DocumentReference',
+          'id': id,
+          'status': 'current',
+          'docStatus': docStatus,
+          'subject': {'reference': 'Patient/pat-1'},
+          if (docStatus != 'preliminary')
+            'authenticator': {'reference': 'Practitioner/signer'},
+          'content': [
+            {
+              'attachment': {
+                'contentType': 'text/plain',
+                'data': base64Encode(utf8.encode(text)),
+              },
+            },
+          ],
+        };
+
+    Future<BackupRestoreResult> restore(List<Map<String, dynamic>> notes) =>
+        BackupService.restore(
+          db,
+          BackupCrypto.encrypt(
+            jsonEncode({
+              'resourceType': 'Bundle',
+              'type': 'collection',
+              'entry': [
+                for (final n in notes) {'resource': n},
+              ],
+            }),
+            'correct horse battery',
+          ),
+          passphrase: 'correct horse battery',
+        );
+
+    String? textOf(fhir.Resource? r) => utf8.decode(
+          base64Decode(
+            (r! as fhir.DocumentReference)
+                .content
+                .first
+                .attachment
+                .data!
+                .valueString!,
+          ),
+        );
+
+    setUp(() async {
+      for (final n in [
+        note('signed', 'final', 'Seen on rounds.'),
+        note('draft', 'preliminary', 'Started.'),
+      ]) {
+        await db.saveResource(fhir.Resource.fromJson(n));
+      }
+    });
+
+    // Grey 2026-12-29 (request_authorization.dart, staffRecordIdRefusal).
+    test("a staff record comes in only at its person's id", () async {
+      const person = 'urn:uuid:00000000-0000-4000-8000-00000000000a';
+      Map<String, dynamic> staff(String id) => {
+            'resourceType': 'Practitioner',
+            'id': id,
+            'identifier': [
+              {'system': 'urn:ietf:rfc:3986', 'value': person},
+            ],
+          };
+      final refused = await restore([staff('elsewhere')]);
+      expect(refused.saved, 0);
+      expect(refused.failures.single, contains('has that id as its own'));
+      expect(
+        await db.getResource(fhir.R4ResourceType.Practitioner, 'elsewhere'),
+        isNull,
+      );
+      final taken =
+          await restore([staff('00000000-0000-4000-8000-00000000000a')]);
+      expect(taken.failures, isEmpty);
+      expect(taken.saved, 1);
+    });
+
+    test('is not overwritten by a restore with other content', () async {
+      final result =
+          await restore([note('signed', 'final', 'Something else.')]);
+      expect(result.saved, 0);
+      expect(result.failures.single, contains('not overwritten by a restore'));
+      expect(
+        textOf(
+          await db.getResource(fhir.R4ResourceType.DocumentReference, 'signed'),
+        ),
+        'Seen on rounds.',
+      );
+    });
+
+    test('brought by one entry of a backup, is held by the next', () async {
+      final result = await restore([
+        note('fresh', 'final', 'First.'),
+        note('fresh', 'final', 'Second.'),
+      ]);
+      expect(result.saved, 1);
+      expect(result.failures.single, contains('not overwritten by a restore'));
+      expect(
+        textOf(
+          await db.getResource(fhir.R4ResourceType.DocumentReference, 'fresh'),
+        ),
+        'First.',
+      );
+    });
+
+    // Review 2026-12-28: a restore, an administrator's act, wrote other
+    // words into a colleague's draft and signed it.
+    test('a draft held here is not written over either, signed or not',
+        () async {
+      for (final docStatus in ['preliminary', 'final']) {
+        final result =
+            await restore([note('draft', docStatus, 'Someone else wrote.')]);
+        expect(result.saved, 0, reason: docStatus);
+        expect(
+          result.failures.single,
+          contains('not overwritten by a restore'),
+          reason: docStatus,
+        );
+        final held = await db.getResource(
+          fhir.R4ResourceType.DocumentReference,
+          'draft',
+        );
+        expect(textOf(held), 'Started.', reason: docStatus);
+        expect(
+          (held! as fhir.DocumentReference).docStatus?.valueString,
+          'preliminary',
+          reason: docStatus,
+        );
+      }
+    });
+
+    // Third review, 2026-12-28.
+    test('held with the same content, it is not written again', () async {
+      final result =
+          await restore([note('signed', 'final', 'Seen on rounds.')]);
+      expect(result.failures, isEmpty);
+      expect(
+        await db.getHistory(fhir.R4ResourceType.DocumentReference, 'signed'),
+        hasLength(1),
+      );
+    });
+
+    test('a note not held comes in only in the shape every note has', () async {
+      Map<String, dynamic> reason(String text) => {
+            'extension': [
+              {
+                'url': 'http://hl7.org/fhir/StructureDefinition/'
+                    'event-statusReason',
+                'valueCodeableConcept': {'text': text},
+              },
+            ],
+          };
+      final good = [
+        {...note('g1', 'amended', 'x'), ...reason('Typo')},
+        {
+          ...note('g2', 'entered-in-error', 'x'),
+          'status': 'entered-in-error',
+          ...reason('Wrong patient'),
+        },
+      ];
+      final bad = [
+        note('b1', 'final', 'x')..remove('authenticator'),
+        {
+          ...note('b2', 'final', 'x'),
+          'content': [
+            {
+              'attachment': {'contentType': 'text/plain', 'url': 'Binary/w'},
+            },
+          ],
+        },
+        note('b3', 'amended', 'x'),
+        {...note('b4', 'entered-in-error', 'x'), 'status': 'entered-in-error'},
+        {...note('b5', 'final', 'x'), 'status': 'entered-in-error'},
+      ];
+      final result = await restore([...good, ...bad]);
+      expect(result.saved, good.length);
+      expect(result.failures, hasLength(bad.length));
+      for (final n in bad) {
+        expect(
+          await db.getResource(
+            fhir.R4ResourceType.DocumentReference,
+            n['id']! as String,
+          ),
+          isNull,
+          reason: '${n['id']}',
+        );
+      }
+    });
+
+    test('restores with the same content, and one not held restores', () async {
+      final result = await restore([
+        note('signed', 'final', 'Seen on rounds.'),
+        note('draft', 'preliminary', 'Started.'),
+        note('new', 'final', 'Not held here.'),
+      ]);
+      expect(result.failures, isEmpty);
+      expect(result.saved, 3);
+      expect(
+        textOf(
+          await db.getResource(fhir.R4ResourceType.DocumentReference, 'new'),
+        ),
+        'Not held here.',
+      );
+    });
+  });
+
   test('two exports of the same data differ', () async {
     // Fresh salt and nonce per export: identical ciphertext would leak that
     // nothing changed between two backups.

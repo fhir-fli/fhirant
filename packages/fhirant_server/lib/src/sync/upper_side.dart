@@ -17,7 +17,13 @@ import 'dart:convert';
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart'
-    show auditForwarderReceiverKey, outcomeResponse;
+    show
+        NoteJudge,
+        auditForwarderReceiverKey,
+        authenticationOffKey,
+        noteStanding,
+        outcomeResponse,
+        syncNoteJudgeKey;
 import 'package:fhirant_server/src/sync/clash_rows.dart';
 import 'package:fhirant_server/src/sync/decide.dart';
 import 'package:fhirant_server/src/sync/record_times.dart';
@@ -73,8 +79,66 @@ SyncClient _asCaller(Request request, Handler router) {
         port: origin.hasPort ? origin.port : null,
       ),
       claims is Map<String, dynamic> ? claims : null,
+      carried: {
+        if (request.context[authenticationOffKey] == true)
+          authenticationOffKey: true,
+      },
     ),
   );
+}
+
+/// [_histories] as the caller, and what of [keys] the store holds that
+/// the caller reads as not held.
+///
+/// A sync settles what is sent against what its caller reads here, and
+/// writes as its caller: nothing is read for them that they could not
+/// read themselves. (For a time this server read, as itself, a record the
+/// caller read as not held, so that a clerk's first save did not replace
+/// whole the staff record an administrator had made for her. Read for any
+/// record, that told a caller which records they may not read exist, how
+/// many versions each has and when it was saved, and confirmed a guess at
+/// its content; read for the caller's staff records picked out by id, it
+/// missed a role named by a full or versioned reference and confirmed
+/// guesses at a role that was once a colleague's: reviews of 2026-12-30
+/// and 2026-12-31. A person now reads the staff record they may write,
+/// request_authorization.dart [wholeHistoryIsOwnBy] `toRead`.)
+///
+/// [heldUnread] is brought up to date for [keys]: each record the store
+/// holds that the caller reads as not held, with the version held. It is
+/// settled against nothing and written as the caller, which is refused
+/// or not as their own write would be. Its oldest entry names that
+/// version in `If-Match`, not the mark of a record not held
+/// ([syncExpectAbsentKey]), which answered 412 where one not held
+/// answers the write's own refusal, at every sync, and told the caller it
+/// is held (review 2026-12-30). So one that becomes the caller's to
+/// write during the call is read and settled again, not written over
+/// (review 2026-12-31: a patient's token wrote over an Observation moved
+/// to its patient during the call, with nothing merged or listed).
+///
+/// The store is read first, so a record made between that and the
+/// caller's read is caught by the write (`If-None-Match`) and settled
+/// again, with the store read again: what a first read held is not gone
+/// by (review 2026-12-30: a record deleted and made again during the
+/// call was written over).
+Future<
+        Map<String,
+            ({List<SyncVersion>? versions, String? refusal, int status})>>
+    _historiesHeld(
+  FhirAntDb db,
+  SyncClient caller,
+  List<String> keys,
+  Map<String, String> heldUnread,
+) async {
+  final held = await storeHolds(db, keys);
+  final out = await _histories(caller, keys);
+  for (final key in keys) {
+    heldUnread.remove(key);
+    final version = held[key];
+    if (version != null && (out[key]?.versions?.isEmpty ?? false)) {
+      heldUnread[key] = version;
+    }
+  }
+  return out;
 }
 
 /// Each of [keys]' history here, oldest first, read as the caller: in one
@@ -282,14 +346,15 @@ Future<Response> syncUpHandler(
   }
   final client = _asCaller(request, router);
   final keys = byKey.keys.toList();
-  final histories = await _histories(client, keys);
+  final claims = request.context['auth_user'];
+  final caller =
+      claims is Map<String, dynamic> ? claims : const <String, dynamic>{};
+  final heldUnread = <String, String>{};
+  final histories = await _historiesHeld(db, client, keys, heldUnread);
   final tombstones = await tombstoneMetas(db, keys);
   final now = clock();
   // Who saved what, by name, for the clashes kept for review.
   final names = await PeopleNames.load(db);
-  final claims = request.context['auth_user'];
-  final caller =
-      claims is Map<String, dynamic> ? claims : const <String, dynamic>{};
   final savers = await db.versionSavers(keys);
   await names.addAccounts([
     if (caller['person_id'] case final String person) person,
@@ -368,75 +433,138 @@ Future<Response> syncUpHandler(
       if (plans[key]!.result == null) plans[key]!,
   ];
   final written = toWrite.length > 1 &&
-      (await _write(db, client, toWrite, now, overDeletes: stampsTrusted))
+      (await _write(
+            db,
+            client,
+            toWrite,
+            now,
+            overDeletes: stampsTrusted,
+            heldUnread: heldUnread,
+          ))
               .refusal ==
           null;
+  // One record's writes in a Bundle of their own: a record changed here
+  // between the read and the write (412) is read and settled once more,
+  // and a version this server cannot store is left out. Returns the plan,
+  // answered when refused, and the refusal's status.
+  Future<(_Plan, int?)> alone(String key, _Plan first) async {
+    var plan = first;
+    var history = histories[key]!;
+    var at = now;
+    var outcome = await _write(
+      db,
+      client,
+      [plan],
+      now,
+      overDeletes: stampsTrusted,
+      heldUnread: heldUnread,
+    );
+    if (outcome.status == 412) {
+      // Changed here meanwhile: read it again and settle once more.
+      history = (await _historiesHeld(db, client, [key], heldUnread))[key]!;
+      tombstones[key] = (await tombstoneMetas(db, [key]))[key] ?? {};
+      // Who saved and deleted what here, as read again: a save or delete
+      // made here meanwhile is among it.
+      savers[key] = (await db.versionSavers([key]))[key] ?? {};
+      if (history.versions case final v? when v.isNotEmpty && v.last.deleted) {
+        deleters[key] = await deletersOf(db, key, savers[key]);
+      }
+      at = clock();
+      plan = settle(key, history, at);
+      if (plan.result == null) {
+        outcome = await _write(
+          db,
+          client,
+          [plan],
+          now,
+          overDeletes: stampsTrusted,
+          heldUnread: heldUnread,
+        );
+      }
+    }
+    // A version this server cannot store (fhirant#194; Grey 2026-12-19:
+    // "don't save invalid resources") is left out and the rest written,
+    // as CouchDB replication stores no intermediate body and DHIS2's
+    // Android SDK sends the corrected object. Not the newest: that is
+    // the record as it stands, and the record is refused.
+    //
+    // The rest is settled again without it: each version holds every
+    // change before it, so the record ends as the newest sent, and the
+    // values that lost are those to the versions kept (review
+    // 2026-12-19: a value the left-out version replaced was listed as
+    // lost to it, a value never stored).
+    final leftOut = <int>{};
+    while (plan.result == null &&
+        outcome.refusal != null &&
+        _cannotStore(outcome.status)) {
+      final bad = plan.writeOfEntry(outcome.entry);
+      if (bad == null || bad == plan.writes.length - 1) break;
+      FhirantLogging().logInfo(
+        '\$sync-up $key: left out version ${bad + 1} of '
+        '${plan.writes.length} sent: ${outcome.refusal}',
+      );
+      // The newest version sent, as kept here, is what the lower side
+      // builds on next (`sentAs`): without it the record is refused.
+      if (plan.isSentAs(bad)) break;
+      leftOut.add(plan.sentIndexOf(bad));
+      // Settled again without it: the next version is compared with the
+      // one before the left-out one, so it carries the left-out one's
+      // other changes, and what is written and what is listed as lost
+      // agree (review 2026-12-20: the writes of the first settling with
+      // the second's clashes listed a value as kept that was not).
+      plan = settle(key, history, at, leaveOut: leftOut);
+      if (plan.result != null) break;
+      outcome = await _write(
+        db,
+        client,
+        [plan],
+        now,
+        overDeletes: stampsTrusted,
+        heldUnread: heldUnread,
+      );
+    }
+    if (plan.result == null && outcome.refusal != null) {
+      return (plan.refused(outcome.status, outcome.refusal!), outcome.status);
+    }
+    return (plan, null);
+  }
+
   final results = <UpResult>[];
+  // Records refused as not the sender's to write (403), by their place in
+  // [results], with the plan that was refused: whether a record is the
+  // sender's can rest on another record in the same call written after
+  // it (a note on its writer's Practitioner, a copied-from Provenance on
+  // its note: request_authorization.dart), so each is tried again once
+  // the others are written, the same way as the first time.
+  final notYours = <int, ({String key, _Plan plan})>{};
+  var wroteAlone = false;
   for (final key in keys) {
     var plan = plans[key]!;
     if (plan.result == null && !written) {
-      var history = histories[key]!;
-      var at = now;
-      var outcome =
-          await _write(db, client, [plan], now, overDeletes: stampsTrusted);
-      if (outcome.status == 412) {
-        // Changed here meanwhile: read it again and settle once more.
-        history = (await _histories(client, [key]))[key]!;
-        tombstones[key] = (await tombstoneMetas(db, [key]))[key] ?? {};
-        // Who saved and deleted what here, as read again: a save or delete
-        // made here meanwhile is among it.
-        savers[key] = (await db.versionSavers([key]))[key] ?? {};
-        if (history.versions case final v?
-            when v.isNotEmpty && v.last.deleted) {
-          deleters[key] = await deletersOf(db, key, savers[key]);
-        }
-        at = clock();
-        plan = settle(key, history, at);
-        if (plan.result == null) {
-          outcome =
-              await _write(db, client, [plan], now, overDeletes: stampsTrusted);
-        }
-      }
-      // A version this server cannot store (fhirant#194; Grey 2026-12-19:
-      // "don't save invalid resources") is left out and the rest written,
-      // as CouchDB replication stores no intermediate body and DHIS2's
-      // Android SDK sends the corrected object. Not the newest: that is
-      // the record as it stands, and the record is refused.
-      //
-      // The rest is settled again without it: each version holds every
-      // change before it, so the record ends as the newest sent, and the
-      // values that lost are those to the versions kept (review
-      // 2026-12-19: a value the left-out version replaced was listed as
-      // lost to it, a value never stored).
-      final leftOut = <int>{};
-      while (plan.result == null &&
-          outcome.refusal != null &&
-          _cannotStore(outcome.status)) {
-        final bad = plan.writeOfEntry(outcome.entry);
-        if (bad == null || bad == plan.writes.length - 1) break;
-        FhirantLogging().logInfo(
-          '\$sync-up $key: left out version ${bad + 1} of '
-          '${plan.writes.length} sent: ${outcome.refusal}',
-        );
-        // The newest version sent, as kept here, is what the lower side
-        // builds on next (`sentAs`): without it the record is refused.
-        if (plan.isSentAs(bad)) break;
-        leftOut.add(plan.sentIndexOf(bad));
-        // Settled again without it: the next version is compared with the
-        // one before the left-out one, so it carries the left-out one's
-        // other changes, and what is written and what is listed as lost
-        // agree (review 2026-12-20: the writes of the first settling with
-        // the second's clashes listed a value as kept that was not).
-        plan = settle(key, history, at, leaveOut: leftOut);
-        if (plan.result != null) break;
-        outcome =
-            await _write(db, client, [plan], now, overDeletes: stampsTrusted);
-      }
-      if (plan.result == null && outcome.refusal != null) {
-        plan = plan.refused(outcome.status, outcome.refusal!);
+      final tried = plan;
+      final (answered, status) = await alone(key, plan);
+      plan = answered;
+      if (status == 403) {
+        notYours[results.length] = (key: key, plan: tried);
+      } else if (status == null && plan.result == null) {
+        wroteAlone = true;
       }
     }
     results.add(plan.answer());
+  }
+  // Again while a round writes one: a record can rest on one that rests
+  // on another. A record refused again for another reason is answered
+  // with that refusal.
+  for (var more = wroteAlone; more && notYours.isNotEmpty;) {
+    more = false;
+    for (final i in [...notYours.keys]) {
+      final (:key, :plan) = notYours[i]!;
+      final (answered, status) = await alone(key, plan);
+      if (status == 403) continue;
+      results[i] = answered.answer();
+      notYours.remove(i);
+      if (status == null) more = true;
+    }
   }
   // Every value that lost, kept for an administrator to review (Grey
   // 2026-12-18), once what settled it is written.
@@ -478,6 +606,8 @@ class _Plan {
     required this.upOf,
     required this.stamps,
     required this.copies,
+    required this.judges,
+    required this.restated,
     required this.sentAs,
     this.sentAsBefore,
   });
@@ -487,6 +617,8 @@ class _Plan {
         upOf = const [],
         stamps = const [],
         copies = const [],
+        judges = const [],
+        restated = const [],
         sentAs = null,
         sentAsBefore = null,
         current = null,
@@ -505,6 +637,20 @@ class _Plan {
   /// Whether each of [writes] is a copy of a version as sent (fhirant_db
   /// `localSentCopyUrl`): history, not the record as it stood.
   final List<bool> copies;
+
+  /// For a note, how each of [writes] is asked about where it is written
+  /// (request_authorization.dart [NoteJudge]). A phone's version: as a
+  /// change to the version it was made from (to what was held before it,
+  /// when its base is not a version here), and, when it is to stand, as
+  /// its sender's to write over what is held; what stood, written again:
+  /// not at all. A trusted server's: only the last, as a copy is. Null
+  /// for any other record's write.
+  final List<NoteJudge?> judges;
+
+  /// Whether each of [writes] is a delete held here written again, after
+  /// a version sent that lost to it: this server's delete, not its
+  /// caller's (sync_version.dart `syncRestatedDeleteKey`).
+  final List<bool> restated;
 
   /// The index in [writes] of the one holding the newest version sent
   /// that the lower side builds on next (`sentAs`).
@@ -595,6 +741,47 @@ List<Clash> planClashes(
       saverOf: saverOf ?? (_) => caller,
       base: base,
     ).clashes;
+
+/// What [_plan] makes of [ups], one call's versions of the note [key]:
+/// each write's content, whether it is kept as history only, and how it
+/// is asked about ([_Plan.judges]); the values listed as lost; and the
+/// version the lower side builds on next when no write holds it.
+@visibleForTesting
+({
+  List<Map<String, dynamic>?> writes,
+  List<bool> copies,
+  List<NoteJudge?> judges,
+  List<Clash> clashes,
+  String? sentAsBefore,
+}) planNote(
+  String key,
+  List<UpVersion> ups,
+  List<SyncVersion> versions,
+  DateTime now, {
+  required bool callerIsServer,
+  String? base,
+  List<bool>? copies,
+}) {
+  final p = _plan(
+    key,
+    ups,
+    (versions: versions, refusal: null, status: 200),
+    now,
+    caller: 'caller',
+    callerIsServer: callerIsServer,
+    stampsTrusted: callerIsServer,
+    saverOf: (_) => 'someone',
+    base: base,
+    copies: copies,
+  );
+  return (
+    writes: [for (final w in p.writes) w.json],
+    copies: p.copies,
+    judges: p.judges,
+    clashes: p.result?.clashes ?? p.clashes,
+    sentAsBefore: p.result?.sentAs ?? p.sentAsBefore,
+  );
+}
 
 /// When, and by whom, each version [_plan] writes for [ups] was first
 /// saved, in the order it writes them.
@@ -719,7 +906,11 @@ _Plan _plan(
   // at 0 are not the same save.
   final newestSent = <String, int>{};
   if (callerIsServer) {
-    for (final up in ups) {
+    for (final (i, up) in ups.indexed) {
+      // Not a copy: a version that lost below can be the later save (a
+      // note that lost to a signed one, decide.dart), and a value older
+      // than it did not lose to it (review 2026-12-30).
+      if (copies != null && copies[i]) continue;
       final u = up.distrustingAfter(now);
       for (final MapEntry(key: f, value: at) in u.changed.entries) {
         if ((newestSent[f] ?? at) <= at) newestSent[f] = at;
@@ -758,6 +949,20 @@ _Plan _plan(
   final upOf = <int>[];
   final stamps = <LocalStamp>[];
   final copied = <bool>[];
+  // For a note, the version the next one sent was made from, when known:
+  // first [base], as held here (nothing, for a note the lower side made
+  // without one: review 2026-12-30, a new note whose first answer was
+  // lost waited for good once a co-author signed it), then each version
+  // sent. Not known for a base that is no version here: its first version
+  // is asked about as a change to what is held.
+  final isNote = key.startsWith('DocumentReference/');
+  final baseAt =
+      base == null ? -1 : versions.indexWhere((v) => v.versionId == base);
+  var madeFromKnown = isNote && (base == null || baseAt >= 0);
+  var madeFrom = baseAt >= 0 ? versions[baseAt].json : null;
+  final heldAtFirst = held;
+  final judges = <NoteJudge?>[];
+  final restated = <bool>[];
   // Where the newest version sent (not a server's copy) is kept: an index
   // in [writes]; -1 for the version held here before this call; null for
   // [base], when no version sent changed anything.
@@ -782,6 +987,8 @@ _Plan _plan(
       writes.add((json: u.json, times: RecordTimes.none));
       upOf.add(sentIndex?[i] ?? i);
       copied.add(true);
+      restated.add(false);
+      judges.add(isNote ? const NoteJudge.unjudged() : null);
       stamps.add(
         _trusting(upStamp(up, callerId, fromServer: stampsTrusted), now),
       );
@@ -805,6 +1012,7 @@ _Plan _plan(
     final deleteOverDelete = stampsTrusted && up.deleted && !before.present;
     Write? heldAgain;
     if (own < 0 &&
+        !d.unfiled &&
         (deleteOverDelete || !(dWrites.isEmpty && same(before.json)))) {
       own = 0;
       dWrites.insert(0, (json: u.json, times: RecordTimes.none));
@@ -815,9 +1023,47 @@ _Plan _plan(
         dWrites.add(heldAgain);
       }
     }
-    sentAt = own < 0 ? heldAt : writes.length + own;
+    // A delete kept nowhere ([Decision.unfiled]) is no version to build
+    // on: the lower side builds on what it did before.
+    if (!d.unfiled) sentAt = own < 0 ? heldAt : writes.length + own;
     for (var w = 0; w < dWrites.length; w++) {
       copied.add(w < dWrites.length - 1);
+      judges.add(
+        !isNote
+            ? null
+            : w != own
+                // What stood, written again; or the note held with the
+                // sender's withdrawal put on it (decide.dart), which is
+                // the sender's withdrawal of that note.
+                ? (w == dWrites.length - 1 &&
+                        !sameContent(dWrites[w].json, before.json)
+                    ? NoteJudge.madeFrom(
+                        before.json,
+                        standsOver: before.json,
+                        // Made from an earlier signed version of the
+                        // note: its sender had not seen what is held.
+                        // One sent with no version it was made from, or
+                        // made from the draft, is asked as any other
+                        // (review 2026-12-30: sent with no base, a
+                        // withdrawal repeated the reason of a note its
+                        // sender had seen).
+                        heldUnseen: madeFromKnown &&
+                            noteStanding(madeFrom) == 1 &&
+                            !sameContent(madeFrom, before.json),
+                      )
+                    : const NoteJudge.unjudged())
+                // A base that is no version here: as a change to what
+                // was held before it. One that is to stand is its
+                // sender's to write over what is held, too.
+                : NoteJudge.madeFrom(
+                    madeFromKnown ? madeFrom : before.json,
+                    standsOver: w < dWrites.length - 1 ? null : before.json,
+                  ),
+      );
+    }
+    if (isNote) {
+      madeFromKnown = true;
+      madeFrom = u.json;
     }
     writes.addAll(dWrites);
     upOf.addAll([for (final _ in dWrites) sentIndex?[i] ?? i]);
@@ -835,6 +1081,7 @@ _Plan _plan(
           sameContent(w.json, before.json);
       final redeletes =
           w.json == null && (!up.deleted || identical(w, heldAgain));
+      restated.add(redeletes);
       stamps.add(
         restoresHeld
             ? heldNow ?? heldStamp(before.json!, saverIdOf)
@@ -889,6 +1136,8 @@ _Plan _plan(
     writes.add((json: held.json, times: held.times));
     upOf.add(upOf.last);
     copied.add(false);
+    restated.add(held.json == null);
+    judges.add(isNote ? const NoteJudge.unjudged() : null);
     stamps.add(
       heldNow ??
           (held.json != null
@@ -902,6 +1151,17 @@ _Plan _plan(
                     clockAhead: false,
                   )),
     );
+  }
+  // A server that keeps the rule itself (the cloud's main server) sends
+  // its history: only the note as that leaves it is asked about, as a
+  // copy is, against the note held before ([NoteJudge.relayed]).
+  if (isNote && stampsTrusted) {
+    for (var w = 0; w < judges.length; w++) {
+      judges[w] = const NoteJudge.unjudged(fromServer: true);
+    }
+    if (judges.isNotEmpty && !sameJson(writes.last.json, heldAtFirst.json)) {
+      judges.last = NoteJudge.relayed(heldAtFirst.json);
+    }
   }
   final current = versions.isEmpty ? null : versions.last;
   if (writes.isEmpty) {
@@ -928,6 +1188,8 @@ _Plan _plan(
     upOf: upOf,
     stamps: stamps,
     copies: copied,
+    judges: judges,
+    restated: restated,
     sentAs: sentAt != null && sentAt >= 0 ? sentAt : null,
     sentAsBefore: sentAt == null ? base : current?.versionId,
   );
@@ -1026,6 +1288,7 @@ Future<({String? refusal, int status, int? entry})> _write(
   List<_Plan> plans,
   DateTime now, {
   bool overDeletes = false,
+  Map<String, String> heldUnread = const {},
 }) async {
   final byKey = {for (final p in plans) p.key: p};
   for (final p in plans) {
@@ -1067,9 +1330,39 @@ Future<({String? refusal, int status, int? entry})> _write(
   // The deletes written over a record read as deleted
   // (syncTombstoneOverDeleteKey).
   final overDeleted = <int>{};
+  // The oldest entry of each record read as not held
+  // (syncExpectAbsentKey).
+  final expectAbsent = <int>{};
+  // The deletes that write again a delete held here
+  // (syncRestatedDeleteKey).
+  final restatedDeletes = <int>{};
+  // How each note's entry is asked about (syncNoteJudgeKey), by entry
+  // index.
+  final judges = <int, NoteJudge>{};
   for (final p in plans) {
     final at = entries.length;
+    for (final (i, j) in p.judges.indexed) {
+      // historyEntries lists them newest first.
+      if (j != null) judges[at + p.writes.length - 1 - i] = j;
+    }
     var present = p.current != null && !p.current!.deleted;
+    // Not a record held here that the caller may not read (it reads as
+    // not held): whether the caller may write it is the write's own
+    // question, answered as for one not held ([_historiesHeld]).
+    final unread = heldUnread[p.key];
+    if (!present && p.writes.isNotEmpty && unread == null) {
+      expectAbsent.add(at + p.writes.length - 1);
+    }
+    // A delete held here, written again after a version that lost to it
+    // (syncRestatedDeleteKey): only for a record read as deleted, whose
+    // oldest entry is refused when it has been made again since.
+    if (p.current != null && p.current!.deleted && unread == null) {
+      for (final (i, w) in p.writes.indexed) {
+        if (w.json == null && p.restated[i]) {
+          restatedDeletes.add(at + p.writes.length - 1 - i);
+        }
+      }
+    }
     for (final (i, w) in p.writes.indexed) {
       if (w.json == null && !present) {
         overDeleted.add(at + p.writes.length - 1 - i);
@@ -1097,7 +1390,7 @@ Future<({String? refusal, int status, int? entry})> _write(
         ],
         ifMatch: p.current != null && !p.current!.deleted
             ? p.current!.versionId
-            : null,
+            : unread,
       ),
     );
     for (final (i, w) in p.writes.indexed) {
@@ -1122,6 +1415,9 @@ Future<({String? refusal, int status, int? entry})> _write(
         syncWrittenHookKey: keepTimes,
         syncTombstoneMetaKey: tombstones,
         if (overDeletes) syncTombstoneOverDeleteKey: overDeleted,
+        syncExpectAbsentKey: expectAbsent,
+        syncRestatedDeleteKey: restatedDeletes,
+        if (judges.isNotEmpty) syncNoteJudgeKey: judges,
       },
     );
   } on SyncFailure catch (e) {

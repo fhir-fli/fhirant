@@ -153,11 +153,25 @@ Future<Response> patchResourceHandler(
           : patchedResource;
       final fhir.Resource savedResource;
       try {
-        savedResource = await dbInterface.saveResource(
+        // Written only if the version the patch was applied to is still
+        // the newest: a patch is a change to that version.
+        savedResource = await dbInterface.saveResourceIfStill(
           toSave,
+          judged: currentResource.meta?.versionId?.valueString,
           ifMatchVersion:
               FhirHttpHeaders.parseETag(request.headers['if-match']),
+          // The rules again, with the save: they rest on other records
+          // too.
+          stillAllowed: storeStillAllowed(
+            Principal.of(request),
+            patchedResource,
+            db: dbInterface,
+          ),
         );
+      } on RefusedAtSave catch (e) {
+        return e.response;
+      } on ChangedMeanwhile {
+        return changedMeanwhile(resourceType, id);
       } on InvalidSearchParameter catch (e) {
         return invalidSearchParameter(e);
       } on VersionConflict {

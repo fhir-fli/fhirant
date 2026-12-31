@@ -22,6 +22,9 @@ void main() {
   const leadPerson = 'urn:uuid:00000000-0000-4000-8000-00000000000a';
   const nursePerson = 'urn:uuid:00000000-0000-4000-8000-00000000000b';
   const newPerson = 'urn:uuid:00000000-0000-4000-8000-00000000000c';
+  // Their staff records' ids: their person ids (staffRecordIdOf).
+  const nurseId = '00000000-0000-4000-8000-00000000000b';
+  const newId = '00000000-0000-4000-8000-00000000000c';
 
   Future<int> accountOf(String username) async =>
       (await db.getUserByUsername(username))!.id;
@@ -172,9 +175,9 @@ void main() {
       expect(
         (await send(
           'PUT',
-          '/Practitioner/new',
+          '/Practitioner/$newId',
           forged,
-          practitioner('new', [newPerson]),
+          practitioner(newId, [newPerson]),
         ))
             .$1,
         403,
@@ -204,9 +207,9 @@ void main() {
     ).sign(SecretKey(testJwtSecret), expiresIn: const Duration(minutes: 5));
     final (status, body) = await send(
       'PUT',
-      '/Practitioner/new',
+      '/Practitioner/$newId',
       forged,
-      practitioner('new', [newPerson]),
+      practitioner(newId, [newPerson]),
     );
     expect(status, 403, reason: '$body');
     expect('$body', contains('their own Practitioner record'));
@@ -223,9 +226,9 @@ void main() {
       expect(
         (await send(
           'PUT',
-          '/Practitioner/new',
+          '/Practitioner/$newId',
           lead,
-          practitioner('new', [newPerson]),
+          practitioner(newId, [newPerson]),
         ))
             .$1,
         201,
@@ -235,14 +238,14 @@ void main() {
           'PUT',
           '/PractitionerRole/new-role',
           lead,
-          role('new-role', 'new'),
+          role('new-role', newId),
         ))
             .$1,
         201,
       );
       expect(
-        (await send('PUT', '/Practitioner/new', lead, {
-          ...practitioner('new', [newPerson]),
+        (await send('PUT', '/Practitioner/$newId', lead, {
+          ...practitioner(newId, [newPerson]),
           'active': true,
         }))
             .$1,
@@ -250,7 +253,7 @@ void main() {
       );
       expect(
         (await send('PUT', '/PractitionerRole/new-role', lead, {
-          ...role('new-role', 'new'),
+          ...role('new-role', newId),
           'specialty': [
             {'text': 'Paediatrics'},
           ],
@@ -263,19 +266,19 @@ void main() {
     test("changes another person's occupation, kept by them", () async {
       await send(
         'PUT',
-        '/Practitioner/nurse',
+        '/Practitioner/$nurseId',
         nurse,
-        practitioner('nurse', [nursePerson]),
+        practitioner(nurseId, [nursePerson]),
       );
       await send(
         'PUT',
         '/PractitionerRole/nurse-role',
         nurse,
-        role('nurse-role', 'nurse'),
+        role('nurse-role', nurseId),
       );
       expect(
         (await send('PUT', '/PractitionerRole/nurse-role', lead, {
-          ...role('nurse-role', 'nurse'),
+          ...role('nurse-role', nurseId),
           'code': [
             {'text': 'Midwife'},
           ],
@@ -288,21 +291,21 @@ void main() {
     test('deletes no staff record; the administrator does', () async {
       await send(
         'PUT',
-        '/Practitioner/new',
+        '/Practitioner/$newId',
         lead,
-        practitioner('new', [newPerson]),
+        practitioner(newId, [newPerson]),
       );
       await send(
         'PUT',
         '/PractitionerRole/new-role',
         lead,
-        role('new-role', 'new'),
+        role('new-role', newId),
       );
       expect(
         (await send('DELETE', '/PractitionerRole/new-role', lead)).$1,
         403,
       );
-      expect((await send('DELETE', '/Practitioner/new', lead)).$1, 403);
+      expect((await send('DELETE', '/Practitioner/$newId', lead)).$1, 403);
       expect(
         (await send('DELETE', '/PractitionerRole/new-role', admin)).$1,
         anyOf(200, 204),
@@ -323,9 +326,9 @@ void main() {
       );
       await send(
         'PUT',
-        '/Practitioner/nurse',
+        '/Practitioner/$nurseId',
         nurse,
-        practitioner('nurse', [nursePerson]),
+        practitioner(nurseId, [nursePerson]),
       );
       expect(
         (await send(
@@ -352,9 +355,9 @@ void main() {
     test("does not hand a person's record to someone else", () async {
       await send(
         'PUT',
-        '/Practitioner/nurse',
+        '/Practitioner/$nurseId',
         nurse,
-        practitioner('nurse', [nursePerson]),
+        practitioner(nurseId, [nursePerson]),
       );
       for (final people in [
         [newPerson],
@@ -364,9 +367,9 @@ void main() {
         expect(
           (await send(
             'PUT',
-            '/Practitioner/nurse',
+            '/Practitioner/$nurseId',
             lead,
-            practitioner('nurse', people),
+            practitioner(nurseId, people),
           ))
               .$1,
           403,
@@ -376,16 +379,16 @@ void main() {
       // A record that carried no person id may be given one no one has.
       await send(
         'PUT',
-        '/Practitioner/blank',
+        '/Practitioner/$newId',
         admin,
-        practitioner('blank', []),
+        practitioner(newId, []),
       );
       expect(
         (await send(
           'PUT',
-          '/Practitioner/blank',
+          '/Practitioner/$newId',
           lead,
-          practitioner('blank', [newPerson]),
+          practitioner(newId, [newPerson]),
         ))
             .$1,
         200,
@@ -421,13 +424,13 @@ void main() {
     test('a PATCH cannot hand a record to someone else either', () async {
       await send(
         'PUT',
-        '/Practitioner/nurse',
+        '/Practitioner/$nurseId',
         nurse,
-        practitioner('nurse', [nursePerson]),
+        practitioner(nurseId, [nursePerson]),
       );
       final (status, _) = await send(
         'PATCH',
-        '/Practitioner/nurse',
+        '/Practitioner/$nurseId',
         lead,
         null,
         'application/json-patch+json',
@@ -438,7 +441,7 @@ void main() {
       expect(status, 403);
       final (ok, body) = await send(
         'PATCH',
-        '/Practitioner/nurse',
+        '/Practitioner/$nurseId',
         lead,
         null,
         'application/json-patch+json',

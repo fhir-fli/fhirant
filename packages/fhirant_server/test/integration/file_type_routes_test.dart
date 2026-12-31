@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:drift/native.dart';
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/fhirant_server.dart';
+import 'package:fhirant_server/src/sync/decide.dart' show UpVersion;
+import 'package:fhirant_server/src/sync/sync_wire.dart' show upRequest;
 import 'package:shelf/shelf.dart';
 import 'package:test/test.dart';
 
@@ -270,6 +272,52 @@ void main() {
       ],
     });
     expect(r.statusCode, 201, reason: await r.readAsString());
+  });
+
+  // Authentication is off on this server: nobody is signed in to be a
+  // note's writer, so who wrote it is not asked. What a note is, is.
+  test('with authentication off a note is still held to its shape', () async {
+    final unsigned = {
+      ...document('text/plain', text('Seen on rounds.')),
+      'docStatus': 'final',
+    };
+    final r = await send('POST', '/DocumentReference', unsigned);
+    expect(r.statusCode, 403, reason: await r.readAsString());
+    final signed = await send('PUT', '/DocumentReference/s1', {
+      ...unsigned,
+      'id': 's1',
+      'authenticator': {'reference': 'Practitioner/anyone'},
+    });
+    expect(signed.statusCode, 201, reason: await signed.readAsString());
+    final gone = await handler(
+      testRequest('DELETE', '/DocumentReference/s1', headers: json),
+    );
+    expect(gone.statusCode, 403);
+  });
+
+  test('with authentication off a note goes up by a sync as by a PUT',
+      () async {
+    final note = {
+      ...document('text/plain', text('Seen on rounds.')),
+      'id': 'up1',
+      'docStatus': 'preliminary',
+    };
+    final r = await send(
+      'POST',
+      r'/$sync-up',
+      upRequest([
+        (
+          key: 'DocumentReference/up1',
+          version: UpVersion(json: note, changed: const {}),
+        ),
+      ]),
+    );
+    final answer = await r.readAsString();
+    expect(r.statusCode, 200, reason: answer);
+    final kept = await handler(
+      testRequest('GET', '/DocumentReference/up1', headers: json),
+    );
+    expect(kept.statusCode, 200, reason: answer);
   });
 
   test('every Bundle entry is checked', () async {

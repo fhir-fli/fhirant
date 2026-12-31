@@ -1603,7 +1603,9 @@ class FhirAntServer {
           'role': 'admin',
           'scopes': ['system/*.*'],
         };
-        final updatedRequest = request.change(context: {'auth_user': devUser});
+        final updatedRequest = request.change(
+          context: {'auth_user': devUser, authenticationOffKey: true},
+        );
         return (await innerHandler(updatedRequest))
             .change(context: {auditAgentKey: devUser});
       };

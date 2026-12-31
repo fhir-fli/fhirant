@@ -151,7 +151,19 @@ class RemoteEndpoint implements SyncEndpoint {
 /// sync checks the floor before each write here.
 class LocalEndpoint implements SyncEndpoint {
   /// Creates an endpoint over [router], served at [base].
-  LocalEndpoint(this.router, Uri base, this.authUser) : base = _directory(base);
+  LocalEndpoint(
+    this.router,
+    Uri base,
+    this.authUser, {
+    this.carried = const {},
+  }) : base = _directory(base);
+
+  /// What every request of this endpoint carries in its context beside
+  /// the caller: what the server itself said of the request this endpoint
+  /// acts for (that authentication is off, upper_side.dart `_asCaller`).
+  /// It was dropped, so a note sent up by a sync to a test server was
+  /// refused where a PUT of it was stored (review 2026-12-29).
+  final Map<String, Object> carried;
 
   /// The server's router (`FhirAntServer.createRouter()`).
   final Handler router;
@@ -178,6 +190,7 @@ class LocalEndpoint implements SyncEndpoint {
       context: {
         ...?context,
         if (authUser != null) 'auth_user': authUser!,
+        ...carried,
       },
     );
     final response = await router(request);

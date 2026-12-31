@@ -32,6 +32,11 @@ void main() {
         (invocation) async =>
             (invocation.positionalArguments[0] as Future<void> Function())(),
       );
+      // The save itself runs in one too, with the rules asked again.
+      when(() => mockDb.transaction<Object>(any())).thenAnswer(
+        (invocation) async =>
+            (invocation.positionalArguments[0] as Future<Object> Function())(),
+      );
     });
 
     test('returns 201 when resource created successfully', () async {

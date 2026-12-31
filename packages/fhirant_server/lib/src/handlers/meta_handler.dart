@@ -105,7 +105,18 @@ Future<Response> metaAddHandler(
       db: dbInterface,
     );
     if (refused != null) return refused;
-    final saved = await dbInterface.saveResource(updatedResource);
+    // Written only if the version the labels were added to is still the
+    // newest (review 2026-12-28: sent together with an amendment, this
+    // wrote the note back as it was before the amendment).
+    final fhir.Resource saved;
+    try {
+      saved = await dbInterface.saveResourceIfStill(
+        updatedResource,
+        judged: resource.meta?.versionId?.valueString,
+      );
+    } on ChangedMeanwhile {
+      return changedMeanwhile(resourceType, id);
+    }
     await subs.onResourceChanged(saved);
 
     // Return the updated meta
@@ -179,10 +190,16 @@ Future<Response> metaDeleteHandler(
       db: dbInterface,
     );
     if (refused != null) return refused;
-    final saved = await dbInterface.saveResource(
-      updatedResource,
-      mergeTags: false,
-    );
+    final fhir.Resource saved;
+    try {
+      saved = await dbInterface.saveResourceIfStill(
+        updatedResource,
+        judged: resource.meta?.versionId?.valueString,
+        mergeTags: false,
+      );
+    } on ChangedMeanwhile {
+      return changedMeanwhile(resourceType, id);
+    }
     await subs.onResourceChanged(saved);
 
     // Return the updated meta

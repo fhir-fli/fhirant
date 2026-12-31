@@ -1385,7 +1385,7 @@ Future<Response> postResourceHandler(
       // the id, meta.versionId and meta.lastUpdated with the new correct
       // values." A POST used to keep the client's id and update the resource
       // that had it, answering 201 (REVIEW-2026-09-08 row 21).
-      var resourceWithId = resource.newId();
+      var resourceWithId = withCreatedId(resource);
       // R4 subscription.html: a client creates a Subscription as `requested`,
       // and the SERVER decides whether it can process it. Deciding before the
       // save means the stored status is the server's answer, never the client's
@@ -1397,7 +1397,19 @@ Future<Response> postResourceHandler(
         );
       }
       try {
-        return await dbInterface.saveResource(resourceWithId);
+        // The rules again, with the save: they rest on other records too
+        // (a note and the one it says it replaces).
+        return await dbInterface.transaction<Object>(() async {
+          await storeStillAllowed(
+            Principal.of(request),
+            resource,
+            db: dbInterface,
+            creating: true,
+          )();
+          return dbInterface.saveResource(resourceWithId);
+        });
+      } on RefusedAtSave catch (e) {
+        return e.response;
       } on InvalidSearchParameter catch (e) {
         return invalidSearchParameter(e);
       }
@@ -1525,6 +1537,10 @@ Future<Response> putResourceHandler(
     // and 201 as a Bundle entry (REVIEW-2026-10-06 finding 7, probe P4).
     // The body is the rule for a create, as it is in the Bundle.
     final type = fhir.R4ResourceType.fromString(resourceType);
+    // The newest version held before anything is decided from the stored
+    // record: the save below writes only if it is still the newest
+    // (saveResourceIfStill).
+    final judged = await dbInterface.latestVersionId(resourceType, id);
     final existing =
         type == null ? null : await dbInterface.getResource(type, id);
     final updatePatientId = patientContextFor(request, resourceType, 'u');
@@ -1580,10 +1596,21 @@ Future<Response> putResourceHandler(
         : updatedResource;
     final fhir.Resource savedResource;
     try {
-      savedResource = await dbInterface.saveResource(
+      savedResource = await dbInterface.saveResourceIfStill(
         toSave,
+        judged: judged,
         ifMatchVersion: ifMatch,
+        // The rules again, with the save: they rest on other records too.
+        stillAllowed: storeStillAllowed(
+          Principal.of(request),
+          updatedResource,
+          db: dbInterface,
+        ),
       );
+    } on RefusedAtSave catch (e) {
+      return e.response;
+    } on ChangedMeanwhile {
+      return changedMeanwhile(resourceType, id);
     } on VersionConflict catch (e) {
       return _preconditionFailed(
         e.actual == null
@@ -1775,6 +1802,11 @@ Future<Response> deleteResourceHandler(
   SubscriptionService? subscriptions,
 }) async {
   try {
+    // The newest version held before anything is decided from the stored
+    // record: the delete below goes through only if it is still the
+    // newest (deleteResourceIfStill; review 2026-12-28: a draft signed
+    // while its delete was being allowed was deleted, signed).
+    final judged = await dbInterface.latestVersionId(resourceType, id);
     final lookup = await lookupStored(
       request,
       dbInterface,
@@ -1784,17 +1816,27 @@ Future<Response> deleteResourceHandler(
     );
     if (lookup is! StoredFound) return lookupRefusal(lookup);
     final type = lookup.type;
+    final deleteRefused = await deleteRefusal(
+      Principal.of(request),
+      resourceType,
+      id,
+      dbInterface,
+    );
+    if (deleteRefused != null) return forbidden(deleteRefused);
 
     // Conditional delete: If-Match header, checked inside the delete's
     // transaction (FhirAntDb.deleteResource, ifMatchVersion).
     final ifMatch = FhirHttpHeaders.parseETag(request.headers['if-match']);
     final bool success;
     try {
-      success = await dbInterface.deleteResource(
+      success = await dbInterface.deleteResourceIfStill(
         type,
         id,
+        judged: judged,
         ifMatchVersion: ifMatch,
       );
+    } on ChangedMeanwhile {
+      return changedMeanwhile(resourceType, id);
     } on VersionConflict {
       return _preconditionFailed(
         'Version mismatch (If-Match precondition failed)',
@@ -2031,7 +2073,7 @@ Future<Response> _resolveAndPut(
   }
   final fhir.Resource withId;
   if (target == null) {
-    withId = resource.newId();
+    withId = withCreatedId(resource);
   } else if (resource.id?.valueString == target) {
     withId = resource;
   } else {
@@ -2155,19 +2197,44 @@ Future<Response> conditionalDeleteHandler(
       );
     }
 
+    // Every match is checked first, so one refused deletes none.
+    for (final resource in results) {
+      final refused = await deleteRefusal(
+        Principal.of(request),
+        resourceType,
+        resource.id?.valueString ?? '',
+        dbInterface,
+      );
+      if (refused != null) return forbidden(refused);
+    }
+
     // Delete all matching resources, together or not at all.
+    // Each only if it is still the version the search found and the
+    // check above judged; one changed since deletes none.
     final gone = <String>[];
-    final deleted = await dbInterface.transaction(() async {
-      var n = 0;
-      for (final resource in results) {
-        final id = resource.id?.toString() ?? '';
-        if (await dbInterface.deleteResource(type, id)) {
-          n++;
-          gone.add(id);
+    final int deleted;
+    try {
+      deleted = await dbInterface.transaction(() async {
+        var n = 0;
+        for (final resource in results) {
+          final id = resource.id?.toString() ?? '';
+          if (await dbInterface.deleteResourceIfStill(
+            type,
+            id,
+            judged: resource.meta?.versionId?.valueString,
+          )) {
+            n++;
+            gone.add(id);
+          }
         }
-      }
-      return n;
-    });
+        return n;
+      });
+    } on ChangedMeanwhile {
+      return changedMeanwhile(
+        resourceType,
+        results.map((r) => r.id?.valueString ?? '').join(', '),
+      );
+    }
     // Once durable: live Subscriptions hear of deletes (LiveUpdates).
     for (final id in gone) {
       await subscriptions?.onResourceDeleted(

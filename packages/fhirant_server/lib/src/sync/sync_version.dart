@@ -59,6 +59,33 @@ const syncTombstoneMetaKey = 'fhirant.sync.tombstones';
 /// phone's sync never sets it.
 const syncTombstoneOverDeleteKey = 'fhirant.sync.tombstoneOverDelete';
 
+/// The request context key of the entries (`Set<int>`, by entry index) a
+/// sync writes for a record it read as not held, or as deleted: the
+/// oldest of each such record's entries. An entry's `If-Match` names the
+/// version the sync read (bundle_handler.dart `_historyAsTransaction`),
+/// and a record not held has none to name; this is the same guard for
+/// it. The entry is refused (412) when the record is held by the time it
+/// is written, so the sync reads and settles again, and a record made
+/// here in between is never replaced unseen (review 2026-12-30: a note
+/// made there in between was written over, asked about as a new note).
+/// Only a request made in process carries it.
+const syncExpectAbsentKey = 'fhirant.sync.expectAbsent';
+
+/// The request context key of the DELETE entries (`Set<int>`, by entry
+/// index) with which a sync writes again a delete this server holds,
+/// after a version sent to it that lost to that delete: the losing
+/// version is kept as history, and the record ends deleted as it was. It
+/// is this server's delete, made by whoever made it, not the caller's:
+/// the entry is held to what the caller may write (`u`), not to what
+/// they may delete. Held to `d`, a person who may change a record and
+/// not delete it had their losing save refused at every sync, and their
+/// phone never took the delete (review 2026-12-31: a clerk's and a
+/// clinician's own staff record, deleted on the main server after they
+/// saved it). Set only for a record the sync read as deleted, whose
+/// oldest entry carries [syncExpectAbsentKey]. Only a request made in
+/// process carries it.
+const syncRestatedDeleteKey = 'fhirant.sync.restatedDelete';
+
 /// When, and by whom, a version was first saved, and whether that time was
 /// ahead of the storing server's clock (fhirant_db local_save.dart,
 /// `localClockAheadUrl`).
@@ -119,4 +146,26 @@ bool versionAfter(String a, String b) {
   final y = int.tryParse(b);
   if (x != null && y != null) return x > y;
   return a != b && a.compareTo(b) > 0;
+}
+
+/// Of [keys], the records the store holds now (not deleted), whoever may
+/// read them, each with the version held. A sync reads what is held as
+/// its caller, and a record the caller may not read reads as not held.
+Future<Map<String, String>> storeHolds(
+  FhirAntDb db,
+  Iterable<String> keys,
+) async {
+  final held = <String, String>{};
+  for (final key in keys) {
+    final slash = key.indexOf('/');
+    if (slash < 1) continue;
+    final type = R4ResourceType.fromString(key.substring(0, slash));
+    if (type == null) continue;
+    final version = (await db.getResource(type, key.substring(slash + 1)))
+        ?.meta
+        ?.versionId
+        ?.valueString;
+    if (version != null) held[key] = version;
+  }
+  return held;
 }

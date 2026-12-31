@@ -4,6 +4,8 @@ import 'dart:math';
 
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
+import 'package:fhirant_server/src/auth/request_authorization.dart'
+    show NoteJudge, syncDownZoneKey, syncNoteJudgeKey;
 import 'package:fhirant_server/src/services/storage_floor.dart';
 import 'package:fhirant_server/src/sync/clash_rows.dart';
 import 'package:fhirant_server/src/sync/clock_check.dart';
@@ -1405,10 +1407,33 @@ class Synchronizer {
     // The deletes written over a record read as deleted
     // (syncTombstoneOverDeleteKey).
     final overDeleted = <int>{};
+    // The oldest entry of each record read as not held here
+    // (syncExpectAbsentKey).
+    final expectAbsent = <int>{};
+    // Of a note's versions (a server takes its history), only the last
+    // is the note as the level above leaves it: it is asked about against
+    // the note held here before, and the ones before it are written as
+    // history (request_authorization.dart [NoteJudge]; review 2026-12-30:
+    // the cloud's own draft edit, which a signed note from here had
+    // beaten there, came down before that note and was refused for
+    // good). A phone takes one version, asked about as it is.
+    final judges = <int, NoteJudge>{};
     for (final w in writes) {
       final at = entries.length;
       final vs = w.versions;
+      if (vs.length > 1 && w.record.key.startsWith('DocumentReference/')) {
+        final here = w.replaces == null || w.replaces!.deleted
+            ? const <SyncVersion>[]
+            : await local.history(w.record.key);
+        final heldHere = here.isEmpty ? null : here.last.json;
+        // historyEntries lists them newest first.
+        judges[at] = NoteJudge.madeFrom(heldHere);
+        for (var e = 1; e < vs.length; e++) {
+          judges[at + e] = const NoteJudge.unjudged();
+        }
+      }
       var present = w.replaces != null && !w.replaces!.deleted;
+      if (!present && vs.isNotEmpty) expectAbsent.add(at + vs.length - 1);
       for (final (i, v) in vs.indexed) {
         if (v.json == null && !present) overDeleted.add(at + vs.length - 1 - i);
         present = v.json != null;
@@ -1476,14 +1501,21 @@ class Synchronizer {
     String? refusal;
     int? refusedStatus;
     try {
-      final answers = await local.bundle(
-        'history',
-        entries,
-        context: {
-          syncWrittenHookKey: keepPairs,
-          syncTombstoneMetaKey: tombstones,
-          if (upAs == null) syncTombstoneOverDeleteKey: overDeleted,
-        },
+      // What the level above took, under the same note rule
+      // (request_authorization.dart [syncDownZoneKey]).
+      final answers = await runZoned(
+        () => local.bundle(
+          'history',
+          entries,
+          context: {
+            syncWrittenHookKey: keepPairs,
+            syncTombstoneMetaKey: tombstones,
+            if (upAs == null) syncTombstoneOverDeleteKey: overDeleted,
+            syncExpectAbsentKey: expectAbsent,
+            if (judges.isNotEmpty) syncNoteJudgeKey: judges,
+          },
+        ),
+        zoneValues: {syncDownZoneKey: true},
       );
       final failed = answers.where((a) => a.status < 200 || a.status >= 300);
       if (failed.isNotEmpty) {

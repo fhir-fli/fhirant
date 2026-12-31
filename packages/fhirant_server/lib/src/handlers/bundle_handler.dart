@@ -159,6 +159,14 @@ Future<Response> _processTransaction(
   // Bundle's order ("entries in the response bundle SHALL be in the same
   // order as the entries in the request").
   //
+  // A PractitionerRole that is created or updated runs after every other
+  // create and update ([_runRank]): it is its person's own only when
+  // their Practitioner was held before it (request_authorization.dart,
+  // wholeHistoryIsOwnBy), so a first upload with the role ahead of the
+  // staff record was refused, and one in the other order was not (review
+  // 2026-12-29); so was a role by POST with its staff record by PUT
+  // (review 2026-12-30).
+  //
   // A history Bundle ([_historyAsTransaction]) runs oldest version first
   // instead: it is "sorted with oldest versions last" (http.html
   // §3.1.0.12), so from the end.
@@ -166,9 +174,9 @@ Future<Response> _processTransaction(
       ? List<int>.generate(bundle.entry!.length, (i) => i).reversed.toList()
       : (List<int>.generate(bundle.entry!.length, (i) => i)
         ..sort((a, b) {
-          final byMethod = _methodRank(bundle.entry![a].request!.method)
-              .compareTo(_methodRank(bundle.entry![b].request!.method));
-          return byMethod != 0 ? byMethod : a.compareTo(b);
+          final byRank =
+              _runRank(bundle.entry![a]).compareTo(_runRank(bundle.entry![b]));
+          return byRank != 0 ? byRank : a.compareTo(b);
         }));
   final bundled = _bundledResources(
     bundle.entry!,
@@ -254,6 +262,19 @@ Future<Response> _processTransaction(
 
     final held = _HeldCreates(dbInterface, baseUrl, urnMap, record);
     await dbInterface.transaction<void>(() async {
+      // The notes this Bundle writes that are held already, read before
+      // its first write.
+      for (final key in bundled.keys) {
+        final parts = key.split('/');
+        if (parts.first != 'DocumentReference') continue;
+        if (await dbInterface.getResource(
+              fhir.R4ResourceType.DocumentReference,
+              parts.last,
+            ) !=
+            null) {
+          bundled.heldBefore.add(key);
+        }
+      }
       for (final i in order) {
         try {
           // Only a create can be held; any other entry may read, so what
@@ -770,8 +791,17 @@ int _methodRank(fhir.HTTPVerb method) => switch (method) {
       fhir.HTTPVerb.dELETE => 0,
       fhir.HTTPVerb.pOST => 1,
       fhir.HTTPVerb.pUT || fhir.HTTPVerb.pATCH => 2,
-      _ => 3,
+      _ => 4,
     };
+
+/// Where [entry] runs in a transaction: by its method ([_methodRank]),
+/// with the create or update of a PractitionerRole after every other
+/// create and update, and before the reads.
+int _runRank(fhir.BundleEntry entry) {
+  final rank = _methodRank(entry.request!.method);
+  final writes = rank == 1 || rank == 2;
+  return writes && entry.resource is fhir.PractitionerRole ? 3 : rank;
+}
 
 /// A fresh id for every POST entry that carries a resource, by entry index.
 /// The id a client put on a POST body is not used: http.html create, "If an
@@ -783,7 +813,7 @@ Map<int, String> _assignPostIds(List<fhir.BundleEntry> entries) {
     if (entry.request?.method != fhir.HTTPVerb.pOST) continue;
     final resource = entry.resource;
     if (resource == null) continue;
-    ids[i] = resource.newId().id!.valueString!;
+    ids[i] = withCreatedId(resource).id!.valueString!;
   }
   return ids;
 }
@@ -798,7 +828,7 @@ Map<int, String> _assignPostIds(List<fhir.BundleEntry> entries) {
 /// same end state two requests reach). storeRefusal reads it so a record
 /// checked against another sees that one as the Bundle leaves it
 /// (copied-from Provenance and its note, request_authorization.dart).
-Map<String, fhir.Resource?> _bundledResources(
+BundledRecords _bundledResources(
   List<fhir.BundleEntry> entries,
   Map<int, String> assignedIds,
   Map<String, String> urnMap,
@@ -834,7 +864,8 @@ Map<String, fhir.Resource?> _bundledResources(
         break;
     }
   }
-  return out;
+  // [BundledRecords.heldBefore] is filled as the transaction opens.
+  return BundledRecords(out, <String>{});
 }
 
 /// The map of urn:uuid → ResourceType/id for every POST entry, complete
@@ -865,9 +896,27 @@ Map<String, dynamic> _resolveUrnReferences(
     final value = entry.value;
     // Narrative.div is R4B's only xhtml element (every StructureDefinition
     // in hl7.fhir.r4b.core 4.3.0), so a `div` string is narrative.
-    result[entry.key] = entry.key == 'div' && value is String
-        ? _resolveNarrativeLinks(value, urnMap)
-        : _resolveValue(value, urnMap);
+    //
+    // An element named `value` is never a link. R4B http.html, verbatim
+    // from the copy read 2026-12-29 (hl7.org/fhir/R4B/http.html): "Servers
+    // SHALL replace all matching links in the bundle, whether they are
+    // found in the resource ids, resource references, elements of type
+    // uri, url, oid, uuid, and <a href="" & <img src="" in the narrative."
+    // In the 186 resources and complex types of hl7.fhir.r4b.core 4.3.0
+    // every element named `value` is a decimal, dateTime, string, Quantity,
+    // CodeableConcept or markdown (counted 2026-12-29). Identifier.value
+    // is a string: a staff record's person id (urn:uuid:..., which is its
+    // usual fullUrl too) became `Practitioner/<id>` and the record was no
+    // longer its person's (review 2026-12-29).
+    if (value is String) {
+      result[entry.key] = switch (entry.key) {
+        'div' => _resolveNarrativeLinks(value, urnMap),
+        'value' => value,
+        _ => _resolveValue(value, urnMap),
+      };
+    } else {
+      result[entry.key] = _resolveValue(value, urnMap);
+    }
   }
   return result;
 }
@@ -1165,6 +1214,9 @@ Future<void> _requireBodyInCompartment(
   );
 }
 
+/// [_processEntry], with how a sync's own write of a note is asked about
+/// ([NoteJudge]) set around it: read only beside the sync's written hook,
+/// which a request from the network cannot carry.
 Future<_BundleOperation?> _processBundleEntry(
   fhir.BundleEntry entry,
   FhirAntDb dbInterface,
@@ -1179,7 +1231,50 @@ Future<_BundleOperation?> _processBundleEntry(
   FileScanner? fileScanner,
   _HeldCreates? held,
   Map<String, Object> context = const {},
-  Map<String, fhir.Resource?> bundled = const {},
+  BundledRecords bundled = BundledRecords.none,
+}) {
+  Future<_BundleOperation?> run() => _processEntry(
+        entry,
+        dbInterface,
+        baseUrl,
+        entryIndex,
+        urnMap,
+        subscriptions,
+        principal,
+        handling: handling,
+        assignedId: assignedId,
+        transaction: transaction,
+        fileScanner: fileScanner,
+        held: held,
+        context: context,
+        bundled: bundled,
+      );
+  final judge = switch (context[syncNoteJudgeKey]) {
+    final Map<int, NoteJudge> judges
+        when context[syncWrittenHookKey] is SyncWrittenHook =>
+      judges[entryIndex],
+    _ => null,
+  };
+  return judge == null
+      ? run()
+      : runZoned(run, zoneValues: {noteJudgeZoneKey: judge});
+}
+
+Future<_BundleOperation?> _processEntry(
+  fhir.BundleEntry entry,
+  FhirAntDb dbInterface,
+  String baseUrl,
+  int entryIndex,
+  Map<String, String> urnMap,
+  SubscriptionService subscriptions,
+  Principal? principal, {
+  required String handling,
+  String? assignedId,
+  bool transaction = false,
+  FileScanner? fileScanner,
+  _HeldCreates? held,
+  Map<String, Object> context = const {},
+  BundledRecords bundled = BundledRecords.none,
 }) async {
   final req = entry.request!;
   final method = req.method;
@@ -1256,9 +1351,17 @@ Future<_BundleOperation?> _processBundleEntry(
       'Bundle entry $entryIndex: Invalid resource type: $resourceType',
     );
   }
+  // A delete this server holds, written again by a sync after a version
+  // that lost to it (syncRestatedDeleteKey): held to what the caller may
+  // write.
+  final restatedDelete = method == fhir.HTTPVerb.dELETE &&
+      resourceId != null &&
+      context[syncWrittenHookKey] is SyncWrittenHook &&
+      context[syncRestatedDeleteKey] is Set<int> &&
+      (context[syncRestatedDeleteKey]! as Set<int>).contains(entryIndex);
   await _authorizeEntry(
     principal,
-    method,
+    restatedDelete ? fhir.HTTPVerb.pUT : method,
     entryUri.path,
     entryIndex,
     dbInterface,
@@ -1438,7 +1541,7 @@ Future<_BundleOperation?> _processBundleEntry(
       final withId = fhir.Resource.fromJson(resourceJson);
       final resourceToSave = await _activated(
         assignedId == null
-            ? withId.newId()
+            ? withCreatedId(withId)
             : withId.copyWith(id: assignedId.toFhirId),
         subscriptions,
         principal,
@@ -1555,7 +1658,7 @@ Future<_BundleOperation?> _processBundleEntry(
           );
         }
         if (putId == null) {
-          bodyResource = bodyResource.newId();
+          bodyResource = withCreatedId(bodyResource);
           putId = bodyResource.id!.valueString!;
         } else if (bodyResource.id?.valueString != putId) {
           bodyResource = fhir.Resource.fromJson({
@@ -1584,6 +1687,9 @@ Future<_BundleOperation?> _processBundleEntry(
       );
       if (lookup is StoredOutsideCompartment) {
         throw _entryRefusal(lookup, entryIndex);
+      }
+      if (lookup is StoredFound && _syncExpectsAbsent(context, entryIndex)) {
+        throw _heldMeanwhile(entryIndex, resourceType, putId);
       }
 
       // Conditional update: ifMatch, checked INSIDE the store's write
@@ -1780,6 +1886,11 @@ Future<_BundleOperation?> _processBundleEntry(
       status = '200';
 
     case fhir.HTTPVerb.dELETE:
+      if (resourceId != null &&
+          _syncExpectsAbsent(context, entryIndex) &&
+          await dbInterface.getResource(resourceTypeEnum, resourceId) != null) {
+        throw _heldMeanwhile(entryIndex, resourceType, resourceId);
+      }
       // A sync between our servers keeps a delete of a record deleted
       // here already as a second tombstone (syncTombstoneOverDeleteKey).
       if (resourceId != null &&
@@ -1787,6 +1898,17 @@ Future<_BundleOperation?> _processBundleEntry(
           context[syncTombstoneOverDeleteKey] is Set<int> &&
           (context[syncTombstoneOverDeleteKey]! as Set<int>)
               .contains(entryIndex)) {
+        // A second delete is a delete too: of the note that stood before
+        // the sync's versions (request_authorization.dart NoteJudge).
+        final overRefused = await deleteRefusal(
+          principal,
+          resourceType,
+          resourceId,
+          dbInterface,
+        );
+        if (overRefused != null) {
+          throw await _refusalOf(forbidden(overRefused), entryIndex);
+        }
         final over = await dbInterface.addTombstoneOverDelete(
           resourceTypeEnum,
           resourceId,
@@ -1838,6 +1960,11 @@ Future<_BundleOperation?> _processBundleEntry(
         permission: 'd',
       );
       if (lookup is! StoredFound) throw _entryRefusal(lookup, entryIndex);
+      final deleteRefused =
+          await deleteRefusal(principal, resourceType, resourceId, dbInterface);
+      if (deleteRefused != null) {
+        throw await _refusalOf(forbidden(deleteRefused), entryIndex);
+      }
       deletedResource = lookup.resource;
       // The audit trail names the subject of care; after the delete the
       // index rows that answer that are gone, so it is read now.
@@ -2080,6 +2207,17 @@ Future<List<String>> _entryConditionalDelete(
       code: fhir.IssueType.tooCostly,
     );
   }
+  for (final r in matches) {
+    final refused = await deleteRefusal(
+      principal,
+      '$type',
+      r.id!.valueString!,
+      dbInterface,
+    );
+    if (refused != null) {
+      throw await _refusalOf(forbidden(refused), entryIndex);
+    }
+  }
   final deleted = <String>[];
   for (final r in matches) {
     if (await dbInterface.deleteResource(type, r.id!.valueString!)) {
@@ -2107,7 +2245,7 @@ Future<fhir.Resource> _activated(
   int entryIndex,
   FhirAntDb dbInterface, {
   bool creating = false,
-  Map<String, fhir.Resource?> bundled = const {},
+  BundledRecords bundled = BundledRecords.none,
 }) async {
   final refused = await storeRefusal(
     principal,
@@ -2439,3 +2577,20 @@ Future<String?> _subjectOfDeleted(
   }
   return null;
 }
+
+/// Whether a sync read the record of entry [entryIndex] as not held
+/// ([syncExpectAbsentKey]).
+bool _syncExpectsAbsent(Map<String, Object?> context, int entryIndex) =>
+    context[syncWrittenHookKey] is SyncWrittenHook &&
+    context[syncExpectAbsentKey] is Set<int> &&
+    (context[syncExpectAbsentKey]! as Set<int>).contains(entryIndex);
+
+/// The refusal of an entry whose record a sync read as not held, and is
+/// held now: the sync reads again.
+BundleEntryException _heldMeanwhile(int entryIndex, String type, String id) =>
+    BundleEntryException(
+      412,
+      'Bundle entry $entryIndex: $type/$id is held now, and was not when '
+      'the sync read it',
+      code: fhir.IssueType.conflict,
+    );

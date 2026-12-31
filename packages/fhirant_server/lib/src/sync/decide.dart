@@ -14,6 +14,8 @@
 /// newer device save).
 library;
 
+import 'package:fhirant_server/src/auth/request_authorization.dart'
+    show noteAmends, noteSameSigner, noteStanding, noteWithdrawnAs;
 import 'package:fhirant_server/src/sync/record_times.dart';
 
 /// The resource types decided field by field: records whose fields stand
@@ -241,7 +243,12 @@ typedef Write = ({Map<String, dynamic>? json, RecordTimes times});
 /// ([clashes]).
 class Decision {
   /// Creates one.
-  const Decision(this.writes, this.after, {this.clashes = const []});
+  const Decision(
+    this.writes,
+    this.after, {
+    this.clashes = const [],
+    this.unfiled = false,
+  });
 
   /// The versions to write, oldest first.
   final List<Write> writes;
@@ -251,6 +258,11 @@ class Decision {
 
   /// The values that lost, each with the value that won.
   final List<Clash> clashes;
+
+  /// Whether the version sent is kept nowhere in the history: a delete
+  /// that lost to a note standing signed or withdrawn ([decide]). Its
+  /// clash says it was sent.
+  final bool unfiled;
 }
 
 /// Settles [up] against what the level above holds ([held]). What follows
@@ -266,6 +278,25 @@ class Decision {
 ///   is later than the held record's latest, else the held record whole.
 /// - Delete against a record: the later of the delete and the latest
 ///   change wins, either way round.
+///
+/// A note (DocumentReference) in a real clash is settled by how it stands
+/// before its save time (Grey 2026-12-30: "a signed note beats any save
+/// that is not its signer's own amendment, whichever was saved later";
+/// measured 2026-12-30, 18 of 23 two-phone runs ended with a phone
+/// refused at every sync):
+/// - held withdrawn (entered in error): it stands. R4B DocumentReference
+///   docStatus entered-in-error: "marks that the entire series should not
+///   be considered as valid", an amendment saved elsewhere included;
+/// - held signed: a withdrawal naming the same signer is taken; its
+///   signer's amendment ([noteAmends]) is settled by time as any record;
+///   anything else (a draft, another signing, a delete) loses;
+/// - held a draft, deleted, or not held: a signed or withdrawn note is
+///   taken; anything else is settled by time.
+/// A delete that loses to a signed or withdrawn note is not written into
+/// its history ([Decision.unfiled]): a signed note is never deleted, not
+/// for the length of a transaction either (request_authorization.dart
+/// `deleteRefusal`). Who may make each save is asked where it is written
+/// (`NoteJudge`), of the version it was made from.
 ///
 /// Versions go up (Grey 2026-12-08, HIPAA integrity, fhir-fli/hipaa-program
 /// risk R18): when [up] loses any of what it changed, [up] itself is
@@ -304,6 +335,7 @@ Decision decide(Held held, UpVersion up, {Set<String>? changedAbove}) {
     final upTimes = _overlay(held.times, up, up.json!);
     if (held.exists &&
         !unchangedAbove('(deleted)') &&
+        noteStanding(up.json) == 0 &&
         up.latest <= (held.times.deletedAt ?? -1)) {
       // Deleted here after the change below: the delete stands, and the
       // change goes into the history first.
@@ -346,6 +378,23 @@ Decision decide(Held held, UpVersion up, {Set<String>? changedAbove}) {
   final current = held.json!;
   if (up.deleted) {
     final deletedAt = up.deletedAt ?? -1;
+    if (!nothingAbove && noteStanding(current) > 0) {
+      return Decision(
+        const [],
+        held,
+        clashes: [
+          Clash(
+            '(deleted)',
+            keptFromBelow: false,
+            below: 'deleted',
+            above: 'edited',
+            belowAt: up.deletedAt,
+            aboveAt: held.times.latest,
+          ),
+        ],
+        unfiled: true,
+      );
+    }
     if (deletedAt > held.times.latest || nothingAbove) {
       final times = RecordTimes(held.times.fields, deletedAt: deletedAt);
       // The values it removes that were changed above since the lower side
@@ -405,7 +454,32 @@ Decision decide(Held held, UpVersion up, {Set<String>? changedAbove}) {
   final upJson = up.json!;
   final type = upJson['resourceType'];
   if (!fieldByFieldTypes.contains(type)) {
-    if (up.latest > held.times.latest || nothingAbove) {
+    final wins = nothingAbove ||
+        (_noteWins(current, upJson) ?? up.latest > held.times.latest);
+    // A withdrawal taken over a signed note it was not made from
+    // withdraws the note as it stands: its words, authors and patient
+    // stay, and the status, docStatus and reason come from below (the
+    // rule where it is written: "its words stay as signed"; review
+    // 2026-12-30: sent with no base, a withdrawal put other words and
+    // another patient on a signed note).
+    if (wins &&
+        !nothingAbove &&
+        noteStanding(current) == 1 &&
+        noteStanding(upJson) == 2) {
+      final merged = noteWithdrawnAs(current, upJson);
+      if (!sameContent(merged, upJson)) {
+        final times = _overlay(held.times, up, upJson);
+        return Decision(
+          [(json: merged, times: times)],
+          Held(merged, times, exists: true),
+          clashes: [
+            ..._differing(current, merged, true, up, held.times),
+            ..._differing(merged, upJson, false, up, held.times),
+          ],
+        );
+      }
+    }
+    if (wins) {
       final times = _overlay(held.times, up, upJson);
       if (sameContent(upJson, current)) {
         return Decision(const [], Held(current, times, exists: true));
@@ -481,6 +555,28 @@ Decision decide(Held held, UpVersion up, {Set<String>? changedAbove}) {
     Held(merged, mergedTimes, exists: true),
     clashes: clashes,
   );
+}
+
+/// Whether [up] stands over [held], both notes, by how each stands;
+/// null when the save times decide ([decide]): neither is a note, or they
+/// differ in nothing but `meta` (tags and security labels are changed on
+/// a withdrawn note too).
+bool? _noteWins(Map<String, dynamic> held, Map<String, dynamic> up) {
+  if (held['resourceType'] != 'DocumentReference' ||
+      up['resourceType'] != 'DocumentReference') {
+    return null;
+  }
+  if (sameJson({...held}..remove('meta'), {...up}..remove('meta'))) {
+    return null;
+  }
+  final above = noteStanding(held);
+  final below = noteStanding(up);
+  if (above == 2) return false;
+  if (above == 1) {
+    if (below == 2) return noteSameSigner(held, up);
+    return below == 1 && noteAmends(held, up) ? null : false;
+  }
+  return below > 0 ? true : null;
 }
 
 /// [up] lost whole: it goes into the history, then the held record again.

@@ -783,7 +783,14 @@ class MainServerSync {
   /// the versions this phone holds.
   Future<bool> _isOwnStaffOf(String type, String id, Set<String> people) async {
     for (final person in people) {
-      if (await wholeHistoryIsOwnBy(person, type, id, db, byTime: false) ??
+      if (await wholeHistoryIsOwnBy(
+            person,
+            type,
+            id,
+            db,
+            byTime: false,
+            toRead: true,
+          ) ??
           false) {
         return true;
       }

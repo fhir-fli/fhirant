@@ -182,29 +182,26 @@ void main() {
     expect(await stored('DocumentReference'), 0);
   });
 
+  // On a Binary: a DocumentReference is a note, changed only by the
+  // person who wrote it (auth/signed_note_rule_test.dart), and this
+  // server runs with no sign-in.
   test('PATCH that adds a file', () async {
-    final created = await send('POST', '/DocumentReference', document(clean));
+    final created = await send('POST', '/Binary', binary(clean));
+    expect(created.statusCode, 201);
     final id = (await bodyOf(created))['id'];
     final r = await send(
       'PATCH',
-      '/DocumentReference/$id',
+      '/Binary/$id',
       [
-        {
-          'op': 'replace',
-          'path': '/content/0/attachment/data',
-          'value': infected,
-        },
+        {'op': 'replace', 'path': '/data', 'value': infected},
       ],
       headers: {...json, 'content-type': 'application/json-patch+json'},
     );
     await expectRefused(r);
     final now = await handler(
-      testRequest('GET', '/DocumentReference/$id', headers: json),
+      testRequest('GET', '/Binary/$id', headers: json),
     );
-    expect(
-      (((await bodyOf(now))['content'] as List).single as Map)['attachment'],
-      containsPair('data', clean),
-    );
+    expect(await bodyOf(now), containsPair('data', clean));
   });
 
   test("a file in a primitive's own extension", () async {
@@ -245,14 +242,11 @@ void main() {
   });
 
   test('transaction: a PATCH entry that adds a file', () async {
-    final created = await send('POST', '/DocumentReference', document(clean));
+    final created = await send('POST', '/Binary', binary(clean));
+    expect(created.statusCode, 201);
     final id = (await bodyOf(created))['id'];
     final patch = jsonEncode([
-      {
-        'op': 'replace',
-        'path': '/content/0/attachment/data',
-        'value': infected,
-      },
+      {'op': 'replace', 'path': '/data', 'value': infected},
     ]);
     final r = await send('POST', '/', {
       'resourceType': 'Bundle',
@@ -264,7 +258,7 @@ void main() {
             'contentType': 'application/json-patch+json',
             'data': base64.encode(utf8.encode(patch)),
           },
-          'request': {'method': 'PATCH', 'url': 'DocumentReference/$id'},
+          'request': {'method': 'PATCH', 'url': 'Binary/$id'},
         },
       ],
     });

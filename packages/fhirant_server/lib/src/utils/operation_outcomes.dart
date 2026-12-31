@@ -137,6 +137,18 @@ fhir.IssueType issueTypeForStatus(int status) => switch (status) {
 Response validationOutcome(String message) =>
     outcome(400, fhir.IssueType.processing, message);
 
+/// 409: the record changed while this request was deciding whether its
+/// own change is allowed (`FhirAntDb.saveResourceIfStill`). Nothing was
+/// written; the same request sent again is judged against the record as it
+/// now stands. R4B http.html 3.1.0.4: "409 Conflict" is among the statuses
+/// an update may answer.
+Response changedMeanwhile(String resourceType, String id) => outcome(
+      409,
+      fhir.IssueType.conflict,
+      '$resourceType/$id changed while this request ran; nothing was '
+      'written. Send it again.',
+    );
+
 /// The [fhir.IssueType] for a code string such as `not-found`, as the store's
 /// refusals carry it (`ValueSetRefusal.issueCode`).
 fhir.IssueType issueTypeOfCode(String code) =>

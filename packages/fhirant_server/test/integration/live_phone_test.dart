@@ -33,10 +33,12 @@ const _amina = PhonePerson(
   id: 'urn:uuid:6f1c2c1e-0f0a-4c3b-9d0e-111111111111',
   name: 'Amina Okello',
 );
+const _aminaId = '6f1c2c1e-0f0a-4c3b-9d0e-111111111111';
 const _okot = PhonePerson(
   id: 'urn:uuid:6f1c2c1e-0f0a-4c3b-9d0e-222222222222',
   name: 'Okot Ojok',
 );
+const _okotId = '6f1c2c1e-0f0a-4c3b-9d0e-222222222222';
 
 /// Runs [before] ahead of each request whose path ends with [suffix],
 /// and lets [rewrite] change each answer.
@@ -885,13 +887,29 @@ void main() {
       'status': 'final',
       'code': {'text': 'Weight'},
     });
-    await putResource(staff(_okot, 'okot'));
-    await putResource(staff(_amina, 'amina'));
+    await putResource(staff(_okot, _okotId));
+    // Made by the administrator at her id, before it carries her person
+    // id: hers to read, so she hears of it (review 2026-12-31: what she
+    // may write, she reads, live updates included).
+    await putResource({
+      'resourceType': 'Practitioner',
+      'id': _aminaId,
+      'name': [
+        {'text': 'Amina, made by the administrator'},
+      ],
+    });
     var applied = await events.next<LiveApplied>(
       (e) => e.keys.isNotEmpty,
       seen,
     );
-    expect(applied.keys, ['Practitioner/amina']);
+    expect(applied.keys, ['Practitioner/$_aminaId']);
+    seen = events.all.indexOf(applied) + 1;
+    await putResource(staff(_amina, _aminaId));
+    applied = await events.next<LiveApplied>(
+      (e) => e.keys.isNotEmpty,
+      seen,
+    );
+    expect(applied.keys, ['Practitioner/$_aminaId']);
     seen = events.all.indexOf(applied) + 1;
     await putAbove('p1', 'Okello');
     applied = await events.next<LiveApplied>((e) => e.keys.isNotEmpty, seen);
@@ -900,14 +918,19 @@ void main() {
       [
         for (final e in events.all.whereType<LiveApplied>()) ...e.keys,
       ],
-      isNot(anyOf(contains('Observation/o1'), contains('Practitioner/okot'))),
+      isNot(
+        anyOf(
+          contains('Observation/o1'),
+          contains('Practitioner/$_okotId'),
+        ),
+      ),
     );
     expect(
       await b.db.getResource(fhir.R4ResourceType.Observation, 'o1'),
       isNull,
     );
     expect(
-      await b.db.getResource(fhir.R4ResourceType.Practitioner, 'okot'),
+      await b.db.getResource(fhir.R4ResourceType.Practitioner, _okotId),
       isNull,
     );
     // Another clerk may not bind to Amina's Subscription.
