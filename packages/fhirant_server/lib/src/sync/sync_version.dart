@@ -135,8 +135,7 @@ bool versionAfter(String a, String b) {
 
 /// Of [keys], the records the store holds now (not deleted), whoever may
 /// read them. A sync reads what is held as its caller, and a record the
-/// caller may not read reads as not held; such a record is not marked
-/// [syncExpectAbsentKey].
+/// caller may not read reads as not held.
 Future<Set<String>> storeHolds(FhirAntDb db, Iterable<String> keys) async {
   final held = <String>{};
   for (final key in keys) {
