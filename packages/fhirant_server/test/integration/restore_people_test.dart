@@ -36,6 +36,7 @@ void main() {
       phone,
       passwordHash: 'x',
       salt: 'y',
+      vouchedBy: FhirAntDb.vouchedByNobodyKnown,
     );
     await runZoned(
       () => from.saveResource(
@@ -142,6 +143,7 @@ void main() {
       passwordHash: 'x',
       salt: 'y',
       role: 'readonly',
+      vouchedBy: FhirAntDb.vouchedByNobodyKnown,
     );
     await to.restoreEncrypted(await backup(), 'correct horse');
     final here = (await to.getUserByPersonId(amina))!;
@@ -169,6 +171,7 @@ void main() {
       phone,
       passwordHash: 'x',
       salt: 'y',
+      vouchedBy: FhirAntDb.vouchedByNobodyKnown,
     );
     await to.restoreEncrypted(await backup(), 'correct horse');
     expect(await to.getUserByPersonId(amina), isNull);

@@ -5,88 +5,83 @@ import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/auth/request_authorization.dart';
 import 'package:fhirant_server/src/handlers/account_handler.dart'
     show requireAdmin;
-import 'package:fhirant_server/src/services/storage_floor.dart';
-import 'package:fhirant_server/src/sync/sync_endpoint.dart';
+import 'package:fhirant_server/src/sync/main_server_sync.dart';
 import 'package:fhirant_server/src/sync/sync_job.dart';
 import 'package:fhirant_server/src/utils/parameters_body.dart';
-import 'package:http/http.dart' as http;
 import 'package:shelf/shelf.dart';
 
 /// `POST /$sync` (admin or a `system/` scope, enforced by the authorization
-/// layer as for `$reindex`): syncs this server with the level above it, the
-/// fhirant server named by the `peer` parameter (its base URL), with the
-/// `token` parameter as its bearer token there: what was saved here goes up
-/// with `$sync-up`, the level above settles any clash, and its current
-/// records come down with `$sync-down` (sync_job.dart [Synchronizer]; Grey
+/// layer as for `$reindex`): syncs this server now with the level above it,
+/// the receiving server stored here (`admin/audit-forwarding`), signed in
+/// there as this server itself, as the automatic upload does
+/// (sync/records_upload.dart): what was saved here goes up with
+/// `$sync-up`, the level above settles any clash, and its current records
+/// come down with `$sync-down` (sync_job.dart [Synchronizer]; Grey
 /// 2026-12-15: there is always a server above that decides).
 ///
+/// It takes no address. It took one (`peer`, with a `token` for it), so
+/// one administrator synced this server with any server they named, and
+/// what that server sent down was taken as the level above's (Grey
+/// 2026-12-30: the level above is stored once and changed only with a
+/// second administrator, `FhirAntDb.requestReceiverChange`). 400 for a
+/// request that still names one; 409 when no receiving server is stored.
+///
 /// Asynchronous, as `$reindex` is: 202 with `Content-Location` to
-/// `/$sync-status`; 409 while one is running. The token is held for the
-/// run only, never stored or logged.
+/// `/$sync-status`; 409 while one is running; 502 when the receiving
+/// server does not let this server in or cannot be reached.
 Future<Response> syncKickoffHandler(
   Request request, {
   required FhirAntDb db,
   required SyncJobs jobs,
-  required Handler Function() router,
-  required String? baseUrl,
-  StorageFloor? floor,
-  http.Client Function()? httpClient,
+  required MainServerSync Function() sync,
 }) async {
   final read = await readOperationParameters(request);
   if (read.refusal != null) return read.refusal!;
-  final peerText = read.params['peer'];
-  final token = read.params['token'];
-  final problem = syncPeerProblem(peerText);
-  if (problem != null) {
-    return outcomeResponse(400, problem.code, problem.message);
+  // In the body or in the address: a caller who names a server is told
+  // it was not used, never synced with another in silence.
+  final named = {...read.params.keys, ...request.url.queryParameters.keys};
+  if (named.contains('peer') || named.contains('token')) {
+    return outcomeResponse(
+      400,
+      'invalid',
+      r'$sync takes no peer and no token: it syncs with the receiving '
+          'server stored on this one (admin/audit-forwarding).',
+    );
   }
-  final peer = Uri.parse((peerText as String).trim());
-  if (token != null && token is! String) {
-    return outcomeResponse(400, 'invalid', 'token must be a string.');
-  }
-  final peerKey = syncPeerKey(peer);
-  final origin = request.requestedUri;
-  final localBase = baseUrl ??
-      Uri(
-        scheme: origin.scheme,
-        host: origin.host,
-        port: origin.hasPort ? origin.port : null,
-      ).toString();
-  final authUser = request.context['auth_user'];
-  final remoteEndpoint = RemoteEndpoint(
-    Uri.parse(peerKey),
-    token: token as String?,
-    client: httpClient?.call(),
-  );
-  final job = await jobs.start(
-    db: db,
-    peer: peerKey,
-    local: SyncClient(
-      LocalEndpoint(
-        router(),
-        Uri.parse(localBase),
-        authUser is Map<String, dynamic> ? authUser : null,
-      ),
-    ),
-    remote: SyncClient(remoteEndpoint),
-    floor: floor,
-    onDone: remoteEndpoint.close,
-  );
-  if (job == null) {
-    remoteEndpoint.close();
-    final lease = await db.syncLease();
+  final above = await db.auditForwarding();
+  if (above == null) {
     return outcomeResponse(
       409,
       'conflict',
-      lease == null
-          ? r'A $sync is already running; poll its status.'
-          : 'A sync with ${lease.peer} has been running since '
-              '${_instant(lease.started)}; one runs at a time.',
+      'No receiving server is stored on this server to sync with.',
     );
   }
+  // Said before this server signs in above: a sync that waits on the
+  // receiving server would hold the answer as long. The start below
+  // still decides (the store's lease), so two at once start one.
+  final running = await db.syncLease();
+  if (running != null &&
+      DateTime.now().difference(running.heartbeat) < jobs.staleAfter) {
+    return _alreadyRunning(running);
+  }
+  final SyncJob? job;
+  try {
+    job = await sync().startAsServer(
+      mainServer: above.receiver,
+      certificate: above.receiverCertificate,
+    );
+  } on Object catch (e) {
+    return outcomeResponse(
+      502,
+      'transient',
+      'Could not start a sync with ${above.receiver}: $e',
+    );
+  }
+  if (job == null) return _alreadyRunning(await db.syncLease());
   FhirantLogging().logInfo(
-    '\$sync with $peerKey started by ${Principal.of(request)?.username}',
+    '\$sync with ${job.peer} started by ${Principal.of(request)?.username}',
   );
+  final origin = request.requestedUri;
   final status = Uri(
     scheme: origin.scheme,
     host: origin.host,
@@ -105,7 +100,7 @@ Future<Response> syncKickoffHandler(
         {
           'severity': 'information',
           'code': 'informational',
-          'diagnostics': 'Sync with $peerKey started '
+          'diagnostics': 'Sync with ${job.peer} started '
               '${job.started.toIso8601String()}.',
         },
       ],
@@ -113,28 +108,39 @@ Future<Response> syncKickoffHandler(
   );
 }
 
-/// Why [peerText] cannot be a peer to sync with (its issue code and the
+Response _alreadyRunning(
+  ({String holder, String peer, DateTime started, DateTime heartbeat})? lease,
+) =>
+    outcomeResponse(
+      409,
+      'conflict',
+      lease == null
+          ? r'A $sync is already running; poll its status.'
+          : 'A sync with ${lease.peer} has been running since '
+              '${_instant(lease.started)}; one runs at a time.',
+    );
+
+/// Why [peerText] cannot be a server to sync with (its issue code and the
 /// explanation), or null when it can: the https base URL of a server, with
 /// no user name or password in it. Plain http is refused: the sign-in, the
 /// token and every record would cross the network readable (HIPAA
-/// 164.312(e)(1); hipaa-program 02-risk-analysis.md R16). Credentials go
-/// in `token`: in the URL they would be logged, returned by `$sync-status`
-/// and kept as the bookkeeping key. The Administration screen checks the
-/// address with this before it signs in at the peer.
+/// 164.312(e)(1); hipaa-program 02-risk-analysis.md R16). A user name or
+/// password in the URL would be logged, returned by `$sync-status` and
+/// kept as the bookkeeping key.
 ({String code, String message})? syncPeerProblem(Object? peerText) {
   final peer = peerText is String ? Uri.tryParse(peerText.trim()) : null;
   if (peer == null || peer.scheme != 'https' || peer.host.isEmpty) {
     return (
       code: 'required',
-      message: 'peer must be the https base URL of the server to sync with; '
-          'plain http would send the sign-in and every record readable.',
+      message: 'The address must be the https base URL of the server to '
+          'sync with; plain http would send the sign-in and every record '
+          'readable.',
     );
   }
   if (peer.userInfo.isNotEmpty) {
     return (
       code: 'invalid',
-      message: 'peer must not carry a user name or password; pass the '
-          'credential as token.',
+      message: 'The address must not carry a user name or password.',
     );
   }
   return null;

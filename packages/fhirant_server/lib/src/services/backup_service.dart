@@ -99,6 +99,7 @@ class BackupService {
     String path, {
     String? passphrase,
     bool withServerState = true,
+    String? restoredBy,
     FileScanner? scanner,
   }) async {
     if (await isJsonFile(path)) {
@@ -158,6 +159,7 @@ class BackupService {
         path,
         passphrase,
         withServerState: withServerState,
+        restoredBy: restoredBy,
         admitTombstone: tombstone,
         recheckInMerge: (
           resourceType: 'DocumentReference',

@@ -156,6 +156,7 @@ Future<Response> resetPasswordHandler(
     none.hash,
     none.salt,
     DateTime.now().add(ownerWaitLifetime),
+    vouchedBy: await voucherOf(request, dbInterface),
   );
   await dbInterface.bumpTokenGeneration(userId);
   FhirantLogging().logInfo('Password reset for user $userId by admin');
@@ -241,7 +242,11 @@ Future<Response> approveClaimHandler(
   final code = canonicalClaimCode(raw);
   // Not a code at all is a typing slip: what the owner sent stays.
   if (code == null) return _json(400, {'error': 'That is not a code'});
-  switch (await dbInterface.approveClaim(userId, code)) {
+  switch (await dbInterface.approveClaim(
+    userId,
+    code,
+    vouchedBy: await voucherOf(request, dbInterface),
+  )) {
     case ClaimApproval.approved:
       await dbInterface.bumpTokenGeneration(userId);
       FhirantLogging().logInfo('Password of user $userId approved by admin');
@@ -328,7 +333,11 @@ Future<Response> setRoleHandler(
       {'error': 'Invalid role. Must be one of: ${validRoles.join(', ')}'},
     );
   }
-  if (!await dbInterface.setRoleUnlessLastAdmin(userId, role)) {
+  if (!await dbInterface.setRoleUnlessLastAdmin(
+    userId,
+    role,
+    vouchedBy: await voucherOf(request, dbInterface),
+  )) {
     return _lastActiveAdmin;
   }
   await dbInterface.bumpTokenGeneration(userId);
@@ -399,6 +408,17 @@ Future<Response> setCanAddPeopleHandler(
 }
 
 /// The 403 for a caller who is not an administrator, or null for one.
+/// Who vouches for an account [request] makes or opens
+/// (`User.vouchedBy`): the key of the account the request was made as
+/// (`User.accountKey`), or nobody known when it was made as none here.
+Future<String> voucherOf(Request request, FhirAntDb db) async {
+  final caller = request.context['auth_user'];
+  final id = caller is Map<String, dynamic> ? caller['userId'] : null;
+  if (id is! int || id < 0) return FhirAntDb.vouchedByNobodyKnown;
+  return (await db.getUserById(id))?.accountKey ??
+      FhirAntDb.vouchedByNobodyKnown;
+}
+
 Response? requireAdmin(Request request) {
   final authUser = request.context['auth_user'] as Map<String, dynamic>?;
   if (authUser == null || authUser['role'] != 'admin') {

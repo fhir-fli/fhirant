@@ -3,29 +3,31 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/fhirant_server.dart';
+import 'package:fhirant_server/src/auth/device_identity.dart';
 import 'package:shelf/shelf.dart';
 import 'package:test/test.dart';
 
 import '../integration/test_helpers.dart';
 
-/// A sync from the phone's Administration screen: the administrator signs in
-/// at the other fhirant server with an account there, never pastes a
-/// token (Grey 2026-11-21: "anything requiring the command line is wrong
-/// for this app"). Both servers run here, the other over a real socket on
-/// the loopback address.
+/// A sync from the phone's Administration screen: the administrator
+/// presses Sync, and this server syncs with the receiving server stored
+/// on it, signed in there as itself. Nobody types an address, an account
+/// or a token (Grey 2026-11-21: "anything requiring the command line is
+/// wrong for this app"; Grey 2026-12-30: the level above is stored once).
+/// Both servers run here, the other over a real socket on the loopback
+/// address.
 void main() {
   // Every peer is https; one identity serves them here.
   final tls = TestTls();
   const adminName = 'admin-one';
   const adminPassword = 'Admin-own-pass-7q';
-  const peerName = 'peer-admin';
-  const peerPassword = 'Peer-own-pass-7q';
 
   late FhirAntDb db;
   late SyncJobs jobs;
@@ -34,8 +36,8 @@ void main() {
   late ({FhirAntDb db, Handler handler, FhirAntServer server}) peer;
   late HttpServer socket;
   late String peerUrl;
-  // When set, the other server holds its answers to anything but sign-in
-  // and sign-out until it completes.
+  // When set, the other server holds its answers to the sync itself (not
+  // to this server's sign-in there) until it completes.
   Completer<void>? hold;
 
   DeviceConsole open() => DeviceConsole(
@@ -43,8 +45,33 @@ void main() {
         jwtSecret: 'console-test-secret',
         syncJobs: jobs,
         breachedPasswords: null,
-        peerClient: tls.client,
       );
+
+  /// Registers this server at the other as one whose records it keeps.
+  Future<void> registerAbove() async {
+    final peerAdmin = await issueTestToken(
+      peer.db,
+      username: 'peer-admin',
+      role: 'admin',
+    );
+    final identity = await DeviceIdentity.load(db);
+    final r = await peer.handler(
+      testRequest(
+        'PUT',
+        '/admin/clients/${Uri.encodeComponent(identity.clientId)}',
+        authToken: peerAdmin,
+        headers: {'content-type': 'application/json'},
+        body: jsonEncode({
+          'name': 'The ground server',
+          'jwks': identity.publicJwks,
+          'system_scopes': [auditForwardScope, deviceRecordsScope],
+          'device': true,
+          'audit_forwarder': true,
+        }),
+      ),
+    );
+    expect(r.statusCode, anyOf(200, 201), reason: await r.readAsString());
+  }
 
   setUp(() async {
     db = FhirAntDb(NativeDatabase.memory());
@@ -55,27 +82,25 @@ void main() {
     admin = (await console.signIn(adminName, adminPassword)).value!;
 
     peer = await createTestServer();
-    await AdminProvisioning.createInitialAdmin(
-      peer.db,
-      peerName,
-      peerPassword,
-    );
     hold = null;
     socket = await tls.serve(
       (request) async {
-        if (!request.url.path.startsWith('auth/')) await hold?.future;
+        if (request.url.path.contains(r'$sync') ||
+            request.url.path.contains('_history')) {
+          await hold?.future;
+        }
         return peer.handler(request);
       },
     );
     peerUrl = TestTls.base(socket);
+    peer.server.baseUrl = peerUrl;
+    await registerAbove();
+    await db.setAuditForwardingReceiver(peerUrl, certificate: tls.fingerprint);
   });
 
   tearDown(() async {
     if (hold != null && !hold!.isCompleted) hold!.complete();
-    // The sign-out at the other server follows the sync's end unawaited;
-    // its request must land before that server's store closes.
     await jobs.current?.done;
-    await Future<void>.delayed(const Duration(milliseconds: 300));
     await console.close();
     await socket.close(force: true);
     await peer.server.stop();
@@ -104,18 +129,14 @@ void main() {
         }),
       );
 
-  test('signed in at the other server, a sync runs and is reported', () async {
+  test('a sync runs with the receiving server stored, and is reported',
+      () async {
     expect((await console.syncPeers(admin)).value, isEmpty);
     expect((await console.syncStatus(admin)).value!.state, SyncState.none);
     await save(db, 'here', 'Here');
     await save(peer.db, 'there', 'There');
 
-    final started = await console.startSync(
-      admin,
-      '$peerUrl/',
-      username: peerName,
-      password: peerPassword,
-    );
+    final started = await console.startSync(admin);
     expect(started.ok, isTrue, reason: started.refusal?.message);
     final done = await settled(console, admin);
     expect(done.state, SyncState.done);
@@ -135,68 +156,54 @@ void main() {
     final peers = (await console.syncPeers(admin)).value!;
     expect(peers.map((p) => p.peer), [peerUrl]);
     expect(peers.single.lastRun, isNotNull);
-
-    // The sign-in at the other server ended with the sync: its sessions
-    // are revoked there.
-    final deadline = DateTime.now().add(const Duration(seconds: 10));
-    while (true) {
-      final revoked = await peer.db
-          .customSelect('SELECT count(*) AS n FROM revoked_tokens')
-          .getSingle();
-      if (revoked.read<int>('n') >= 1) break;
-      if (DateTime.now().isAfter(deadline)) fail('peer session not ended');
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-    }
   });
 
-  test("a wrong password at the other server is that server's refusal",
+  test('with no receiving server stored there is nothing to sync with',
       () async {
-    final started = await console.startSync(
-      admin,
-      peerUrl,
-      username: peerName,
-      password: 'not-the-password',
-    );
+    await db.setAuditForwardingReceiver(null);
+    final started = await console.startSync(admin);
     expect(started.ok, isFalse);
-    expect(started.refusal!.fromPeer, isTrue);
-    expect(started.refusal!.status, 401);
-    expect(started.refusal!.message, startsWith('The other server: '));
+    expect(started.refusal!.status, 409);
+    expect(started.refusal!.message, contains('No receiving server'));
     expect((await console.syncStatus(admin)).value!.state, SyncState.none);
   });
 
-  test('an address the route would refuse is refused before any sign-in',
-      () async {
-    for (final bad in [
-      'ftp://x',
-      'not a url',
-      'https://u:p@127.0.0.1:1',
-      // Plain http: the sign-in and every record would cross readable.
-      'http://127.0.0.1:1',
-    ]) {
-      final r = await console.startSync(
-        admin,
-        bad,
-        username: peerName,
-        password: peerPassword,
-      );
-      expect(r.ok, isFalse, reason: bad);
-      expect(r.refusal!.status, 400, reason: bad);
-      expect(r.refusal!.fromPeer, isFalse, reason: bad);
-    }
+  test(
+      'a receiving server that does not keep this server refuses, and the '
+      'refusal says so', () async {
+    final other = await createTestServer();
+    final otherSocket = await tls.serve(other.handler);
+    addTearDown(() async {
+      await otherSocket.close(force: true);
+      await other.server.stop();
+      await other.db.close();
+    });
+    final otherUrl = TestTls.base(otherSocket);
+    other.server.baseUrl = otherUrl;
+    await db.setAuditForwardingReceiver(
+      otherUrl,
+      certificate: tls.fingerprint,
+    );
+    await save(db, 'here', 'Here');
+    final started = await console.startSync(admin);
+    expect(started.ok, isFalse);
+    expect(started.refusal!.status, 502);
+    expect(started.refusal!.message, contains(otherUrl));
+    expect((await console.syncStatus(admin)).value!.state, SyncState.none);
+    expect(
+      await other.db.getResource(fhir.R4ResourceType.Patient, 'here'),
+      isNull,
+    );
   });
 
   test('a server nobody answers at is named in the refusal', () async {
     final closed = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
     final port = closed.port;
     await closed.close();
-    final r = await console.startSync(
-      admin,
-      'https://127.0.0.1:$port',
-      username: peerName,
-      password: peerPassword,
-    );
-    expect(r.refusal!.fromPeer, isTrue);
-    expect(r.refusal!.message, contains('Could not reach'));
+    await db.setAuditForwardingReceiver('https://127.0.0.1:$port');
+    final r = await console.startSync(admin);
+    expect(r.refusal!.status, 502);
+    expect(r.refusal!.message, contains('https://127.0.0.1:$port'));
   });
 
   test('the sync outlives the session that started it', () async {
@@ -204,12 +211,7 @@ void main() {
       await save(db, 'p$k', 'Family$k');
     }
     hold = Completer<void>();
-    final started = await console.startSync(
-      admin,
-      peerUrl,
-      username: peerName,
-      password: peerPassword,
-    );
+    final started = await console.startSync(admin);
     expect(started.ok, isTrue, reason: started.refusal?.message);
     // The screen signs out and its console closes.
     await console.signOut(admin);
@@ -227,22 +229,8 @@ void main() {
 
   test('a second sync while one runs is refused, naming the first', () async {
     hold = Completer<void>();
-    expect(
-      (await console.startSync(
-        admin,
-        peerUrl,
-        username: peerName,
-        password: peerPassword,
-      ))
-          .ok,
-      isTrue,
-    );
-    final second = await console.startSync(
-      admin,
-      peerUrl,
-      username: peerName,
-      password: peerPassword,
-    );
+    expect((await console.startSync(admin)).ok, isTrue);
+    final second = await console.startSync(admin);
     expect(second.ok, isFalse);
     expect(second.refusal!.status, 409);
     expect(second.refusal!.message, contains('A sync with $peerUrl'));

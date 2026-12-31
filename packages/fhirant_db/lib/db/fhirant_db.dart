@@ -59,7 +59,7 @@ class FhirAntDb extends FhirDb {
   bool savesSaverInVersion = false;
 
   @override
-  int get schemaVersion => 52;
+  int get schemaVersion => 53;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -552,6 +552,7 @@ class FhirAntDb extends FhirDb {
     required String salt,
     String role = 'clinician',
     bool canAddPeople = false,
+    required String vouchedBy,
   }) =>
       transaction(() async {
         final ask = await personPhone(personId, clientId);
@@ -570,6 +571,7 @@ class FhirAntDb extends FhirDb {
                 passwordHash: passwordHash,
                 salt: salt,
                 role: role,
+                vouchedBy: vouchedBy,
               );
               await customStatement(
                 'UPDATE users SET person_id = ?, can_add_people = ? '
@@ -703,7 +705,8 @@ class FhirAntDb extends FhirDb {
         claim_code TEXT,
         account_key TEXT NOT NULL DEFAULT ($_newAccountKeySql),
         person_id TEXT,
-        can_add_people INTEGER NOT NULL DEFAULT 0
+        can_add_people INTEGER NOT NULL DEFAULT 0,
+        vouched_by TEXT
       )
     ''');
     await _createAccountKeyIndex();
@@ -779,6 +782,18 @@ class FhirAntDb extends FhirDb {
   /// ([deviceOnlyTables]): a restored copy on another phone is another
   /// device, and must not sign as this one.
   Future<void> _createAuditForwardingTables() async {
+    // A change of the receiving server that one administrator asked for
+    // and another has yet to approve (schema 53, [requestReceiverChange]).
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS receiver_change (
+        id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+        receiver TEXT,
+        receiver_certificate TEXT,
+        requested_by TEXT NOT NULL,
+        requested_by_name TEXT NOT NULL,
+        requested_at INTEGER NOT NULL
+      )
+    ''');
     await customStatement('''
       CREATE TABLE IF NOT EXISTS device_identity (
         id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
@@ -1410,6 +1425,7 @@ class FhirAntDb extends FhirDb {
     'sync_lease',
     'device_identity',
     'audit_forwarding',
+    'receiver_change',
     'audit_outbox',
     'client_assertion_jtis',
     'device_invitations',
@@ -1654,6 +1670,11 @@ class FhirAntDb extends FhirDb {
   /// The tables this server keeps about itself rather than about patients:
   /// every table [_createUsersTable] and its neighbours create here, as
   /// opposed to the FHIR record fhir_db holds.
+  /// [User.vouchedBy] of an account no administrator known here stands
+  /// behind: one a restore made by nobody signed in brought. No account's
+  /// key is this (a key is 32 hex digits).
+  static const vouchedByNobodyKnown = 'nobody-known';
+
   static const serverStateTables = {
     'users',
     'oauth_clients',
@@ -1910,6 +1931,7 @@ class FhirAntDb extends FhirDb {
     BackupRowCheck? admit,
     BackupTombstoneCheck? admitTombstone,
     BackupRecheck? recheckInMerge,
+    String? restoredBy,
   }) async {
     if (passphrase.isEmpty) {
       throw ArgumentError.value(passphrase, 'passphrase', 'must not be empty');
@@ -2023,7 +2045,10 @@ class FhirAntDb extends FhirDb {
           'INSERT OR IGNORE INTO main.resources SELECT * FROM bk.resources',
         );
         if (withServerState && backupTables.contains('users')) {
-          await _mergeUsers();
+          // An account the backup brings is vouched for by whoever
+          // restored it ([User.vouchedBy]), or by nobody known: what the
+          // file says of it is not read.
+          await _mergeUsers(restoredBy ?? vouchedByNobodyKnown);
         }
         for (final table in tables) {
           if (table == 'resources' ||
@@ -2284,15 +2309,15 @@ class FhirAntDb extends FhirDb {
   /// this store issued before the backup still finds it. One whose key a
   /// local account of another username already holds is left out: no code
   /// changes a username or a key, so only an edited backup has one.
-  Future<void> _mergeUsers() async {
+  Future<void> _mergeUsers(String vouchedBy) async {
     const columns = 'username, password_hash, salt, role, active, '
         'created_at, last_login, scopes, failed_login_count, locked_until, '
         'patient_id, awaiting_owner_until, claim_password_hash, claim_salt, '
         'claim_code, account_key, person_id, can_add_people';
     // New usernames whose id is free keep it.
     await customStatement(
-      'INSERT INTO main.users (id, $columns) '
-      'SELECT b.id, ${columns.split(', ').map((c) => 'b.$c').join(', ')} '
+      'INSERT INTO main.users (id, $columns, vouched_by) '
+      'SELECT b.id, ${columns.split(', ').map((c) => 'b.$c').join(', ')}, ? '
       'FROM bk.users b '
       'WHERE NOT EXISTS '
       '(SELECT 1 FROM main.users m WHERE m.username = b.username) '
@@ -2302,11 +2327,12 @@ class FhirAntDb extends FhirDb {
       // One account per person: the one here is kept, as for a username.
       'AND NOT EXISTS '
       '(SELECT 1 FROM main.users m WHERE m.person_id = b.person_id)',
+      [vouchedBy],
     );
     // New usernames whose id is taken get the next one.
     await customStatement(
-      'INSERT INTO main.users ($columns) '
-      'SELECT ${columns.split(', ').map((c) => 'b.$c').join(', ')} '
+      'INSERT INTO main.users ($columns, vouched_by) '
+      'SELECT ${columns.split(', ').map((c) => 'b.$c').join(', ')}, ? '
       'FROM bk.users b '
       'WHERE NOT EXISTS '
       '(SELECT 1 FROM main.users m WHERE m.username = b.username) '
@@ -2315,6 +2341,7 @@ class FhirAntDb extends FhirDb {
       // One account per person: the one here is kept, as for a username.
       'AND NOT EXISTS '
       '(SELECT 1 FROM main.users m WHERE m.person_id = b.person_id)',
+      [vouchedBy],
     );
   }
 
@@ -3477,6 +3504,7 @@ class FhirAntDb extends FhirDb {
     String? scopes,
     String? patientId,
     DateTime? awaitingOwnerUntil,
+    String? vouchedBy,
   }) async {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     // The id comes from the INSERT's own execution. It was read afterwards
@@ -3488,8 +3516,8 @@ class FhirAntDb extends FhirDb {
       return await customInsert(
         'INSERT INTO users '
         '(username, password_hash, salt, role, active, created_at, scopes, '
-        'patient_id, awaiting_owner_until) '
-        'VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)',
+        'patient_id, awaiting_owner_until, vouched_by) '
+        'VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?)',
         variables: [
           Variable.withString(username),
           Variable.withString(passwordHash),
@@ -3499,6 +3527,7 @@ class FhirAntDb extends FhirDb {
           Variable<String>(scopes),
           Variable<String>(patientId),
           Variable<int>(_epochSeconds(awaitingOwnerUntil)),
+          Variable<String>(vouchedBy),
         ],
       );
     } on Object catch (e) {
@@ -3545,13 +3574,14 @@ class FhirAntDb extends FhirDb {
     int id,
     String passwordHash,
     String salt,
-    DateTime until,
-  ) async {
+    DateTime until, {
+    required String vouchedBy,
+  }) async {
     await customStatement(
       'UPDATE users SET password_hash = ?, salt = ?, awaiting_owner_until = ?, '
-      'claim_password_hash = NULL, claim_salt = NULL, claim_code = NULL '
-      'WHERE id = ?',
-      [passwordHash, salt, _epochSeconds(until), id],
+      'claim_password_hash = NULL, claim_salt = NULL, claim_code = NULL, '
+      'vouched_by = ? WHERE id = ?',
+      [passwordHash, salt, _epochSeconds(until), vouchedBy, id],
     );
   }
 
@@ -3583,7 +3613,11 @@ class FhirAntDb extends FhirDb {
   /// the [code] the owner was shown. On a match it becomes the account's
   /// password and the wait ends. A code that does not match drops the held
   /// password: the owner sends it again, so each code gets one try.
-  Future<ClaimApproval> approveClaim(int id, String code) =>
+  Future<ClaimApproval> approveClaim(
+    int id,
+    String code, {
+    required String vouchedBy,
+  }) =>
       transaction(() async {
         final user = await getUserById(id);
         if (user == null) return ClaimApproval.noAccount;
@@ -3608,8 +3642,9 @@ class FhirAntDb extends FhirDb {
           'UPDATE users SET password_hash = claim_password_hash, '
           'salt = claim_salt, awaiting_owner_until = NULL, '
           'claim_password_hash = NULL, claim_salt = NULL, claim_code = NULL, '
-          'failed_login_count = 0, locked_until = NULL WHERE id = ?',
-          [id],
+          'failed_login_count = 0, locked_until = NULL, '
+          'vouched_by = ? WHERE id = ?',
+          [vouchedBy, id],
         );
         return ClaimApproval.approved;
       });
@@ -3634,11 +3669,23 @@ class FhirAntDb extends FhirDb {
 
   /// Sets the account's role unless that would demote the last active
   /// administrator; says whether it was set.
-  Future<bool> setRoleUnlessLastAdmin(int id, String role) async {
+  ///
+  /// An account made an administrator is vouched for by [vouchedBy]
+  /// ([User.vouchedBy]); one that already was keeps who vouched for it.
+  Future<bool> setRoleUnlessLastAdmin(
+    int id,
+    String role, {
+    required String vouchedBy,
+  }) async {
     final changed = await customUpdate(
-      'UPDATE users SET role = ? WHERE id = ? AND '
+      'UPDATE users SET '
+      "vouched_by = CASE WHEN ? = 'admin' AND role != 'admin' THEN ? "
+      'ELSE vouched_by END, '
+      'role = ? WHERE id = ? AND '
       "(? = 'admin' OR $_notLastActiveAdmin)",
       variables: [
+        Variable.withString(role),
+        Variable.withString(vouchedBy),
         Variable.withString(role),
         Variable.withInt(id),
         Variable.withString(role),
@@ -4099,6 +4146,127 @@ class FhirAntDb extends FhirDb {
       [receiver, certificate],
     );
   }
+
+  /// The change of the receiving server that waits for another
+  /// administrator, or null.
+  Future<ReceiverChange?> receiverChange() async {
+    final rows = await customSelect(
+      'SELECT receiver, receiver_certificate, requested_by, '
+      'requested_by_name, requested_at FROM receiver_change WHERE id = 1',
+    ).get();
+    if (rows.isEmpty) return null;
+    final r = rows.single;
+    return ReceiverChange(
+      receiver: r.readNullable<String>('receiver'),
+      receiverCertificate: r.readNullable<String>('receiver_certificate'),
+      requestedBy: r.read<String>('requested_by'),
+      requestedByName: r.read<String>('requested_by_name'),
+      requestedAt: r.read<DateTime>('requested_at'),
+    );
+  }
+
+  /// Sets the receiving server when none is set, as
+  /// [setAuditForwardingReceiver] does, and answers null. With one set,
+  /// nothing changes: the ask ([receiver] null to send nowhere) is kept
+  /// for another administrator to approve ([approveReceiverChange]),
+  /// replacing an earlier one, and is answered. An ask for what is set
+  /// already drops any that waits and answers null.
+  ///
+  /// One administrator could point the server at any address, and what
+  /// that address sent down was taken as the level above's (Grey
+  /// 2026-12-30: stored once, changed only with a second administrator;
+  /// NIST SP 800-53 Rev 5 CA-3, CM-5, AC-5, read 2026-12-28).
+  Future<ReceiverChange?> requestReceiverChange(
+    String? receiver, {
+    required String by,
+    required String byName,
+    String? certificate,
+  }) =>
+      transaction(() async {
+        final set = await auditForwarding();
+        if (set == null) {
+          await customStatement('DELETE FROM receiver_change');
+          if (receiver != null) {
+            await setAuditForwardingReceiver(receiver,
+                certificate: certificate);
+          }
+          return null;
+        }
+        if (set.receiver == receiver &&
+            set.receiverCertificate == certificate) {
+          await customStatement('DELETE FROM receiver_change');
+          return null;
+        }
+        await customStatement(
+          'INSERT OR REPLACE INTO receiver_change (id, receiver, '
+          'receiver_certificate, requested_by, requested_by_name, '
+          "requested_at) VALUES (1, ?, ?, ?, ?, strftime('%s', 'now'))",
+          [receiver, certificate, by, byName],
+        );
+        return receiverChange();
+      });
+
+  /// Drops the change that waits; says whether one did.
+  Future<bool> cancelReceiverChange() async {
+    final changed = await customUpdate(
+      'DELETE FROM receiver_change',
+      updateKind: UpdateKind.delete,
+    );
+    return changed > 0;
+  }
+
+  /// The administrator [by] approves the change that waits, which they
+  /// saw as [receiver] and [certificate]: it becomes the receiving
+  /// server. Refused, with nothing changed, when none waits or another
+  /// does now ([ReceiverApproval.otherChange]), and when [by] is not
+  /// another administrator in their own right
+  /// ([ReceiverApproval.notAnother]).
+  ///
+  /// In their own right: an active administrator who is not the one who
+  /// asked, and whom the one who asked does not stand behind. Each
+  /// account names who last gave it its password or its administrator
+  /// role ([User.vouchedBy]: who made it, made it an administrator,
+  /// reset its password, approved the password its owner sent, or
+  /// restored it). From [by], that line of accounts must reach the first
+  /// administrator (who names nobody) without passing the one who asked,
+  /// an account that is gone, or nobody known ([vouchedByNobodyKnown]).
+  /// The whole line, not one step: an account made by an account the one
+  /// who asked made is theirs too.
+  Future<ReceiverApproval> approveReceiverChange(
+    String? receiver, {
+    required String by,
+    String? certificate,
+  }) =>
+      transaction(() async {
+        final change = await receiverChange();
+        if (change == null ||
+            change.receiver != receiver ||
+            change.receiverCertificate != certificate) {
+          return ReceiverApproval.otherChange;
+        }
+        final line = <String>{};
+        String? key = by;
+        while (key != null) {
+          if (key == change.requestedBy || !line.add(key)) {
+            return ReceiverApproval.notAnother;
+          }
+          final row = await customSelect(
+            'SELECT vouched_by, role, active FROM users '
+            'WHERE account_key = ?',
+            variables: [Variable.withString(key)],
+          ).getSingleOrNull();
+          if (row == null) return ReceiverApproval.notAnother;
+          if (key == by &&
+              !(row.read<bool>('active') &&
+                  row.read<String>('role') == 'admin')) {
+            return ReceiverApproval.notAnother;
+          }
+          key = row.readNullable<String>('vouched_by');
+        }
+        await setAuditForwardingReceiver(receiver, certificate: certificate);
+        await customStatement('DELETE FROM receiver_change');
+        return ReceiverApproval.approved;
+      });
 
   /// Records an automatic upload of records to [receiver]: when it was
   /// tried, when it got through, or [error] when it did not. Nothing when

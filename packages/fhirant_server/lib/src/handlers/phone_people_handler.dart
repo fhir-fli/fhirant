@@ -16,7 +16,7 @@ import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/account_rules.dart';
 import 'package:fhirant_server/src/auth/owner_claim.dart';
 import 'package:fhirant_server/src/handlers/account_handler.dart'
-    show requireAdmin;
+    show requireAdmin, voucherOf;
 import 'package:fhirant_server/src/live/live_updates.dart';
 import 'package:shelf/shelf.dart';
 
@@ -104,6 +104,7 @@ Future<Response> approvePhonePersonHandler(
     salt: password.salt,
     role: role,
     canAddPeople: canAddPeople,
+    vouchedBy: await voucherOf(request, db),
   );
   await live?.nudge(LiveUpdates.phonePeopleTopicUrl, client);
   return _json(200, {

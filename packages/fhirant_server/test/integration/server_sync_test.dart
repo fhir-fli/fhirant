@@ -37,8 +37,8 @@ void main() {
   Duration? peerClockAhead;
 
   setUp(() async {
-    here = await createTestServer(devMode: true, syncPeerClient: tls.client);
-    there = await createTestServer(devMode: true, syncPeerClient: tls.client);
+    here = await createTestServer(devMode: true);
+    there = await createTestServer(devMode: true);
     peerRequests = [];
     peerSocket = await tls.serve(
       (request) async {
@@ -73,34 +73,27 @@ void main() {
     await there.db.close();
   });
 
-  /// Runs `$sync` on [here] (or [on], as [caller]) against the peer and
-  /// returns the finished status as name → values.
+  /// Syncs [here] (or [on]) with the peer as its level above
+  /// ([startSyncWith]) and returns the finished status as name → values.
   Future<Map<String, List<Object?>>> sync({
     String? token,
-    Handler? on,
-    String? caller,
+    ({FhirAntDb db, Handler handler, FhirAntServer server})? on,
+    String? peer,
   }) async {
-    final handler = on ?? here.handler;
-    final kick = await handler(
-      testRequest(
-        'POST',
-        r'/$sync',
-        authToken: caller,
-        headers: {'content-type': 'application/fhir+json'},
-        body: jsonEncode({
-          'resourceType': 'Parameters',
-          'parameter': [
-            {'name': 'peer', 'valueUrl': peerUrl},
-            if (token != null) {'name': 'token', 'valueString': token},
-          ],
-        }),
-      ),
+    final target = on ?? here;
+    final handler = target.handler;
+    final job = await startSyncWith(
+      target.server,
+      target.db,
+      peer ?? peerUrl,
+      token: token,
+      client: tls.client(),
     );
-    expect(kick.statusCode, 202, reason: await kick.readAsString());
+    expect(job, isNotNull, reason: 'a sync was already running');
     final deadline = DateTime.now().add(const Duration(seconds: 60));
     for (;;) {
       final status = await handler(
-        testRequest('GET', r'/$sync-status', authToken: caller),
+        testRequest('GET', r'/$sync-status'),
       );
       if (status.statusCode != 202) {
         final body = await status.readAsString();
@@ -388,7 +381,6 @@ void main() {
     final full = await createTestServer(
       devMode: true,
       diskSpace: disk,
-      syncPeerClient: tls.client,
     );
     addTearDown(() async {
       await full.server.stop();
@@ -398,7 +390,7 @@ void main() {
       await save(there.db, {'id': id});
     }
 
-    final r = await sync(on: full.handler);
+    final r = await sync(on: full);
 
     expect(count(r, 'writtenHere'), 0);
     expect(r['failure'], hasLength(2));
@@ -1072,26 +1064,8 @@ void main() {
 
     // The peer runs it, against this server: it has no record of the
     // earlier sync, so all its versions go up, each with its field times.
-    final kick = await there.handler(
-      testRequest(
-        'POST',
-        r'/$sync',
-        headers: {'content-type': 'application/fhir+json'},
-        body: jsonEncode({
-          'resourceType': 'Parameters',
-          'parameter': [
-            {'name': 'peer', 'valueUrl': hereUrl},
-          ],
-        }),
-      ),
-    );
-    expect(kick.statusCode, 202);
-    Response status;
-    do {
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-      status = await there.handler(testRequest('GET', r'/$sync-status'));
-    } while (status.statusCode == 202);
-    expect(status.statusCode, 200, reason: await status.readAsString());
+    final up = await sync(on: there, peer: hereUrl);
+    expect(up['failure'], isNull);
     for (final db in [here.db, there.db]) {
       final p = (await read(db, 'p1'))!;
       expect(p['gender'], 'male');
@@ -1121,25 +1095,78 @@ void main() {
   });
 
   test('only an administrator or a system scope may start a sync', () async {
-    final secured = await createTestServer(syncPeerClient: tls.client);
+    final secured = await createTestServer();
     final clinician = await issueTestToken(secured.db, username: 'nurse');
     final refused = await secured.handler(
-      testRequest(
-        'POST',
-        r'/$sync',
-        authToken: clinician,
-        headers: {'content-type': 'application/fhir+json'},
-        body: jsonEncode({
-          'resourceType': 'Parameters',
-          'parameter': [
-            {'name': 'peer', 'valueUrl': peerUrl},
-          ],
-        }),
-      ),
+      testRequest('POST', r'/$sync', authToken: clinician),
     );
     expect(refused.statusCode, 403);
     await secured.server.stop();
     await secured.db.close();
+  });
+
+  // Grey 2026-12-30: the level above is stored once; `$sync` takes no
+  // address. It took one, and one administrator synced the server with
+  // any server they named.
+  test(r'$sync takes no address: one named is refused, and nothing is sent',
+      () async {
+    await save(here.db, {'id': 'kept-here', 'gender': 'male'});
+    for (final parameters in [
+      [
+        {'name': 'peer', 'valueUrl': peerUrl},
+      ],
+      [
+        {'name': 'token', 'valueString': 'a-token'},
+      ],
+    ]) {
+      final r = await here.handler(
+        testRequest(
+          'POST',
+          r'/$sync',
+          headers: {'content-type': 'application/fhir+json'},
+          body: jsonEncode({
+            'resourceType': 'Parameters',
+            'parameter': parameters,
+          }),
+        ),
+      );
+      expect(r.statusCode, 400, reason: '$parameters');
+      expect(await r.readAsString(), contains('takes no peer'));
+    }
+    final form = await here.handler(
+      testRequest('POST', '/\$sync?peer=${Uri.encodeComponent(peerUrl)}'),
+    );
+    expect(form.statusCode, 400);
+    expect(peerRequests, isEmpty);
+    expect(here.server.syncJobs.current, isNull);
+  });
+
+  test(r'$sync with no receiving server stored says so', () async {
+    final r = await here.handler(testRequest('POST', r'/$sync'));
+    expect(r.statusCode, 409);
+    expect(await r.readAsString(), contains('No receiving server is stored'));
+    expect(peerRequests, isEmpty);
+  });
+
+  test(
+      r'$sync goes to the receiving server stored, signed in as this '
+      'server; one that does not know this server refuses, and it says so',
+      () async {
+    await here.db.setAuditForwardingReceiver(
+      peerUrl,
+      certificate: tls.fingerprint,
+    );
+    await save(here.db, {'id': 'kept-here', 'gender': 'male'});
+    final r = await here.handler(testRequest('POST', r'/$sync'));
+    expect(r.statusCode, 502, reason: await r.readAsString());
+    // It asked the stored server, and only for a sign-in.
+    expect(peerRequests, isNotEmpty);
+    expect(
+      peerRequests.where((q) => q.contains(r'$sync')),
+      isEmpty,
+      reason: '$peerRequests',
+    );
+    expect(await read(there.db, 'kept-here'), isNull);
   });
 
   test('every version saved here since the last sync goes up, at every sync',
@@ -1161,27 +1188,8 @@ void main() {
     );
   });
 
-  test('a peer that is not an http(s) URL is refused', () async {
-    for (final peer in ['file:///etc/passwd', 'not a url', '']) {
-      final r = await here.handler(
-        testRequest(
-          'POST',
-          r'/$sync',
-          headers: {'content-type': 'application/fhir+json'},
-          body: jsonEncode({
-            'resourceType': 'Parameters',
-            'parameter': [
-              {'name': 'peer', 'valueUrl': peer},
-            ],
-          }),
-        ),
-      );
-      expect(r.statusCode, 400, reason: peer);
-    }
-  });
-
   test('a peer that needs a token gets the one given', () async {
-    final secured = await createTestServer(syncPeerClient: tls.client);
+    final secured = await createTestServer();
     final socket = await tls.serve(secured.handler);
     final admin =
         await issueTestToken(secured.db, username: 'peer-admin', role: 'admin');
@@ -1201,25 +1209,18 @@ void main() {
   });
 
   test('without the token the peer refuses and the sync says so', () async {
-    final secured = await createTestServer(syncPeerClient: tls.client);
+    final secured = await createTestServer();
     final socket = await tls.serve(secured.handler);
     peerUrl = TestTls.base(socket);
     await save(here.db, {'id': 'carried', 'gender': 'male'});
 
-    final kick = await here.handler(
-      testRequest(
-        'POST',
-        r'/$sync',
-        headers: {'content-type': 'application/fhir+json'},
-        body: jsonEncode({
-          'resourceType': 'Parameters',
-          'parameter': [
-            {'name': 'peer', 'valueUrl': peerUrl},
-          ],
-        }),
-      ),
+    final job = await startSyncWith(
+      here.server,
+      here.db,
+      peerUrl,
+      client: tls.client(),
     );
-    expect(kick.statusCode, 202);
+    expect(job, isNotNull);
     Response status;
     do {
       await Future<void>.delayed(const Duration(milliseconds: 20));
@@ -1303,7 +1304,7 @@ void main() {
     test(
         r'$sync-up from a caller who may only read: each record refused, '
         'nothing written', () async {
-      final secured = await createTestServer(syncPeerClient: tls.client);
+      final secured = await createTestServer();
       final reader = await issueTestToken(
         secured.db,
         username: 'reader',
@@ -1347,102 +1348,13 @@ void main() {
       await secured.db.close();
     });
 
-    test('a caller who may only read writes nothing here', () async {
-      final secured = await createTestServer(syncPeerClient: tls.client);
-      final reader = await issueTestToken(
-        secured.db,
-        username: 'reader',
-        scopes: ['system/*.rs'],
-      );
-      await save(there.db, {'id': 'from-peer', 'gender': 'male'});
-
-      final r = await sync(on: secured.handler, caller: reader);
-
-      expect(r['failure'], isNotNull);
-      expect(r['failure']!.single, contains('403'));
-      expect(
-        await secured.db.getResource(fhir.R4ResourceType.Patient, 'from-peer'),
-        isNull,
-      );
-      await secured.server.stop();
-      await secured.db.close();
-    });
-
-    test("what the sync writes here is audited as its caller's", () async {
-      final secured = await createTestServer(syncPeerClient: tls.client);
-      final admin = await issueTestToken(
-        secured.db,
-        username: 'sync-admin',
-        role: 'admin',
-      );
-      await save(there.db, {'id': 'audited', 'gender': 'male'});
-
-      final r = await sync(on: secured.handler, caller: admin);
-      expect(r['failure'], isNull);
-      await secured.server.auditQueue.drain();
-
-      final events = [
-        for (final e in await secured.db
-            .getResourcesByType(fhir.R4ResourceType.AuditEvent))
-          jsonEncode(e.toJson()),
-      ];
-      final writes = events.where(
-        (e) =>
-            e.contains('Patient/audited') &&
-            e.contains('"action":"U"') &&
-            e.contains('sync-admin'),
-      );
-      expect(writes, isNotEmpty, reason: events.join('\n'));
-      await secured.server.stop();
-      await secured.db.close();
-    });
-
-    test('a peer URL carrying a user name or password is refused', () async {
-      final r = await here.handler(
-        testRequest(
-          'POST',
-          r'/$sync',
-          headers: {'content-type': 'application/fhir+json'},
-          body: jsonEncode({
-            'resourceType': 'Parameters',
-            'parameter': [
-              {
-                'name': 'peer',
-                'valueUrl': 'https://admin:secret@127.0.0.1:${peerSocket.port}',
-              },
-            ],
-          }),
-        ),
-      );
-      expect(r.statusCode, 400);
-    });
-
-    // hipaa-program 02-risk-analysis.md R16: over plain http the token and
-    // every record would cross the network readable.
-    test('a peer reached by plain http is refused, and nothing is sent',
-        () async {
-      peerRequests.clear();
-      final r = await here.handler(
-        testRequest(
-          'POST',
-          r'/$sync',
-          headers: {'content-type': 'application/fhir+json'},
-          body: jsonEncode({
-            'resourceType': 'Parameters',
-            'parameter': [
-              {
-                'name': 'peer',
-                'valueUrl': 'http://127.0.0.1:${peerSocket.port}',
-              },
-              {'name': 'token', 'valueString': 'a-peer-token'},
-            ],
-          }),
-        ),
-      );
-      expect(r.statusCode, 400);
-      expect(await r.readAsString(), contains('https'));
-      expect(peerRequests, isEmpty);
-    });
+    // Two tests stood here for a sync started by a person, as that
+    // person: one who may only read wrote nothing here, and what it wrote
+    // was audited as theirs. No person runs a sync now: `$sync` runs as
+    // the server itself (Grey 2026-12-30), and what that writes and how it
+    // is audited is sync_chain_test.dart's. The two address checks that
+    // stood here (a user name in the URL, plain http) are where an
+    // address is taken now: receiver_change_test.dart.
   });
 
   group('a clock set back', () {

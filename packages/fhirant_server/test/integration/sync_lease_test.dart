@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -33,7 +32,6 @@ void main() {
         devMode: true,
         syncJobs: jobs,
         breachedPasswords: null,
-        syncPeerClient: tls.client,
       );
 
   setUp(() async {
@@ -58,17 +56,10 @@ void main() {
     await db.close();
   });
 
-  Request kick(String url) => testRequest(
-        'POST',
-        r'/$sync',
-        headers: {'content-type': 'application/fhir+json'},
-        body: jsonEncode({
-          'resourceType': 'Parameters',
-          'parameter': [
-            {'name': 'peer', 'valueUrl': url},
-          ],
-        }),
-      );
+  /// Starts a sync of the store with the peer on [server]'s record of
+  /// its sync ([startSyncWith]); whether one started.
+  Future<bool> kick(FhirAntServer server) async =>
+      await startSyncWith(server, db, peerUrl, client: tls.client()) != null;
 
   Future<Response> finished(Handler handler) async {
     final deadline = DateTime.now().add(const Duration(seconds: 60));
@@ -88,8 +79,15 @@ void main() {
     final ha = a.createHandler(a.createRouter());
     final hb = b.createHandler(b.createRouter());
 
-    expect((await ha(kick(peerUrl))).statusCode, 202);
-    final refused = await hb(kick('https://127.0.0.1:1'));
+    expect(await kick(a), isTrue);
+    expect(await kick(b), isFalse);
+    // The route says so before it signs in above (the peer answers
+    // nothing yet).
+    await db.setAuditForwardingReceiver(
+      peerUrl,
+      certificate: tls.fingerprint,
+    );
+    final refused = await hb(testRequest('POST', r'/$sync'));
     expect(refused.statusCode, 409);
     expect(await refused.readAsString(), contains('A sync with $peerUrl'));
     final seen = await hb(testRequest('GET', r'/$sync-status'));
@@ -101,7 +99,7 @@ void main() {
     expect((await finished(ha)).statusCode, 200);
     expect(await db.syncLease(), isNull);
     // Released: the other pipeline may sync now.
-    expect((await hb(kick(peerUrl))).statusCode, 202);
+    expect(await kick(b), isTrue);
     expect((await finished(hb)).statusCode, 200);
     await a.stop();
     await b.stop();
@@ -119,7 +117,7 @@ void main() {
       fhir.Patient.fromJson({'resourceType': 'Patient', 'id': 'only-there'}),
     );
 
-    expect((await ha(kick(peerUrl))).statusCode, 202);
+    expect(await kick(a), isTrue);
     // Another sync takes the lease while this one waits on the peer.
     await db.customStatement(
       "UPDATE sync_lease SET holder = 'someone-else'",

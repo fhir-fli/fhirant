@@ -138,6 +138,7 @@ void main() {
         none.hash,
         none.salt,
         DateTime.now().add(const Duration(hours: 1)),
+        vouchedBy: FhirAntDb.vouchedByNobodyKnown,
       );
       await db.lockAccount(id, DateTime.now().add(const Duration(hours: 1)));
       final generation = (await db.getUserById(id))!.tokenGeneration;

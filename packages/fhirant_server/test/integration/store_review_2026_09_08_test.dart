@@ -169,7 +169,11 @@ void main() {
       expect(second.awaitingOwnerUntil, until);
       expect(second.claimSent, isTrue);
       expect(
-        await db.approveClaim(second.id, 'BCDFGHJK'),
+        await db.approveClaim(
+          second.id,
+          'BCDFGHJK',
+          vouchedBy: FhirAntDb.vouchedByNobodyKnown,
+        ),
         ClaimApproval.approved,
       );
       expect((await db.getUserById(second.id))!.passwordHash, 'h2');

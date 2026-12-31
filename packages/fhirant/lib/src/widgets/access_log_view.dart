@@ -4,7 +4,11 @@ import 'package:fhirant/src/screens/administration_screen.dart';
 import 'package:fhirant/src/state/admin_session.dart';
 import 'package:fhirant/src/widgets/accounts_view.dart' show clock;
 import 'package:fhirant_server/fhirant_server.dart'
-    show AuditForwardingState, ConsoleResult, DeviceConsole;
+    show
+        AuditForwardingState,
+        ConsoleResult,
+        DeviceConsole,
+        PendingReceiverChange;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -125,6 +129,19 @@ class _AccessLogViewState extends State<AccessLogView> {
     await _act((c) => c.setAuditForwardingReceiver(session, null));
   }
 
+  /// Approves the change of the $_other that waits, as shown here.
+  Future<void> _approve(PendingReceiverChange change) async {
+    final session = widget.session.session;
+    if (session == null) return;
+    await _act((c) => c.approveReceiverChange(session, change));
+  }
+
+  Future<void> _cancelChange() async {
+    final session = widget.session.session;
+    if (session == null) return;
+    await _act((c) => c.cancelReceiverChange(session));
+  }
+
   Future<void> _send() async {
     final session = widget.session.session;
     if (session == null) return;
@@ -225,6 +242,54 @@ class _AccessLogViewState extends State<AccessLogView> {
                 ),
             ],
           ),
+          // Once a server is set, one administrator asks for a change and
+          // another approves it (Grey 2026-12-30): this server sends that
+          // server every record and takes what it sends as the level
+          // above's.
+          if (s.receiver != null && s.pendingChange == null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                'Changing or stopping this needs another administrator to '
+                'approve it here.',
+                key: const Key('access-log-change-rule'),
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+          if (s.pendingChange case final change?) ...[
+            const SizedBox(height: 16),
+            Text('Change waiting', style: theme.textTheme.titleMedium),
+            Text(
+              [
+                if (change.receiver == null)
+                  '${change.requestedBy} asked to stop sending'
+                else
+                  '${change.requestedBy} asked to change the $_other to '
+                      '${change.receiver}',
+                if (change.receiverCertificate != null)
+                  ' (certificate ${change.receiverCertificate})',
+                if (change.requestedAt != null)
+                  ', ${clock(change.requestedAt!)}',
+                '. Nothing has changed. Another administrator approves it.',
+              ].join(),
+              key: const Key('access-log-pending'),
+            ),
+            Wrap(
+              spacing: 8,
+              children: [
+                FilledButton(
+                  key: const Key('access-log-approve'),
+                  onPressed: () => _approve(change),
+                  child: const Text('Approve'),
+                ),
+                TextButton(
+                  key: const Key('access-log-cancel-change'),
+                  onPressed: _cancelChange,
+                  child: const Text('Cancel the change'),
+                ),
+              ],
+            ),
+          ],
           if (s.receiver != null) ...[
             const SizedBox(height: 24),
             Text('Sending', style: theme.textTheme.titleMedium),

@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
+import 'package:fhirant_server/src/handlers/account_handler.dart'
+    show voucherOf;
 import 'package:fhirant_server/src/services/backup_service.dart';
 import 'package:fhirant_server/src/services/file_scanner.dart';
 import 'package:fhirant_server/src/utils/backup_crypto.dart';
@@ -243,6 +245,7 @@ Future<Response> restoreHandler(
         upload.path,
         passphrase: _passphraseHeader(request),
         withServerState: authenticationEnabled,
+        restoredBy: await voucherOf(request, dbInterface),
         scanner: fileScanner,
       );
     } on BackupScanUnavailable catch (e) {

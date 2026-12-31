@@ -4,7 +4,6 @@ import 'dart:convert';
 import 'package:fhirant/src/screens/administration_screen.dart';
 import 'package:fhirant/src/state/admin_session.dart';
 import 'package:fhirant/src/widgets/accounts_view.dart' show clock;
-import 'package:fhirant/src/widgets/password_input.dart';
 import 'package:fhirant_server/fhirant_server.dart'
     show AuditForwardingState, SyncClashRow, SyncState, SyncStatus, SyncedPeer;
 import 'package:material_ui/material_ui.dart';
@@ -16,10 +15,10 @@ import 'package:material_ui/material_ui.dart';
 /// hand (Grey 2026-12-15; fhirant_server sync_job.dart). Each value that
 /// lost to a later save is listed here for review (Grey 2026-12-18).
 ///
-/// The administrator signs in at the other fhirant server with an account
-/// there; that sign-in is ended when the sync does. The server above must
-/// be fhirant: it settles what is sent up (`$sync-up`), which a server
-/// that is not fhirant does not offer. Each action is one of the server's
+/// The server above is the one stored on the Access log tab; this screen
+/// takes no address (Grey 2026-12-30), and this server signs in there as
+/// itself. It must be fhirant: it settles what is sent up (`$sync-up`),
+/// which a server that is not fhirant does not offer. Each action is one of the server's
 /// own routes (`DeviceConsole`): `$sync`, `$sync-status` and
 /// `admin/sync-peers`. A sync goes on after this screen is signed out of
 /// or closed, and only one runs on the phone at a time.
@@ -102,9 +101,12 @@ class _SyncViewState extends State<SyncView> {
     return Scaffold(
       floatingActionButton: FloatingActionButton.extended(
         key: const Key('new-sync'),
-        onPressed: status?.state == SyncState.running ? null : _start,
+        onPressed:
+            status?.state == SyncState.running || _upload?.receiver == null
+                ? null
+                : _start,
         icon: const Icon(Icons.sync),
-        label: const Text('Sync with a server'),
+        label: const Text('Sync now'),
       ),
       body: _error != null
           ? Center(child: Text(_error!))
@@ -140,9 +142,6 @@ class _SyncViewState extends State<SyncView> {
                                 ? 'Never completed'
                                 : 'Last completed ${clock(p.lastRun!)}',
                           ),
-                          onTap: status.state == SyncState.running
-                              ? null
-                              : () => _start(peer: p.peer),
                         ),
                     ],
                   ),
@@ -162,78 +161,11 @@ class _SyncViewState extends State<SyncView> {
     await _load();
   }
 
-  Future<void> _start({String? peer}) async {
+  /// Syncs now with the receiving server stored on this one. There is
+  /// no address to type: it is set once, on the Access log tab, and
+  /// changed only with another administrator's approval (Grey 2026-12-30).
+  Future<void> _start() async {
     widget.session.touch();
-    final address = TextEditingController(text: peer);
-    final username = TextEditingController();
-    final password = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialog) => AlertDialog(
-          title: const Text('Sync with a server'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  key: const Key('sync-address'),
-                  controller: address,
-                  autocorrect: false,
-                  keyboardType: TextInputType.url,
-                  onChanged: (_) => setDialog(() {}),
-                  decoration: const InputDecoration(
-                    labelText: "The other server's address",
-                    hintText: 'https://fhir.example.org',
-                  ),
-                ),
-                // OWASP ASVS 5.0.0 V12.3.1 (fhirant REVIEW-2026-10-17: a
-                // FINDING, `$sync` over plain HTTP): said where it applies.
-                // The server refuses it since HIPAA R16 (sync_handler.dart
-                // syncPeerProblem); said here before a sign-in is tried.
-                if (address.text.trim().toLowerCase().startsWith('http:'))
-                  const Padding(
-                    padding: EdgeInsets.only(top: 8),
-                    child: Text(
-                      'This address is not encrypted (http, not https), so '
-                      'it is refused: your password there and the records '
-                      'would go over the network readable by anyone on it.',
-                      key: Key('sync-unencrypted'),
-                    ),
-                  ),
-                TextField(
-                  key: const Key('sync-username'),
-                  controller: username,
-                  autocorrect: false,
-                  decoration: const InputDecoration(
-                    labelText: 'Your account there',
-                  ),
-                ),
-                PasswordInput(
-                  key: const Key('sync-password'),
-                  controller: password,
-                  label: 'Its password',
-                  helperText: 'Used to sign in there for this sync only',
-                  helperMaxLines: 2,
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              key: const Key('sync-ok'),
-              onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Sync'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (ok != true || !mounted) return;
     final session = widget.session.session;
     if (session == null) return;
     final console = await widget.session.console();
@@ -241,12 +173,7 @@ class _SyncViewState extends State<SyncView> {
     // (Grey 2026-12-09). This screen runs on the ground server, and the
     // server it syncs with is the one above it, the cloud, which settles
     // every clash and keeps every version (Grey 2026-12-15).
-    final result = await console.startSync(
-      session,
-      address.text,
-      username: username.text.trim(),
-      password: password.text,
-    );
+    final result = await console.startSync(session);
     if (!mounted) return;
     if (result.ok) {
       showMessage(context, 'Sync started.');

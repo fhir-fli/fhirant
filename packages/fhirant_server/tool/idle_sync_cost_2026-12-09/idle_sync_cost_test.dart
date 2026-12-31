@@ -8,7 +8,6 @@
 //
 //   cd packages/fhirant_server
 //   dart test tool/idle_sync_cost_2026-12-09/idle_sync_cost_test.dart
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:fhir_r4/fhir_r4.dart' as fhir;
@@ -33,7 +32,6 @@ void main() {
       final tls = TestTls();
       final here = await createTestServer(
         devMode: true,
-        syncPeerClient: tls.client,
         maxRequests: 1000000,
       );
       final there = await createTestServer(devMode: true, maxRequests: 1000000);
@@ -56,20 +54,15 @@ void main() {
 
       Future<int> sync() async {
         final sw = Stopwatch()..start();
-        final kick = await here.handler(
-          testRequest(
-            'POST',
-            r'/$sync',
-            headers: {'content-type': 'application/fhir+json'},
-            body: jsonEncode({
-              'resourceType': 'Parameters',
-              'parameter': [
-                {'name': 'peer', 'valueUrl': peer},
-              ],
-            }),
-          ),
+        // The sync engine with this peer (test_helpers.dart
+        // startSyncWith): the route takes no address since 2026-12-30.
+        final job = await startSyncWith(
+          here.server,
+          here.db,
+          peer,
+          client: tls.client(),
         );
-        expect(kick.statusCode, 202, reason: await kick.readAsString());
+        expect(job, isNotNull);
         for (;;) {
           final s = await here.handler(testRequest('GET', r'/$sync-status'));
           if (s.statusCode != 202) {

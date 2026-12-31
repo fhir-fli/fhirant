@@ -28,6 +28,7 @@ class User {
     this.claimSent = false,
     this.personId,
     this.canAddPeople = false,
+    this.vouchedBy,
   });
 
   factory User.fromRow(QueryRow row) {
@@ -50,6 +51,7 @@ class User {
       claimSent: row.readNullable<String>('claim_code') != null,
       personId: row.readNullable<String>('person_id'),
       canAddPeople: row.readNullable<bool>('can_add_people') ?? false,
+      vouchedBy: row.readNullable<String>('vouched_by'),
     );
   }
   final int id;
@@ -108,6 +110,16 @@ class User {
   /// permissions' (scopes), and no role but the administrator's deletes
   /// staff records (schema 50).
   final bool canAddPeople;
+
+  /// The administrator who last gave this account what it can sign in
+  /// with or its administrator role, by their account's key: who made it,
+  /// made it an administrator, reset its password, approved the password
+  /// its owner sent, or restored it from a backup
+  /// (`FhirAntDb.vouchedByNobodyKnown` when nobody signed in did). Null
+  /// for the first administrator, made when the server had none. An
+  /// account does not stand for a second person beside anyone in that
+  /// line (`FhirAntDb.approveReceiverChange`).
+  final String? vouchedBy;
 
   @override
   String toString() =>
@@ -333,6 +345,45 @@ class OAuthClient {
   /// Whether the app may sign in as itself (`client_credentials`): it has
   /// a key set, by value or by address.
   bool get signsInAsItself => jwks != null || jwksUri != null;
+}
+
+/// A change of the receiving server one administrator asked for, waiting
+/// for another's approval (`receiver_change`,
+/// `FhirAntDb.requestReceiverChange`).
+class ReceiverChange {
+  /// Creates a waiting change.
+  const ReceiverChange({
+    required this.receiver,
+    required this.receiverCertificate,
+    required this.requestedBy,
+    required this.requestedByName,
+    required this.requestedAt,
+  });
+
+  /// The receiving server asked for; null to send nowhere.
+  final String? receiver;
+
+  /// Its certificate's fingerprint, as `AuditForwarding.receiverCertificate`.
+  final String? receiverCertificate;
+
+  /// Who asked: their account's key (`User.accountKey`) and username.
+  final String requestedBy;
+  final String requestedByName;
+
+  /// When they asked.
+  final DateTime requestedAt;
+}
+
+/// How `FhirAntDb.approveReceiverChange` ended.
+enum ReceiverApproval {
+  /// The change is made.
+  approved,
+
+  /// No change waits, or another one does than the one approved.
+  otherChange,
+
+  /// The approver is not another administrator in their own right.
+  notAnother,
 }
 
 /// Where this device sends its access log (`audit_forwarding`, schema 34)
