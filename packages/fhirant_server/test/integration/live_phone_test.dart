@@ -888,8 +888,24 @@ void main() {
       'code': {'text': 'Weight'},
     });
     await putResource(staff(_okot, _okotId));
-    await putResource(staff(_amina, _aminaId));
+    // Made by the administrator at her id, before it carries her person
+    // id: hers to read, so she hears of it (review 2026-12-31: what she
+    // may write, she reads, live updates included).
+    await putResource({
+      'resourceType': 'Practitioner',
+      'id': _aminaId,
+      'name': [
+        {'text': 'Amina, made by the administrator'},
+      ],
+    });
     var applied = await events.next<LiveApplied>(
+      (e) => e.keys.isNotEmpty,
+      seen,
+    );
+    expect(applied.keys, ['Practitioner/$_aminaId']);
+    seen = events.all.indexOf(applied) + 1;
+    await putResource(staff(_amina, _aminaId));
+    applied = await events.next<LiveApplied>(
       (e) => e.keys.isNotEmpty,
       seen,
     );
