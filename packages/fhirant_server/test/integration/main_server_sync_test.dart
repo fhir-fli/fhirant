@@ -4288,6 +4288,44 @@ void main() {
       });
     }
 
+    // Review 2026-12-30: a withdrawal is asked for a reason of its own
+    // against the note its sender made it from, and against the note
+    // held when it names no signed version it was made from.
+    for (final holds in ['the amended note', 'nothing']) {
+      test(
+          'a withdrawal repeating the reason of the amended note, sent '
+          'from a phone that held $holds, waits', () async {
+        final ps = await threePhones();
+        await saveOn(ps['a']!, _amina, shared('final', 'W1', signer: _amina));
+        await clean(ps['a']!, 'signed');
+        await saveOn(
+          ps['a']!,
+          _amina,
+          shared('amended', 'W2', signer: _amina, reason: 'typo'),
+        );
+        await clean(ps['a']!, 'amended');
+        var sender = ps['a']!;
+        if (holds == 'nothing') {
+          sender = await newPhone();
+          await enrol(sender);
+        }
+        await saveOn(
+          sender,
+          _amina,
+          shared(
+            'entered-in-error',
+            holds == 'nothing' ? 'Other words' : 'W2',
+            signer: _amina,
+            reason: 'typo',
+            status: 'entered-in-error',
+          ),
+        );
+        final j = await syncNow(sender);
+        expect(j.report.waiting.single, contains('with a reason of its own'));
+        expect(await heldBy(mainServerDb), 'amended W2');
+      });
+    }
+
     // Review 2026-12-30: the main server reads what it holds as the
     // sender, and a staff record the sender may not read reads as not
     // held; marked as not held, the write answered 412 at every sync.
@@ -4310,17 +4348,37 @@ void main() {
             'name': [
               {'text': '$name, made by the administrator'},
             ],
+            'telecom': [
+              {'system': 'phone', 'value': '0700 000 000'},
+            ],
           }),
         );
       }
       await staff(r, rita);
       await clean(r, 'her own staff record');
-      final hers = (await mainServerDb.getResource(
-        fhir.R4ResourceType.Practitioner,
-        ritaId,
-      ))!
-          .toJson();
-      expect(((hers['identifier'] as List).single as Map)['value'], rita.id);
+      // Her id is put on the record the administrator made: what the
+      // administrator entered stays (review 2026-12-30: her version
+      // replaced the record whole, and nothing was listed).
+      for (final db in [mainServerDb, r.db]) {
+        await clean(r, 'her own staff record, down');
+        final hers = (await db.getResource(
+          fhir.R4ResourceType.Practitioner,
+          ritaId,
+        ))!
+            .toJson();
+        expect(
+          ((hers['identifier'] as List).single as Map)['value'],
+          rita.id,
+        );
+        expect(
+          ((hers['name'] as List).single as Map)['text'],
+          'Rita, made by the administrator',
+        );
+        expect(
+          ((hers['telecom'] as List).single as Map)['value'],
+          '0700 000 000',
+        );
+      }
       await staff(r, _okot);
       final j = await syncNow(r);
       expect(j.report.retryLater, isEmpty);

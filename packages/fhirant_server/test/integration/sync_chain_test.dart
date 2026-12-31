@@ -1242,6 +1242,39 @@ void main() {
     }
   });
 
+  // Review 2026-12-30: after one 412 the second settling was written
+  // with what the first read had found.
+  test(
+      'a record deleted on the cloud, then made there again, both while '
+      'the ground server sends it up changed, is not written over', () async {
+    await savePatient(groundDb, {'gender': 'male'});
+    expect(await syncGround(), isNull);
+    await savePatient(groundDb, {'gender': 'male', 'birthDate': '1990-01-01'});
+    atCloudClock = () {
+      unawaited(cloudDb.deleteResource(fhir.R4ResourceType.Patient, 'p1'));
+      atCloudClock = () => unawaited(
+            cloudDb.saveResource(
+              fhir.Resource.fromJson({
+                'resourceType': 'Patient',
+                'id': 'p1',
+                'deceasedBoolean': false,
+              }),
+            ),
+          );
+    };
+    await syncGround();
+    expect(atCloudClock, isNull);
+    expect(await syncGround(), isNull);
+    expect(await syncGround(), isNull);
+    for (final db in [cloudDb, groundDb]) {
+      final p = (await patient(db))!;
+      expect(
+        (p['birthDate'], p['deceasedBoolean']),
+        ('1990-01-01', false),
+      );
+    }
+  });
+
   test(
       'a phone that saves a record again, unchanged, during its own sync '
       'still gets the change made above', () async {
