@@ -132,3 +132,21 @@ bool versionAfter(String a, String b) {
   if (x != null && y != null) return x > y;
   return a != b && a.compareTo(b) > 0;
 }
+
+/// Of [keys], the records the store holds now (not deleted), whoever may
+/// read them. A sync reads what is held as its caller, and a record the
+/// caller may not read reads as not held; such a record is not marked
+/// [syncExpectAbsentKey].
+Future<Set<String>> storeHolds(FhirAntDb db, Iterable<String> keys) async {
+  final held = <String>{};
+  for (final key in keys) {
+    final slash = key.indexOf('/');
+    if (slash < 1) continue;
+    final type = R4ResourceType.fromString(key.substring(0, slash));
+    if (type == null) continue;
+    if (await db.getResource(type, key.substring(slash + 1)) != null) {
+      held.add(key);
+    }
+  }
+  return held;
+}

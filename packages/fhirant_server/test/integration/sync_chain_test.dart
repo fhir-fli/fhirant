@@ -1191,6 +1191,58 @@ void main() {
   });
 
   test(
+      'a record deleted on a phone and made there again while its sync '
+      'brings it down made again above is not written over', () async {
+    final a = await newPhone('A');
+    await savePatient(groundDb, {'gender': 'male'});
+    await syncPhone(a);
+    await groundDb.deleteResource(fhir.R4ResourceType.Patient, 'p1');
+    await syncPhone(a);
+    expect(await patient(a.db), isNull);
+    await savePatient(groundDb, {'gender': 'female'});
+    a.beforeWrite = () => savePatient(a.db, {'birthDate': '1990-01-01'});
+    final job = await startPhone(a);
+    await job!.done;
+    expect(a.beforeWrite, isNull);
+    expect((await patient(a.db))!['birthDate'], '1990-01-01');
+    await syncPhone(a);
+    await syncPhone(a);
+    for (final db in [groundDb, a.db]) {
+      final p = (await patient(db))!;
+      expect((p['gender'], p['birthDate']), ('female', '1990-01-01'));
+    }
+  });
+
+  test(
+      'a record deleted on the cloud and made there again while the '
+      'ground server sends it up changed is not written over', () async {
+    await savePatient(groundDb, {'gender': 'male'});
+    expect(await syncGround(), isNull);
+    await cloudDb.deleteResource(fhir.R4ResourceType.Patient, 'p1');
+    await savePatient(groundDb, {'gender': 'male', 'birthDate': '1990-01-01'});
+    atCloudClock = () => unawaited(
+          cloudDb.saveResource(
+            fhir.Resource.fromJson({
+              'resourceType': 'Patient',
+              'id': 'p1',
+              'deceasedBoolean': false,
+            }),
+          ),
+        );
+    await syncGround();
+    expect(atCloudClock, isNull);
+    expect(await syncGround(), isNull);
+    expect(await syncGround(), isNull);
+    for (final db in [cloudDb, groundDb]) {
+      final p = (await patient(db))!;
+      expect(
+        (p['birthDate'], p['deceasedBoolean']),
+        ('1990-01-01', false),
+      );
+    }
+  });
+
+  test(
       'a phone that saves a record again, unchanged, during its own sync '
       'still gets the change made above', () async {
     final a = await newPhone('A');

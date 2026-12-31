@@ -4163,12 +4163,23 @@ void main() {
     // Review 2026-12-30: made from the draft, the amendment was asked
     // about as a change to the draft, and the reason was compared with
     // nothing.
-    for (final reason in ['typo', 'dose']) {
+    for (final (reason, holds) in [
+      ('typo', 'the draft'),
+      ('dose', 'the draft'),
+      ('typo', 'nothing'),
+    ]) {
       test(
           'an amendment made on a phone that never took the signed note '
           'is asked about as an amendment of the note as it stands '
-          '(its reason: $reason)', () async {
+          '(its reason: $reason; the phone held $holds)', () async {
         final ps = await threePhones();
+        if (holds == 'nothing') {
+          // A phone of the signer's that never took the note at all: its
+          // version names no version it was made from.
+          final e = await newPhone();
+          await enrol(e);
+          ps['c'] = e;
+        }
         await saveOn(ps['a']!, _amina, shared('final', 'Wa', signer: _amina));
         await clean(ps['a']!, 'signed');
         await saveOn(
@@ -4233,6 +4244,135 @@ void main() {
         'withdrawn W2',
         kept: ['amended W2', 'withdrawn W1'],
       );
+    });
+
+    // Review 2026-12-30: the withdrawal is put on the amended note, and
+    // its reason was compared with the amendment's, which its sender had
+    // not seen; the sender's phone was refused at every sync.
+    for (final by in ['its signer', 'an administrator']) {
+      test(
+          'a withdrawal by $by that gives the reason an amendment made '
+          'on another phone gave is taken', () async {
+        final ps = await threePhones();
+        final d = await newPhone([_akello]);
+        await enrol(d, role: 'admin');
+        await staff(d, _akello);
+        await saveOn(ps['a']!, _amina, shared('final', 'W1', signer: _amina));
+        await clean(ps['a']!, 'signed');
+        await clean(ps['c']!, 'signed to c');
+        await clean(d, 'signed to d');
+        await saveOn(
+          ps['c']!,
+          _amina,
+          shared('amended', 'W2', signer: _amina, reason: 'error in the note'),
+        );
+        await clean(ps['c']!, 'amended');
+        final sender = by == 'its signer' ? ps['a']! : d;
+        await saveOn(
+          sender,
+          by == 'its signer' ? _amina : _akello,
+          shared(
+            'entered-in-error',
+            'W1',
+            signer: _amina,
+            reason: 'error in the note',
+            status: 'entered-in-error',
+          ),
+        );
+        await clean(sender, 'withdrawn');
+        await endsAs(
+          {...ps, 'd': d},
+          'withdrawn W2',
+          kept: ['amended W2', 'withdrawn W1'],
+        );
+      });
+    }
+
+    // Review 2026-12-30: the main server reads what it holds as the
+    // sender, and a staff record the sender may not read reads as not
+    // held; marked as not held, the write answered 412 at every sync.
+    test(
+        "a registration clerk's own staff record, made by the "
+        'administrator before she joined, goes up; a colleague\'s is '
+        'refused and kept waiting', () async {
+      const rita = PhonePerson(
+        id: 'urn:uuid:6f1c2c1e-0f0a-4c3b-9d0e-777777777777',
+        name: 'Rita Clerk',
+      );
+      final ritaId = rita.id.substring(9);
+      final r = await newPhone([rita]);
+      await enrol(r, role: 'registration');
+      for (final (id, name) in [(ritaId, 'Rita'), (_okotId, 'Okot')]) {
+        await mainServerDb.saveResource(
+          fhir.Resource.fromJson({
+            'resourceType': 'Practitioner',
+            'id': id,
+            'name': [
+              {'text': '$name, made by the administrator'},
+            ],
+          }),
+        );
+      }
+      await staff(r, rita);
+      await clean(r, 'her own staff record');
+      final hers = (await mainServerDb.getResource(
+        fhir.R4ResourceType.Practitioner,
+        ritaId,
+      ))!
+          .toJson();
+      expect(((hers['identifier'] as List).single as Map)['value'], rita.id);
+      await staff(r, _okot);
+      final j = await syncNow(r);
+      expect(j.report.retryLater, isEmpty);
+      expect(j.report.waiting.single, contains('Practitioner/$_okotId'));
+      expect(
+        await mainServerDb.getResourceHistory(
+          fhir.R4ResourceType.Practitioner,
+          _okotId,
+        ),
+        hasLength(1),
+      );
+    });
+
+    test(
+        "a clerk's own staff record, made on a shared phone by the "
+        'administrator, comes down to that phone once she put her id on '
+        'it from another phone', () async {
+      const rita = PhonePerson(
+        id: 'urn:uuid:6f1c2c1e-0f0a-4c3b-9d0e-777777777777',
+        name: 'Rita Clerk',
+      );
+      final ritaId = rita.id.substring(9);
+      final shared = await newPhone([_akello, rita]);
+      await enrol(shared, approved: [_akello], role: 'admin');
+      await approve(shared, rita, role: 'registration');
+      await staff(shared, _akello);
+      await saveOn(shared, _akello, {
+        'resourceType': 'Practitioner',
+        'id': ritaId,
+        'name': [
+          {'text': 'Rita, made by the administrator'},
+        ],
+      });
+      final up = await syncNow(shared, people: [_akello]);
+      expect(up.error, isNull);
+      expect(up.report.waiting, isEmpty);
+      final own = await newPhone([rita]);
+      await enrol(own, role: 'registration');
+      await staff(own, rita);
+      await clean(own, 'her id put on it');
+      for (var i = 0; i < 2; i++) {
+        final j = await syncNow(shared, people: [rita]);
+        expect(j.error, isNull);
+        expect(j.report.failures, isEmpty);
+        expect(j.report.retryLater, isEmpty, reason: 'sync ${i + 1}');
+      }
+      final here = (await shared.db.getResource(
+        fhir.R4ResourceType.Practitioner,
+        ritaId,
+      ))!
+          .toJson();
+      expect(((here['identifier'] as List).single as Map)['value'], rita.id);
     });
 
     test(

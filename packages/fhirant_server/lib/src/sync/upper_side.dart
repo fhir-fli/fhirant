@@ -291,6 +291,9 @@ Future<Response> syncUpHandler(
   }
   final client = _asCaller(request, router);
   final keys = byKey.keys.toList();
+  // Read before the caller's own read, so a record made in between is
+  // seen by one of the two.
+  final heldHere = await storeHolds(db, keys);
   final histories = await _histories(client, keys);
   final tombstones = await tombstoneMetas(db, keys);
   final now = clock();
@@ -377,7 +380,14 @@ Future<Response> syncUpHandler(
       if (plans[key]!.result == null) plans[key]!,
   ];
   final written = toWrite.length > 1 &&
-      (await _write(db, client, toWrite, now, overDeletes: stampsTrusted))
+      (await _write(
+            db,
+            client,
+            toWrite,
+            now,
+            overDeletes: stampsTrusted,
+            heldHere: heldHere,
+          ))
               .refusal ==
           null;
   // One record's writes in a Bundle of their own: a record changed here
@@ -388,8 +398,14 @@ Future<Response> syncUpHandler(
     var plan = first;
     var history = histories[key]!;
     var at = now;
-    var outcome =
-        await _write(db, client, [plan], now, overDeletes: stampsTrusted);
+    var outcome = await _write(
+      db,
+      client,
+      [plan],
+      now,
+      overDeletes: stampsTrusted,
+      heldHere: heldHere,
+    );
     if (outcome.status == 412) {
       // Changed here meanwhile: read it again and settle once more.
       history = (await _histories(client, [key]))[key]!;
@@ -403,8 +419,14 @@ Future<Response> syncUpHandler(
       at = clock();
       plan = settle(key, history, at);
       if (plan.result == null) {
-        outcome =
-            await _write(db, client, [plan], now, overDeletes: stampsTrusted);
+        outcome = await _write(
+          db,
+          client,
+          [plan],
+          now,
+          overDeletes: stampsTrusted,
+          heldHere: heldHere,
+        );
       }
     }
     // A version this server cannot store (fhirant#194; Grey 2026-12-19:
@@ -439,8 +461,14 @@ Future<Response> syncUpHandler(
       // the second's clashes listed a value as kept that was not).
       plan = settle(key, history, at, leaveOut: leftOut);
       if (plan.result != null) break;
-      outcome =
-          await _write(db, client, [plan], now, overDeletes: stampsTrusted);
+      outcome = await _write(
+        db,
+        client,
+        [plan],
+        now,
+        overDeletes: stampsTrusted,
+        heldHere: heldHere,
+      );
     }
     if (plan.result == null && outcome.refusal != null) {
       return (plan.refused(outcome.status, outcome.refusal!), outcome.status);
@@ -947,7 +975,11 @@ _Plan _plan(
                 // the sender's withdrawal of that note.
                 ? (w == dWrites.length - 1 &&
                         !sameContent(dWrites[w].json, before.json)
-                    ? NoteJudge.madeFrom(before.json, standsOver: before.json)
+                    ? NoteJudge.madeFrom(
+                        before.json,
+                        standsOver: before.json,
+                        heldUnseen: true,
+                      )
                     : const NoteJudge.unjudged())
                 // A base that is no version here: as a change to what
                 // was held before it. One that is to stand is its
@@ -1182,6 +1214,7 @@ Future<({String? refusal, int status, int? entry})> _write(
   List<_Plan> plans,
   DateTime now, {
   bool overDeletes = false,
+  Set<String> heldHere = const {},
 }) async {
   final byKey = {for (final p in plans) p.key: p};
   for (final p in plans) {
@@ -1236,7 +1269,11 @@ Future<({String? refusal, int status, int? entry})> _write(
       if (j != null) judges[at + p.writes.length - 1 - i] = j;
     }
     var present = p.current != null && !p.current!.deleted;
-    if (!present && p.writes.isNotEmpty) {
+    // Not a record held here that the caller may not read (it reads as
+    // not held, own_staff_read.dart): whether the caller may write it is
+    // the write's own question (review 2026-12-30: a clerk's own staff
+    // record, made by the administrator, answered 412 at every sync).
+    if (!present && p.writes.isNotEmpty && !heldHere.contains(p.key)) {
       expectAbsent.add(at + p.writes.length - 1);
     }
     for (final (i, w) in p.writes.indexed) {

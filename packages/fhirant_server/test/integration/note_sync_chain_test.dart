@@ -650,6 +650,79 @@ void main() {
       );
     });
 
+    for (final stands in ['signed', 'marked entered in error']) {
+      test('a tag put on a note $stands below goes up', () async {
+        final as = stands == 'signed' ? note('final', 'W1') : withdrawn;
+        await save(groundDb, note('final', 'W1'));
+        await save(groundDb, as);
+        expect(await syncGround(), isNull);
+        await save(groundDb, {
+          ...as,
+          'meta': {
+            'tag': [
+              {'system': 'http://example.org/tags', 'code': 'reviewed'},
+            ],
+          },
+        });
+        expect(await syncGround(), isNull);
+        expect(await groundDb.syncRefused(cloudBase), isEmpty);
+        final tags = ((await held(cloudDb))!.toJson()['meta'] as Map)['tag'];
+        expect(((tags as List).single as Map)['code'], 'reviewed');
+      });
+    }
+
+    test(
+        'a note marked entered in error is not deleted from below by two '
+        'deletes in one call, the first sent as history', () async {
+      await save(groundDb, note('final', 'W1'));
+      await save(groundDb, withdrawn);
+      expect(await syncGround(), isNull);
+      final client = AuditForwarder.pinnedClient(cloudCertificate);
+      addTearDown(client.close);
+      final grant = await deviceGrant(
+        client,
+        Uri.parse(cloudBase),
+        await DeviceIdentity.load(groundDb),
+        scopes: MainServerSync.scopes,
+      );
+      final now = DateTime.now().toUtc();
+      final before = await keptOn(cloudDb);
+      final reply = await client.post(
+        Uri.parse('$cloudBase/\$sync-up'),
+        headers: {
+          'Authorization': 'Bearer ${grant.token}',
+          'Content-Type': 'application/fhir+json',
+        },
+        body: jsonEncode(
+          upRequest([
+            (
+              key: 'DocumentReference/sh',
+              version: UpVersion(
+                json: null,
+                changed: const {},
+                deletedAt: now.millisecondsSinceEpoch + 10,
+                deletedSavedAt: now.toIso8601String(),
+                sentCopy: true,
+                base: await cloudDb.latestVersionId('DocumentReference', 'sh'),
+              ),
+            ),
+            (
+              key: 'DocumentReference/sh',
+              version: UpVersion(
+                json: null,
+                changed: const {},
+                deletedAt: now.millisecondsSinceEpoch + 20,
+                deletedSavedAt: now.toIso8601String(),
+              ),
+            ),
+          ]),
+        ),
+      );
+      expect(reply.statusCode, 200, reason: reply.body);
+      expect(reply.body, contains('never deleted'));
+      expect(await keptOn(cloudDb), before);
+    });
+
     test('a signed note is not deleted from below by two deletes', () async {
       await save(groundDb, note('final', 'W1'));
       expect(await syncGround(), isNull);

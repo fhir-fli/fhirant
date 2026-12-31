@@ -1107,8 +1107,15 @@ class NoteJudge {
   /// replaces, which its sender must also be the writer of (review
   /// 2026-12-30: a person taken off a draft's authors named an older
   /// version as their base, and signed it).
-  const NoteJudge.madeFrom(this.base, {this.standsOver})
-      : unjudged = false,
+  ///
+  /// [heldUnseen]: [base] is the note held here, which the sender had not
+  /// seen: the write is that note with the sender's withdrawal put on it
+  /// (decide.dart).
+  const NoteJudge.madeFrom(
+    this.base, {
+    this.standsOver,
+    this.heldUnseen = false,
+  })  : unjudged = false,
         fromServer = false,
         relayed = false;
 
@@ -1120,6 +1127,7 @@ class NoteJudge {
   /// the version its phone held, were refused on the cloud for good).
   const NoteJudge.relayed(this.base)
       : unjudged = false,
+        heldUnseen = false,
         relayed = true,
         fromServer = true,
         standsOver = null;
@@ -1128,6 +1136,7 @@ class NoteJudge {
   /// [fromServer]: one of another server's versions, sent up to this one.
   const NoteJudge.unjudged({this.fromServer = false})
       : base = null,
+        heldUnseen = false,
         standsOver = null,
         relayed = false,
         unjudged = true;
@@ -1141,6 +1150,10 @@ class NoteJudge {
 
   /// Whether the write is another server's, asked only what a copy is.
   final bool relayed;
+
+  /// Whether [base] is a note the sender had not seen (see
+  /// [NoteJudge.madeFrom]).
+  final bool heldUnseen;
 
   /// Whether this is how a server's version is asked about: honoured
   /// only for a caller that keeps records and passes them on
@@ -1489,9 +1502,16 @@ Future<String?> _noteRefusal(
           'here now.';
     }
   }
+  // A withdrawal put on a note its sender had not seen gives its own
+  // reason, whatever reason that note gives: the sender did not repeat
+  // it (review 2026-12-30: a withdrawal giving the reason an amendment
+  // made on another phone gave was refused at every sync). The
+  // withdrawal as sent is asked about against the version it was made
+  // from.
+  final unseen = judge?.heldUnseen ?? false;
   final reasonMissing =
       (retracting || note.docStatus?.valueString == 'amended') &&
-          !_hasNewNoteReason(note, before);
+          !_hasNewNoteReason(note, retracting && unseen ? null : before);
   const reason = ' with a reason of its own ($noteReasonUrl, one, its '
       'text not the reason the note gave before).';
 

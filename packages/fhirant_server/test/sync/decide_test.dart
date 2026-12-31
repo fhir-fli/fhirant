@@ -671,15 +671,28 @@ void main() {
     test(
         'a withdrawal stands over a later amendment, when it names the '
         "note's signer", () {
-      final amended = note('amended', 'A', reason: 'typo');
+      // An extension that is no reason stays with the note.
+      const kept = {'url': 'http://example.org/kept', 'valueString': 'k'};
+      final amended = {
+        ...note('amended', 'A', reason: 'typo'),
+        'extension': [
+          ...note('amended', 'A', reason: 'typo')['extension']! as List,
+          kept,
+        ],
+      };
       // It withdraws the note as it stands: the amended words, with the
       // status and the reason of the withdrawal; the withdrawal as sent
-      // is not what is written.
+      // is not what is written, and its words are listed as lost.
       final d = decide(
         held(amended, {'content': 50, 'docStatus': 50, 'extension': 50}),
         UpVersion(
           json: withdrawn,
-          changed: {'status': 10, 'docStatus': 10, 'extension': 10},
+          changed: {
+            'status': 10,
+            'docStatus': 10,
+            'extension': 10,
+            'content': 10,
+          },
         ),
         changedAbove: {'content', 'docStatus', 'extension'},
       );
@@ -689,14 +702,14 @@ void main() {
           ...amended,
           'status': 'entered-in-error',
           'docStatus': 'entered-in-error',
-          'extension': withdrawn['extension'],
+          'extension': [...withdrawn['extension']! as List, kept],
         }),
         isTrue,
         reason: '${d.after.json}',
       );
       expect(
         {for (final c in d.clashes) (c.field, c.keptFromBelow)},
-        containsAll([('docStatus', true), ('extension', true)]),
+        containsAll([('docStatus', true), ('content', false)]),
       );
       expect(
         stands(
