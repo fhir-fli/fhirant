@@ -454,6 +454,42 @@ void main() {
     );
   });
 
+  test(
+      'an approval first tries to send the access log to the receiving '
+      'server, so the ask is there before the change is made', () async {
+    // Nothing listens at port 1: the send is tried and fails, and the
+    // store keeps the try.
+    await s.db.setAuditForwardingReceiver('https://127.0.0.1:1');
+    await issueTestToken(s.db, username: 'nurse');
+    final a = await send(
+        'PUT', '/admin/users/${(await user('nurse')).id}/role', asha, {
+      'role': 'admin',
+    });
+    final id = ((await json(a))['change'] as Map)['id'] as int;
+    await s.server.auditQueue.drain();
+    expect((await s.db.auditForwarding())!.lastAttempt, isNull);
+    expect((await approve(ben, id)).statusCode, 200);
+    final tried = await s.db.auditForwarding();
+    expect(tried!.lastAttempt, isNotNull);
+    expect(tried.lastError, isNotNull);
+  });
+
+  test(
+      'a change past 24 hours cannot be approved, though nobody listed '
+      'what waits first', () async {
+    await issueTestToken(s.db, username: 'nurse');
+    final a = await send(
+        'PUT', '/admin/users/${(await user('nurse')).id}/role', asha, {
+      'role': 'admin',
+    });
+    final id = ((await json(a))['change'] as Map)['id'] as int;
+    await s.db.customStatement(
+      'UPDATE admin_change SET requested_at = requested_at - 86401',
+    );
+    expect((await approve(ben, id)).statusCode, 404);
+    expect((await user('nurse')).role, 'clinician');
+  });
+
   group('a restore:', () {
     late Directory dir;
     late String path;

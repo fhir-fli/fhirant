@@ -28,8 +28,7 @@ void main() {
       'ab:cd:ef:01:23:45:67:89:ab:cd:ef:01:23:45:67:89';
 
   late ({FhirAntDb db, Handler handler, FhirAntServer server}) s;
-  // Two administrators made when the server was set up: each names
-  // nobody who stands behind them.
+  // Two administrators, each with a password of their own.
   late String asha;
   late String ben;
 
@@ -180,6 +179,20 @@ void main() {
     final shown = await status(asha);
     expect(shown['receiver'], next);
     expect(shown.containsKey('pending_change'), isFalse);
+  });
+
+  test(
+      'an approval first tries to send the access log to the server stored '
+      'now, so the ask reaches it before it is replaced', () async {
+    await s.db.setAuditForwardingReceiver('https://127.0.0.1:1');
+    expect((await ask(asha, next)).statusCode, 202);
+    await s.server.auditQueue.drain();
+    expect((await s.db.auditForwarding())!.lastAttempt, isNull);
+    expect((await approve(ben, next)).statusCode, 200);
+    final f = await s.db.auditForwarding();
+    expect(f!.receiver, next);
+    // The try was to the old address, recorded before the change.
+    expect(f.lastAttempt, isNotNull);
   });
 
   test('an approved clearing sends nowhere', () async {
