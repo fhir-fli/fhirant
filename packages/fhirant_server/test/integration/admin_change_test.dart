@@ -674,6 +674,88 @@ void main() {
     });
   });
 
+  // Review 2026-12-31: an administrator approved their own device alone
+  // as a clinician's phone, then asked to make the clinician an
+  // administrator; the other approved "make … an administrator" with no
+  // word of the phone.
+  group(
+      "making an account an administrator, with the phones it signs in "
+      'by:', () {
+    Future<User> phoneClinician() async {
+      await s.db.putOAuthClient(
+        'device-e',
+        name: 'Ward 3 tablet',
+        redirectUris: const [],
+        device: true,
+      );
+      await s.db.askPersonOnPhone('urn:uuid:p-dan', 'device-e', 'Dan');
+      return s.db.approvePersonPhone(
+        'urn:uuid:p-dan',
+        'device-e',
+        passwordHash: 'x',
+        salt: 'y',
+      );
+    }
+
+    test('the ask and the access log name each phone', () async {
+      final dan = await phoneClinician();
+      final r = await send('PUT', '/admin/users/${dan.id}/role', asha, {
+        'role': 'admin',
+      });
+      final body = await json(r);
+      expect(r.statusCode, 202, reason: '$body');
+      final change = body['change'] as Map;
+      final phones = (change['detail'] as Map)['phones'] as List;
+      expect(phones, hasLength(1));
+      expect((phones.single as Map)['client_id'], 'device-e');
+      expect((phones.single as Map)['name'], 'Ward 3 tablet');
+      await s.server.auditQueue.drain();
+      final said = [
+        for (final e in await s.db.getResourcesByType(
+          fhir.R4ResourceType.AuditEvent,
+        ))
+          (e as fhir.AuditEvent).outcomeDesc?.valueString,
+      ].whereType<String>().join('\n');
+      expect(said, contains('Ward 3 tablet (device-e)'));
+    });
+
+    test(
+        'a phone approved for it after the ask: the approval is refused, to '
+        'be asked again', () async {
+      final dan = await phoneClinician();
+      final r = await send('PUT', '/admin/users/${dan.id}/role', asha, {
+        'role': 'admin',
+      });
+      final id = ((await json(r))['change'] as Map)['id'] as int;
+      await s.db.putOAuthClient(
+        'device-f',
+        name: 'Another',
+        redirectUris: const [],
+        device: true,
+      );
+      await s.db.askPersonOnPhone('urn:uuid:p-dan', 'device-f', 'Dan');
+      await s.db.approvePersonPhone(
+        'urn:uuid:p-dan',
+        'device-f',
+        passwordHash: 'x',
+        salt: 'y',
+      );
+      final yes = await approve(ben, id);
+      expect(yes.statusCode, 409, reason: await yes.readAsString());
+      expect((await s.db.getUserById(dan.id))!.role, 'clinician');
+    });
+
+    test('the same phones when approved: it is made', () async {
+      final dan = await phoneClinician();
+      final r = await send('PUT', '/admin/users/${dan.id}/role', asha, {
+        'role': 'admin',
+      });
+      final id = ((await json(r))['change'] as Map)['id'] as int;
+      expect((await approve(ben, id)).statusCode, 200);
+      expect((await s.db.getUserById(dan.id))!.role, 'admin');
+    });
+  });
+
   group('a restore:', () {
     late Directory dir;
     late String path;

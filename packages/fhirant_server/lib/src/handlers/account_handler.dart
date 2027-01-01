@@ -493,7 +493,14 @@ Future<Response> setRoleHandler(
       dbInterface,
       kind: AdminChangeKind.role,
       target: user,
-      detail: {'role': role},
+      detail: {
+        'role': role,
+        // Made an administrator, the account signs in by its phones as
+        // one: the approver sees each (review 2026-12-31: an
+        // administrator's own device, approved alone as a clinician's
+        // phone, came with an approval that named none).
+        if (role == 'admin') 'phones': await phonesOf(dbInterface, user),
+      },
     );
   }
   if (!set) return _lastActiveAdmin;
@@ -502,14 +509,48 @@ Future<Response> setRoleHandler(
 
 /// Gives [user] the role [role], as asked for and approved
 /// (admin_change_handler.dart).
+/// [phones] are those the approver saw ([phonesOf]); when the account
+/// signs in by others now, nothing is made (409), to be asked again.
 Future<Response> applyRole(
   FhirAntDb db,
   User user,
   String role, {
+  List<Object?>? phones,
   PasswordWatch? watch,
 }) async {
+  if (phones != null &&
+      jsonEncode(await phonesOf(db, user)) != jsonEncode(phones)) {
+    return _json(409, {
+      'error': 'The phones this account signs in by changed since this was '
+          'asked; ask again',
+    });
+  }
   if (!await db.setRoleUnlessLastAdmin(user.id, role)) return _lastActiveAdmin;
   return roleDone(db, user, role, watch: watch);
+}
+
+/// The phones [user] signs in by: each approved for their person and
+/// registered as a device, by id, name and when it was registered.
+Future<List<Map<String, Object?>>> phonesOf(FhirAntDb db, User user) async {
+  final person = user.personId;
+  if (person == null) return const [];
+  final phones = <Map<String, Object?>>[];
+  for (final p in await db.personPhones()) {
+    if (p.personId != person || p.status != PersonPhoneStatus.approved) {
+      continue;
+    }
+    final client = await db.getOAuthClient(p.clientId);
+    if (client == null || !client.device) continue;
+    phones.add({
+      'client_id': p.clientId,
+      'name': client.name,
+      'registered': client.registered.toUtc().toIso8601String(),
+    });
+  }
+  phones.sort(
+    (a, b) => (a['client_id']! as String).compareTo(b['client_id']! as String),
+  );
+  return phones;
 }
 
 /// What follows giving [user] the role [role]: its sessions end, and the
@@ -655,7 +696,7 @@ String describeAdminChange(AdminChange c) {
   final who = c.targetName;
   return switch (c.kind) {
     AdminChangeKind.role => c.detail['role'] == 'admin'
-        ? 'make $who an administrator'
+        ? 'make $who an administrator${_phonesNamed(c.detail['phones'])}'
         : 'make $who ${c.detail['role']}, not an administrator',
     AdminChangeKind.active => c.detail['active'] == true
         ? 'switch on $who, an administrator'
@@ -672,6 +713,17 @@ String describeAdminChange(AdminChange c) {
         'the only phone $who, an administrator, signs in by: a new key or '
         'no longer a phone',
   };
+}
+
+/// ", who signs in by the phones …" for the phones of a change, or
+/// nothing when there are none.
+String _phonesNamed(Object? phones) {
+  if (phones is! List || phones.isEmpty) return '';
+  final named = [
+    for (final p in phones.cast<Map<String, Object?>>())
+      '${p['name']} (${p['client_id']})',
+  ];
+  return ', who signs in by the phones ${named.join(', ')}';
 }
 
 /// A waiting change as the routes show it. A password approval's code is

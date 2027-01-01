@@ -741,7 +741,7 @@ class PendingAdminChange {
   /// What it does, in a line.
   String get describe => switch (kind) {
         'role' => detail['role'] == 'admin'
-            ? 'Make $target an administrator'
+            ? 'Make $target an administrator${_phones(detail['phones'])}'
             : 'Make $target ${_roleWord(detail['role'])}, not an '
                 'administrator',
         'active' => detail['active'] == true
@@ -760,6 +760,15 @@ class PendingAdminChange {
             'signs in by: a new key, or no longer a phone',
         _ => '$kind: $target',
       };
+
+  /// ", who signs in by the phones …", or nothing for none.
+  static String _phones(Object? phones) {
+    if (phones is! List || phones.isEmpty) return '';
+    return ', who signs in by the phones ${[
+      for (final p in phones.whereType<Map<String, dynamic>>())
+        '${p['name']} (${p['client_id']})',
+    ].join(', ')}';
+  }
 
   static String _roleWord(Object? role) => switch (role) {
         'clinician' => 'a clinician',

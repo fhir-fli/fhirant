@@ -123,7 +123,14 @@ Future<Response> _apply(
   }
   switch (change.kind) {
     case AdminChangeKind.role:
-      return applyRole(db, user, change.detail['role'] as String, watch: watch);
+      return applyRole(
+        db,
+        user,
+        change.detail['role'] as String,
+        phones: change.detail['phones'] as List<Object?>? ??
+            (change.detail['role'] == 'admin' ? const [] : null),
+        watch: watch,
+      );
     case AdminChangeKind.active:
       return applyActive(
         db,
