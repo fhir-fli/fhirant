@@ -403,8 +403,15 @@ enum AdminChangeKind {
   refusePhone,
 
   /// Removes an app registration that is the only phone an administrator
-  /// signs in by (`client_id`).
+  /// signs in by (`client_id`, `registered`: the registration it was
+  /// asked for, in milliseconds).
   removePhone,
+
+  /// Changes the registration of the only phone an administrator signs in
+  /// by: a new key, which drops what the phone was approved to sync as, or
+  /// no longer a device (`client_id`, `registered`, `was` and `put`: the
+  /// registration before and the one asked for).
+  changeClient,
 }
 
 /// What [FhirAntDb.guardAdministrators] did with a change.

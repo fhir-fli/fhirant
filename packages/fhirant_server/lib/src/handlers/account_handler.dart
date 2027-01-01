@@ -630,7 +630,7 @@ Future<Response> askAdminChange(
   final change = await db.askAdminChange(
     kind: kind,
     targetKey: target?.accountKey,
-    targetName: target?.username ?? targetName ?? '',
+    targetName: targetName ?? target?.username ?? '',
     detail: detail,
     by: by.accountKey,
     byName: by.username,
@@ -668,6 +668,9 @@ String describeAdminChange(AdminChange c) {
         'the only one $who, an administrator, signs in by',
     AdminChangeKind.removePhone => 'remove app ${c.detail['client_id']}, '
         'the only phone $who, an administrator, signs in by',
+    AdminChangeKind.changeClient => 'change app ${c.detail['client_id']}, '
+        'the only phone $who, an administrator, signs in by: a new key or '
+        'no longer a phone',
   };
 }
 
@@ -866,24 +869,125 @@ Future<Response> putClientHandler(
     final problem = redirectFormProblem(u);
     if (problem != null) return _json(400, {'error': '$problem: $u'});
   }
-  final existed = await db.isOAuthClientRegistered(clientId);
-  await db.putOAuthClient(
-    clientId,
-    name: name.trim(),
-    redirectUris: uris,
-    jwks: keys.jwks,
-    jwksUri: keys.jwksUri,
-    systemScopes: keys.systemScopes,
-    device: device,
-    auditForwarder: forwarder,
+  final was = await db.getOAuthClient(clientId);
+  final put = <String, dynamic>{
+    'name': name.trim(),
+    'redirect_uris': uris,
+    'jwks': keys.jwks,
+    'jwks_uri': keys.jwksUri,
+    'system_scopes': keys.systemScopes,
+    'device': device,
+    'audit_forwarder': forwarder,
+  };
+  // A new key, or no longer a device, ends the person sign-ins of the
+  // phone (FhirAntDb.putOAuthClient): taking out an administrator who
+  // signs in by it alone is asked for when two or more count, refused
+  // when none would be left (review 2026-12-31).
+  final guard = await db.guardAdministrators(
+    () => _putClient(db, clientId, put),
+    mayAsk: true,
   );
-  FhirantLogging().logInfo(
-    'App ${existed ? 'changed' : 'registered'} by admin',
+  switch (guard.outcome) {
+    case AdministratorsGuard.asks:
+      return askAdminChange(
+        request,
+        db,
+        kind: AdminChangeKind.changeClient,
+        target: await db.getUserByAccountKey(guard.lost.first.$1),
+        targetName: _names(guard.lost),
+        detail: {
+          'client_id': clientId,
+          'registered': was!.registered.millisecondsSinceEpoch,
+          'was': _registration(was),
+          'put': put,
+        },
+      );
+    case AdministratorsGuard.lastAdministrator:
+      return lastAdministratorAnswer;
+    case AdministratorsGuard.made:
+      FhirantLogging().logInfo(
+        'App ${was != null ? 'changed' : 'registered'} by admin',
+      );
+      return _json(
+        was != null ? 200 : 201,
+        _publicClient((await db.getOAuthClient(clientId))!),
+      );
+  }
+}
+
+/// Writes the registration [put] of [clientId].
+Future<void> _putClient(
+  FhirAntDb db,
+  String clientId,
+  Map<String, dynamic> put,
+) =>
+    db.putOAuthClient(
+      clientId,
+      name: put['name'] as String,
+      redirectUris: (put['redirect_uris'] as List).cast<String>(),
+      jwks: put['jwks'] as String?,
+      jwksUri: put['jwks_uri'] as String?,
+      systemScopes: (put['system_scopes'] as List).cast<String>(),
+      device: put['device'] as bool,
+      auditForwarder: put['audit_forwarder'] as bool,
+    );
+
+/// What of [c] decides who signs in by it, to check an approval against.
+Map<String, dynamic> _registration(OAuthClient c) => {
+      'jwks': c.jwks,
+      'jwks_uri': c.jwksUri,
+      'device': c.device,
+    };
+
+/// The usernames of [accounts], for a change that names each.
+String _names(List<(String, String)> accounts) =>
+    accounts.map((a) => a.$2).join(', ');
+
+/// Whether the registration of [clientId] is still the one [detail] was
+/// asked about: not removed and registered again, nor changed since.
+Future<bool> _sameRegistration(
+  FhirAntDb db,
+  String clientId,
+  Map<String, dynamic> detail,
+) async {
+  final now = await db.getOAuthClient(clientId);
+  if (now == null) return false;
+  if (now.registered.millisecondsSinceEpoch != detail['registered']) {
+    return false;
+  }
+  final was = detail['was'];
+  if (was is! Map) return true;
+  final current = _registration(now);
+  return current.keys.every((k) => current[k] == was[k]);
+}
+
+/// Makes the approved [AdminChangeKind.changeClient] of [detail]: 409
+/// when the registration changed since it was asked, or none would be
+/// left who counts.
+Future<Response> applyClientChange(
+  FhirAntDb db,
+  Map<String, dynamic> detail,
+) async {
+  final clientId = detail['client_id'] as String;
+  if (!await _sameRegistration(db, clientId, detail)) {
+    return _json(409, {
+      'error': 'The app was changed or registered again since this was '
+          'asked; ask again',
+    });
+  }
+  final guard = await db.guardAdministrators(
+    () => _putClient(
+      db,
+      clientId,
+      (detail['put'] as Map).cast<String, dynamic>(),
+    ),
+    mayAsk: false,
   );
-  return _json(
-    existed ? 200 : 201,
-    _publicClient((await db.getOAuthClient(clientId))!),
-  );
+  if (guard.outcome == AdministratorsGuard.lastAdministrator) {
+    return lastAdministratorAnswer;
+  }
+  FhirantLogging().logInfo('App changed by admin');
+  return _json(200, _publicClient((await db.getOAuthClient(clientId))!));
 }
 
 /// `DELETE /admin/clients/<clientId>`: removes an app. Its addresses and
@@ -914,7 +1018,13 @@ Future<Response> deleteClientHandler(
         db,
         kind: AdminChangeKind.removePhone,
         target: await db.getUserByAccountKey(guard.lost.first.$1),
-        detail: {'client_id': clientId},
+        targetName: _names(guard.lost),
+        detail: {
+          'client_id': clientId,
+          'registered': (await db.getOAuthClient(clientId))!
+              .registered
+              .millisecondsSinceEpoch,
+        },
       );
     case AdministratorsGuard.lastAdministrator:
       return lastAdministratorAnswer;
@@ -924,11 +1034,22 @@ Future<Response> deleteClientHandler(
   }
 }
 
-/// Removes the app of an approved [AdminChangeKind.removePhone]: refused
-/// when none would be left who counts, 404 when it is gone already.
-Future<Response> applyClientRemoval(FhirAntDb db, String clientId) async {
+/// Removes the app of an approved [AdminChangeKind.removePhone] of
+/// [detail]: refused when none would be left who counts, 404 when it is
+/// gone, 409 when another has been registered under its id since.
+Future<Response> applyClientRemoval(
+  FhirAntDb db,
+  Map<String, dynamic> detail,
+) async {
+  final clientId = detail['client_id'] as String;
   if (!await db.isOAuthClientRegistered(clientId)) {
     return _json(404, {'error': 'No app is registered as "$clientId"'});
+  }
+  if (!await _sameRegistration(db, clientId, detail)) {
+    return _json(409, {
+      'error': 'Another app has been registered as "$clientId" since this '
+          'was asked; ask again',
+    });
   }
   final guard = await db.guardAdministrators(
     () => db.deleteOAuthClient(clientId),

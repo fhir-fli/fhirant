@@ -4034,6 +4034,16 @@ class FhirAntDb extends FhirDb {
     bool auditForwarder = false,
   }) async {
     await transaction(() async {
+      // A new key is a new phone: what the old key's holder was approved
+      // to sync as goes with it (review 2026-12-31: an administrator put
+      // their own key on the other administrator's phone and signed in as
+      // them by its approval).
+      await customStatement(
+        'DELETE FROM person_phones WHERE client_id = ? AND EXISTS '
+        '(SELECT 1 FROM oauth_clients c WHERE c.client_id = ? AND '
+        '(c.jwks IS NOT ? OR c.jwks_uri IS NOT ?))',
+        [clientId, clientId, jwks, jwksUri],
+      );
       await customStatement(
         'INSERT INTO oauth_clients '
         '(client_id, name, jwks, jwks_uri, system_scopes, device, '
@@ -4311,7 +4321,11 @@ class FhirAntDb extends FhirDb {
   static const _countedAdministratorWhere =
       "role = 'admin' AND active = 1 AND awaiting_owner_until IS NULL "
       'AND (own_password = 1 OR EXISTS (SELECT 1 FROM person_phones p '
-      "WHERE p.person_id = users.person_id AND p.status = 'approved'))";
+      'JOIN oauth_clients c ON c.client_id = p.client_id '
+      "WHERE p.person_id = users.person_id AND p.status = 'approved' "
+      // A phone signs a person in only while it is registered as a
+      // device (auth/client_credentials.dart checkAssertion).
+      'AND c.device = 1))';
 
   static const _countedAdministrators =
       '(SELECT COUNT(*) FROM users WHERE $_countedAdministratorWhere)';
@@ -4364,7 +4378,10 @@ class FhirAntDb extends FhirDb {
         final before = await counted();
         await act();
         final after = {for (final a in await counted()) a.$1};
-        lost = [for (final a in before) if (!after.contains(a.$1)) a];
+        lost = [
+          for (final a in before)
+            if (!after.contains(a.$1)) a
+        ];
         if (before.isNotEmpty && after.isEmpty) {
           throw const _Undone(AdministratorsGuard.lastAdministrator);
         }

@@ -107,7 +107,9 @@ Future<Response> _apply(
     case AdminChangeKind.refusePhone:
       return applyPhoneRefusal(db, change.detail, live: live);
     case AdminChangeKind.removePhone:
-      return applyClientRemoval(db, change.detail['client_id'] as String);
+      return applyClientRemoval(db, change.detail);
+    case AdminChangeKind.changeClient:
+      return applyClientChange(db, change.detail);
     case AdminChangeKind.role:
     case AdminChangeKind.active:
     case AdminChangeKind.reset:
@@ -137,6 +139,7 @@ Future<Response> _apply(
     case AdminChangeKind.phone:
     case AdminChangeKind.refusePhone:
     case AdminChangeKind.removePhone:
+    case AdminChangeKind.changeClient:
       throw StateError('made above');
   }
 }

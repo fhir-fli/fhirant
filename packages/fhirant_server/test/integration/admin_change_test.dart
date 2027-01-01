@@ -172,6 +172,13 @@ void main() {
     (
       "let another phone sync as a person who is an administrator",
       () async {
+        // A phone registered as a device: Carol signs in by it.
+        await s.db.putOAuthClient(
+          'phone-1',
+          name: 'Carol phone',
+          redirectUris: const [],
+          device: true,
+        );
         await s.db.askPersonOnPhone('urn:uuid:p-carol', 'phone-1', 'Carol');
         await s.db.approvePersonPhone(
           'urn:uuid:p-carol',
@@ -514,7 +521,17 @@ void main() {
   });
 
   group('an administrator a phone approval made:', () {
+    /// Registers [client] as a phone: a person signs in by it only while
+    /// it is a device (client_credentials.dart).
+    Future<void> phone(String client) => s.db.putOAuthClient(
+          client,
+          name: 'Phone $client',
+          redirectUris: const [],
+          device: true,
+        );
+
     Future<void> phoneAdmin() async {
+      await phone('phone-1');
       await s.db.askPersonOnPhone('urn:uuid:p-carol', 'phone-1', 'Carol');
       await s.db.approvePersonPhone(
         'urn:uuid:p-carol',
@@ -613,6 +630,7 @@ void main() {
     test("a phone that is no administrator's only one is refused at once",
         () async {
       await phoneAdmin();
+      await phone('phone-2');
       await s.db.askPersonOnPhone('urn:uuid:p-carol', 'phone-2', 'Carol');
       await s.db.approvePersonPhone(
         'urn:uuid:p-carol',

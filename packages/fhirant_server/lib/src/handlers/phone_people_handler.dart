@@ -211,6 +211,7 @@ Future<Response> refusePhonePersonHandler(
         db,
         kind: AdminChangeKind.refusePhone,
         target: await db.getUserByAccountKey(guard.lost.first.$1),
+        targetName: guard.lost.map((a) => a.$2).join(', '),
         detail: {'person_id': person, 'client_id': client},
       );
     case AdministratorsGuard.lastAdministrator:

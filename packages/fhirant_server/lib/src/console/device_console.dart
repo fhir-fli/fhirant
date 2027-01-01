@@ -756,6 +756,8 @@ class PendingAdminChange {
             'signs in by',
         'removePhone' => 'Remove the only phone $target, an administrator, '
             'signs in by',
+        'changeClient' => 'Change the only phone $target, an administrator, '
+            'signs in by: a new key, or no longer a phone',
         _ => '$kind: $target',
       };
 
