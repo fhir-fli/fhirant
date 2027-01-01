@@ -335,6 +335,176 @@ class OAuthClient {
   bool get signsInAsItself => jwks != null || jwksUri != null;
 }
 
+/// A change of the receiving server one administrator asked for, waiting
+/// for another's approval (`receiver_change`,
+/// `FhirAntDb.requestReceiverChange`).
+class ReceiverChange {
+  /// Creates a waiting change.
+  const ReceiverChange({
+    required this.receiver,
+    required this.receiverCertificate,
+    required this.requestedBy,
+    required this.requestedByName,
+    required this.requestedAt,
+  });
+
+  /// The receiving server asked for; null to send nowhere.
+  final String? receiver;
+
+  /// Its certificate's fingerprint, as `AuditForwarding.receiverCertificate`.
+  final String? receiverCertificate;
+
+  /// Who asked: their account's key (`User.accountKey`) and username.
+  final String requestedBy;
+  final String requestedByName;
+
+  /// When they asked.
+  final DateTime requestedAt;
+}
+
+/// How `FhirAntDb.approveReceiverChange` ended.
+enum ReceiverApproval {
+  /// The change is made.
+  approved,
+
+  /// No change waits, or another one does than the one approved.
+  otherChange,
+
+  /// The approver is not another administrator: an active one, signed
+  /// in with a password or phone of their own, who did not ask.
+  notAnother,
+}
+
+/// What a change to the administrators asked for does
+/// (`FhirAntDb.askAdminChange`). Each gives or takes administrator control
+/// of this server, so with two or more administrators a second one
+/// approves it (Grey 2026-12-31).
+enum AdminChangeKind {
+  /// Makes an account an administrator, or makes an administrator not
+  /// one ([AdminChange.detail] `role`).
+  role,
+
+  /// Switches an administrator's account on or off (`active`).
+  active,
+
+  /// Resets an administrator's password: it waits for its owner.
+  reset,
+
+  /// Approves the password an administrator's owner sent (`code`, the
+  /// code they were shown).
+  claim,
+
+  /// Lets a phone sync as a person whose account here is, or is made, an
+  /// administrator (`person_id`, `client_id`, `role`, `can_add_people`).
+  phone,
+
+  /// Refuses the only phone an administrator signs in by (`person_id`,
+  /// `client_id`): they would count no more.
+  refusePhone,
+
+  /// Removes an app registration that is the only phone an administrator
+  /// signs in by (`client_id`, `registered`: the registration it was
+  /// asked for, in milliseconds).
+  removePhone,
+
+  /// Changes the registration of the only phone an administrator signs in
+  /// by: a new key, which drops what the phone was approved to sync as, or
+  /// no longer a device (`client_id`, `registered`, `was` and `put`: the
+  /// registration before and the one asked for).
+  changeClient,
+}
+
+/// What [FhirAntDb.guardAdministrators] did with a change.
+enum AdministratorsGuard {
+  /// Made.
+  made,
+
+  /// Not made: it would take an administrator out of the count while two
+  /// or more count; it is asked for instead.
+  asks,
+
+  /// Not made: it would leave no administrator who counts.
+  lastAdministrator,
+}
+
+/// A change to the administrators one administrator asked for, waiting
+/// for another's approval (`admin_change`). It ends 24 hours after it was
+/// asked, as AWS Multi-party approval's sessions do ("24-hour workflow",
+/// read 2026-12-31).
+class AdminChange {
+  /// Creates a waiting change.
+  const AdminChange({
+    required this.id,
+    required this.kind,
+    required this.targetKey,
+    required this.targetName,
+    required this.detail,
+    required this.requestedBy,
+    required this.requestedByName,
+    required this.requestedAt,
+  });
+
+  /// Its number; never used again for another.
+  final int id;
+
+  final AdminChangeKind kind;
+
+  /// The account it changes, by its key (`User.accountKey`); null for a
+  /// phone's person who has no account here yet.
+  final String? targetKey;
+
+  /// That account's username, or the person's name, when it was asked.
+  final String targetName;
+
+  /// What it does, by [kind].
+  final Map<String, dynamic> detail;
+
+  /// Who asked: their account's key, or [Restorer.nobody] for a restore
+  /// nobody signed in ran, and their username.
+  final String requestedBy;
+  final String requestedByName;
+
+  /// When they asked.
+  final DateTime requestedAt;
+
+  /// How long a change waits before it ends unapproved.
+  static const lifetime = Duration(hours: 24);
+}
+
+/// How `FhirAntDb.takeAdminChange` ended.
+enum AdminChangeTake {
+  /// Taken: it no longer waits, and the approver makes it.
+  taken,
+
+  /// None waits by that number (never asked, cancelled, approved, or
+  /// ended after [AdminChange.lifetime]).
+  none,
+
+  /// The approver is not another administrator (as
+  /// [ReceiverApproval.notAnother]); it still waits.
+  notAnother,
+}
+
+/// Who ran a restore, for `FhirAntDb.restoreEncrypted`: an administrator
+/// account brought by the backup, or a phone let sync as an
+/// administrator, waits for an administrator here unless the one who
+/// restored could have made it alone (`AdminChange`).
+class Restorer {
+  const Restorer({
+    required this.accountKey,
+    required this.name,
+  });
+
+  /// [accountKey] of a restore no account here ran.
+  static const nobody = 'nobody';
+
+  /// Their account's key, or [nobody].
+  final String accountKey;
+
+  /// Their username, or what to call a restore no account ran.
+  final String name;
+}
+
 /// Where this device sends its access log (`audit_forwarding`, schema 34)
 /// and how far it has got.
 class AuditForwarding {

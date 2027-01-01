@@ -59,7 +59,7 @@ class FhirAntDb extends FhirDb {
   bool savesSaverInVersion = false;
 
   @override
-  int get schemaVersion => 52;
+  int get schemaVersion => 53;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -572,8 +572,11 @@ class FhirAntDb extends FhirDb {
                 role: role,
               );
               await customStatement(
-                'UPDATE users SET person_id = ?, can_add_people = ? '
-                'WHERE id = ?',
+                // Its password is one nobody knows (own_password 0): it
+                // signs in only by an approved phone, until its owner
+                // sets one with a claim code.
+                'UPDATE users SET person_id = ?, can_add_people = ?, '
+                'own_password = 0 WHERE id = ?',
                 [personId, canAddPeople, id],
               );
               user = await getUserById(id);
@@ -703,7 +706,8 @@ class FhirAntDb extends FhirDb {
         claim_code TEXT,
         account_key TEXT NOT NULL DEFAULT ($_newAccountKeySql),
         person_id TEXT,
-        can_add_people INTEGER NOT NULL DEFAULT 0
+        can_add_people INTEGER NOT NULL DEFAULT 0,
+        own_password INTEGER NOT NULL DEFAULT 1
       )
     ''');
     await _createAccountKeyIndex();
@@ -779,6 +783,33 @@ class FhirAntDb extends FhirDb {
   /// ([deviceOnlyTables]): a restored copy on another phone is another
   /// device, and must not sign as this one.
   Future<void> _createAuditForwardingTables() async {
+    // A change of the receiving server that one administrator asked for
+    // and another has yet to approve (schema 53, [requestReceiverChange]).
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS receiver_change (
+        id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+        receiver TEXT,
+        receiver_certificate TEXT,
+        requested_by TEXT NOT NULL,
+        requested_by_name TEXT NOT NULL,
+        requested_at INTEGER NOT NULL
+      )
+    ''');
+    // A change to the administrators one asked for and another has yet
+    // to approve ([askAdminChange]). AUTOINCREMENT: a number is never
+    // used again, so an approval names one change and no later one.
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS admin_change (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL,
+        target_key TEXT,
+        target_name TEXT NOT NULL,
+        detail TEXT NOT NULL,
+        requested_by TEXT NOT NULL,
+        requested_by_name TEXT NOT NULL,
+        requested_at INTEGER NOT NULL
+      )
+    ''');
     await customStatement('''
       CREATE TABLE IF NOT EXISTS device_identity (
         id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
@@ -1410,6 +1441,11 @@ class FhirAntDb extends FhirDb {
     'sync_lease',
     'device_identity',
     'audit_forwarding',
+    'receiver_change',
+    // A waiting change to the administrators names who asked: one a
+    // backup brought would be approved here as asked by someone who never
+    // asked it.
+    'admin_change',
     'audit_outbox',
     'client_assertion_jtis',
     'device_invitations',
@@ -1910,6 +1946,7 @@ class FhirAntDb extends FhirDb {
     BackupRowCheck? admit,
     BackupTombstoneCheck? admitTombstone,
     BackupRecheck? recheckInMerge,
+    Restorer? restoredBy,
   }) async {
     if (passphrase.isEmpty) {
       throw ArgumentError.value(passphrase, 'passphrase', 'must not be empty');
@@ -2022,6 +2059,22 @@ class FhirAntDb extends FhirDb {
         await customStatement(
           'INSERT OR IGNORE INTO main.resources SELECT * FROM bk.resources',
         );
+        // Whether administrator accounts and phones the backup brings
+        // wait for an administrator here ([Restorer]): counted before
+        // anything is merged.
+        final byAdministrator = await _isCountedAdministrator(restoredBy);
+        final hold = withServerState &&
+            await _holdsRestoredAdministrators(byAdministrator);
+        final usersBefore = {
+          for (final r in await customSelect('SELECT id FROM main.users').get())
+            r.read<int>('id'),
+        };
+        final phonesBefore = {
+          for (final r in await customSelect(
+            'SELECT person_id, client_id FROM main.person_phones',
+          ).get())
+            (r.read<String>('person_id'), r.read<String>('client_id')),
+        };
         if (withServerState && backupTables.contains('users')) {
           await _mergeUsers();
         }
@@ -2036,6 +2089,13 @@ class FhirAntDb extends FhirDb {
           }
           await customStatement(
             'INSERT OR IGNORE INTO main."$table" SELECT * FROM bk."$table"',
+          );
+        }
+        if (hold) {
+          await _holdRestoredAdministrators(
+            byAdministrator ? restoredBy : null,
+            usersBefore: usersBefore,
+            phonesBefore: phonesBefore,
           );
         }
         // An approval whose person has no account here (the backup's
@@ -2288,7 +2348,7 @@ class FhirAntDb extends FhirDb {
     const columns = 'username, password_hash, salt, role, active, '
         'created_at, last_login, scopes, failed_login_count, locked_until, '
         'patient_id, awaiting_owner_until, claim_password_hash, claim_salt, '
-        'claim_code, account_key, person_id, can_add_people';
+        'claim_code, account_key, person_id, can_add_people, own_password';
     // New usernames whose id is free keep it.
     await customStatement(
       'INSERT INTO main.users (id, $columns) '
@@ -3541,18 +3601,28 @@ class FhirAntDb extends FhirDb {
   /// and [salt] replace its password (the caller makes them from a secret
   /// nobody keeps), and any password the owner already sent is dropped.
   /// An administrator's reset (OWASP ASVS 5.0.0 V6.4.6).
-  Future<void> awaitOwner(
+  ///
+  /// Not the last administrator who counts ([_notLastActiveAdmin]): false,
+  /// and nothing written, then.
+  Future<bool> awaitOwner(
     int id,
     String passwordHash,
     String salt,
     DateTime until,
   ) async {
-    await customStatement(
+    final changed = await customUpdate(
       'UPDATE users SET password_hash = ?, salt = ?, awaiting_owner_until = ?, '
       'claim_password_hash = NULL, claim_salt = NULL, claim_code = NULL '
-      'WHERE id = ?',
-      [passwordHash, salt, _epochSeconds(until), id],
+      'WHERE id = ? AND $_notLastActiveAdmin',
+      variables: [
+        Variable.withString(passwordHash),
+        Variable.withString(salt),
+        Variable.withInt(_epochSeconds(until)!),
+        Variable.withInt(id),
+      ],
+      updateKind: UpdateKind.update,
     );
+    return changed == 1;
   }
 
   /// Holds the password the owner of the account [username] sent, under
@@ -3583,7 +3653,19 @@ class FhirAntDb extends FhirDb {
   /// the [code] the owner was shown. On a match it becomes the account's
   /// password and the wait ends. A code that does not match drops the held
   /// password: the owner sends it again, so each code gets one try.
-  Future<ClaimApproval> approveClaim(int id, String code) =>
+  ///
+  /// With [apply] false nothing is approved: the answer is what approving
+  /// would be, and a code that does not match still drops the password
+  /// (an administrator asking another to approve an administrator's
+  /// password, [askAdminChange]). With [dropOnWrongCode] false a code that
+  /// does not match drops nothing: the code of an approval asked earlier,
+  /// when the owner has since sent again.
+  Future<ClaimApproval> approveClaim(
+    int id,
+    String code, {
+    bool apply = true,
+    bool dropOnWrongCode = true,
+  }) =>
       transaction(() async {
         final user = await getUserById(id);
         if (user == null) return ClaimApproval.noAccount;
@@ -3597,6 +3679,7 @@ class FhirAntDb extends FhirDb {
         final held = row.readNullable<String>('claim_code');
         if (held == null) return ClaimApproval.nothingSent;
         if (held != code) {
+          if (!dropOnWrongCode) return ClaimApproval.wrongCode;
           await customStatement(
             'UPDATE users SET claim_password_hash = NULL, claim_salt = NULL, '
             'claim_code = NULL WHERE id = ?',
@@ -3604,9 +3687,10 @@ class FhirAntDb extends FhirDb {
           );
           return ClaimApproval.wrongCode;
         }
+        if (!apply) return ClaimApproval.approved;
         await customStatement(
           'UPDATE users SET password_hash = claim_password_hash, '
-          'salt = claim_salt, awaiting_owner_until = NULL, '
+          'salt = claim_salt, awaiting_owner_until = NULL, own_password = 1, '
           'claim_password_hash = NULL, claim_salt = NULL, claim_code = NULL, '
           'failed_login_count = 0, locked_until = NULL WHERE id = ?',
           [id],
@@ -3630,7 +3714,14 @@ class FhirAntDb extends FhirDb {
   /// operation (fhirant REVIEW-2026-10-17, ASVS V15.4.2: two admins demoting
   /// each other at once both succeeded when they were two).
   static const _notLastActiveAdmin = "NOT (role = 'admin' AND active = 1 AND "
-      "(SELECT COUNT(*) FROM users WHERE role = 'admin' AND active = 1) <= 1)";
+      "(SELECT COUNT(*) FROM users WHERE role = 'admin' AND active = 1) <= 1) "
+      // Nor the last administrator who counts ([_countedAdministratorWhere]
+      // of the row being changed): an administrator nobody can sign in as
+      // is no one left (review 2026-12-31: the one usable administrator
+      // demoted themself beside one waiting for its owner, and none was
+      // left).
+      'AND NOT ($_countedAdministratorWhere AND '
+      '$_countedAdministrators <= 1)';
 
   /// Sets the account's role unless that would demote the last active
   /// administrator; says whether it was set.
@@ -3699,7 +3790,7 @@ class FhirAntDb extends FhirDb {
   ) =>
       transaction(() async {
         await customStatement(
-          'UPDATE users SET password_hash = ?, salt = ?, '
+          'UPDATE users SET password_hash = ?, salt = ?, own_password = 1, '
           'awaiting_owner_until = NULL, claim_password_hash = NULL, '
           'claim_salt = NULL, claim_code = NULL, failed_login_count = 0, '
           'locked_until = NULL WHERE id = ?',
@@ -3943,6 +4034,18 @@ class FhirAntDb extends FhirDb {
     bool auditForwarder = false,
   }) async {
     await transaction(() async {
+      // A new key is a new phone: what the old key's holder was approved
+      // to sync as goes with it (review 2026-12-31: an administrator put
+      // their own key on the other administrator's phone and signed in as
+      // them by its approval). So does an approval with no registration
+      // under this id, which only a backup brings (review 2026-12-31: a
+      // device joined under that id took it over).
+      await customStatement(
+        'DELETE FROM person_phones WHERE client_id = ? AND NOT EXISTS '
+        '(SELECT 1 FROM oauth_clients c WHERE c.client_id = ? AND '
+        'c.jwks IS ? AND c.jwks_uri IS ?)',
+        [clientId, clientId, jwks, jwksUri],
+      );
       await customStatement(
         'INSERT INTO oauth_clients '
         '(client_id, name, jwks, jwks_uri, system_scopes, device, '
@@ -4098,6 +4201,399 @@ class FhirAntDb extends FhirDb {
       'records_last_error = NULL',
       [receiver, certificate],
     );
+  }
+
+  /// The change of the receiving server that waits for another
+  /// administrator, or null.
+  Future<ReceiverChange?> receiverChange() async {
+    final rows = await customSelect(
+      'SELECT receiver, receiver_certificate, requested_by, '
+      'requested_by_name, requested_at FROM receiver_change WHERE id = 1 '
+      'AND requested_at > ?',
+      variables: [Variable.withInt(_changeCutoff())],
+    ).get();
+    if (rows.isEmpty) return null;
+    final r = rows.single;
+    return ReceiverChange(
+      receiver: r.readNullable<String>('receiver'),
+      receiverCertificate: r.readNullable<String>('receiver_certificate'),
+      requestedBy: r.read<String>('requested_by'),
+      requestedByName: r.read<String>('requested_by_name'),
+      requestedAt: r.read<DateTime>('requested_at'),
+    );
+  }
+
+  /// Sets the receiving server when none is set, as
+  /// [setAuditForwardingReceiver] does, and answers null. With one set,
+  /// nothing changes: the ask ([receiver] null to send nowhere) is kept
+  /// for another administrator to approve ([approveReceiverChange]),
+  /// replacing an earlier one, and is answered. An ask for what is set
+  /// already drops any that waits and answers null.
+  ///
+  /// One administrator could point the server at any address, and what
+  /// that address sent down was taken as the level above's (Grey
+  /// 2026-12-30: stored once, changed only with a second administrator;
+  /// NIST SP 800-53 Rev 5 CA-3, CM-5, AC-5, read 2026-12-28).
+  Future<ReceiverChange?> requestReceiverChange(
+    String? receiver, {
+    required String by,
+    required String byName,
+    String? certificate,
+  }) =>
+      transaction(() async {
+        final set = await auditForwarding();
+        if (set == null) {
+          await customStatement('DELETE FROM receiver_change');
+          if (receiver != null) {
+            await setAuditForwardingReceiver(
+              receiver,
+              certificate: certificate,
+            );
+          }
+          return null;
+        }
+        if (set.receiver == receiver &&
+            set.receiverCertificate == certificate) {
+          await customStatement('DELETE FROM receiver_change');
+          return null;
+        }
+        await customStatement(
+          'INSERT OR REPLACE INTO receiver_change (id, receiver, '
+          'receiver_certificate, requested_by, requested_by_name, '
+          "requested_at) VALUES (1, ?, ?, ?, ?, strftime('%s', 'now'))",
+          [receiver, certificate, by, byName],
+        );
+        return receiverChange();
+      });
+
+  /// Drops the change that waits; says whether one did.
+  Future<bool> cancelReceiverChange() async {
+    final changed = await customUpdate(
+      'DELETE FROM receiver_change',
+      updateKind: UpdateKind.delete,
+    );
+    return changed > 0;
+  }
+
+  /// The administrator [by] approves the change that waits, which they
+  /// saw as [receiver] and [certificate]: it becomes the receiving
+  /// server. Refused, with nothing changed, when none waits or another
+  /// does now ([ReceiverApproval.otherChange]), and when [by] is not
+  /// another administrator ([ReceiverApproval.notAnother],
+  /// [_isAnotherAdministrator]).
+  ///
+  /// Another administrator is another person because the administrators
+  /// themselves change only with a second one's approval once there are
+  /// two ([askAdminChange]): one who asks cannot make an account to
+  /// approve with. A line of who made whom (users.vouched_by, walked here
+  /// until 2026-12-31) did not hold: an administrator who was not the
+  /// first made two accounts, asked as one and approved as the other
+  /// (scratchpad lock/probe_siblings.log, 201 201 202 200).
+  Future<ReceiverApproval> approveReceiverChange(
+    String? receiver, {
+    required String by,
+    String? certificate,
+  }) =>
+      transaction(() async {
+        final change = await receiverChange();
+        if (change == null ||
+            change.receiver != receiver ||
+            change.receiverCertificate != certificate) {
+          return ReceiverApproval.otherChange;
+        }
+        if (!await _isAnotherAdministrator(by, change.requestedBy)) {
+          return ReceiverApproval.notAnother;
+        }
+        await setAuditForwardingReceiver(receiver, certificate: certificate);
+        await customStatement('DELETE FROM receiver_change');
+        return ReceiverApproval.approved;
+      });
+
+  /// Seconds since the epoch before which a waiting change has ended
+  /// ([AdminChange.lifetime]).
+  static int _changeCutoff() =>
+      DateTime.now().subtract(AdminChange.lifetime).millisecondsSinceEpoch ~/
+      1000;
+
+  /// Which accounts are administrators whose approval counts as a second
+  /// person's: active, with the administrator role, and able to sign in
+  /// with a password of their own or an approved phone. Not one waiting
+  /// for its owner, nor one a phone approval made whose phones are all
+  /// refused or gone (its password nobody knows): neither can be used by
+  /// anybody, and counting it would leave the one other administrator
+  /// waiting for an approval that never comes.
+  static const _countedAdministratorWhere =
+      "role = 'admin' AND active = 1 AND awaiting_owner_until IS NULL "
+      'AND (own_password = 1 OR EXISTS (SELECT 1 FROM person_phones p '
+      'JOIN oauth_clients c ON c.client_id = p.client_id '
+      "WHERE p.person_id = users.person_id AND p.status = 'approved' "
+      // A phone signs a person in only while it is registered as a
+      // device (auth/client_credentials.dart checkAssertion).
+      'AND c.device = 1))';
+
+  static const _countedAdministrators =
+      '(SELECT COUNT(*) FROM users WHERE $_countedAdministratorWhere)';
+
+  /// How many administrators count for a second approval
+  /// ([_countedAdministrators]).
+  Future<int> countedAdministrators() async {
+    final row =
+        await customSelect('SELECT $_countedAdministrators AS n').getSingle();
+    return row.read<int>('n');
+  }
+
+  /// Runs [act], in one transaction with the count, when fewer than two
+  /// administrators count ([countedAdministrators]): one administrator
+  /// changes the administrators alone (Grey 2026-12-31: the first is
+  /// trusted, as with the receiving server). Null, with nothing run, when
+  /// two or more do: the change is asked for instead ([askAdminChange]).
+  Future<T?> unlessTwoAdministrators<T extends Object>(
+    Future<T> Function() act,
+  ) =>
+      transaction(() async {
+        if (await countedAdministrators() >= 2) return null;
+        return act();
+      });
+
+  /// Runs [act], a change that need not name an administrator but may take
+  /// one out of the count (refusing or removing the only phone an
+  /// administrator signs in by, [_countedAdministratorWhere]), in one
+  /// transaction with the count before and after. It is undone, and
+  /// nothing changed, when it would leave no administrator who counts
+  /// ([AdministratorsGuard.lastAdministrator]), and, with [mayAsk], when
+  /// it would take one out while two or more count
+  /// ([AdministratorsGuard.asks]: it is asked for instead). [lost] are the
+  /// accounts it took out, by key and username.
+  Future<({AdministratorsGuard outcome, List<(String, String)> lost})>
+      guardAdministrators(
+    Future<void> Function() act, {
+    required bool mayAsk,
+  }) async {
+    Future<List<(String, String)>> counted() async => [
+          for (final r in await customSelect(
+            'SELECT account_key, username FROM users '
+            'WHERE $_countedAdministratorWhere',
+          ).get())
+            (r.read<String>('account_key'), r.read<String>('username')),
+        ];
+    var lost = <(String, String)>[];
+    try {
+      await transaction(() async {
+        final before = await counted();
+        await act();
+        final after = {for (final a in await counted()) a.$1};
+        lost = [
+          for (final a in before)
+            if (!after.contains(a.$1)) a,
+        ];
+        if (before.isNotEmpty && after.isEmpty) {
+          throw const _Undone(AdministratorsGuard.lastAdministrator);
+        }
+        if (mayAsk && before.length >= 2 && lost.isNotEmpty) {
+          throw const _Undone(AdministratorsGuard.asks);
+        }
+      });
+    } on _Undone catch (e) {
+      return (outcome: e.outcome, lost: lost);
+    }
+    return (outcome: AdministratorsGuard.made, lost: lost);
+  }
+
+  /// Whether the account [by] may approve what [requestedBy] asked: it is
+  /// not the same account, and it is an administrator who counts
+  /// ([_countedAdministrators]).
+  Future<bool> _isAnotherAdministrator(String by, String requestedBy) async {
+    if (by == requestedBy) return false;
+    final row = await customSelect(
+      'SELECT 1 FROM users WHERE account_key = ? AND '
+      '$_countedAdministratorWhere',
+      variables: [Variable.withString(by)],
+    ).getSingleOrNull();
+    return row != null;
+  }
+
+  /// Keeps a change to the administrators for another administrator to
+  /// approve ([takeAdminChange]) and answers it. [by] and [byName] are who
+  /// asks (their account's key and username).
+  ///
+  /// Each change gives or takes administrator control: an administrator
+  /// alone could make accounts to stand for a second person, or remove
+  /// the others and act alone (NIST SP 800-53 Rev 5 AC-5 separation of
+  /// duties, AC-6(5) privileged accounts, AC-2(7) privileged user
+  /// accounts; AWS Multi-party approval teams are "self-protecting":
+  /// changes to the team require team approval; read 2026-12-31).
+  Future<AdminChange> askAdminChange({
+    required AdminChangeKind kind,
+    required String? targetKey,
+    required String targetName,
+    required Map<String, dynamic> detail,
+    required String by,
+    required String byName,
+  }) async {
+    final id = await customInsert(
+      'INSERT INTO admin_change (kind, target_key, target_name, detail, '
+      'requested_by, requested_by_name, requested_at) '
+      "VALUES (?, ?, ?, ?, ?, ?, strftime('%s', 'now'))",
+      variables: [
+        Variable.withString(kind.name),
+        Variable<String>(targetKey),
+        Variable.withString(targetName),
+        Variable.withString(jsonEncode(detail)),
+        Variable.withString(by),
+        Variable.withString(byName),
+      ],
+    );
+    return (await _adminChange(id))!;
+  }
+
+  /// The change [id] while it waits, or null.
+  Future<AdminChange?> _adminChange(int id) async {
+    final row = await customSelect(
+      'SELECT * FROM admin_change WHERE id = ? AND requested_at > ?',
+      variables: [Variable.withInt(id), Variable.withInt(_changeCutoff())],
+    ).getSingleOrNull();
+    return row == null ? null : _adminChangeOf(row);
+  }
+
+  static AdminChange _adminChangeOf(QueryRow r) => AdminChange(
+        id: r.read<int>('id'),
+        kind: AdminChangeKind.values.byName(r.read<String>('kind')),
+        targetKey: r.readNullable<String>('target_key'),
+        targetName: r.read<String>('target_name'),
+        detail: jsonDecode(r.read<String>('detail')) as Map<String, dynamic>,
+        requestedBy: r.read<String>('requested_by'),
+        requestedByName: r.read<String>('requested_by_name'),
+        requestedAt: r.read<DateTime>('requested_at'),
+      );
+
+  /// Every change to the administrators that waits, oldest first. Those
+  /// that ended ([AdminChange.lifetime]) are dropped.
+  Future<List<AdminChange>> adminChanges() async {
+    await customStatement(
+      'DELETE FROM admin_change WHERE requested_at <= ?',
+      [_changeCutoff()],
+    );
+    final rows =
+        await customSelect('SELECT * FROM admin_change ORDER BY id').get();
+    return rows.map(_adminChangeOf).toList();
+  }
+
+  /// Drops the change [id]; says whether it waited.
+  Future<bool> cancelAdminChange(int id) async {
+    final changed = await customUpdate(
+      'DELETE FROM admin_change WHERE id = ? AND requested_at > ?',
+      variables: [Variable.withInt(id), Variable.withInt(_changeCutoff())],
+      updateKind: UpdateKind.delete,
+    );
+    return changed > 0;
+  }
+
+  /// The administrator [by] approves the change [id]: it stops waiting,
+  /// in one transaction with the check, so two approvals make it once, and
+  /// is answered for the approver to make. Nothing changes when none
+  /// waits by that number, or when [by] is not another administrator
+  /// ([_isAnotherAdministrator]: the one who asked may not).
+  ///
+  /// The account the change is about may approve it when it can: that
+  /// is its own consent, and no one acts alone. (An account being made an
+  /// administrator, switched on, or given its password cannot sign in as
+  /// one to approve.)
+  Future<({AdminChangeTake outcome, AdminChange? change})> takeAdminChange(
+    int id, {
+    required String by,
+  }) =>
+      transaction(() async {
+        final change = await _adminChange(id);
+        if (change == null) {
+          return (outcome: AdminChangeTake.none, change: null);
+        }
+        if (!await _isAnotherAdministrator(by, change.requestedBy)) {
+          return (outcome: AdminChangeTake.notAnother, change: change);
+        }
+        await customStatement('DELETE FROM admin_change WHERE id = ?', [id]);
+        return (outcome: AdminChangeTake.taken, change: change);
+      });
+
+  /// Whether administrator accounts and phones a restore brings wait for
+  /// an administrator here ([_holdRestoredAdministrators]): when two or
+  /// more administrators count, as for any change to them, and when one
+  /// does and the restore was not run by an administrator who counts
+  /// ([byAdministrator], read before the merge). Onto a store with no
+  /// administrator who counts, a restore is its first set-up, and what it
+  /// brings stands.
+  Future<bool> _holdsRestoredAdministrators(bool byAdministrator) async {
+    final counted = await countedAdministrators();
+    if (counted >= 2) return true;
+    return counted >= 1 && !byAdministrator;
+  }
+
+  /// Whether [by] ran the restore as an administrator who counts here
+  /// ([_countedAdministratorWhere]), read from the store, not from the
+  /// caller.
+  Future<bool> _isCountedAdministrator(Restorer? by) async {
+    if (by == null || by.accountKey == Restorer.nobody) return false;
+    final row = await customSelect(
+      'SELECT 1 FROM main.users WHERE account_key = ? AND '
+      '$_countedAdministratorWhere',
+      variables: [Variable.withString(by.accountKey)],
+    ).getSingleOrNull();
+    return row != null;
+  }
+
+  /// After a restore's merge: each administrator account the restore
+  /// brought ([usersBefore] did not hold it) is switched off; each phone
+  /// the restore let sync as an administrator ([phonesBefore] did not hold
+  /// it) asks again, so an administrator here approves it
+  /// ([AdminChangeKind.phone] when two count).
+  ///
+  /// When [by], an administrator who counts, ran the restore, switching
+  /// each account on is asked for as them ([askAdminChange]), for another
+  /// to approve. Otherwise nothing is asked: a restore by no account, an
+  /// app or a clinician stands for no administrator, and an ask in their
+  /// name would let any one administrator approve it alone (review
+  /// 2026-12-31: an administrator registered an app with system scopes,
+  /// restored an administrator of their own through it, and approved it).
+  /// An administrator switches the account on as any change to an
+  /// administrator: asked for and approved by another when two count.
+  Future<void> _holdRestoredAdministrators(
+    Restorer? by, {
+    required Set<int> usersBefore,
+    required Set<(String, String)> phonesBefore,
+  }) async {
+    final brought = await customSelect(
+      'SELECT id, account_key, username FROM main.users '
+      "WHERE role = 'admin' AND active = 1",
+    ).get();
+    for (final r in brought) {
+      final id = r.read<int>('id');
+      if (usersBefore.contains(id)) continue;
+      await customStatement('UPDATE main.users SET active = 0 WHERE id = ?', [
+        id,
+      ]);
+      if (by == null) continue;
+      await askAdminChange(
+        kind: AdminChangeKind.active,
+        targetKey: r.read<String>('account_key'),
+        targetName: r.read<String>('username'),
+        detail: const {'active': true, 'restored': true},
+        by: by.accountKey,
+        byName: by.name,
+      );
+    }
+    final phones = await customSelect(
+      'SELECT p.person_id, p.client_id FROM main.person_phones p '
+      'JOIN main.users u ON u.person_id = p.person_id '
+      "WHERE p.status = 'approved' AND u.role = 'admin'",
+    ).get();
+    for (final r in phones) {
+      final key = (r.read<String>('person_id'), r.read<String>('client_id'));
+      if (phonesBefore.contains(key)) continue;
+      await customStatement(
+        "UPDATE main.person_phones SET status = 'waiting', decided = NULL "
+        'WHERE person_id = ? AND client_id = ?',
+        [key.$1, key.$2],
+      );
+    }
   }
 
   /// Records an automatic upload of records to [receiver]: when it was
@@ -4746,3 +5242,10 @@ typedef SyncClash = ({
   String? reviewedBy,
   DateTime? reviewedAt,
 });
+
+/// Undoes [FhirAntDb.guardAdministrators]'s transaction, with its answer.
+class _Undone implements Exception {
+  const _Undone(this.outcome);
+
+  final AdministratorsGuard outcome;
+}

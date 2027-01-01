@@ -203,13 +203,27 @@ void main() {
     await gate.session!.end();
     await gate.signIn(admin, adminPassword);
 
-    final console = await gate.session!.console();
+    var console = await gate.session!.console();
     final off = await console.setActive(
       gate.session!.session!,
       secondId,
       active: false,
     );
-    expect(off.ok, isTrue, reason: '${off.refusal?.message}');
+    // With two administrators, switching one off waits for the other
+    // (Grey 2026-12-31); nothing is taken until it is approved.
+    expect(off.value, AdminStep.waits, reason: '${off.refusal?.message}');
+    expect(gate.locks.lockFileFor(second).existsSync(), isTrue);
+    await gate.session!.end();
+
+    // The administrator it is about approves it, as their consent.
+    await gate.signIn(second, secondPassword);
+    console = await gate.session!.console();
+    final waiting = await console.adminChanges(gate.session!.session!);
+    final approved = await console.approveAdminChange(
+      gate.session!.session!,
+      waiting.value!.single.id,
+    );
+    expect(approved.ok, isTrue, reason: '${approved.refusal?.message}');
     expect(gate.locks.lockFileFor(second).existsSync(), isFalse);
 
     gate = await restart(gate);

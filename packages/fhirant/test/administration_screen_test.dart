@@ -11,6 +11,8 @@ import 'package:fhirant_crypto/fhirant_crypto.dart'
     show certificateDer, generateTlsIdentity;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/fhirant_server.dart';
+import 'package:fhirant_server/src/auth/device_identity.dart';
+import 'package:fhirant_server/src/utils/smart_scopes.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -37,7 +39,6 @@ void main() {
         jwtSecret: 'app-test-secret',
         syncJobs: syncJobs,
         breachedPasswords: null,
-        peerClient: () => AuditForwarder.pinnedClient(peerPin),
       );
 
   /// Real work (the store, Argon2) runs outside the test's fake clock; this
@@ -330,6 +331,69 @@ void main() {
     await finish(tester);
   });
 
+  // Grey 2026-12-31: with two administrators, making another is asked for
+  // by one and approved by the other.
+  testWidgets(
+      'with two administrators, making a clinician an administrator waits '
+      'under "Waiting for another administrator"; the one who asked sees no '
+      'Approve; the other approves it', (tester) async {
+    const secondName = 'admin-two';
+    const secondPassword = 'Second-own-pass-7q';
+    await fromStore(tester, () async {
+      final salt = PasswordHasher.generateSalt();
+      await db.createUser(
+        username: secondName,
+        passwordHash: await PasswordHasher.hashPassword(secondPassword, salt),
+        salt: salt,
+        role: 'admin',
+        scopes: jsonEncode(SmartScopeEnforcer.defaultScopesForRole('admin')),
+      );
+      await db.createUser(
+        username: 'nurse-d',
+        passwordHash: 'x',
+        salt: 'y',
+      );
+    });
+    await pumpScreen(tester);
+    await signIn(tester, adminName, adminPassword);
+    await until(tester, find.byKey(const Key('account-nurse-d')));
+    await tester.tap(find.byKey(const Key('account-nurse-d')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('action-role')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('role-admin')));
+    await until(tester, find.textContaining('Another administrator approves'));
+    await until(tester, find.text('Waiting for another administrator'));
+    expect(find.text('Make nurse-d an administrator'), findsOneWidget);
+    expect(
+      (await fromStore(tester, () => db.getUserByUsername('nurse-d')))!.role,
+      'clinician',
+    );
+    await tester.tap(find.text('Make nurse-d an administrator'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('You asked for this'), findsOneWidget);
+    expect(find.byKey(const Key('admin-change-approve')), findsNothing);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    await finish(tester);
+
+    await pumpScreen(tester);
+    await signIn(tester, secondName, secondPassword);
+    await until(tester, find.text('Make nurse-d an administrator'));
+    await tester.tap(find.text('Make nurse-d an administrator'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('$adminName asked for this'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('admin-change-approve')));
+    await until(tester, find.text('Approved: done.'));
+    expect(
+      (await fromStore(tester, () => db.getUserByUsername('nurse-d')))!.role,
+      'admin',
+    );
+    await until(tester, find.textContaining('Administrator'));
+    expect(find.text('Waiting for another administrator'), findsNothing);
+    await finish(tester);
+  });
+
   testWidgets('the last administrator cannot switch itself off',
       (tester) async {
     await pumpScreen(tester);
@@ -347,10 +411,8 @@ void main() {
   });
 
   testWidgets(
-      'sync with another fhirant server, signed in there with an account '
-      'of its own', (tester) async {
-    const peerName = 'peer-admin';
-    const peerPassword = 'Peer-own-pass-7q';
+      'Sync now syncs with the receiving server stored here, signed in '
+      'there as this server; no address is typed', (tester) async {
     // The test binding answers every HTTP request with 400 and sends
     // nothing; the other server here is real, on the loopback address.
     final mocked = HttpOverrides.current;
@@ -364,10 +426,16 @@ void main() {
     );
     final socket = (await tester.runAsync(() async {
       await peerDb.initialize();
-      await AdminProvisioning.createInitialAdmin(
-        peerDb,
-        peerName,
-        peerPassword,
+      // The other server keeps this one's records: its administrator
+      // registered it so.
+      final identity = await DeviceIdentity.load(db);
+      await peerDb.putOAuthClient(
+        identity.clientId,
+        name: 'The ground server',
+        redirectUris: const [],
+        jwks: jsonEncode(identity.publicJwks),
+        systemScopes: const [auditForwardScope, deviceRecordsScope],
+        device: true,
       );
       await peerDb.saveResource(
         fhir.Patient.fromJson({'resourceType': 'Patient', 'id': 'there'}),
@@ -397,7 +465,7 @@ void main() {
       );
     }))!;
     final peerUrl = 'https://127.0.0.1:${socket.port}';
-    final plainUrl = 'http://127.0.0.1:${socket.port}';
+    peer.baseUrl = peerUrl;
     addTearDown(() async {
       await socket.close(force: true);
       await peer.stop();
@@ -410,59 +478,38 @@ void main() {
     await openTab(tester, 'tab-sync');
     await until(tester, find.byKey(const Key('sync-none')));
     await tester.pumpAndSettle();
-    // No cloud server set on the Access log tab: no automatic upload.
+    // No cloud server set on the Access log tab: no automatic upload, and
+    // nothing to sync with. There is no address to type here.
     expect(find.byKey(const Key('upload-off')), findsOneWidget);
-
-    // A wrong password there is that server's answer; this sign-in stays.
-    await tester.tap(find.byKey(const Key('new-sync')));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byKey(const Key('sync-address')),
-      'https://peer.example',
-    );
-    await tester.pump();
-    expect(find.byKey(const Key('sync-unencrypted')), findsNothing);
-    // Plain http: said, and refused before any sign-in is sent.
-    await tester.enterText(find.byKey(const Key('sync-address')), plainUrl);
-    await tester.pump();
-    expect(find.byKey(const Key('sync-unencrypted')), findsOneWidget);
-    await tester.enterText(find.byKey(const Key('sync-username')), peerName);
-    await tester.enterText(
-      find.byKey(const Key('sync-password')),
-      peerPassword,
-    );
-    await tester.tap(find.byKey(const Key('sync-ok')));
-    await until(tester, find.textContaining('plain http'));
-    expect(find.byKey(const Key('tab-sync')), findsOneWidget);
     expect(
-      await fromStore(
-        tester,
-        () async => (await peerDb.getUserByUsername(peerName))!.lastLogin,
-      ),
+      tester
+          .widget<FloatingActionButton>(find.byKey(const Key('new-sync')))
+          .onPressed,
       isNull,
-      reason: 'nothing was sent to the other server',
     );
+    expect(find.byKey(const Key('sync-address')), findsNothing);
 
-    await tester.tap(find.byKey(const Key('new-sync')));
+    // Set on the Access log tab; the Sync tab then syncs with it.
+    await openTab(tester, 'tab-access-log');
+    await until(tester, find.byKey(const Key('access-log-client-id')));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const Key('sync-address')), peerUrl);
-    await tester.pump();
-    expect(find.byKey(const Key('sync-unencrypted')), findsNothing);
-    await tester.enterText(find.byKey(const Key('sync-username')), peerName);
-    await tester.enterText(find.byKey(const Key('sync-password')), 'wrong');
-    await tester.tap(find.byKey(const Key('sync-ok')));
-    await until(tester, find.textContaining('The other server: '));
-    expect(find.byKey(const Key('tab-sync')), findsOneWidget);
-
-    await tester.tap(find.byKey(const Key('new-sync')));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const Key('sync-address')), peerUrl);
-    await tester.enterText(find.byKey(const Key('sync-username')), peerName);
     await tester.enterText(
-      find.byKey(const Key('sync-password')),
-      peerPassword,
+      find.byKey(const Key('access-log-receiver')),
+      peerUrl,
     );
-    await tester.tap(find.byKey(const Key('sync-ok')));
+    await tester.enterText(
+      find.byKey(const Key('access-log-certificate')),
+      peerPin,
+    );
+    await tester.tap(find.byKey(const Key('access-log-save')));
+    await until(tester, find.byKey(const Key('access-log-waiting')));
+    await openTab(tester, 'tab-sync');
+    await until(tester, find.textContaining('records go to $peerUrl'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('new-sync')));
+    await tester.pump();
+    expect(find.byKey(const Key('sync-address')), findsNothing);
     await until(tester, find.byKey(const Key('sync-done')));
     expect(
       find.text('1 written to the other server, 1 written here.'),
@@ -748,6 +795,77 @@ void main() {
     );
     expect(state!.receiver, 'https://main-server.example:8443');
     expect(state.receiverCertificate, 'ab:' * 31 + 'ab');
+    await finish(tester);
+  });
+
+  // Grey 2026-12-30: the receiving server is stored once; a change is one
+  // administrator's ask and another's approval.
+  testWidgets(
+      'once a receiving server is set, Save asks for the change and '
+      'changes nothing; the one who asked cannot approve it; another '
+      'administrator does', (tester) async {
+    const first = 'https://cloud.example.org';
+    const next = 'https://other.example.org';
+    const secondName = 'admin-two';
+    const secondPassword = 'Second-own-pass-7q';
+    await fromStore(tester, () async {
+      await db.setAuditForwardingReceiver(first);
+      // A second administrator, with a password of their own.
+      final salt = PasswordHasher.generateSalt();
+      await db.createUser(
+        username: secondName,
+        passwordHash: await PasswordHasher.hashPassword(secondPassword, salt),
+        salt: salt,
+        role: 'admin',
+        scopes: jsonEncode(SmartScopeEnforcer.defaultScopesForRole('admin')),
+      );
+    });
+    await pumpScreen(tester);
+    await signIn(tester, adminName, adminPassword);
+    await until(tester, find.byKey(const Key('tab-access-log')));
+    await openTab(tester, 'tab-access-log');
+    await until(tester, find.byKey(const Key('access-log-change-rule')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('access-log-pending')), findsNothing);
+
+    await tester.enterText(find.byKey(const Key('access-log-receiver')), next);
+    await tester.tap(find.byKey(const Key('access-log-save')));
+    await until(tester, find.byKey(const Key('access-log-pending')));
+    expect(
+      find.textContaining('$adminName asked to change the main server to '
+          '$next'),
+      findsOneWidget,
+    );
+    expect(
+      (await fromStore(tester, () => db.auditForwarding()))!.receiver,
+      first,
+    );
+
+    // The one who asked presses Approve: refused, nothing changed.
+    await tester.ensureVisible(find.byKey(const Key('access-log-approve')));
+    await tester.tap(find.byKey(const Key('access-log-approve')));
+    await until(tester, find.textContaining('not the one who asked'));
+    expect(
+      (await fromStore(tester, () => db.auditForwarding()))!.receiver,
+      first,
+    );
+    await finish(tester);
+
+    // The other administrator signs in and approves what is shown.
+    await pumpScreen(tester);
+    await signIn(tester, secondName, secondPassword);
+    await until(tester, find.byKey(const Key('tab-access-log')));
+    await openTab(tester, 'tab-access-log');
+    await until(tester, find.byKey(const Key('access-log-pending')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('access-log-approve')));
+    await tester.tap(find.byKey(const Key('access-log-approve')));
+    await until(tester, find.byKey(const Key('access-log-change-rule')));
+    expect(find.byKey(const Key('access-log-pending')), findsNothing);
+    expect(
+      (await fromStore(tester, () => db.auditForwarding()))!.receiver,
+      next,
+    );
     await finish(tester);
   });
 

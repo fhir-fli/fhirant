@@ -6,11 +6,8 @@ import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/account_rules.dart' as rules;
 import 'package:fhirant_server/src/auth/password_watch.dart';
 import 'package:fhirant_server/src/fhirant_server.dart';
-import 'package:fhirant_server/src/handlers/sync_handler.dart'
-    show syncPeerKey, syncPeerProblem;
 import 'package:fhirant_server/src/sync/sync_job.dart';
 import 'package:fhirant_server/src/utils/breached_passwords.dart';
-import 'package:http/http.dart' as http;
 import 'package:shelf/shelf.dart';
 
 /// The account work an administrator does on the phone itself, through the
@@ -38,10 +35,9 @@ class DeviceConsole {
   /// the disk there, and on a path that does not exist it cannot measure
   /// and lets every write through. [syncJobs] is the app's one record of
   /// the running sync, shared by every console it opens, so a sync started
-  /// here outlives this console's session. [peerClient] makes the requests
-  /// to a peer server's sign-in. [running] answers the server this process
-  /// runs, or null; it is asked at every request, so a server started or
-  /// stopped during a session is followed. The app passes the same
+  /// here outlives this console's session. [running] answers the server
+  /// this process runs, or null; it is asked at every request, so a server
+  /// started or stopped during a session is followed. The app passes the same
   /// [syncJobs] and [passwordWatch] to that server.
   DeviceConsole(
     FhirAntDb db, {
@@ -49,11 +45,9 @@ class DeviceConsole {
     String? exportDir,
     SyncJobs? syncJobs,
     BreachedPasswordLookup? breachedPasswords = hibpBreachLookup,
-    http.Client Function()? peerClient,
     FhirAntServer? Function()? running,
     PasswordWatch? passwordWatch,
-  })  : _peerClient = peerClient ?? http.Client.new,
-        _running = running,
+  })  : _running = running,
         _server = FhirAntServer(
           db,
           jwtSecret: jwtSecret,
@@ -61,13 +55,11 @@ class DeviceConsole {
           syncJobs: syncJobs,
           breachedPasswords: breachedPasswords,
           passwordWatch: passwordWatch,
-          syncPeerClient: peerClient,
         ) {
     _handler = _server.createHandler(_server.createRouter());
   }
 
   final FhirAntServer _server;
-  final http.Client Function() _peerClient;
   final FhirAntServer? Function()? _running;
   late final Handler _handler;
 
@@ -184,15 +176,17 @@ class DeviceConsole {
 
   /// Lets the phone [clientId] sync as [personId]; the first approval
   /// makes the person's account, with [role]
-  /// (`POST /admin/phone-people/approve`).
-  Future<ConsoleResult<void>> approvePhonePerson(
+  /// (`POST /admin/phone-people/approve`). [AdminStep.waits] when it lets
+  /// a phone sync as an administrator while two or more count: another
+  /// administrator approves it ([adminChanges]).
+  Future<ConsoleResult<AdminStep>> approvePhonePerson(
     DeviceSession session,
     String personId,
     String clientId, {
     required String role,
     bool canAddPeople = false,
   }) =>
-      _done(
+      _step(
         send(
           'POST',
           '/admin/phone-people/approve',
@@ -277,12 +271,14 @@ class DeviceConsole {
       );
 
   /// Approves the password the owner sent, with the code they were shown.
-  Future<ConsoleResult<void>> approve(
+  /// [AdminStep.waits] for an administrator's, while two or more
+  /// administrators count.
+  Future<ConsoleResult<AdminStep>> approve(
     DeviceSession session,
     int userId,
     String code,
   ) =>
-      _done(
+      _step(
         send(
           'POST',
           '/admin/users/$userId/approve',
@@ -292,17 +288,21 @@ class DeviceConsole {
       );
 
   /// Resets an account's password: it waits for its owner again.
-  Future<ConsoleResult<void>> reset(DeviceSession session, int userId) => _done(
+  /// [AdminStep.waits] for an administrator's, while two or more
+  /// administrators count.
+  Future<ConsoleResult<AdminStep>> reset(DeviceSession session, int userId) =>
+      _step(
         send('POST', '/admin/users/$userId/password', token: session.token),
       );
 
-  /// Switches an account on or off.
-  Future<ConsoleResult<void>> setActive(
+  /// Switches an account on or off. [AdminStep.waits] for an
+  /// administrator's, while two or more administrators count.
+  Future<ConsoleResult<AdminStep>> setActive(
     DeviceSession session,
     int userId, {
     required bool active,
   }) =>
-      _done(
+      _step(
         send(
           'POST',
           '/admin/users/$userId/${active ? 'activate' : 'deactivate'}',
@@ -310,13 +310,15 @@ class DeviceConsole {
         ),
       );
 
-  /// Changes an account's role.
-  Future<ConsoleResult<void>> setRole(
+  /// Changes an account's role. [AdminStep.waits] when it makes an
+  /// account an administrator or an administrator not one, while two or
+  /// more administrators count.
+  Future<ConsoleResult<AdminStep>> setRole(
     DeviceSession session,
     int userId,
     String role,
   ) =>
-      _done(
+      _step(
         send(
           'PUT',
           '/admin/users/$userId/role',
@@ -498,6 +500,42 @@ class DeviceConsole {
           'receiver_certificate': certificate,
       },
     );
+    if (r.status != 200 && r.status != 202) return ConsoleResult.failed(r);
+    return ConsoleResult.ok(AuditForwardingState.fromJson(r.json));
+  }
+
+  /// Approves the change of the receiving server that waits, as this
+  /// administrator saw it in [AuditForwardingState.pendingChange]
+  /// (`POST /admin/audit-forwarding/change/approve`): another
+  /// administrator than the one who asked.
+  Future<ConsoleResult<AuditForwardingState>> approveReceiverChange(
+    DeviceSession session,
+    PendingReceiverChange change,
+  ) async {
+    final r = await send(
+      'POST',
+      '/admin/audit-forwarding/change/approve',
+      token: session.token,
+      body: {
+        'receiver': change.receiver,
+        if (change.receiverCertificate != null)
+          'receiver_certificate': change.receiverCertificate,
+      },
+    );
+    if (r.status != 200) return ConsoleResult.failed(r);
+    return ConsoleResult.ok(AuditForwardingState.fromJson(r.json));
+  }
+
+  /// Drops the change of the receiving server that waits
+  /// (`DELETE /admin/audit-forwarding/change`).
+  Future<ConsoleResult<AuditForwardingState>> cancelReceiverChange(
+    DeviceSession session,
+  ) async {
+    final r = await send(
+      'DELETE',
+      '/admin/audit-forwarding/change',
+      token: session.token,
+    );
     if (r.status != 200) return ConsoleResult.failed(r);
     return ConsoleResult.ok(AuditForwardingState.fromJson(r.json));
   }
@@ -562,64 +600,13 @@ class DeviceConsole {
     );
   }
 
-  /// Starts a sync with the server above this one, at [peer] (`POST
-  /// /$sync`): what was saved here goes up, [peer] settles any clash, and
-  /// its current records come down.
-  ///
-  /// With [username] and [password], signs in at the peer first, with its
-  /// own `/auth/login` (a fhirant server: its lockout and audit apply
-  /// there), and uses that sign-in's token for the run; the peer session
-  /// is signed out when the sync ends, or at once when the sync is not
-  /// started. With [token] instead, that token is the run's (a server that
-  /// is not fhirant). With neither, the peer is asked with no token. The
-  /// token is held for the run only, as the route holds it.
-  ///
-  /// A refusal from the peer is marked [ConsoleReply.fromPeer]: its 401 is
-  /// the peer's sign-in, not this one's.
-  Future<ConsoleResult<void>> startSync(
-    DeviceSession session,
-    String peer, {
-    String? username,
-    String? password,
-    String? token,
-  }) async {
-    final problem = syncPeerProblem(peer);
-    if (problem != null) {
-      return ConsoleResult.failed(
-        ConsoleReply(400, {'error': problem.message}, ''),
-      );
-    }
-    final base = Uri.parse(syncPeerKey(Uri.parse(peer.trim())));
-    var runToken = token;
-    String? peerRefresh;
-    if (username != null) {
-      final signIn = await _peerSignIn(base, username, password ?? '');
-      if (!signIn.ok) return ConsoleResult.failed(signIn.refusal!);
-      runToken = signIn.value!.token;
-      peerRefresh = signIn.value!.refreshToken;
-    }
-    final r = await send(
-      'POST',
-      r'/$sync',
-      token: session.token,
-      body: {
-        'resourceType': 'Parameters',
-        'parameter': [
-          {'name': 'peer', 'valueUrl': '$base'},
-          if (runToken != null) {'name': 'token', 'valueString': runToken},
-        ],
-      },
-    );
-    final job = _target.$1.syncJobs.current;
-    if (r.status != 202 || job == null) {
-      if (username != null) await _peerSignOut(base, runToken!, peerRefresh);
-      return ConsoleResult.failed(r);
-    }
-    if (username != null) {
-      unawaited(
-        job.done.then((_) => _peerSignOut(base, runToken!, peerRefresh)),
-      );
-    }
+  /// Starts a sync now with the server above this one, the receiving
+  /// server stored here (`POST /$sync`): what was saved here goes up, that
+  /// server settles any clash, and its current records come down. This
+  /// server signs in there as itself, as its automatic upload does.
+  Future<ConsoleResult<void>> startSync(DeviceSession session) async {
+    final r = await send('POST', r'/$sync', token: session.token);
+    if (r.status != 202) return ConsoleResult.failed(r);
     return const ConsoleResult.ok(null);
   }
 
@@ -641,82 +628,6 @@ class DeviceConsole {
     return ConsoleResult.failed(r);
   }
 
-  Future<ConsoleResult<DeviceSession>> _peerSignIn(
-    Uri base,
-    String username,
-    String password,
-  ) async {
-    final client = _peerClient();
-    try {
-      final response = await client
-          .post(
-            base.replace(path: '${base.path}/auth/login'),
-            headers: {'content-type': 'application/json'},
-            body: jsonEncode({'username': username, 'password': password}),
-          )
-          .timeout(const Duration(seconds: 30));
-      Object? json;
-      try {
-        json = jsonDecode(response.body);
-      } on FormatException {
-        json = null;
-      }
-      final map = json is Map<String, dynamic> ? json : <String, dynamic>{};
-      final token = map['token'];
-      if (response.statusCode != 200 || token is! String) {
-        return ConsoleResult.failed(
-          ConsoleReply(
-            response.statusCode,
-            map,
-            response.body,
-            fromPeer: true,
-          ),
-        );
-      }
-      return ConsoleResult.ok(
-        DeviceSession(
-          username: username,
-          role: map['role'] as String? ?? '',
-          token: token,
-          refreshToken: map['refresh_token'] as String?,
-        ),
-      );
-    } on Object catch (e) {
-      return ConsoleResult.failed(
-        ConsoleReply(
-          0,
-          {'error': 'Could not reach $base: $e'},
-          '',
-          fromPeer: true,
-        ),
-      );
-    } finally {
-      client.close();
-    }
-  }
-
-  /// Ends the peer session a sync signed in for. Best effort: a peer that
-  /// cannot be reached keeps the session until its tokens expire.
-  Future<void> _peerSignOut(Uri base, String token, String? refresh) async {
-    final client = _peerClient();
-    try {
-      await client
-          .post(
-            base.replace(path: '${base.path}/auth/logout'),
-            headers: {
-              'authorization': 'Bearer $token',
-              'content-type': 'application/json',
-            },
-            body: jsonEncode({if (refresh != null) 'refresh_token': refresh}),
-          )
-          .timeout(const Duration(seconds: 30));
-    } on Object {
-      // Nothing more to do: the tokens expire on their own.
-    } finally {
-      client.close();
-    }
-  }
-
   /// Writes what the calls queued for the audit trail.
   Future<void> close() async {
     await _server.auditQueue.drain();
@@ -729,6 +640,142 @@ class DeviceConsole {
         ? const ConsoleResult.ok(null)
         : ConsoleResult.failed(r);
   }
+
+  /// As [_done], telling a change made from one kept for another
+  /// administrator (202).
+  static Future<ConsoleResult<AdminStep>> _step(
+    Future<ConsoleReply> reply,
+  ) async {
+    final r = await reply;
+    if (r.status == 202) return const ConsoleResult.ok(AdminStep.waits);
+    return r.status >= 200 && r.status < 300
+        ? const ConsoleResult.ok(AdminStep.done)
+        : ConsoleResult.failed(r);
+  }
+
+  /// The changes to the administrators that wait for another
+  /// administrator's approval (`GET /admin/changes`).
+  Future<ConsoleResult<List<PendingAdminChange>>> adminChanges(
+    DeviceSession session,
+  ) async {
+    final r = await send('GET', '/admin/changes', token: session.token);
+    if (r.status != 200) return ConsoleResult.failed(r);
+    return ConsoleResult.ok(
+      (r.json['changes'] as List? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(PendingAdminChange.fromJson)
+          .toList(),
+    );
+  }
+
+  /// Approves the change [id], which another administrator asked for: it
+  /// is made now (`POST /admin/changes/<id>/approve`).
+  Future<ConsoleResult<void>> approveAdminChange(
+    DeviceSession session,
+    int id,
+  ) =>
+      _done(
+        send(
+          'POST',
+          '/admin/changes/$id/approve',
+          token: session.token,
+          body: const <String, dynamic>{},
+        ),
+      );
+
+  /// Drops the change [id] (`DELETE /admin/changes/<id>`).
+  Future<ConsoleResult<void>> cancelAdminChange(
+    DeviceSession session,
+    int id,
+  ) =>
+      _done(send('DELETE', '/admin/changes/$id', token: session.token));
+}
+
+/// Whether an action was made, or kept for another administrator to
+/// approve ([DeviceConsole.adminChanges]).
+enum AdminStep { done, waits }
+
+/// A change to the administrators that waits for another administrator's
+/// approval (`GET /admin/changes`).
+class PendingAdminChange {
+  const PendingAdminChange({
+    required this.id,
+    required this.kind,
+    required this.target,
+    required this.detail,
+    required this.requestedBy,
+    this.requestedAt,
+    this.endsAt,
+  });
+
+  factory PendingAdminChange.fromJson(Map<String, dynamic> j) =>
+      PendingAdminChange(
+        id: j['id'] as int,
+        kind: j['kind'] as String,
+        target: j['target'] as String? ?? '',
+        detail: j['detail'] is Map<String, dynamic>
+            ? j['detail'] as Map<String, dynamic>
+            : const {},
+        requestedBy: j['requested_by'] as String? ?? '',
+        requestedAt: DateTime.tryParse(j['requested_at'] as String? ?? ''),
+        endsAt: DateTime.tryParse(j['ends_at'] as String? ?? ''),
+      );
+
+  final int id;
+
+  /// `role`, `active`, `reset`, `claim` or `phone`.
+  final String kind;
+
+  /// The account's username, or the phone's person.
+  final String target;
+
+  /// What it does: `role`; `active`; for a phone, `role` of a new account.
+  final Map<String, dynamic> detail;
+
+  /// The username of the administrator who asked, when, and when the ask
+  /// ends unapproved.
+  final String requestedBy;
+  final DateTime? requestedAt;
+  final DateTime? endsAt;
+
+  /// What it does, in a line.
+  String get describe => switch (kind) {
+        'role' => detail['role'] == 'admin'
+            ? 'Make $target an administrator${_phones(detail['phones'])}'
+            : 'Make $target ${_roleWord(detail['role'])}, not an '
+                'administrator',
+        'active' => detail['active'] == true
+            ? detail['restored'] == true
+                ? 'Switch on $target, an administrator a restore brought'
+                : 'Switch on $target, an administrator'
+            : 'Switch off $target, an administrator',
+        'reset' => 'Reset the password of $target, an administrator',
+        'claim' => 'Approve the password $target sent, an administrator',
+        'phone' => 'Let a phone sync as $target, an administrator',
+        'refusePhone' => 'Refuse the only phone $target, an administrator, '
+            'signs in by',
+        'removePhone' => 'Remove the only phone $target, an administrator, '
+            'signs in by',
+        'changeClient' => 'Change the only phone $target, an administrator, '
+            'signs in by: a new key, or no longer a phone',
+        _ => '$kind: $target',
+      };
+
+  /// ", who signs in by the phones …", or nothing for none.
+  static String _phones(Object? phones) {
+    if (phones is! List || phones.isEmpty) return '';
+    return ', who signs in by the phones ${[
+      for (final p in phones.whereType<Map<String, dynamic>>())
+        '${p['name']} (${p['client_id']})',
+    ].join(', ')}';
+  }
+
+  static String _roleWord(Object? role) => switch (role) {
+        'clinician' => 'a clinician',
+        'registration' => 'registration',
+        'readonly' => 'read only',
+        _ => '$role',
+      };
 }
 
 /// The connection of an on-device request: loopback, no port.
@@ -1001,6 +1048,34 @@ class RegisteredApp {
 
 /// `GET /admin/audit-forwarding`: this phone's identity as an app of a
 /// receiving server, where its access log goes, and how far it has got.
+/// A change of the receiving server that waits for another
+/// administrator's approval (`pending_change` of
+/// `GET /admin/audit-forwarding`).
+class PendingReceiverChange {
+  const PendingReceiverChange({
+    required this.receiver,
+    required this.requestedBy,
+    this.receiverCertificate,
+    this.requestedAt,
+  });
+
+  factory PendingReceiverChange.fromJson(Map<String, dynamic> j) =>
+      PendingReceiverChange(
+        receiver: j['receiver'] as String?,
+        receiverCertificate: j['receiver_certificate'] as String?,
+        requestedBy: j['requested_by'] as String? ?? '',
+        requestedAt: DateTime.tryParse(j['requested_at'] as String? ?? ''),
+      );
+
+  /// The receiving server asked for; null to send nowhere.
+  final String? receiver;
+  final String? receiverCertificate;
+
+  /// The username of the administrator who asked, and when.
+  final String requestedBy;
+  final DateTime? requestedAt;
+}
+
 class AuditForwardingState {
   const AuditForwardingState({
     required this.clientId,
@@ -1008,6 +1083,7 @@ class AuditForwardingState {
     required this.systemScopes,
     this.receiver,
     this.receiverCertificate,
+    this.pendingChange,
     this.waiting,
     this.lastAttempt,
     this.lastSuccess,
@@ -1025,6 +1101,11 @@ class AuditForwardingState {
         systemScopes: (j['system_scopes'] as List).cast<String>(),
         receiver: j['receiver'] as String?,
         receiverCertificate: j['receiver_certificate'] as String?,
+        pendingChange: j['pending_change'] is Map<String, dynamic>
+            ? PendingReceiverChange.fromJson(
+                j['pending_change'] as Map<String, dynamic>,
+              )
+            : null,
         waiting: j['waiting'] as int?,
         lastAttempt: DateTime.tryParse(j['last_attempt'] as String? ?? ''),
         lastSuccess: DateTime.tryParse(j['last_success'] as String? ?? ''),
@@ -1064,6 +1145,10 @@ class AuditForwardingState {
   /// The SHA-256 fingerprint pinned for the receiving server's
   /// certificate, or null.
   final String? receiverCertificate;
+
+  /// A change of the receiving server that waits for another
+  /// administrator's approval, or null.
+  final PendingReceiverChange? pendingChange;
 
   /// Records not yet sent.
   final int? waiting;

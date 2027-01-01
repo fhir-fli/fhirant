@@ -16,7 +16,7 @@ import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/account_rules.dart';
 import 'package:fhirant_server/src/auth/owner_claim.dart';
 import 'package:fhirant_server/src/handlers/account_handler.dart'
-    show requireAdmin;
+    show askAdminChange, lastAdministratorAnswer, requireAdmin;
 import 'package:fhirant_server/src/live/live_updates.dart';
 import 'package:shelf/shelf.dart';
 
@@ -71,6 +71,11 @@ Future<Object> _ask(Request request) async {
 
 /// `POST /admin/phone-people/approve`. The phone, when it listens as
 /// itself, is told something changed ([LiveUpdates.nudge]).
+///
+/// A phone let sync as an administrator — a person whose account here is
+/// one, or is made one by this approval — signs in as that administrator.
+/// While two or more administrators count, that approval is kept for
+/// another to approve (202; account_handler.dart, askAdminChange).
 Future<Response> approvePhonePersonHandler(
   Request request,
   FhirAntDb db, {
@@ -93,8 +98,55 @@ Future<Response> approvePhonePersonHandler(
   if (canAddPeople is! bool) {
     return _json(400, {'error': 'can_add_people must be true or false'});
   }
-  if (await db.personPhone(person, client) == null) {
+  final asked = await db.personPhone(person, client);
+  if (asked == null) {
     return _json(404, {'error': 'No phone asked for this person'});
+  }
+  final existing = await db.getUserByPersonId(person);
+  final password = await unusablePassword();
+  Future<User> write() => db.approvePersonPhone(
+        person,
+        client,
+        passwordHash: password.hash,
+        salt: password.salt,
+        role: role,
+        canAddPeople: canAddPeople,
+      );
+  final User? account;
+  if ((existing?.role ?? role) == 'admin') {
+    account = await db.unlessTwoAdministrators(write);
+    if (account == null) {
+      return askAdminChange(
+        request,
+        db,
+        kind: AdminChangeKind.phone,
+        target: existing,
+        targetName: asked.name,
+        detail: {
+          'person_id': person,
+          'client_id': client,
+          'role': role,
+          'can_add_people': canAddPeople,
+        },
+      );
+    }
+  } else {
+    account = await write();
+  }
+  return phoneApproved(db, person, client, account, live: live);
+}
+
+/// Lets the phone sync as the person, as asked for in [detail] and
+/// approved (admin_change_handler.dart): 404 when the phone's ask is gone.
+Future<Response> applyPhoneApproval(
+  FhirAntDb db,
+  Map<String, dynamic> detail, {
+  LiveUpdates? live,
+}) async {
+  final person = detail['person_id'] as String;
+  final client = detail['client_id'] as String;
+  if (await db.personPhone(person, client) == null) {
+    return _json(404, {'error': 'No phone asks for this person now'});
   }
   final password = await unusablePassword();
   final account = await db.approvePersonPhone(
@@ -102,9 +154,21 @@ Future<Response> approvePhonePersonHandler(
     client,
     passwordHash: password.hash,
     salt: password.salt,
-    role: role,
-    canAddPeople: canAddPeople,
+    role: detail['role'] as String,
+    canAddPeople: detail['can_add_people'] as bool,
   );
+  return phoneApproved(db, person, client, account, live: live);
+}
+
+/// What follows letting [client] sync as [person]: the phone is told,
+/// and the answer.
+Future<Response> phoneApproved(
+  FhirAntDb db,
+  String person,
+  String client,
+  User account, {
+  LiveUpdates? live,
+}) async {
   await live?.nudge(LiveUpdates.phonePeopleTopicUrl, client);
   return _json(200, {
     'person_id': person,
@@ -132,7 +196,59 @@ Future<Response> refusePhonePersonHandler(
   if (await db.personPhone(person, client) == null) {
     return _json(404, {'error': 'No phone asked for this person'});
   }
-  await db.refusePersonPhone(person, client);
+  // Refusing the only phone an administrator signs in by takes them out
+  // of the count (review 2026-12-31: one administrator refused the
+  // other's phone and then acted alone): asked for when two or more
+  // count, refused when none would be left.
+  final guard = await db.guardAdministrators(
+    () => db.refusePersonPhone(person, client),
+    mayAsk: true,
+  );
+  switch (guard.outcome) {
+    case AdministratorsGuard.asks:
+      return askAdminChange(
+        request,
+        db,
+        kind: AdminChangeKind.refusePhone,
+        target: await db.getUserByAccountKey(guard.lost.first.$1),
+        targetName: guard.lost.map((a) => a.$2).join(', '),
+        detail: {'person_id': person, 'client_id': client},
+      );
+    case AdministratorsGuard.lastAdministrator:
+      return lastAdministratorAnswer;
+    case AdministratorsGuard.made:
+      return phoneRefused(person, client, live: live);
+  }
+}
+
+/// Refuses the phone of an approved [AdminChangeKind.refusePhone]:
+/// refused when none would be left who counts, 404 when the ask is gone.
+Future<Response> applyPhoneRefusal(
+  FhirAntDb db,
+  Map<String, dynamic> detail, {
+  LiveUpdates? live,
+}) async {
+  final person = detail['person_id'] as String;
+  final client = detail['client_id'] as String;
+  if (await db.personPhone(person, client) == null) {
+    return _json(404, {'error': 'No phone asked for this person'});
+  }
+  final guard = await db.guardAdministrators(
+    () => db.refusePersonPhone(person, client),
+    mayAsk: false,
+  );
+  if (guard.outcome == AdministratorsGuard.lastAdministrator) {
+    return lastAdministratorAnswer;
+  }
+  return phoneRefused(person, client, live: live);
+}
+
+/// What follows a refusal: the phone is told, and the answer.
+Future<Response> phoneRefused(
+  String person,
+  String client, {
+  LiveUpdates? live,
+}) async {
   await live?.nudge(LiveUpdates.phonePeopleTopicUrl, client);
   return _json(200, {'person_id': person, 'client_id': client});
 }

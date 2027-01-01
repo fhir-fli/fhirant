@@ -3,7 +3,13 @@ import 'dart:async';
 import 'package:fhirant/src/screens/administration_screen.dart';
 import 'package:fhirant/src/state/admin_session.dart';
 import 'package:fhirant_server/fhirant_server.dart'
-    show Account, ConsoleResult, DeviceConsole, PhonePersonAsk;
+    show
+        Account,
+        AdminStep,
+        ConsoleResult,
+        DeviceConsole,
+        PendingAdminChange,
+        PhonePersonAsk;
 import 'package:material_ui/material_ui.dart';
 
 /// Every account, and what an administrator does with one: create it,
@@ -16,6 +22,12 @@ import 'package:material_ui/material_ui.dart';
 /// Above them, the people phones ask to sync as, waiting for an
 /// administrator to approve or refuse them (Grey 2026-12-16: a person is
 /// made on the phone; the first approval makes their account here).
+///
+/// Above those, the changes to the administrators that wait for a second
+/// administrator (Grey 2026-12-31): with two or more administrators, making
+/// or removing one, switching one off or on, resetting one's password,
+/// approving one's password, or letting a phone sync as one is asked here
+/// by one and approved by another.
 class AccountsView extends StatefulWidget {
   const AccountsView({required this.session, super.key});
   final AdminSession session;
@@ -27,6 +39,7 @@ class AccountsView extends StatefulWidget {
 class _AccountsViewState extends State<AccountsView> {
   List<Account>? _accounts;
   List<PhonePersonAsk> _waiting = const [];
+  List<PendingAdminChange> _changes = const [];
   String? _error;
 
   @override
@@ -41,6 +54,7 @@ class _AccountsViewState extends State<AccountsView> {
     final console = await widget.session.console();
     final result = await console.accounts(session);
     final asks = await console.phonePeople(session);
+    final changes = await console.adminChanges(session);
     if (!mounted) return;
     if (result.ok) {
       final list = result.value!
@@ -52,6 +66,7 @@ class _AccountsViewState extends State<AccountsView> {
           for (final a in asks.value ?? const <PhonePersonAsk>[])
             if (a.status != 'approved') a,
         ];
+        _changes = changes.value ?? const [];
         _error = null;
       });
     } else if (result.refusal!.status == 401) {
@@ -61,9 +76,10 @@ class _AccountsViewState extends State<AccountsView> {
     }
   }
 
-  /// Runs one action, says how it went, and reloads the list.
+  /// Runs one action, says how it went, and reloads the list. An action
+  /// kept for another administrator ([AdminStep.waits]) says so.
   Future<void> _act(
-    Future<ConsoleResult<void>> Function(DeviceConsole console) action,
+    Future<ConsoleResult<Object?>> Function(DeviceConsole console) action,
     String done,
   ) async {
     widget.session.touch();
@@ -71,7 +87,10 @@ class _AccountsViewState extends State<AccountsView> {
     final result = await action(console);
     if (!mounted) return;
     if (result.ok) {
-      showMessage(context, done);
+      showMessage(
+        context,
+        result.value == AdminStep.waits ? _waitsForAnother : done,
+      );
     } else {
       await handleRefusal(context, widget.session, result);
     }
@@ -97,6 +116,23 @@ class _AccountsViewState extends State<AccountsView> {
                   child: ListView(
                     padding: const EdgeInsets.only(bottom: 88),
                     children: [
+                      if (_changes.isNotEmpty) ...[
+                        ListTile(
+                          title: Text(
+                            'Waiting for another administrator',
+                            style: Theme.of(context).textTheme.titleSmall,
+                          ),
+                        ),
+                        for (final c in _changes)
+                          ListTile(
+                            key: Key('admin-change-${c.id}'),
+                            leading: const Icon(Icons.how_to_reg),
+                            title: Text(c.describe),
+                            subtitle: Text(_asked(c)),
+                            onTap: () => _decideChange(c),
+                          ),
+                        const Divider(),
+                      ],
                       if (_waiting.isNotEmpty) ...[
                         ListTile(
                           title: Text(
@@ -221,6 +257,49 @@ class _AccountsViewState extends State<AccountsView> {
       approve
           ? '${ask.name} may sync from ${ask.phone}.'
           : '${ask.name} was refused on ${ask.phone}.',
+    );
+  }
+
+  /// Approves or cancels the change [c]: approving is for another
+  /// administrator than the one who asked (the server refuses them too).
+  Future<void> _decideChange(PendingAdminChange c) async {
+    widget.session.touch();
+    final session = widget.session.session;
+    if (session == null) return;
+    final mine = c.requestedBy == session.username;
+    final approve = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(c.describe),
+        content: Text(
+          mine
+              ? 'You asked for this. Another administrator approves it; '
+                  'until then nothing changes. ${_asked(c)}.'
+              : '${c.requestedBy} asked for this; it is made when you '
+                  'approve it. Approve it only if you know it is meant. '
+                  '${_asked(c)}.',
+        ),
+        actions: [
+          TextButton(
+            key: const Key('admin-change-cancel'),
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel the change'),
+          ),
+          if (!mine)
+            FilledButton(
+              key: const Key('admin-change-approve'),
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Approve'),
+            ),
+        ],
+      ),
+    );
+    if (approve == null) return;
+    await _act(
+      (con) => approve
+          ? con.approveAdminChange(session, c.id)
+          : con.cancelAdminChange(session, c.id),
+      approve ? 'Approved: done.' : 'Cancelled. Nothing changed.',
     );
   }
 
@@ -537,6 +616,22 @@ class _AccountsViewState extends State<AccountsView> {
 }
 
 enum _Action { approve, reset, unlock, off, on, role, addPeople, scopes }
+
+/// What an action kept for another administrator says.
+const _waitsForAnother =
+    'Asked. Another administrator approves it before it is made; it waits '
+    'under "Waiting for another administrator" for 24 hours.';
+
+/// Who asked for [c], when, and when it ends unapproved.
+String _asked(PendingAdminChange c) {
+  final at = c.requestedAt;
+  final ends = c.endsAt;
+  return [
+    'Asked by ${c.requestedBy}',
+    if (at != null) 'at ${clock(at)}',
+    if (ends != null) 'ends ${clock(ends)}',
+  ].join(' ');
+}
 
 /// The ability's name, as Scarab names it on the phone (Grey 2026-12-14:
 /// "Can add people and set PINs"; PINs are the phone's own).

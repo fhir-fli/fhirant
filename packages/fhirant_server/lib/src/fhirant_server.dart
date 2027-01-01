@@ -90,7 +90,6 @@ class FhirAntServer {
     this.uploadsByItself = true,
     this.passwordWatch,
     TrustedProxies? trustedProxies,
-    this.syncPeerClient,
     this.syncClock = DateTime.now,
   })  : trustedProxies = trustedProxies ?? TrustedProxies.none,
         exportDir = exportDir ?? 'data/export',
@@ -229,11 +228,6 @@ class FhirAntServer {
   final TrustedProxies trustedProxies;
 
   final PasswordWatch? passwordWatch;
-
-  /// The HTTP client `$sync` reaches its peer with; null for the default,
-  /// which trusts the system's certificate authorities. A test gives one
-  /// that trusts its own peer's certificate.
-  final http.Client Function()? syncPeerClient;
 
   /// Whether this server serves TLS itself ([startHttps]).
   bool _servesTls = false;
@@ -529,6 +523,28 @@ class FhirAntServer {
         }
         return setRoleHandler(req, id, dbInterface, watch: passwordWatch);
       })
+      // Changes to the administrators that wait for a second one's
+      // approval (admin_change_handler.dart).
+      ..get(
+        '/admin/changes',
+        (Request req) => listAdminChangesHandler(req, dbInterface),
+      )
+      ..post(
+        '/admin/changes/<changeId>/approve',
+        (Request req, String changeId) => approveAdminChangeHandler(
+          req,
+          changeId,
+          dbInterface,
+          auditForwarder,
+          watch: passwordWatch,
+          live: live,
+        ),
+      )
+      ..delete(
+        '/admin/changes/<changeId>',
+        (Request req, String changeId) =>
+            cancelAdminChangeHandler(req, changeId, dbInterface),
+      )
       ..put('/admin/users/<userId>/scopes', (Request req, String userId) {
         final id = int.tryParse(userId);
         if (id == null) {
@@ -572,6 +588,22 @@ class FhirAntServer {
           if (answer.statusCode == 200) unawaited(recordsUpload.restart());
           return answer;
         },
+      )
+      ..post(
+        '/admin/audit-forwarding/change/approve',
+        (Request req) async {
+          final answer = await approveReceiverChangeHandler(
+            req,
+            dbInterface,
+            auditForwarder,
+          );
+          if (answer.statusCode == 200) unawaited(recordsUpload.restart());
+          return answer;
+        },
+      )
+      ..delete(
+        '/admin/audit-forwarding/change',
+        (Request req) => cancelReceiverChangeHandler(req, dbInterface),
       )
       ..post(
         '/admin/audit-forwarding/send',
@@ -788,10 +820,16 @@ class FhirAntServer {
           req,
           db: dbInterface,
           jobs: syncJobs,
-          router: () => syncLocalHandler(_router.call),
-          baseUrl: baseUrl,
-          floor: storageFloor,
-          httpClient: syncPeerClient,
+          // As the automatic upload ([recordsUpload]), under the record of
+          // the sync someone started ([syncJobs]).
+          sync: () => MainServerSync(
+            dbInterface,
+            router: syncLocalHandler(_router.call),
+            localBase: Uri.parse(baseUrl ?? 'https://127.0.0.1:${port ?? 0}'),
+            jobs: syncJobs,
+            floor: storageFloor,
+            client: uploadClient,
+          ),
         ),
       )
       // The level above's side of a sync (sync/upper_side.dart): what a

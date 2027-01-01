@@ -8,8 +8,11 @@ import 'package:fhirant_crypto/fhirant_crypto.dart'
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/password_watch.dart';
 import 'package:fhirant_server/src/fhirant_server.dart';
+import 'package:fhirant_server/src/handlers/sync_handler.dart' show syncPeerKey;
 import 'package:fhirant_server/src/services/disk_space.dart';
 import 'package:fhirant_server/src/sync/audit_forwarder.dart';
+import 'package:fhirant_server/src/sync/sync_endpoint.dart';
+import 'package:fhirant_server/src/sync/sync_job.dart';
 import 'package:fhirant_server/src/utils/breached_passwords.dart';
 import 'package:fhirant_server/src/utils/jwt_service.dart';
 import 'package:http/http.dart' as http;
@@ -152,7 +155,6 @@ Future<({FhirAntDb db, Handler handler, FhirAntServer server})>
   String? baseUrl,
   BreachedPasswordLookup? breachedPasswords,
   PasswordWatch? passwordWatch,
-  http.Client Function()? syncPeerClient,
   FhirAntDb? store,
 }) async {
   // [store]: a test's own store, one that watches or holds a save.
@@ -170,10 +172,47 @@ Future<({FhirAntDb db, Handler handler, FhirAntServer server})>
     diskSpace: diskSpace,
     baseUrl: baseUrl,
     passwordWatch: passwordWatch,
-    syncPeerClient: syncPeerClient,
   );
   final handler = server.createHandler(server.createRouter());
   return (db: db, handler: handler, server: server);
+}
+
+/// Starts a sync of [server]'s store [db] with the server at [peer] as the
+/// level above, signed in there with [token] (or with none), and returns
+/// the job, or null when one already runs: the [Synchronizer] under a
+/// remote a test chooses, and the store written as the stand-in caller a
+/// server with authentication off gives every request. The route itself
+/// (`POST /$sync`) syncs only with the stored receiving server, signed in
+/// as the server (Grey 2026-12-30); what the Synchronizer does with any
+/// peer is tested through this. Its status is `GET /$sync-status`.
+Future<SyncJob?> startSyncWith(
+  FhirAntServer server,
+  FhirAntDb db,
+  String peer, {
+  String? token,
+  http.Client? client,
+}) {
+  final key = syncPeerKey(Uri.parse(peer));
+  final remote = RemoteEndpoint(Uri.parse(key), token: token, client: client);
+  return server.syncJobs.start(
+    db: db,
+    peer: key,
+    local: SyncClient(
+      LocalEndpoint(
+        server.syncLocalHandler(server.routerHandler),
+        Uri.parse('http://localhost'),
+        const {
+          'sub': 'dev-mode',
+          'username': 'dev-mode',
+          'role': 'admin',
+          'scopes': ['system/*.*'],
+        },
+      ),
+    ),
+    remote: SyncClient(remote),
+    floor: server.storageFloor,
+    onDone: remote.close,
+  );
 }
 
 /// Registers an account as the administrator holding [adminToken], then

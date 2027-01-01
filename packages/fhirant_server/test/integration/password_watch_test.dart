@@ -46,6 +46,7 @@ void main() {
   late Directory exportDir;
   late _Heard heard;
   late String adminToken;
+  late String secondAdminToken;
   late int aliceId;
   const alicePassword = 'alice-password-1';
 
@@ -60,6 +61,12 @@ void main() {
     adminToken = await issueTestToken(
       db,
       username: 'admin-one',
+      role: 'admin',
+      scopes: ['system/*.*'],
+    );
+    secondAdminToken = await issueTestToken(
+      db,
+      username: 'admin-two',
       role: 'admin',
       scopes: ['system/*.*'],
     );
@@ -147,51 +154,33 @@ void main() {
     });
 
     test('a reset, a switch-off and a new role take it away', () async {
-      expect(
-        (await send(
+      // Alice is an administrator: with three, each change to her is asked
+      // for by one and made when another approves it (Grey 2026-12-31).
+      Future<int> made(String method, String path, [Object? body]) async {
+        final before = heard.events.length;
+        final (status, said) =
+            await send(method, path, token: adminToken, body: body);
+        if (status != 202) return status;
+        expect(heard.events, hasLength(before), reason: 'nothing yet');
+        final id = (said['change'] as Map)['id'] as int;
+        return (await send(
           'POST',
-          '/admin/users/$aliceId/password',
-          token: adminToken,
+          '/admin/changes/$id/approve',
+          token: secondAdminToken,
+          body: const <String, Object?>{},
         ))
-            .$1,
+            .$1;
+      }
+
+      expect(await made('POST', '/admin/users/$aliceId/password'), 200);
+      expect(await made('POST', '/admin/users/$aliceId/deactivate'), 200);
+      expect(await made('POST', '/admin/users/$aliceId/activate'), 200);
+      expect(
+        await made('PUT', '/admin/users/$aliceId/role', {'role': 'admin'}),
         200,
       );
       expect(
-        (await send(
-          'POST',
-          '/admin/users/$aliceId/deactivate',
-          token: adminToken,
-        ))
-            .$1,
-        200,
-      );
-      expect(
-        (await send(
-          'POST',
-          '/admin/users/$aliceId/activate',
-          token: adminToken,
-        ))
-            .$1,
-        200,
-      );
-      expect(
-        (await send(
-          'PUT',
-          '/admin/users/$aliceId/role',
-          token: adminToken,
-          body: {'role': 'admin'},
-        ))
-            .$1,
-        200,
-      );
-      expect(
-        (await send(
-          'PUT',
-          '/admin/users/$aliceId/role',
-          token: adminToken,
-          body: {'role': 'clinician'},
-        ))
-            .$1,
+        await made('PUT', '/admin/users/$aliceId/role', {'role': 'clinician'}),
         200,
       );
       // Switching on and keeping the same role take nothing away.
