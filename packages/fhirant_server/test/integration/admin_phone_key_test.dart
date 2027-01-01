@@ -295,4 +295,28 @@ void main() {
     expect(r.statusCode, 202, reason: '$said');
     expect((said['change'] as Map)['target'], 'Carol, Dan');
   });
+
+  // Review 2026-12-31: a backup can bring an approval for a phone it
+  // does not register; a device joined later under that id took it over.
+  test(
+      'a phone registered under an id with an approval left from before '
+      'takes none of it', () async {
+    const nurse = 'urn:uuid:6f1c2c1e-0f0a-4c3b-9d0e-555555555555';
+    await db.askPersonOnPhone(nurse, 'urn:uuid:left-over', 'Nurse');
+    await db.approvePersonPhone(
+      nurse,
+      'urn:uuid:left-over',
+      passwordHash: 'x',
+      salt: 'y',
+    );
+    expect(await db.isOAuthClientRegistered('urn:uuid:left-over'), isFalse);
+    final r = await send('PUT', '/admin/clients/urn:uuid:left-over', {
+      'name': 'A new phone',
+      'jwks': ashaDevice.publicJwks,
+      'system_scopes': ['system/AuditEvent.c'],
+      'device': true,
+    });
+    expect(r.statusCode, 201, reason: await r.readAsString());
+    expect(await db.personPhone(nurse, 'urn:uuid:left-over'), isNull);
+  });
 }

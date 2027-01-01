@@ -4037,11 +4037,13 @@ class FhirAntDb extends FhirDb {
       // A new key is a new phone: what the old key's holder was approved
       // to sync as goes with it (review 2026-12-31: an administrator put
       // their own key on the other administrator's phone and signed in as
-      // them by its approval).
+      // them by its approval). So does an approval with no registration
+      // under this id, which only a backup brings (review 2026-12-31: a
+      // device joined under that id took it over).
       await customStatement(
-        'DELETE FROM person_phones WHERE client_id = ? AND EXISTS '
+        'DELETE FROM person_phones WHERE client_id = ? AND NOT EXISTS '
         '(SELECT 1 FROM oauth_clients c WHERE c.client_id = ? AND '
-        '(c.jwks IS NOT ? OR c.jwks_uri IS NOT ?))',
+        'c.jwks IS ? AND c.jwks_uri IS ?)',
         [clientId, clientId, jwks, jwksUri],
       );
       await customStatement(
