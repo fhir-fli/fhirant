@@ -68,6 +68,13 @@ const _expected = <String, StorageNeed>{
   'GET /admin/audit-forwarding': StorageNeed.none,
   'PUT /admin/audit-forwarding': StorageNeed.none,
   'POST /admin/audit-forwarding/send': StorageNeed.none,
+  // A change of the receiving server, or of the administrators, asked
+  // for, approved or cancelled: a row of the server's own state.
+  'POST /admin/audit-forwarding/change/approve': StorageNeed.none,
+  'DELETE /admin/audit-forwarding/change': StorageNeed.none,
+  'GET /admin/changes': StorageNeed.none,
+  'POST /admin/changes/<changeId>/approve': StorageNeed.none,
+  'DELETE /admin/changes/<changeId>': StorageNeed.none,
   'GET /admin/search-parameters': StorageNeed.none,
   'GET /': StorageNeed.none,
   'GET /favicon.ico': StorageNeed.none,
@@ -182,6 +189,7 @@ void main() {
       .replaceAll('<jobId>', 'j1')
       .replaceAll('<fileName>', 'f.ndjson')
       .replaceAll('<vid>', '1')
+      .replaceAll('<changeId>', '1')
       .replaceAll('<id>', 'p1')
       .substring(1);
 
@@ -203,8 +211,10 @@ void main() {
       // two `/admin/sync-clashes` routes (2026-12-18); 114 with
       // `$get-ws-binding-token` and `$status` on a Subscription, each GET
       // and POST (2026-12-21); 115 with
-      // `PUT /admin/users/<userId>/can-add-people` (2026-12-26).
-      expect(registered.length, 115);
+      // `PUT /admin/users/<userId>/can-add-people` (2026-12-26); 120 with
+      // the two `/admin/audit-forwarding/change` routes and the three
+      // `/admin/changes` routes (2026-12-31).
+      expect(registered.length, 120);
       expect(
         registered.difference(_expected.keys.toSet()),
         isEmpty,

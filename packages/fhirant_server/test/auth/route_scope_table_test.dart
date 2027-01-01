@@ -82,6 +82,11 @@ void main() {
     ('GET', '/admin/audit-forwarding', 'r', 'admin', '-'),
     ('PUT', '/admin/audit-forwarding', 'u', 'admin', '-'),
     ('POST', '/admin/audit-forwarding/send', 'c', 'admin', '-'),
+    ('POST', '/admin/audit-forwarding/change/approve', 'c', 'admin', '-'),
+    ('DELETE', '/admin/audit-forwarding/change', 'd', 'admin', '-'),
+    ('GET', '/admin/changes', 'r', 'admin', '-'),
+    ('POST', '/admin/changes/<changeId>/approve', 'c', 'admin', '-'),
+    ('DELETE', '/admin/changes/<changeId>', 'd', 'admin', '-'),
     ('GET', '/admin/phone-people', 'r', 'admin', '-'),
     ('POST', '/admin/phone-people/approve', 'c', 'admin', '-'),
     ('POST', '/admin/phone-people/refuse', 'c', 'admin', '-'),
@@ -215,6 +220,7 @@ void main() {
       .replaceAll('<jobId>', 'j1')
       .replaceAll('<fileName>', 'f.ndjson')
       .replaceAll('<vid>', '1')
+      .replaceAll('<changeId>', '1')
       .replaceAll('<id>', 'x1');
 
   String classOf(String path) {
@@ -230,7 +236,7 @@ void main() {
     final rows = table.map((r) => '${r.$1} ${r.$2}').toSet();
     expect(routes.difference(rows), isEmpty, reason: 'routes with no row');
     expect(rows.difference(routes), isEmpty, reason: 'rows with no route');
-    expect(table, hasLength(115));
+    expect(table, hasLength(120));
   });
 
   test('each row says what authorizeRequest derives for its route', () {
