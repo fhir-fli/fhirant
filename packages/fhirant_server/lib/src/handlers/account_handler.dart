@@ -407,14 +407,22 @@ Future<Response> setActiveHandler(
     );
   }
   if (!set) return _lastActiveAdmin;
-  return activeDone(dbInterface, userId,
-      active: active, watch: watch, live: live);
+  return activeDone(
+    dbInterface,
+    userId,
+    active: active,
+    watch: watch,
+    live: live,
+  );
 }
 
 /// Switches the account [userId] on or off; false, with nothing changed,
 /// for the last active administrator.
-Future<bool> _activeWrite(FhirAntDb db, int userId,
-    {required bool active}) async {
+Future<bool> _activeWrite(
+  FhirAntDb db,
+  int userId, {
+  required bool active,
+}) async {
   if (!active) return db.deactivateUnlessLastAdmin(userId);
   await db.activateUser(userId);
   return true;
@@ -664,7 +672,7 @@ Future<Response> askAdminChange(
   final by = await callerAccount(request, db);
   if (by == null) {
     return _json(403, {
-      'error': "A change to the administrators is asked for from an "
+      'error': 'A change to the administrators is asked for from an '
           "administrator's own account",
     });
   }

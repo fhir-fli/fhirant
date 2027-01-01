@@ -4245,8 +4245,10 @@ class FhirAntDb extends FhirDb {
         if (set == null) {
           await customStatement('DELETE FROM receiver_change');
           if (receiver != null) {
-            await setAuditForwardingReceiver(receiver,
-                certificate: certificate);
+            await setAuditForwardingReceiver(
+              receiver,
+              certificate: certificate,
+            );
           }
           return null;
         }
@@ -4382,7 +4384,7 @@ class FhirAntDb extends FhirDb {
         final after = {for (final a in await counted()) a.$1};
         lost = [
           for (final a in before)
-            if (!after.contains(a.$1)) a
+            if (!after.contains(a.$1)) a,
         ];
         if (before.isNotEmpty && after.isEmpty) {
           throw const _Undone(AdministratorsGuard.lastAdministrator);

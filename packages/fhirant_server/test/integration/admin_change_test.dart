@@ -101,16 +101,24 @@ void main() {
     (
       'make a clinician an administrator',
       () => issueTestToken(s.db, username: 'nurse'),
-      (by) async => send('PUT', '/admin/users/${(await user('nurse')).id}/role',
-          by, {'role': 'admin'}),
+      (by) async => send(
+            'PUT',
+            '/admin/users/${(await user('nurse')).id}/role',
+            by,
+            {'role': 'admin'},
+          ),
       () async => (await user('nurse')).role == 'admin',
       false
     ),
     (
       'make an administrator a clinician',
       () => issueTestToken(s.db, username: 'carol', role: 'admin'),
-      (by) async => send('PUT', '/admin/users/${(await user('carol')).id}/role',
-          by, {'role': 'clinician'}),
+      (by) async => send(
+            'PUT',
+            '/admin/users/${(await user('carol')).id}/role',
+            by,
+            {'role': 'clinician'},
+          ),
       () async => (await user('carol')).role == 'clinician',
       true
     ),
@@ -118,7 +126,10 @@ void main() {
       'switch an administrator off',
       () => issueTestToken(s.db, username: 'carol', role: 'admin'),
       (by) async => send(
-          'POST', '/admin/users/${(await user('carol')).id}/deactivate', by),
+            'POST',
+            '/admin/users/${(await user('carol')).id}/deactivate',
+            by,
+          ),
       () async => !(await user('carol')).active,
       true
     ),
@@ -148,8 +159,12 @@ void main() {
       },
       (by) async {
         final code = await claim('carol');
-        return send('POST', '/admin/users/${(await user('carol')).id}/approve',
-            by, {'code': code});
+        return send(
+          'POST',
+          '/admin/users/${(await user('carol')).id}/approve',
+          by,
+          {'code': code},
+        );
       },
       () async => (await user('carol')).awaitingOwnerUntil == null,
       false
@@ -170,7 +185,7 @@ void main() {
       false
     ),
     (
-      "let another phone sync as a person who is an administrator",
+      'let another phone sync as a person who is an administrator',
       () async {
         // A phone registered as a device: Carol signs in by it.
         await s.db.putOAuthClient(
@@ -271,10 +286,11 @@ void main() {
     for (final sock in ['sock-1', 'sock-2']) {
       final code = await claim(sock);
       final r = await send(
-          'POST',
-          '/admin/users/${(await user(sock)).id}/approve',
-          asha,
-          {'code': code});
+        'POST',
+        '/admin/users/${(await user(sock)).id}/approve',
+        asha,
+        {'code': code},
+      );
       expect(r.statusCode, 202, reason: await r.readAsString());
       expect((await user(sock)).awaitingOwnerUntil, isNotNull);
     }
@@ -354,9 +370,15 @@ void main() {
       'two changes that together would leave no administrator: the second '
       'is refused when approved', () async {
     final offBen = await send(
-        'POST', '/admin/users/${(await user('ben')).id}/deactivate', asha);
+      'POST',
+      '/admin/users/${(await user('ben')).id}/deactivate',
+      asha,
+    );
     final offAsha = await send(
-        'POST', '/admin/users/${(await user('asha')).id}/deactivate', ben);
+      'POST',
+      '/admin/users/${(await user('asha')).id}/deactivate',
+      ben,
+    );
     final idBen = ((await json(offBen))['change'] as Map)['id'] as int;
     final idAsha = ((await json(offAsha))['change'] as Map)['id'] as int;
     // Asha approves being switched off herself; Ben is left.
@@ -604,8 +626,11 @@ void main() {
         expect((await approve(asha, id)).statusCode, 403);
         final carol = await issueTestToken(s.db, username: 'Carol');
         final yes = await approve(carol, id);
-        expect(yes.statusCode, anyOf(200, 204),
-            reason: await yes.readAsString());
+        expect(
+          yes.statusCode,
+          anyOf(200, 204),
+          reason: await yes.readAsString(),
+        );
         expect(await s.db.countedAdministrators(), 1);
       });
 
@@ -679,7 +704,7 @@ void main() {
   // administrator; the other approved "make … an administrator" with no
   // word of the phone.
   group(
-      "making an account an administrator, with the phones it signs in "
+      'making an account an administrator, with the phones it signs in '
       'by:', () {
     Future<User> phoneClinician() async {
       await s.db.putOAuthClient(
@@ -817,8 +842,11 @@ void main() {
       await restore(s.db);
       expect((await user('from-backup')).active, isFalse);
       expect(await s.db.adminChanges(), isEmpty);
-      final on = await send('POST',
-          '/admin/users/${(await user('from-backup')).id}/activate', asha);
+      final on = await send(
+        'POST',
+        '/admin/users/${(await user('from-backup')).id}/activate',
+        asha,
+      );
       expect(on.statusCode, 200, reason: await on.readAsString());
       expect((await user('from-backup')).active, isTrue);
     });
@@ -857,8 +885,11 @@ void main() {
         await restore(s.db, by: await by());
         expect((await user('from-backup')).active, isFalse);
         expect(await s.db.adminChanges(), isEmpty);
-        final on = await send('POST',
-            '/admin/users/${(await user('from-backup')).id}/activate', asha);
+        final on = await send(
+          'POST',
+          '/admin/users/${(await user('from-backup')).id}/activate',
+          asha,
+        );
         final body = await json(on);
         expect(on.statusCode, 202, reason: '$body');
         final id = (body['change'] as Map)['id'] as int;

@@ -8,8 +8,8 @@ import 'package:fhirant_crypto/fhirant_crypto.dart'
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/password_watch.dart';
 import 'package:fhirant_server/src/fhirant_server.dart';
-import 'package:fhirant_server/src/services/disk_space.dart';
 import 'package:fhirant_server/src/handlers/sync_handler.dart' show syncPeerKey;
+import 'package:fhirant_server/src/services/disk_space.dart';
 import 'package:fhirant_server/src/sync/audit_forwarder.dart';
 import 'package:fhirant_server/src/sync/sync_endpoint.dart';
 import 'package:fhirant_server/src/sync/sync_job.dart';

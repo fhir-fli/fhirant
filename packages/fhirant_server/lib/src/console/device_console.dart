@@ -35,9 +35,9 @@ class DeviceConsole {
   /// the disk there, and on a path that does not exist it cannot measure
   /// and lets every write through. [syncJobs] is the app's one record of
   /// the running sync, shared by every console it opens, so a sync started
-  /// here outlives this console's session. [running] answers the server this process
-  /// runs, or null; it is asked at every request, so a server started or
-  /// stopped during a session is followed. The app passes the same
+  /// here outlives this console's session. [running] answers the server
+  /// this process runs, or null; it is asked at every request, so a server
+  /// started or stopped during a session is followed. The app passes the same
   /// [syncJobs] and [passwordWatch] to that server.
   DeviceConsole(
     FhirAntDb db, {

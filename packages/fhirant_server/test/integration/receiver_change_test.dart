@@ -65,8 +65,12 @@ void main() {
       };
 
   Future<Response> ask(String token, String? receiver, [String? certificate]) =>
-      send('PUT', '/admin/audit-forwarding', token,
-          naming(receiver, certificate));
+      send(
+        'PUT',
+        '/admin/audit-forwarding',
+        token,
+        naming(receiver, certificate),
+      );
 
   Future<Response> approve(
     String token,
@@ -312,8 +316,10 @@ void main() {
         {'role': 'admin'},
       );
       expect(r.statusCode, 202, reason: await r.readAsString());
-      expect((await s.db.getUserByUsername('nurse-made-by-ben'))!.role,
-          'clinician');
+      expect(
+        (await s.db.getUserByUsername('nurse-made-by-ben'))!.role,
+        'clinician',
+      );
       await refused(await tokenOf('nurse-made-by-ben'), 'promoted by asha');
     });
 
@@ -357,7 +363,7 @@ void main() {
     });
 
     test(
-        'an administrator a restore by no account brought, for anyone\'s '
+        "an administrator a restore by no account brought, for anyone's "
         'ask', () async {
       final dir = Directory.systemTemp.createTempSync('receiver_change');
       addTearDown(() => dir.deleteSync(recursive: true));

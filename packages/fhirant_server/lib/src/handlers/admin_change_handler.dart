@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
-import 'package:fhirant_server/src/sync/audit_forwarder.dart';
 import 'package:fhirant_server/src/auth/password_watch.dart';
 import 'package:fhirant_server/src/handlers/account_handler.dart';
 import 'package:fhirant_server/src/handlers/phone_people_handler.dart'
@@ -10,6 +9,7 @@ import 'package:fhirant_server/src/handlers/phone_people_handler.dart'
 import 'package:fhirant_server/src/live/live_updates.dart';
 import 'package:fhirant_server/src/middlewares/audit_middleware.dart'
     show auditDescriptionKey;
+import 'package:fhirant_server/src/sync/audit_forwarder.dart';
 import 'package:shelf/shelf.dart';
 
 /// The changes to the administrators that wait for a second
@@ -59,7 +59,7 @@ Future<Response> approveAdminChangeHandler(
   final by = await callerAccount(request, db);
   if (by == null) {
     return _json(403, {
-      'error': "A change to the administrators is approved from an "
+      'error': 'A change to the administrators is approved from an '
           "administrator's own account",
     });
   }
@@ -89,7 +89,7 @@ Future<Response> approveAdminChangeHandler(
     context: {
       auditDescriptionKey: 'Approved change ${change.id}, asked by '
           '${change.requestedByName}: ${describeAdminChange(change)} '
-          '(${made.statusCode < 300 ? 'made' : 'not made: ${made.statusCode}'})',
+          '(${_outcome(made.statusCode)})',
     },
   );
 }
@@ -174,3 +174,6 @@ Response _json(int status, Map<String, dynamic> body) => Response(
       body: jsonEncode(body),
       headers: {'Content-Type': 'application/json'},
     );
+
+/// How an approved change ended, for the access log.
+String _outcome(int status) => status < 300 ? 'made' : 'not made: $status';

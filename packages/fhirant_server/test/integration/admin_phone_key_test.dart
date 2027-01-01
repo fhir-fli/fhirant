@@ -136,8 +136,11 @@ void main() {
     final stored = await db.getOAuthClient(carolPhone.clientId);
     expect(stored!.jwks, jsonEncode(carolPhone.publicJwks));
     final signIn1 = await signIn(forged());
-    expect(signIn1.statusCode, isNot(200),
-        reason: await signIn1.readAsString());
+    expect(
+      signIn1.statusCode,
+      isNot(200),
+      reason: await signIn1.readAsString(),
+    );
     expect(await db.countedAdministrators(), 2);
   });
 
@@ -213,7 +216,9 @@ void main() {
         await send('PUT', '/admin/clients/${carolPhone.clientId}', rekey());
     expect(r.statusCode, 200, reason: await r.readAsString());
     expect(
-        await db.personPhone('urn:uuid:p-nurse', carolPhone.clientId), isNull);
+      await db.personPhone('urn:uuid:p-nurse', carolPhone.clientId),
+      isNull,
+    );
   });
 
   Future<int> asked(Response r) async {
