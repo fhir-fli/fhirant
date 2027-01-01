@@ -185,9 +185,8 @@ Response get _noAccount => _json(403, {
 /// `POST /admin/audit-forwarding/change/approve`: another administrator
 /// approves the change that waits. The body names it as the approver saw
 /// it (`{"receiver": …, "receiver_certificate": …}`, as the PUT's): 409
-/// when none waits or another does now. 403 for an administrator who is
-/// not another in their own right: the one who asked, an account that
-/// one vouched for, or one vouched for since the ask
+/// when none waits or another does now. 403 for the one who asked, and
+/// for an account that is not an administrator who counts
 /// (`FhirAntDb.approveReceiverChange`).
 ///
 /// What waits of the access log is sent to the receiving server as it
@@ -234,8 +233,7 @@ Future<Response> approveReceiverChangeHandler(
     case ReceiverApproval.notAnother:
       return _json(403, {
         'error': 'Another administrator approves this: not the one who '
-            'asked, nor an account that one made, made an administrator, '
-            'reset or restored, nor one made or reset since the ask',
+            'asked it',
       });
   }
 }

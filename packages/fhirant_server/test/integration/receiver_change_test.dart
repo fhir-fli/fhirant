@@ -219,12 +219,17 @@ void main() {
     expect(await stored(), (first, null));
   });
 
-  group('who is not another administrator in their own right:', () {
-    /// [ask]s as asha, then expects [token] refused and nothing changed.
+  group('who is not another administrator:', () {
+    /// [ask]s as asha, then expects [token] refused and nothing changed:
+    /// 403, or 401 for an account switched off (no token of it works).
     Future<void> refused(String token, String who) async {
       await ashaAsks();
       final r = await approve(token, next);
-      expect(r.statusCode, 403, reason: '$who: ${await r.readAsString()}');
+      expect(
+        r.statusCode,
+        anyOf(401, 403),
+        reason: '$who: ${await r.readAsString()}',
+      );
       expect(await stored(), (first, null), reason: who);
     }
 
@@ -237,12 +242,55 @@ void main() {
       expect(r.statusCode, anyOf(200, 201), reason: await r.readAsString());
     }
 
-    test('an administrator the one who asked made', () async {
+    /// The owner of [username] sends a password; the code they are shown.
+    Future<String> claim(String username) async {
+      final r = await send('POST', '/auth/claim', null, {
+        'username': username,
+        'new_password': 'A-new-pass-for-$username-7q',
+      });
+      final said = await r.readAsString();
+      expect(r.statusCode, 202, reason: said);
+      return (jsonDecode(said) as Map)['code'] as String;
+    }
+
+    /// [by] approves the password [username]'s owner sent: the status.
+    Future<int> approveClaim(String by, String username) async {
+      final code = await claim(username);
+      final r = await send(
+        'POST',
+        '/admin/users/${await idOf(username)}/approve',
+        by,
+        {'code': code},
+      );
+      return r.statusCode;
+    }
+
+    test(
+        'an administrator the one who asked made: it has no password until '
+        'another administrator approves the one its owner sent', () async {
       await register(asha, 'made-by-asha', 'admin');
+      expect(await approveClaim(asha, 'made-by-asha'), 202);
       await refused(await tokenOf('made-by-asha'), 'made by asha');
     });
 
-    test('an account the one who asked made an administrator', () async {
+    test(
+        'the measured hole: two administrators one administrator made, one '
+        'asking and the other approving', () async {
+      // Was 201, 201, 202, 200 with the stored address the new one
+      // (scratchpad lock/probe_siblings.log, 2026-12-30).
+      await register(asha, 'sock-1', 'admin');
+      await register(asha, 'sock-2', 'admin');
+      expect(await approveClaim(asha, 'sock-1'), 202);
+      expect(await approveClaim(asha, 'sock-2'), 202);
+      expect((await ask(asha, first)).statusCode, 200);
+      expect((await ask(asha, next)).statusCode, 202);
+      final r = await approve(await tokenOf('sock-2'), next);
+      expect(r.statusCode, 403, reason: await r.readAsString());
+      expect(await stored(), (first, null));
+    });
+
+    test('an account the one who asked made an administrator: it waits',
+        () async {
       await register(ben, 'nurse-made-by-ben', 'clinician');
       final r = await send(
         'PUT',
@@ -250,65 +298,29 @@ void main() {
         asha,
         {'role': 'admin'},
       );
-      expect(r.statusCode, 200, reason: await r.readAsString());
+      expect(r.statusCode, 202, reason: await r.readAsString());
+      expect((await s.db.getUserByUsername('nurse-made-by-ben'))!.role,
+          'clinician');
       await refused(await tokenOf('nurse-made-by-ben'), 'promoted by asha');
     });
 
-    test('an administrator whose password the one who asked reset', () async {
+    test(
+        "the one who asked resets the other's password: that waits too, and "
+        'the other still approves', () async {
       final r = await send(
         'POST',
         '/admin/users/${await idOf('ben')}/password',
         asha,
       );
-      expect(r.statusCode, 200, reason: await r.readAsString());
-      await refused(await tokenOf('ben'), 'reset by asha');
+      expect(r.statusCode, 202, reason: await r.readAsString());
+      await ashaAsks();
+      expect((await approve(ben, next)).statusCode, 200);
+      expect(await stored(), (next, null));
     });
 
     test(
-        'an administrator whose new password the one who asked approved, '
-        'after someone else reset it', () async {
-      final carol = await issueTestToken(
-        s.db,
-        username: 'carol',
-        role: 'admin',
-      );
-      // Carol resets Ben's password; whoever sends the new one, Asha
-      // approves it, so Asha stands behind the account now.
-      expect(
-        (await send(
-          'POST',
-          '/admin/users/${await idOf('ben')}/password',
-          carol,
-        ))
-            .statusCode,
-        200,
-      );
-      final claim = await send('POST', '/auth/claim', null, {
-        'username': 'ben',
-        'new_password': 'A-new-pass-for-ben-7q',
-      });
-      final said = await claim.readAsString();
-      expect(claim.statusCode, 202, reason: said);
-      final code = (jsonDecode(said) as Map)['code'] as String;
-      final approved = await send(
-        'POST',
-        '/admin/users/${await idOf('ben')}/approve',
-        asha,
-        {'code': code},
-      );
-      expect(approved.statusCode, 200, reason: await approved.readAsString());
-      await refused(await tokenOf('ben'), 'claim approved by asha');
-    });
-
-    test(
-        'an administrator made by an administrator the one who asked made '
-        '(the whole line, not one step)', () async {
-      await register(asha, 'first-step', 'admin');
-      await register(await tokenOf('first-step'), 'second-step', 'admin');
-      await refused(await tokenOf('second-step'), 'two steps from asha');
-    });
-
-    test('an administrator the one who asked restored from a backup', () async {
+        'an administrator the one who asked restored from a backup: it '
+        'comes switched off, and switching it on waits', () async {
       final dir = Directory.systemTemp.createTempSync('receiver_change');
       addTearDown(() => dir.deleteSync(recursive: true));
       final from = FhirAntDb(NativeDatabase.memory());
@@ -317,50 +329,38 @@ void main() {
       await issueTestToken(from, username: 'from-backup', role: 'admin');
       final path = '${dir.path}/b.sqlite';
       await from.copyEncrypted(path, 'correct horse');
+      final by = (await s.db.getUserByUsername('asha'))!;
       await BackupService.restoreFile(
         s.db,
         path,
         passphrase: 'correct horse',
-        restoredBy: (await s.db.getUserByUsername('asha'))!.accountKey,
+        restoredBy: Restorer(
+          accountKey: by.accountKey,
+          name: by.username,
+          administrator: true,
+        ),
       );
+      expect((await s.db.getUserByUsername('from-backup'))!.active, isFalse);
+      final waits = await s.db.adminChanges();
+      expect(waits.single.kind, AdminChangeKind.active);
+      expect(waits.single.requestedBy, by.accountKey);
       await refused(await tokenOf('from-backup'), 'restored by asha');
     });
 
     test(
-        'an administrator a restore by nobody signed in brought, for '
-        "anyone's ask", () async {
+        'an administrator a restore by no account brought, for anyone\'s '
+        'ask', () async {
       final dir = Directory.systemTemp.createTempSync('receiver_change');
       addTearDown(() => dir.deleteSync(recursive: true));
       final from = FhirAntDb(NativeDatabase.memory());
       await from.initialize();
       addTearDown(from.close);
       await issueTestToken(from, username: 'from-backup', role: 'admin');
-      // What the file says of who stands behind it is not read.
-      await from.customStatement('UPDATE users SET vouched_by = NULL');
       final path = '${dir.path}/b.sqlite';
       await from.copyEncrypted(path, 'correct horse');
       await BackupService.restoreFile(s.db, path, passphrase: 'correct horse');
+      expect((await s.db.getUserByUsername('from-backup'))!.active, isFalse);
       await refused(await tokenOf('from-backup'), 'restored by nobody');
-      // Nor do two such accounts lift each other: one resets the other.
-      final other = FhirAntDb(NativeDatabase.memory());
-      await other.initialize();
-      addTearDown(other.close);
-      await issueTestToken(other, username: 'from-backup-2', role: 'admin');
-      final path2 = '${dir.path}/b2.sqlite';
-      await other.copyEncrypted(path2, 'correct horse');
-      await BackupService.restoreFile(s.db, path2, passphrase: 'correct horse');
-      expect(
-        (await send(
-          'POST',
-          '/admin/users/${await idOf('from-backup')}/password',
-          await tokenOf('from-backup-2'),
-        ))
-            .statusCode,
-        200,
-      );
-      final r = await approve(await tokenOf('from-backup'), next);
-      expect(r.statusCode, 403, reason: await r.readAsString());
-      expect(await stored(), (first, null));
     });
 
     test('an administrator switched off', () async {
@@ -512,42 +512,84 @@ void main() {
     expect(await empty.receiverChange(), isNull);
   });
 
-  test('the first administrator names nobody; one they register names them',
-      () async {
+  test(
+      'the first administrator alone makes a second one, who then approves '
+      'a change of the receiving server', () async {
     final fresh = await createTestServer();
     addTearDown(() async {
       await fresh.server.stop();
       await fresh.db.close();
     });
-    final made = await fresh.handler(
-      testRequest(
-        'POST',
-        '/auth/register',
-        headers: {'content-type': 'application/json'},
-        body: jsonEncode({
-          'username': 'founder',
-          'password': 'Founder-own-pass-7q',
-        }),
-      ),
-    );
+    Future<Response> call(
+      String method,
+      String path,
+      String? token, [
+      Object? body,
+    ]) async =>
+        fresh.handler(
+          testRequest(
+            method,
+            path,
+            authToken: token,
+            headers: {'content-type': 'application/json'},
+            body: body == null ? null : jsonEncode(body),
+          ),
+        );
+    final made = await call('POST', '/auth/register', null, {
+      'username': 'founder',
+      'password': 'Founder-own-pass-7q',
+    });
     expect(made.statusCode, anyOf(200, 201), reason: await made.readAsString());
-    final founder = (await fresh.db.getUserByUsername('founder'))!;
-    expect(founder.role, 'admin');
-    expect(founder.vouchedBy, isNull);
-    final token = await issueTestToken(fresh.db, username: 'founder');
-    final r = await fresh.handler(
-      testRequest(
-        'POST',
-        '/auth/register',
-        authToken: token,
-        headers: {'content-type': 'application/json'},
-        body: jsonEncode({'username': 'second', 'role': 'admin'}),
-      ),
-    );
-    expect(r.statusCode, anyOf(200, 201), reason: await r.readAsString());
+    final founder = await issueTestToken(fresh.db, username: 'founder');
     expect(
-      (await fresh.db.getUserByUsername('second'))!.vouchedBy,
-      founder.accountKey,
+      (await call('POST', '/auth/register', founder, {
+        'username': 'second',
+        'role': 'admin',
+      }))
+          .statusCode,
+      201,
     );
+    final claimed = await call('POST', '/auth/claim', null, {
+      'username': 'second',
+      'new_password': 'Second-own-pass-7q',
+    });
+    final code =
+        (jsonDecode(await claimed.readAsString()) as Map)['code'] as String;
+    final id = (await fresh.db.getUserByUsername('second'))!.id;
+    // One administrator counts: the founder approves alone.
+    final approved =
+        await call('POST', '/admin/users/$id/approve', founder, {'code': code});
+    expect(approved.statusCode, 200, reason: await approved.readAsString());
+    expect(await fresh.db.countedAdministrators(), 2);
+    final second = await issueTestToken(fresh.db, username: 'second');
+    expect(
+      (await call('PUT', '/admin/audit-forwarding', founder, naming(first)))
+          .statusCode,
+      200,
+    );
+    expect(
+      (await call('PUT', '/admin/audit-forwarding', founder, naming(next)))
+          .statusCode,
+      202,
+    );
+    final r = await call(
+      'POST',
+      '/admin/audit-forwarding/change/approve',
+      second,
+      naming(next),
+    );
+    expect(r.statusCode, 200, reason: await r.readAsString());
+    expect((await fresh.db.auditForwarding())!.receiver, next);
+  });
+
+  test('a change that waited 24 hours has ended: it cannot be approved',
+      () async {
+    await ashaAsks();
+    await s.db.customStatement(
+      'UPDATE receiver_change SET requested_at = requested_at - 86401',
+    );
+    expect((await status(asha)).containsKey('pending_change'), isFalse);
+    expect((await approve(ben, next)).statusCode, 409);
+    expect(await stored(), (first, null));
   });
 }

@@ -18,8 +18,8 @@ import 'package:material_ui/material_ui.dart';
 /// The server above is the one stored on the Access log tab; this screen
 /// takes no address (Grey 2026-12-30), and this server signs in there as
 /// itself. It must be fhirant: it settles what is sent up (`$sync-up`),
-/// which a server that is not fhirant does not offer. Each action is one of the server's
-/// own routes (`DeviceConsole`): `$sync`, `$sync-status` and
+/// which a server that is not fhirant does not offer. Each action is one
+/// of the server's own routes (`DeviceConsole`): `$sync`, `$sync-status` and
 /// `admin/sync-peers`. A sync goes on after this screen is signed out of
 /// or closed, and only one runs on the phone at a time.
 ///

@@ -12,7 +12,6 @@ import 'package:fhirant_crypto/fhirant_crypto.dart'
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/fhirant_server.dart';
 import 'package:fhirant_server/src/auth/device_identity.dart';
-import 'package:fhirant_server/src/utils/password_hasher.dart';
 import 'package:fhirant_server/src/utils/smart_scopes.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -329,6 +328,69 @@ void main() {
           .canAddPeople,
       isFalse,
     );
+    await finish(tester);
+  });
+
+  // Grey 2026-12-31: with two administrators, making another is asked for
+  // by one and approved by the other.
+  testWidgets(
+      'with two administrators, making a clinician an administrator waits '
+      'under "Waiting for another administrator"; the one who asked sees no '
+      'Approve; the other approves it', (tester) async {
+    const secondName = 'admin-two';
+    const secondPassword = 'Second-own-pass-7q';
+    await fromStore(tester, () async {
+      final salt = PasswordHasher.generateSalt();
+      await db.createUser(
+        username: secondName,
+        passwordHash: await PasswordHasher.hashPassword(secondPassword, salt),
+        salt: salt,
+        role: 'admin',
+        scopes: jsonEncode(SmartScopeEnforcer.defaultScopesForRole('admin')),
+      );
+      await db.createUser(
+        username: 'nurse-d',
+        passwordHash: 'x',
+        salt: 'y',
+      );
+    });
+    await pumpScreen(tester);
+    await signIn(tester, adminName, adminPassword);
+    await until(tester, find.byKey(const Key('account-nurse-d')));
+    await tester.tap(find.byKey(const Key('account-nurse-d')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('action-role')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('role-admin')));
+    await until(tester, find.textContaining('Another administrator approves'));
+    await until(tester, find.text('Waiting for another administrator'));
+    expect(find.text('Make nurse-d an administrator'), findsOneWidget);
+    expect(
+      (await fromStore(tester, () => db.getUserByUsername('nurse-d')))!.role,
+      'clinician',
+    );
+    await tester.tap(find.text('Make nurse-d an administrator'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('You asked for this'), findsOneWidget);
+    expect(find.byKey(const Key('admin-change-approve')), findsNothing);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    await finish(tester);
+
+    await pumpScreen(tester);
+    await signIn(tester, secondName, secondPassword);
+    await until(tester, find.text('Make nurse-d an administrator'));
+    await tester.tap(find.text('Make nurse-d an administrator'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('$adminName asked for this'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('admin-change-approve')));
+    await until(tester, find.text('Approved: done.'));
+    expect(
+      (await fromStore(tester, () => db.getUserByUsername('nurse-d')))!.role,
+      'admin',
+    );
+    await until(tester, find.textContaining('Administrator'));
+    expect(find.text('Waiting for another administrator'), findsNothing);
     await finish(tester);
   });
 
@@ -748,8 +810,7 @@ void main() {
     const secondPassword = 'Second-own-pass-7q';
     await fromStore(tester, () async {
       await db.setAuditForwardingReceiver(first);
-      // A second administrator in their own right: made when the server
-      // was set up, by nobody (`User.vouchedBy`).
+      // A second administrator, with a password of their own.
       final salt = PasswordHasher.generateSalt();
       await db.createUser(
         username: secondName,

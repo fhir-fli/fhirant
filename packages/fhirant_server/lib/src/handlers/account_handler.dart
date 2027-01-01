@@ -9,6 +9,8 @@ import 'package:fhirant_server/src/auth/password_watch.dart';
 import 'package:fhirant_server/src/handlers/authorize_handler.dart'
     show redirectFormProblem;
 import 'package:fhirant_server/src/live/live_updates.dart';
+import 'package:fhirant_server/src/middlewares/audit_middleware.dart'
+    show auditDescriptionKey;
 import 'package:fhirant_server/src/utils/breached_passwords.dart';
 import 'package:fhirant_server/src/utils/jwt_service.dart';
 import 'package:fhirant_server/src/utils/no_store.dart';
@@ -33,6 +35,16 @@ import 'package:shelf/shelf.dart';
 /// administrator's own account can be changed by another administrator;
 /// an administrator cannot deactivate or demote the last active
 /// administrator, which would leave the server with nobody to run it.
+///
+/// A change that gives or takes administrator control — making an account
+/// an administrator or an administrator not one, switching an
+/// administrator off or on, resetting an administrator's password, or
+/// approving the password an administrator's owner sent — is made by one
+/// administrator only while fewer than two count
+/// (`FhirAntDb.unlessTwoAdministrators`). With two or more it is kept for
+/// another to approve (202, `FhirAntDb.askAdminChange`;
+/// admin_change_handler.dart), so no administrator alone makes accounts
+/// to stand for a second person or removes the others (Grey 2026-12-31).
 
 /// `POST /auth/password`: the caller changes its own password. Body:
 /// `current_password`, `new_password`. The current password is checked
@@ -151,16 +163,60 @@ Future<Response> resetPasswordHandler(
     }
   }
   final none = await unusablePassword();
-  await dbInterface.awaitOwner(
-    userId,
-    none.hash,
-    none.salt,
-    DateTime.now().add(ownerWaitLifetime),
-    vouchedBy: await voucherOf(request, dbInterface),
+  final done = await _alone(
+    dbInterface,
+    user.role == 'admin',
+    () async {
+      await _resetWrite(dbInterface, userId, none);
+      return true;
+    },
   );
-  await dbInterface.bumpTokenGeneration(userId);
+  if (done == null) {
+    return askAdminChange(
+      request,
+      dbInterface,
+      kind: AdminChangeKind.reset,
+      target: user,
+      detail: const {},
+    );
+  }
+  return resetDone(dbInterface, userId, watch: watch);
+}
+
+/// The password nobody holds, and the wait for its owner, that a reset
+/// gives the account [userId].
+Future<void> _resetWrite(
+  FhirAntDb db,
+  int userId,
+  ({String hash, String salt}) none,
+) =>
+    db.awaitOwner(
+      userId,
+      none.hash,
+      none.salt,
+      DateTime.now().add(ownerWaitLifetime),
+    );
+
+/// Resets the password of [user], as asked for and approved
+/// (admin_change_handler.dart).
+Future<Response> applyReset(
+  FhirAntDb db,
+  User user, {
+  PasswordWatch? watch,
+}) async {
+  await _resetWrite(db, user.id, await unusablePassword());
+  return resetDone(db, user.id, watch: watch);
+}
+
+/// What follows a reset of [userId]: its sessions end, and the answer.
+Future<Response> resetDone(
+  FhirAntDb db,
+  int userId, {
+  PasswordWatch? watch,
+}) async {
+  await db.bumpTokenGeneration(userId);
   FhirantLogging().logInfo('Password reset for user $userId by admin');
-  final reset = await _fresh(dbInterface, userId);
+  final reset = await _fresh(db, userId);
   await tellWatch(watch, (w) => w.withdrawn(reset));
   return Response.ok(
     jsonEncode({
@@ -242,11 +298,53 @@ Future<Response> approveClaimHandler(
   final code = canonicalClaimCode(raw);
   // Not a code at all is a typing slip: what the owner sent stays.
   if (code == null) return _json(400, {'error': 'That is not a code'});
-  switch (await dbInterface.approveClaim(
-    userId,
-    code,
-    vouchedBy: await voucherOf(request, dbInterface),
-  )) {
+  final user = await dbInterface.getUserById(userId);
+  if (user == null) return _json(404, {'error': 'User not found'});
+  final outcome = await _alone(
+    dbInterface,
+    user.role == 'admin',
+    () => dbInterface.approveClaim(userId, code),
+  );
+  if (outcome == null) {
+    // What approving would answer comes now, a code that does not match
+    // included (it drops what the owner sent, as always); the approval
+    // itself waits for another administrator.
+    final check = await dbInterface.approveClaim(userId, code, apply: false);
+    if (check != ClaimApproval.approved) {
+      return claimAnswer(dbInterface, userId, check);
+    }
+    return askAdminChange(
+      request,
+      dbInterface,
+      kind: AdminChangeKind.claim,
+      target: user,
+      detail: {'code': code},
+    );
+  }
+  return claimAnswer(dbInterface, userId, outcome);
+}
+
+/// Approves the password the owner of [user] sent, as asked for with
+/// [code] and approved (admin_change_handler.dart). A code that no longer
+/// matches, because the owner sent again since, drops nothing.
+Future<Response> applyClaim(FhirAntDb db, User user, String code) async {
+  final outcome = await db.approveClaim(user.id, code, dropOnWrongCode: false);
+  if (outcome == ClaimApproval.wrongCode) {
+    return _json(409, {
+      'error': 'The owner sent a password again since this was asked; '
+          'approve with the code they were shown then',
+    });
+  }
+  return claimAnswer(db, user.id, outcome);
+}
+
+/// The answer to approving the password the owner of [userId] sent.
+Future<Response> claimAnswer(
+  FhirAntDb dbInterface,
+  int userId,
+  ClaimApproval outcome,
+) async {
+  switch (outcome) {
     case ClaimApproval.approved:
       await dbInterface.bumpTokenGeneration(userId);
       FhirantLogging().logInfo('Password of user $userId approved by admin');
@@ -288,13 +386,58 @@ Future<Response> setActiveHandler(
   if (refused != null) return refused;
   final user = await dbInterface.getUserById(userId);
   if (user == null) return _json(404, {'error': 'User not found'});
-  if (!active) {
-    if (!await dbInterface.deactivateUnlessLastAdmin(userId)) {
-      return _lastActiveAdmin;
-    }
-  } else {
-    await dbInterface.activateUser(userId);
+  final set = await _alone(
+    dbInterface,
+    user.role == 'admin' && user.active != active,
+    () => _activeWrite(dbInterface, userId, active: active),
+  );
+  if (set == null) {
+    return askAdminChange(
+      request,
+      dbInterface,
+      kind: AdminChangeKind.active,
+      target: user,
+      detail: {'active': active},
+    );
   }
+  if (!set) return _lastActiveAdmin;
+  return activeDone(dbInterface, userId,
+      active: active, watch: watch, live: live);
+}
+
+/// Switches the account [userId] on or off; false, with nothing changed,
+/// for the last active administrator.
+Future<bool> _activeWrite(FhirAntDb db, int userId,
+    {required bool active}) async {
+  if (!active) return db.deactivateUnlessLastAdmin(userId);
+  await db.activateUser(userId);
+  return true;
+}
+
+/// Switches [user] on or off, as asked for and approved
+/// (admin_change_handler.dart).
+Future<Response> applyActive(
+  FhirAntDb db,
+  User user, {
+  required bool active,
+  PasswordWatch? watch,
+  LiveUpdates? live,
+}) async {
+  if (!await _activeWrite(db, user.id, active: active)) {
+    return _lastActiveAdmin;
+  }
+  return activeDone(db, user.id, active: active, watch: watch, live: live);
+}
+
+/// What follows switching [userId] on or off: its sessions end, its
+/// phones are told, and the answer.
+Future<Response> activeDone(
+  FhirAntDb dbInterface,
+  int userId, {
+  required bool active,
+  PasswordWatch? watch,
+  LiveUpdates? live,
+}) async {
   await dbInterface.bumpTokenGeneration(userId);
   final updated = await _fresh(dbInterface, userId);
   FhirantLogging().logInfo(
@@ -333,13 +476,45 @@ Future<Response> setRoleHandler(
       {'error': 'Invalid role. Must be one of: ${validRoles.join(', ')}'},
     );
   }
-  if (!await dbInterface.setRoleUnlessLastAdmin(
-    userId,
-    role,
-    vouchedBy: await voucherOf(request, dbInterface),
-  )) {
-    return _lastActiveAdmin;
+  final set = await _alone(
+    dbInterface,
+    (role == 'admin') != (user.role == 'admin'),
+    () => dbInterface.setRoleUnlessLastAdmin(userId, role),
+  );
+  if (set == null) {
+    return askAdminChange(
+      request,
+      dbInterface,
+      kind: AdminChangeKind.role,
+      target: user,
+      detail: {'role': role},
+    );
   }
+  if (!set) return _lastActiveAdmin;
+  return roleDone(dbInterface, user, role, watch: watch);
+}
+
+/// Gives [user] the role [role], as asked for and approved
+/// (admin_change_handler.dart).
+Future<Response> applyRole(
+  FhirAntDb db,
+  User user,
+  String role, {
+  PasswordWatch? watch,
+}) async {
+  if (!await db.setRoleUnlessLastAdmin(user.id, role)) return _lastActiveAdmin;
+  return roleDone(db, user, role, watch: watch);
+}
+
+/// What follows giving [user] the role [role]: its sessions end, and the
+/// answer.
+Future<Response> roleDone(
+  FhirAntDb dbInterface,
+  User user,
+  String role, {
+  PasswordWatch? watch,
+}) async {
+  final userId = user.id;
   await dbInterface.bumpTokenGeneration(userId);
   FhirantLogging().logInfo('Role of user $userId set to $role by admin');
   final changed = await _fresh(dbInterface, userId);
@@ -407,18 +582,102 @@ Future<Response> setCanAddPeopleHandler(
   );
 }
 
-/// The 403 for a caller who is not an administrator, or null for one.
-/// Who vouches for an account [request] makes or opens
-/// (`User.vouchedBy`): the key of the account the request was made as
-/// (`User.accountKey`), or nobody known when it was made as none here.
-Future<String> voucherOf(Request request, FhirAntDb db) async {
+/// Runs [write] when the change does not give or take administrator
+/// control ([gated] false), or while fewer than two administrators count
+/// (`FhirAntDb.unlessTwoAdministrators`); null, with nothing run, when it
+/// is to be asked for instead ([askAdminChange]).
+Future<T?> _alone<T extends Object>(
+  FhirAntDb db,
+  bool gated,
+  Future<T> Function() write,
+) =>
+    gated ? db.unlessTwoAdministrators(write) : write();
+
+/// The account [request] is made as, or null when it is made as none here
+/// (authentication is off, or a device or app signed in as itself).
+Future<User?> callerAccount(Request request, FhirAntDb db) async {
   final caller = request.context['auth_user'];
   final id = caller is Map<String, dynamic> ? caller['userId'] : null;
-  if (id is! int || id < 0) return FhirAntDb.vouchedByNobodyKnown;
-  return (await db.getUserById(id))?.accountKey ??
-      FhirAntDb.vouchedByNobodyKnown;
+  if (id is! int || id < 0) return null;
+  return db.getUserById(id);
 }
 
+/// Keeps the change for another administrator to approve, as asked by the
+/// account [request] is made as, and answers 202 with it
+/// (`FhirAntDb.askAdminChange`). [target] is the account it changes, null
+/// for a phone's person who has none yet ([targetName] then names them).
+Future<Response> askAdminChange(
+  Request request,
+  FhirAntDb db, {
+  required AdminChangeKind kind,
+  required User? target,
+  String? targetName,
+  required Map<String, dynamic> detail,
+}) async {
+  final by = await callerAccount(request, db);
+  if (by == null) {
+    return _json(403, {
+      'error': "A change to the administrators is asked for from an "
+          "administrator's own account",
+    });
+  }
+  final change = await db.askAdminChange(
+    kind: kind,
+    targetKey: target?.accountKey,
+    targetName: target?.username ?? targetName ?? '',
+    detail: detail,
+    by: by.accountKey,
+    byName: by.username,
+  );
+  FhirantLogging().logInfo(
+    'Change ${change.id} (${kind.name}) to ${change.targetName} asked by '
+    '${by.username}; another administrator approves it',
+  );
+  return _json(202, {
+    'message': 'Another administrator approves this before it is made',
+    'change': adminChangeJson(change),
+  }).change(
+    context: {
+      auditDescriptionKey: 'Asked change ${change.id}: '
+          '${describeAdminChange(change)}',
+    },
+  );
+}
+
+/// What [c] does, in a line, for the access log.
+String describeAdminChange(AdminChange c) {
+  final who = c.targetName;
+  return switch (c.kind) {
+    AdminChangeKind.role => c.detail['role'] == 'admin'
+        ? 'make $who an administrator'
+        : 'make $who ${c.detail['role']}, not an administrator',
+    AdminChangeKind.active => c.detail['active'] == true
+        ? 'switch on $who, an administrator'
+        : 'switch off $who, an administrator',
+    AdminChangeKind.reset => 'reset the password of $who, an administrator',
+    AdminChangeKind.claim => 'approve the password $who sent, an administrator',
+    AdminChangeKind.phone =>
+      'let phone ${c.detail['client_id']} sync as $who, an administrator',
+  };
+}
+
+/// A waiting change as the routes show it. A password approval's code is
+/// not shown: it is the owner's.
+Map<String, dynamic> adminChangeJson(AdminChange c) => {
+      'id': c.id,
+      'kind': c.kind.name,
+      'target': c.targetName,
+      'detail': {
+        for (final e in c.detail.entries)
+          if (e.key != 'code') e.key: e.value,
+      },
+      'requested_by': c.requestedByName,
+      'requested_at': c.requestedAt.toUtc().toIso8601String(),
+      'ends_at':
+          c.requestedAt.add(AdminChange.lifetime).toUtc().toIso8601String(),
+    };
+
+/// The 403 for a caller who is not an administrator, or null for one.
 Response? requireAdmin(Request request) {
   final authUser = request.context['auth_user'] as Map<String, dynamic>?;
   if (authUser == null || authUser['role'] != 'admin') {

@@ -46,7 +46,6 @@ void main() {
         passwordHash: 'unusable',
         salt: 'salt',
         role: role,
-        vouchedBy: FhirAntDb.vouchedByNobodyKnown,
       );
 
   group('a phone asks for a person', () {

@@ -99,7 +99,7 @@ class BackupService {
     String path, {
     String? passphrase,
     bool withServerState = true,
-    String? restoredBy,
+    Restorer? restoredBy,
     FileScanner? scanner,
   }) async {
     if (await isJsonFile(path)) {

@@ -176,15 +176,17 @@ class DeviceConsole {
 
   /// Lets the phone [clientId] sync as [personId]; the first approval
   /// makes the person's account, with [role]
-  /// (`POST /admin/phone-people/approve`).
-  Future<ConsoleResult<void>> approvePhonePerson(
+  /// (`POST /admin/phone-people/approve`). [AdminStep.waits] when it lets
+  /// a phone sync as an administrator while two or more count: another
+  /// administrator approves it ([adminChanges]).
+  Future<ConsoleResult<AdminStep>> approvePhonePerson(
     DeviceSession session,
     String personId,
     String clientId, {
     required String role,
     bool canAddPeople = false,
   }) =>
-      _done(
+      _step(
         send(
           'POST',
           '/admin/phone-people/approve',
@@ -269,12 +271,14 @@ class DeviceConsole {
       );
 
   /// Approves the password the owner sent, with the code they were shown.
-  Future<ConsoleResult<void>> approve(
+  /// [AdminStep.waits] for an administrator's, while two or more
+  /// administrators count.
+  Future<ConsoleResult<AdminStep>> approve(
     DeviceSession session,
     int userId,
     String code,
   ) =>
-      _done(
+      _step(
         send(
           'POST',
           '/admin/users/$userId/approve',
@@ -284,17 +288,21 @@ class DeviceConsole {
       );
 
   /// Resets an account's password: it waits for its owner again.
-  Future<ConsoleResult<void>> reset(DeviceSession session, int userId) => _done(
+  /// [AdminStep.waits] for an administrator's, while two or more
+  /// administrators count.
+  Future<ConsoleResult<AdminStep>> reset(DeviceSession session, int userId) =>
+      _step(
         send('POST', '/admin/users/$userId/password', token: session.token),
       );
 
-  /// Switches an account on or off.
-  Future<ConsoleResult<void>> setActive(
+  /// Switches an account on or off. [AdminStep.waits] for an
+  /// administrator's, while two or more administrators count.
+  Future<ConsoleResult<AdminStep>> setActive(
     DeviceSession session,
     int userId, {
     required bool active,
   }) =>
-      _done(
+      _step(
         send(
           'POST',
           '/admin/users/$userId/${active ? 'activate' : 'deactivate'}',
@@ -302,13 +310,15 @@ class DeviceConsole {
         ),
       );
 
-  /// Changes an account's role.
-  Future<ConsoleResult<void>> setRole(
+  /// Changes an account's role. [AdminStep.waits] when it makes an
+  /// account an administrator or an administrator not one, while two or
+  /// more administrators count.
+  Future<ConsoleResult<AdminStep>> setRole(
     DeviceSession session,
     int userId,
     String role,
   ) =>
-      _done(
+      _step(
         send(
           'PUT',
           '/admin/users/$userId/role',
@@ -630,6 +640,127 @@ class DeviceConsole {
         ? const ConsoleResult.ok(null)
         : ConsoleResult.failed(r);
   }
+
+  /// As [_done], telling a change made from one kept for another
+  /// administrator (202).
+  static Future<ConsoleResult<AdminStep>> _step(
+    Future<ConsoleReply> reply,
+  ) async {
+    final r = await reply;
+    if (r.status == 202) return const ConsoleResult.ok(AdminStep.waits);
+    return r.status >= 200 && r.status < 300
+        ? const ConsoleResult.ok(AdminStep.done)
+        : ConsoleResult.failed(r);
+  }
+
+  /// The changes to the administrators that wait for another
+  /// administrator's approval (`GET /admin/changes`).
+  Future<ConsoleResult<List<PendingAdminChange>>> adminChanges(
+    DeviceSession session,
+  ) async {
+    final r = await send('GET', '/admin/changes', token: session.token);
+    if (r.status != 200) return ConsoleResult.failed(r);
+    return ConsoleResult.ok(
+      (r.json['changes'] as List? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(PendingAdminChange.fromJson)
+          .toList(),
+    );
+  }
+
+  /// Approves the change [id], which another administrator asked for: it
+  /// is made now (`POST /admin/changes/<id>/approve`).
+  Future<ConsoleResult<void>> approveAdminChange(
+    DeviceSession session,
+    int id,
+  ) =>
+      _done(
+        send(
+          'POST',
+          '/admin/changes/$id/approve',
+          token: session.token,
+          body: const <String, dynamic>{},
+        ),
+      );
+
+  /// Drops the change [id] (`DELETE /admin/changes/<id>`).
+  Future<ConsoleResult<void>> cancelAdminChange(
+    DeviceSession session,
+    int id,
+  ) =>
+      _done(send('DELETE', '/admin/changes/$id', token: session.token));
+}
+
+/// Whether an action was made, or kept for another administrator to
+/// approve ([DeviceConsole.adminChanges]).
+enum AdminStep { done, waits }
+
+/// A change to the administrators that waits for another administrator's
+/// approval (`GET /admin/changes`).
+class PendingAdminChange {
+  const PendingAdminChange({
+    required this.id,
+    required this.kind,
+    required this.target,
+    required this.detail,
+    required this.requestedBy,
+    this.requestedAt,
+    this.endsAt,
+  });
+
+  factory PendingAdminChange.fromJson(Map<String, dynamic> j) =>
+      PendingAdminChange(
+        id: j['id'] as int,
+        kind: j['kind'] as String,
+        target: j['target'] as String? ?? '',
+        detail: j['detail'] is Map<String, dynamic>
+            ? j['detail'] as Map<String, dynamic>
+            : const {},
+        requestedBy: j['requested_by'] as String? ?? '',
+        requestedAt: DateTime.tryParse(j['requested_at'] as String? ?? ''),
+        endsAt: DateTime.tryParse(j['ends_at'] as String? ?? ''),
+      );
+
+  final int id;
+
+  /// `role`, `active`, `reset`, `claim` or `phone`.
+  final String kind;
+
+  /// The account's username, or the phone's person.
+  final String target;
+
+  /// What it does: `role`; `active`; for a phone, `role` of a new account.
+  final Map<String, dynamic> detail;
+
+  /// The username of the administrator who asked, when, and when the ask
+  /// ends unapproved.
+  final String requestedBy;
+  final DateTime? requestedAt;
+  final DateTime? endsAt;
+
+  /// What it does, in a line.
+  String get describe => switch (kind) {
+        'role' => detail['role'] == 'admin'
+            ? 'Make $target an administrator'
+            : 'Make $target ${_roleWord(detail['role'])}, not an '
+                'administrator',
+        'active' => detail['active'] == true
+            ? detail['restored'] == true
+                ? 'Switch on $target, an administrator a restore brought'
+                : 'Switch on $target, an administrator'
+            : 'Switch off $target, an administrator',
+        'reset' => 'Reset the password of $target, an administrator',
+        'claim' => 'Approve the password $target sent, an administrator',
+        'phone' => 'Let a phone sync as $target, an administrator',
+        _ => '$kind: $target',
+      };
+
+  static String _roleWord(Object? role) => switch (role) {
+        'clinician' => 'a clinician',
+        'registration' => 'registration',
+        'readonly' => 'read only',
+        _ => '$role',
+      };
 }
 
 /// The connection of an on-device request: loopback, no port.

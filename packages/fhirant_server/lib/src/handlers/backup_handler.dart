@@ -6,7 +6,7 @@ import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/handlers/account_handler.dart'
-    show voucherOf;
+    show callerAccount;
 import 'package:fhirant_server/src/services/backup_service.dart';
 import 'package:fhirant_server/src/services/file_scanner.dart';
 import 'package:fhirant_server/src/utils/backup_crypto.dart';
@@ -245,7 +245,7 @@ Future<Response> restoreHandler(
         upload.path,
         passphrase: _passphraseHeader(request),
         withServerState: authenticationEnabled,
-        restoredBy: await voucherOf(request, dbInterface),
+        restoredBy: await _restorer(request, dbInterface),
         scanner: fileScanner,
       );
     } on BackupScanUnavailable catch (e) {
@@ -342,3 +342,20 @@ Future<({Map<String, String> params, Response? refusal})> _readParameters(
 /// and not the query string, because request URIs are written to the log.
 String? _passphraseHeader(Request request) =>
     request.headers['x-backup-passphrase'];
+
+/// Who runs a restore ([Restorer]): the account [request] is made as, or
+/// no account (a device or app signed in as itself with a system scope).
+Future<Restorer> _restorer(Request request, FhirAntDb db) async {
+  final account = await callerAccount(request, db);
+  return account == null
+      ? const Restorer(
+          accountKey: Restorer.nobody,
+          name: 'a restore by no account here',
+          administrator: false,
+        )
+      : Restorer(
+          accountKey: account.accountKey,
+          name: account.username,
+          administrator: account.role == 'admin' && account.active,
+        );
+}

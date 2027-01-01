@@ -261,11 +261,7 @@ class _AccessLogViewState extends State<AccessLogView> {
             Text('Change waiting', style: theme.textTheme.titleMedium),
             Text(
               [
-                if (change.receiver == null)
-                  '${change.requestedBy} asked to stop sending'
-                else
-                  '${change.requestedBy} asked to change the $_other to '
-                      '${change.receiver}',
+                _askedFor(change, _other),
                 if (change.receiverCertificate != null)
                   ' (certificate ${change.receiverCertificate})',
                 if (change.requestedAt != null)
@@ -333,3 +329,10 @@ class _AccessLogViewState extends State<AccessLogView> {
     );
   }
 }
+
+/// Who asked for [change], and what; [other] names the receiving server.
+String _askedFor(PendingReceiverChange change, String other) =>
+    change.receiver == null
+        ? '${change.requestedBy} asked to stop sending'
+        : '${change.requestedBy} asked to change the $other to '
+            '${change.receiver}';

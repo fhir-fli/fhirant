@@ -5,8 +5,6 @@ import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/auth/account_rules.dart';
 import 'package:fhirant_server/src/auth/bootstrap.dart';
 import 'package:fhirant_server/src/auth/owner_claim.dart';
-import 'package:fhirant_server/src/handlers/account_handler.dart'
-    show voucherOf;
 import 'package:fhirant_server/src/utils/breached_passwords.dart';
 import 'package:fhirant_server/src/utils/jwt_service.dart';
 import 'package:fhirant_server/src/utils/no_store.dart';
@@ -263,10 +261,6 @@ Future<Response> registerHandler(
         scopes: jsonEncode(effectiveScopes),
         patientId: patientId,
         awaitingOwnerUntil: awaitingOwnerUntil,
-        // The first administrator, made when the server had no account,
-        // names nobody.
-        vouchedBy:
-            userCount == 0 ? null : await voucherOf(request, dbInterface),
       );
     } on UsernameTaken {
       return Response(

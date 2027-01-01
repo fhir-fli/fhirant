@@ -523,6 +523,28 @@ class FhirAntServer {
         }
         return setRoleHandler(req, id, dbInterface, watch: passwordWatch);
       })
+      // Changes to the administrators that wait for a second one's
+      // approval (admin_change_handler.dart).
+      ..get(
+        '/admin/changes',
+        (Request req) => listAdminChangesHandler(req, dbInterface),
+      )
+      ..post(
+        '/admin/changes/<changeId>/approve',
+        (Request req, String changeId) => approveAdminChangeHandler(
+          req,
+          changeId,
+          dbInterface,
+          auditForwarder,
+          watch: passwordWatch,
+          live: live,
+        ),
+      )
+      ..delete(
+        '/admin/changes/<changeId>',
+        (Request req, String changeId) =>
+            cancelAdminChangeHandler(req, changeId, dbInterface),
+      )
       ..put('/admin/users/<userId>/scopes', (Request req, String userId) {
         final id = int.tryParse(userId);
         if (id == null) {

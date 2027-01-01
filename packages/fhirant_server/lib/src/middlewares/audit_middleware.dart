@@ -565,8 +565,16 @@ Future<void> _queueAuditEvent(
     interaction: bundleSubtype is String ? bundleSubtype : null,
     attemptedUsername: attempted is String ? attempted : null,
     agent: _agentOf(response),
+    description: response.context[auditDescriptionKey] as String?,
   );
 }
+
+/// The response context key a route sets to say, in words, what the
+/// request did when its path cannot: which change to the administrators
+/// an administrator asked for or approved (admin_change_handler.dart). It
+/// is recorded as the event's `outcomeDesc` (R4B AuditEvent.outcomeDesc,
+/// "Description of the event outcome", profiles-resources.json).
+const auditDescriptionKey = 'audit_description';
 
 /// One event per Bundle entry, as declared by the Bundle handler: each
 /// carries the entry's own method, status, record and subject of care, so
@@ -623,6 +631,7 @@ Future<void> _queueEvent(
   String? interaction,
   String? attemptedUsername,
   Map<String, dynamic>? agent,
+  String? description,
 }) async {
   try {
     final authUser = agent;
@@ -682,6 +691,7 @@ Future<void> _queueEvent(
       'action': kind.action,
       'recorded': DateTime.now().toUtc().toIso8601String(),
       'outcome': outcome,
+      if (description != null) 'outcomeDesc': description,
       'agent': [
         {
           'who': {
