@@ -397,6 +397,27 @@ enum AdminChangeKind {
   /// Lets a phone sync as a person whose account here is, or is made, an
   /// administrator (`person_id`, `client_id`, `role`, `can_add_people`).
   phone,
+
+  /// Refuses the only phone an administrator signs in by (`person_id`,
+  /// `client_id`): they would count no more.
+  refusePhone,
+
+  /// Removes an app registration that is the only phone an administrator
+  /// signs in by (`client_id`).
+  removePhone,
+}
+
+/// What [FhirAntDb.guardAdministrators] did with a change.
+enum AdministratorsGuard {
+  /// Made.
+  made,
+
+  /// Not made: it would take an administrator out of the count while two
+  /// or more count; it is asked for instead.
+  asks,
+
+  /// Not made: it would leave no administrator who counts.
+  lastAdministrator,
 }
 
 /// A change to the administrators one administrator asked for, waiting

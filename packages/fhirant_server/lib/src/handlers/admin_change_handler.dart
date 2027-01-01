@@ -6,7 +6,7 @@ import 'package:fhirant_server/src/sync/audit_forwarder.dart';
 import 'package:fhirant_server/src/auth/password_watch.dart';
 import 'package:fhirant_server/src/handlers/account_handler.dart';
 import 'package:fhirant_server/src/handlers/phone_people_handler.dart'
-    show applyPhoneApproval;
+    show applyPhoneApproval, applyPhoneRefusal;
 import 'package:fhirant_server/src/live/live_updates.dart';
 import 'package:fhirant_server/src/middlewares/audit_middleware.dart'
     show auditDescriptionKey;
@@ -101,8 +101,18 @@ Future<Response> _apply(
   PasswordWatch? watch,
   LiveUpdates? live,
 }) async {
-  if (change.kind == AdminChangeKind.phone) {
-    return applyPhoneApproval(db, change.detail, live: live);
+  switch (change.kind) {
+    case AdminChangeKind.phone:
+      return applyPhoneApproval(db, change.detail, live: live);
+    case AdminChangeKind.refusePhone:
+      return applyPhoneRefusal(db, change.detail, live: live);
+    case AdminChangeKind.removePhone:
+      return applyClientRemoval(db, change.detail['client_id'] as String);
+    case AdminChangeKind.role:
+    case AdminChangeKind.active:
+    case AdminChangeKind.reset:
+    case AdminChangeKind.claim:
+      break;
   }
   final key = change.targetKey;
   final user = key == null ? null : await db.getUserByAccountKey(key);
@@ -125,6 +135,8 @@ Future<Response> _apply(
     case AdminChangeKind.claim:
       return applyClaim(db, user, change.detail['code'] as String);
     case AdminChangeKind.phone:
+    case AdminChangeKind.refusePhone:
+    case AdminChangeKind.removePhone:
       throw StateError('made above');
   }
 }

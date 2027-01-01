@@ -16,7 +16,7 @@ import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/account_rules.dart';
 import 'package:fhirant_server/src/auth/owner_claim.dart';
 import 'package:fhirant_server/src/handlers/account_handler.dart'
-    show askAdminChange, requireAdmin;
+    show askAdminChange, lastAdministratorAnswer, requireAdmin;
 import 'package:fhirant_server/src/live/live_updates.dart';
 import 'package:shelf/shelf.dart';
 
@@ -196,7 +196,58 @@ Future<Response> refusePhonePersonHandler(
   if (await db.personPhone(person, client) == null) {
     return _json(404, {'error': 'No phone asked for this person'});
   }
-  await db.refusePersonPhone(person, client);
+  // Refusing the only phone an administrator signs in by takes them out
+  // of the count (review 2026-12-31: one administrator refused the
+  // other's phone and then acted alone): asked for when two or more
+  // count, refused when none would be left.
+  final guard = await db.guardAdministrators(
+    () => db.refusePersonPhone(person, client),
+    mayAsk: true,
+  );
+  switch (guard.outcome) {
+    case AdministratorsGuard.asks:
+      return askAdminChange(
+        request,
+        db,
+        kind: AdminChangeKind.refusePhone,
+        target: await db.getUserByAccountKey(guard.lost.first.$1),
+        detail: {'person_id': person, 'client_id': client},
+      );
+    case AdministratorsGuard.lastAdministrator:
+      return lastAdministratorAnswer;
+    case AdministratorsGuard.made:
+      return phoneRefused(person, client, live: live);
+  }
+}
+
+/// Refuses the phone of an approved [AdminChangeKind.refusePhone]:
+/// refused when none would be left who counts, 404 when the ask is gone.
+Future<Response> applyPhoneRefusal(
+  FhirAntDb db,
+  Map<String, dynamic> detail, {
+  LiveUpdates? live,
+}) async {
+  final person = detail['person_id'] as String;
+  final client = detail['client_id'] as String;
+  if (await db.personPhone(person, client) == null) {
+    return _json(404, {'error': 'No phone asked for this person'});
+  }
+  final guard = await db.guardAdministrators(
+    () => db.refusePersonPhone(person, client),
+    mayAsk: false,
+  );
+  if (guard.outcome == AdministratorsGuard.lastAdministrator) {
+    return lastAdministratorAnswer;
+  }
+  return phoneRefused(person, client, live: live);
+}
+
+/// What follows a refusal: the phone is told, and the answer.
+Future<Response> phoneRefused(
+  String person,
+  String client, {
+  LiveUpdates? live,
+}) async {
   await live?.nudge(LiveUpdates.phonePeopleTopicUrl, client);
   return _json(200, {'person_id': person, 'client_id': client});
 }

@@ -3601,18 +3601,28 @@ class FhirAntDb extends FhirDb {
   /// and [salt] replace its password (the caller makes them from a secret
   /// nobody keeps), and any password the owner already sent is dropped.
   /// An administrator's reset (OWASP ASVS 5.0.0 V6.4.6).
-  Future<void> awaitOwner(
+  ///
+  /// Not the last administrator who counts ([_notLastActiveAdmin]): false,
+  /// and nothing written, then.
+  Future<bool> awaitOwner(
     int id,
     String passwordHash,
     String salt,
     DateTime until,
   ) async {
-    await customStatement(
+    final changed = await customUpdate(
       'UPDATE users SET password_hash = ?, salt = ?, awaiting_owner_until = ?, '
       'claim_password_hash = NULL, claim_salt = NULL, claim_code = NULL '
-      'WHERE id = ?',
-      [passwordHash, salt, _epochSeconds(until), id],
+      'WHERE id = ? AND $_notLastActiveAdmin',
+      variables: [
+        Variable.withString(passwordHash),
+        Variable.withString(salt),
+        Variable.withInt(_epochSeconds(until)!),
+        Variable.withInt(id),
+      ],
+      updateKind: UpdateKind.update,
     );
+    return changed == 1;
   }
 
   /// Holds the password the owner of the account [username] sent, under
@@ -3704,7 +3714,14 @@ class FhirAntDb extends FhirDb {
   /// operation (fhirant REVIEW-2026-10-17, ASVS V15.4.2: two admins demoting
   /// each other at once both succeeded when they were two).
   static const _notLastActiveAdmin = "NOT (role = 'admin' AND active = 1 AND "
-      "(SELECT COUNT(*) FROM users WHERE role = 'admin' AND active = 1) <= 1)";
+      "(SELECT COUNT(*) FROM users WHERE role = 'admin' AND active = 1) <= 1) "
+      // Nor the last administrator who counts ([_countedAdministratorWhere]
+      // of the row being changed): an administrator nobody can sign in as
+      // is no one left (review 2026-12-31: the one usable administrator
+      // demoted themself beside one waiting for its owner, and none was
+      // left).
+      'AND NOT ($_countedAdministratorWhere AND '
+      '$_countedAdministrators <= 1)';
 
   /// Sets the account's role unless that would demote the last active
   /// administrator; says whether it was set.
@@ -3773,7 +3790,7 @@ class FhirAntDb extends FhirDb {
   ) =>
       transaction(() async {
         await customStatement(
-          'UPDATE users SET password_hash = ?, salt = ?, '
+          'UPDATE users SET password_hash = ?, salt = ?, own_password = 1, '
           'awaiting_owner_until = NULL, claim_password_hash = NULL, '
           'claim_salt = NULL, claim_code = NULL, failed_login_count = 0, '
           'locked_until = NULL WHERE id = ?',
@@ -4319,6 +4336,47 @@ class FhirAntDb extends FhirDb {
         if (await countedAdministrators() >= 2) return null;
         return act();
       });
+
+  /// Runs [act], a change that need not name an administrator but may take
+  /// one out of the count (refusing or removing the only phone an
+  /// administrator signs in by, [_countedAdministratorWhere]), in one
+  /// transaction with the count before and after. It is undone, and
+  /// nothing changed, when it would leave no administrator who counts
+  /// ([AdministratorsGuard.lastAdministrator]), and, with [mayAsk], when
+  /// it would take one out while two or more count
+  /// ([AdministratorsGuard.asks]: it is asked for instead). [lost] are the
+  /// accounts it took out, by key and username.
+  Future<({AdministratorsGuard outcome, List<(String, String)> lost})>
+      guardAdministrators(
+    Future<void> Function() act, {
+    required bool mayAsk,
+  }) async {
+    Future<List<(String, String)>> counted() async => [
+          for (final r in await customSelect(
+            'SELECT account_key, username FROM users '
+            'WHERE $_countedAdministratorWhere',
+          ).get())
+            (r.read<String>('account_key'), r.read<String>('username')),
+        ];
+    var lost = <(String, String)>[];
+    try {
+      await transaction(() async {
+        final before = await counted();
+        await act();
+        final after = {for (final a in await counted()) a.$1};
+        lost = [for (final a in before) if (!after.contains(a.$1)) a];
+        if (before.isNotEmpty && after.isEmpty) {
+          throw const _Undone(AdministratorsGuard.lastAdministrator);
+        }
+        if (mayAsk && before.length >= 2 && lost.isNotEmpty) {
+          throw const _Undone(AdministratorsGuard.asks);
+        }
+      });
+    } on _Undone catch (e) {
+      return (outcome: e.outcome, lost: lost);
+    }
+    return (outcome: AdministratorsGuard.made, lost: lost);
+  }
 
   /// Whether the account [by] may approve what [requestedBy] asked: it is
   /// not the same account, and it is an administrator who counts
@@ -5163,3 +5221,10 @@ typedef SyncClash = ({
   String? reviewedBy,
   DateTime? reviewedAt,
 });
+
+/// Undoes [FhirAntDb.guardAdministrators]'s transaction, with its answer.
+class _Undone implements Exception {
+  const _Undone(this.outcome);
+
+  final AdministratorsGuard outcome;
+}

@@ -166,11 +166,9 @@ Future<Response> resetPasswordHandler(
   final done = await _alone(
     dbInterface,
     user.role == 'admin',
-    () async {
-      await _resetWrite(dbInterface, userId, none);
-      return true;
-    },
+    () => _resetWrite(dbInterface, userId, none),
   );
+  if (done == false) return lastAdministratorAnswer;
   if (done == null) {
     return askAdminChange(
       request,
@@ -184,8 +182,9 @@ Future<Response> resetPasswordHandler(
 }
 
 /// The password nobody holds, and the wait for its owner, that a reset
-/// gives the account [userId].
-Future<void> _resetWrite(
+/// gives the account [userId]; false, and nothing written, for the last
+/// administrator who counts (`FhirAntDb.awaitOwner`).
+Future<bool> _resetWrite(
   FhirAntDb db,
   int userId,
   ({String hash, String salt}) none,
@@ -204,9 +203,16 @@ Future<Response> applyReset(
   User user, {
   PasswordWatch? watch,
 }) async {
-  await _resetWrite(db, user.id, await unusablePassword());
+  if (!await _resetWrite(db, user.id, await unusablePassword())) {
+    return lastAdministratorAnswer;
+  }
   return resetDone(db, user.id, watch: watch);
 }
+
+/// The 409 for a change that would leave no administrator who counts.
+Response get lastAdministratorAnswer => _json(409, {
+      'error': 'That would leave no administrator who can sign in',
+    });
 
 /// What follows a reset of [userId]: its sessions end, and the answer.
 Future<Response> resetDone(
@@ -658,6 +664,10 @@ String describeAdminChange(AdminChange c) {
     AdminChangeKind.claim => 'approve the password $who sent, an administrator',
     AdminChangeKind.phone =>
       'let phone ${c.detail['client_id']} sync as $who, an administrator',
+    AdminChangeKind.refusePhone => 'refuse phone ${c.detail['client_id']}, '
+        'the only one $who, an administrator, signs in by',
+    AdminChangeKind.removePhone => 'remove app ${c.detail['client_id']}, '
+        'the only phone $who, an administrator, signs in by',
   };
 }
 
@@ -889,7 +899,44 @@ Future<Response> deleteClientHandler(
   if (!await db.isOAuthClientRegistered(clientId)) {
     return _json(404, {'error': 'No app is registered as "$clientId"'});
   }
-  await db.deleteOAuthClient(clientId);
+  // Removing a phone drops what it was approved to sync as: removing the
+  // only phone an administrator signs in by takes them out of the count
+  // (review 2026-12-31), so it is asked for when two or more count, and
+  // refused when none would be left.
+  final guard = await db.guardAdministrators(
+    () => db.deleteOAuthClient(clientId),
+    mayAsk: true,
+  );
+  switch (guard.outcome) {
+    case AdministratorsGuard.asks:
+      return askAdminChange(
+        request,
+        db,
+        kind: AdminChangeKind.removePhone,
+        target: await db.getUserByAccountKey(guard.lost.first.$1),
+        detail: {'client_id': clientId},
+      );
+    case AdministratorsGuard.lastAdministrator:
+      return lastAdministratorAnswer;
+    case AdministratorsGuard.made:
+      FhirantLogging().logInfo('App removed by admin');
+      return Response(204);
+  }
+}
+
+/// Removes the app of an approved [AdminChangeKind.removePhone]: refused
+/// when none would be left who counts, 404 when it is gone already.
+Future<Response> applyClientRemoval(FhirAntDb db, String clientId) async {
+  if (!await db.isOAuthClientRegistered(clientId)) {
+    return _json(404, {'error': 'No app is registered as "$clientId"'});
+  }
+  final guard = await db.guardAdministrators(
+    () => db.deleteOAuthClient(clientId),
+    mayAsk: false,
+  );
+  if (guard.outcome == AdministratorsGuard.lastAdministrator) {
+    return lastAdministratorAnswer;
+  }
   FhirantLogging().logInfo('App removed by admin');
   return Response(204);
 }

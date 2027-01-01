@@ -320,6 +320,29 @@ void main() {
     expect((await user('ben')).role, 'clinician');
   });
 
+  // Review 2026-12-31: the last-administrator rule counted an
+  // administrator nobody can sign in as.
+  test(
+      'beside an administrator waiting for its owner, the one who counts '
+      'cannot demote or switch off themself, nor be reset', () async {
+    await s.db.deactivateUser((await user('ben')).id);
+    await register(asha, 'carol', 'admin');
+    expect(await s.db.countedAdministrators(), 1);
+    final id = (await user('asha')).id;
+    for (final (method, path, body) in [
+      ('PUT', '/admin/users/$id/role', {'role': 'clinician'}),
+      ('POST', '/admin/users/$id/deactivate', null),
+    ]) {
+      final r = await send(method, path, asha, body);
+      expect(r.statusCode, 409, reason: '$path ${await r.readAsString()}');
+    }
+    expect(
+      await s.db.awaitOwner(id, 'h', 's', DateTime.now().add(Duration.zero)),
+      isFalse,
+    );
+    expect(await s.db.countedAdministrators(), 1);
+  });
+
   test(
       'two changes that together would leave no administrator: the second '
       'is refused when approved', () async {
@@ -523,6 +546,94 @@ void main() {
         {'role': 'clinician'},
       );
       expect(r.statusCode, 200, reason: await r.readAsString());
+    });
+
+    // Review 2026-12-31: refusing or removing that phone took carol out
+    // of the count with no second administrator; asha then acted alone.
+    for (final (how, take) in [
+      (
+        'refusing its only phone',
+        (String token) => send('POST', '/admin/phone-people/refuse', token, {
+              'person_id': 'urn:uuid:p-carol',
+              'client_id': 'phone-1',
+            }),
+      ),
+      (
+        'removing its only phone',
+        (String token) => send('DELETE', '/admin/clients/phone-1', token),
+      ),
+    ]) {
+      test(
+          'with asha and it the two who count, $how waits for another '
+          'administrator; it may approve it, as its consent', () async {
+        await s.db.deactivateUser((await user('ben')).id);
+        await s.db.putOAuthClient(
+          'phone-1',
+          name: 'Carol phone',
+          redirectUris: const [],
+          device: true,
+        );
+        await phoneAdmin();
+        expect(await s.db.countedAdministrators(), 2);
+        final r = await take(asha);
+        final body = await json(r);
+        expect(r.statusCode, 202, reason: '$body');
+        expect(await s.db.countedAdministrators(), 2);
+        expect(
+          (await s.db.personPhone('urn:uuid:p-carol', 'phone-1'))!.status,
+          PersonPhoneStatus.approved,
+        );
+        final id = (body['change'] as Map)['id'] as int;
+        expect((await approve(asha, id)).statusCode, 403);
+        final carol = await issueTestToken(s.db, username: 'Carol');
+        final yes = await approve(carol, id);
+        expect(yes.statusCode, anyOf(200, 204),
+            reason: await yes.readAsString());
+        expect(await s.db.countedAdministrators(), 1);
+      });
+
+      test('$how of the only administrator who counts is refused', () async {
+        await s.db.putOAuthClient(
+          'phone-1',
+          name: 'Carol phone',
+          redirectUris: const [],
+          device: true,
+        );
+        await phoneAdmin();
+        await s.db.deactivateUser((await user('ben')).id);
+        await s.db.deactivateUser((await user('asha')).id);
+        expect(await s.db.countedAdministrators(), 1);
+        final carol = await issueTestToken(s.db, username: 'Carol');
+        final r = await take(carol);
+        expect(r.statusCode, 409, reason: await r.readAsString());
+        expect(await s.db.countedAdministrators(), 1);
+      });
+    }
+
+    test("a phone that is no administrator's only one is refused at once",
+        () async {
+      await phoneAdmin();
+      await s.db.askPersonOnPhone('urn:uuid:p-carol', 'phone-2', 'Carol');
+      await s.db.approvePersonPhone(
+        'urn:uuid:p-carol',
+        'phone-2',
+        passwordHash: 'x',
+        salt: 'y',
+      );
+      final r = await send('POST', '/admin/phone-people/refuse', asha, {
+        'person_id': 'urn:uuid:p-carol',
+        'client_id': 'phone-1',
+      });
+      expect(r.statusCode, 200, reason: await r.readAsString());
+      expect(await s.db.countedAdministrators(), 3);
+    });
+
+    test('counts again once the recovery gives it a password', () async {
+      await phoneAdmin();
+      await s.db.refusePersonPhone('urn:uuid:p-carol', 'phone-1');
+      expect(await s.db.countedAdministrators(), 2);
+      await s.db.recoverPassword((await user('Carol')).id, 'h', 's');
+      expect(await s.db.countedAdministrators(), 3);
     });
 
     test(

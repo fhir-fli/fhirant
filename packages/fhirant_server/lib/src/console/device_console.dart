@@ -752,6 +752,10 @@ class PendingAdminChange {
         'reset' => 'Reset the password of $target, an administrator',
         'claim' => 'Approve the password $target sent, an administrator',
         'phone' => 'Let a phone sync as $target, an administrator',
+        'refusePhone' => 'Refuse the only phone $target, an administrator, '
+            'signs in by',
+        'removePhone' => 'Remove the only phone $target, an administrator, '
+            'signs in by',
         _ => '$kind: $target',
       };
 
