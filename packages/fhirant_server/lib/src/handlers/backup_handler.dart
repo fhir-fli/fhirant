@@ -345,17 +345,13 @@ String? _passphraseHeader(Request request) =>
 
 /// Who runs a restore ([Restorer]): the account [request] is made as, or
 /// no account (a device or app signed in as itself with a system scope).
+/// Whether they are an administrator who counts the store reads itself.
 Future<Restorer> _restorer(Request request, FhirAntDb db) async {
   final account = await callerAccount(request, db);
   return account == null
       ? const Restorer(
           accountKey: Restorer.nobody,
           name: 'a restore by no account here',
-          administrator: false,
         )
-      : Restorer(
-          accountKey: account.accountKey,
-          name: account.username,
-          administrator: account.role == 'admin' && account.active,
-        );
+      : Restorer(accountKey: account.accountKey, name: account.username);
 }

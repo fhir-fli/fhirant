@@ -490,6 +490,61 @@ void main() {
     expect((await user('nurse')).role, 'clinician');
   });
 
+  group('an administrator a phone approval made:', () {
+    Future<void> phoneAdmin() async {
+      await s.db.askPersonOnPhone('urn:uuid:p-carol', 'phone-1', 'Carol');
+      await s.db.approvePersonPhone(
+        'urn:uuid:p-carol',
+        'phone-1',
+        passwordHash: 'x',
+        salt: 'y',
+        role: 'admin',
+      );
+    }
+
+    test('counts while its phone is approved', () async {
+      await phoneAdmin();
+      expect(await s.db.countedAdministrators(), 3);
+    });
+
+    test(
+        'counts no more once its only phone is refused: nobody can sign in '
+        'as it, and the two others are not held up by it', () async {
+      await phoneAdmin();
+      await s.db.refusePersonPhone('urn:uuid:p-carol', 'phone-1');
+      expect(await s.db.countedAdministrators(), 2);
+      await s.db.deactivateUser((await user('ben')).id);
+      expect(await s.db.countedAdministrators(), 1);
+      // Asha is the one administrator who counts: she acts alone.
+      final r = await send(
+        'PUT',
+        '/admin/users/${(await user('Carol')).id}/role',
+        asha,
+        {'role': 'clinician'},
+      );
+      expect(r.statusCode, 200, reason: await r.readAsString());
+    });
+
+    test(
+        'counts again once its owner sets a password of their own, though '
+        'no phone is approved', () async {
+      await phoneAdmin();
+      await s.db.refusePersonPhone('urn:uuid:p-carol', 'phone-1');
+      await s.db.deactivateUser((await user('ben')).id);
+      final id = (await user('Carol')).id;
+      expect(
+        (await send('POST', '/admin/users/$id/password', asha)).statusCode,
+        200,
+      );
+      final code = await claim('Carol');
+      final r = await send('POST', '/admin/users/$id/approve', asha, {
+        'code': code,
+      });
+      expect(r.statusCode, 200, reason: await r.readAsString());
+      expect(await s.db.countedAdministrators(), 2);
+    });
+  });
+
   group('a restore:', () {
     late Directory dir;
     late String path;
@@ -517,11 +572,7 @@ void main() {
 
     Future<Restorer> as(String username) async {
       final u = await user(username);
-      return Restorer(
-        accountKey: u.accountKey,
-        name: u.username,
-        administrator: u.role == 'admin',
-      );
+      return Restorer(accountKey: u.accountKey, name: u.username);
     }
 
     test(
@@ -547,17 +598,65 @@ void main() {
       expect(await s.db.adminChanges(), isEmpty);
     });
 
-    test('with one administrator, a restore by no administrator holds it',
+    test(
+        'with one administrator, a restore by no administrator brings it '
+        'switched off, asking nothing; that administrator switches it on',
         () async {
       await s.db.deactivateUser((await user('ben')).id);
       await restore(s.db);
       expect((await user('from-backup')).active, isFalse);
-      final change = (await s.db.adminChanges()).single;
-      expect(change.requestedBy, Restorer.nobody);
-      // Asha is another administrator than no account.
-      expect((await approve(asha, change.id)).statusCode, 200);
+      expect(await s.db.adminChanges(), isEmpty);
+      final on = await send('POST',
+          '/admin/users/${(await user('from-backup')).id}/activate', asha);
+      expect(on.statusCode, 200, reason: await on.readAsString());
       expect((await user('from-backup')).active, isTrue);
     });
+
+    // Review 2026-12-31: an administrator registered an app with system
+    // scopes, restored an administrator of their own through it, and
+    // approved the change asked in nobody's name alone.
+    for (final (who, by) in [
+      (
+        'no account',
+        () async => const Restorer(
+              accountKey: Restorer.nobody,
+              name: 'a restore by no account here',
+            )
+      ),
+      (
+        'a clinician',
+        () async {
+          await issueTestToken(s.db, username: 'doc');
+          return as('doc');
+        }
+      ),
+      (
+        'an administrator switched off',
+        () async {
+          await issueTestToken(s.db, username: 'carol', role: 'admin');
+          await s.db.deactivateUser((await user('carol')).id);
+          return as('carol');
+        }
+      ),
+    ]) {
+      test(
+          'with two administrators, a restore by $who brings it switched '
+          'off, asking nothing: switching it on is asked by one and approved '
+          'by the other', () async {
+        await restore(s.db, by: await by());
+        expect((await user('from-backup')).active, isFalse);
+        expect(await s.db.adminChanges(), isEmpty);
+        final on = await send('POST',
+            '/admin/users/${(await user('from-backup')).id}/activate', asha);
+        final body = await json(on);
+        expect(on.statusCode, 202, reason: '$body');
+        final id = (body['change'] as Map)['id'] as int;
+        expect((await approve(asha, id)).statusCode, 403);
+        expect((await user('from-backup')).active, isFalse);
+        expect((await approve(ben, id)).statusCode, 200);
+        expect((await user('from-backup')).active, isTrue);
+      });
+    }
 
     test('onto a store with no administrator, it stands', () async {
       final empty = FhirAntDb(NativeDatabase.memory());

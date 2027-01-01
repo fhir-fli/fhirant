@@ -465,7 +465,6 @@ class Restorer {
   const Restorer({
     required this.accountKey,
     required this.name,
-    required this.administrator,
   });
 
   /// [accountKey] of a restore no account here ran.
@@ -476,9 +475,6 @@ class Restorer {
 
   /// Their username, or what to call a restore no account ran.
   final String name;
-
-  /// Whether they are an administrator here.
-  final bool administrator;
 }
 
 /// Where this device sends its access log (`audit_forwarding`, schema 34)

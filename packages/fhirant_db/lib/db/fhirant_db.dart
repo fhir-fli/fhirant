@@ -572,8 +572,11 @@ class FhirAntDb extends FhirDb {
                 role: role,
               );
               await customStatement(
-                'UPDATE users SET person_id = ?, can_add_people = ? '
-                'WHERE id = ?',
+                // Its password is one nobody knows (own_password 0): it
+                // signs in only by an approved phone, until its owner
+                // sets one with a claim code.
+                'UPDATE users SET person_id = ?, can_add_people = ?, '
+                'own_password = 0 WHERE id = ?',
                 [personId, canAddPeople, id],
               );
               user = await getUserById(id);
@@ -703,7 +706,8 @@ class FhirAntDb extends FhirDb {
         claim_code TEXT,
         account_key TEXT NOT NULL DEFAULT ($_newAccountKeySql),
         person_id TEXT,
-        can_add_people INTEGER NOT NULL DEFAULT 0
+        can_add_people INTEGER NOT NULL DEFAULT 0,
+        own_password INTEGER NOT NULL DEFAULT 1
       )
     ''');
     await _createAccountKeyIndex();
@@ -2058,8 +2062,9 @@ class FhirAntDb extends FhirDb {
         // Whether administrator accounts and phones the backup brings
         // wait for an administrator here ([Restorer]): counted before
         // anything is merged.
-        final hold =
-            withServerState && await _holdsRestoredAdministrators(restoredBy);
+        final byAdministrator = await _isCountedAdministrator(restoredBy);
+        final hold = withServerState &&
+            await _holdsRestoredAdministrators(byAdministrator);
         final usersBefore = {
           for (final r in await customSelect('SELECT id FROM main.users').get())
             r.read<int>('id'),
@@ -2088,7 +2093,7 @@ class FhirAntDb extends FhirDb {
         }
         if (hold) {
           await _holdRestoredAdministrators(
-            restoredBy,
+            byAdministrator ? restoredBy : null,
             usersBefore: usersBefore,
             phonesBefore: phonesBefore,
           );
@@ -2343,7 +2348,7 @@ class FhirAntDb extends FhirDb {
     const columns = 'username, password_hash, salt, role, active, '
         'created_at, last_login, scopes, failed_login_count, locked_until, '
         'patient_id, awaiting_owner_until, claim_password_hash, claim_salt, '
-        'claim_code, account_key, person_id, can_add_people';
+        'claim_code, account_key, person_id, can_add_people, own_password';
     // New usernames whose id is free keep it.
     await customStatement(
       'INSERT INTO main.users (id, $columns) '
@@ -3675,7 +3680,7 @@ class FhirAntDb extends FhirDb {
         if (!apply) return ClaimApproval.approved;
         await customStatement(
           'UPDATE users SET password_hash = claim_password_hash, '
-          'salt = claim_salt, awaiting_owner_until = NULL, '
+          'salt = claim_salt, awaiting_owner_until = NULL, own_password = 1, '
           'claim_password_hash = NULL, claim_salt = NULL, claim_code = NULL, '
           'failed_login_count = 0, locked_until = NULL WHERE id = ?',
           [id],
@@ -4279,13 +4284,20 @@ class FhirAntDb extends FhirDb {
       DateTime.now().subtract(AdminChange.lifetime).millisecondsSinceEpoch ~/
       1000;
 
-  /// The administrators whose approval counts as a second person's: active
-  /// accounts with the administrator role that sign in with a password or
-  /// phone of their own (not one waiting for its owner, whose password
-  /// nobody holds).
+  /// Which accounts are administrators whose approval counts as a second
+  /// person's: active, with the administrator role, and able to sign in
+  /// with a password of their own or an approved phone. Not one waiting
+  /// for its owner, nor one a phone approval made whose phones are all
+  /// refused or gone (its password nobody knows): neither can be used by
+  /// anybody, and counting it would leave the one other administrator
+  /// waiting for an approval that never comes.
+  static const _countedAdministratorWhere =
+      "role = 'admin' AND active = 1 AND awaiting_owner_until IS NULL "
+      'AND (own_password = 1 OR EXISTS (SELECT 1 FROM person_phones p '
+      "WHERE p.person_id = users.person_id AND p.status = 'approved'))";
+
   static const _countedAdministrators =
-      "(SELECT COUNT(*) FROM users WHERE role = 'admin' AND active = 1 "
-      'AND awaiting_owner_until IS NULL)';
+      '(SELECT COUNT(*) FROM users WHERE $_countedAdministratorWhere)';
 
   /// How many administrators count for a second approval
   /// ([_countedAdministrators]).
@@ -4314,8 +4326,8 @@ class FhirAntDb extends FhirDb {
   Future<bool> _isAnotherAdministrator(String by, String requestedBy) async {
     if (by == requestedBy) return false;
     final row = await customSelect(
-      "SELECT 1 FROM users WHERE account_key = ? AND role = 'admin' "
-      'AND active = 1 AND awaiting_owner_until IS NULL',
+      'SELECT 1 FROM users WHERE account_key = ? AND '
+      '$_countedAdministratorWhere',
       variables: [Variable.withString(by)],
     ).getSingleOrNull();
     return row != null;
@@ -4423,35 +4435,52 @@ class FhirAntDb extends FhirDb {
         return (outcome: AdminChangeTake.taken, change: change);
       });
 
-  /// Whether administrator accounts and phones a restore by [by] brings
-  /// wait for an administrator here ([_holdRestoredAdministrators]): when
-  /// two or more administrators count, as for any change to them, and
-  /// when one does and [by] is not an administrator. Onto a store with no
+  /// Whether administrator accounts and phones a restore brings wait for
+  /// an administrator here ([_holdRestoredAdministrators]): when two or
+  /// more administrators count, as for any change to them, and when one
+  /// does and the restore was not run by an administrator who counts
+  /// ([byAdministrator], read before the merge). Onto a store with no
   /// administrator who counts, a restore is its first set-up, and what it
   /// brings stands.
-  Future<bool> _holdsRestoredAdministrators(Restorer? by) async {
+  Future<bool> _holdsRestoredAdministrators(bool byAdministrator) async {
     final counted = await countedAdministrators();
     if (counted >= 2) return true;
-    return counted >= 1 && !(by?.administrator ?? false);
+    return counted >= 1 && !byAdministrator;
+  }
+
+  /// Whether [by] ran the restore as an administrator who counts here
+  /// ([_countedAdministratorWhere]), read from the store, not from the
+  /// caller.
+  Future<bool> _isCountedAdministrator(Restorer? by) async {
+    if (by == null || by.accountKey == Restorer.nobody) return false;
+    final row = await customSelect(
+      'SELECT 1 FROM main.users WHERE account_key = ? AND '
+      '$_countedAdministratorWhere',
+      variables: [Variable.withString(by.accountKey)],
+    ).getSingleOrNull();
+    return row != null;
   }
 
   /// After a restore's merge: each administrator account the restore
-  /// brought ([usersBefore] did not hold it) is switched off, and a
-  /// change to switch it on is asked for as [by] ([askAdminChange]); each
-  /// phone the restore let sync as an administrator ([phonesBefore] did
-  /// not hold it) asks again, so an administrator here approves it
+  /// brought ([usersBefore] did not hold it) is switched off; each phone
+  /// the restore let sync as an administrator ([phonesBefore] did not hold
+  /// it) asks again, so an administrator here approves it
   /// ([AdminChangeKind.phone] when two count).
+  ///
+  /// When [by], an administrator who counts, ran the restore, switching
+  /// each account on is asked for as them ([askAdminChange]), for another
+  /// to approve. Otherwise nothing is asked: a restore by no account, an
+  /// app or a clinician stands for no administrator, and an ask in their
+  /// name would let any one administrator approve it alone (review
+  /// 2026-12-31: an administrator registered an app with system scopes,
+  /// restored an administrator of their own through it, and approved it).
+  /// An administrator switches the account on as any change to an
+  /// administrator: asked for and approved by another when two count.
   Future<void> _holdRestoredAdministrators(
     Restorer? by, {
     required Set<int> usersBefore,
     required Set<(String, String)> phonesBefore,
   }) async {
-    final who = by ??
-        const Restorer(
-          accountKey: Restorer.nobody,
-          name: 'a restore',
-          administrator: false,
-        );
     final brought = await customSelect(
       'SELECT id, account_key, username FROM main.users '
       "WHERE role = 'admin' AND active = 1",
@@ -4462,13 +4491,14 @@ class FhirAntDb extends FhirDb {
       await customStatement('UPDATE main.users SET active = 0 WHERE id = ?', [
         id,
       ]);
+      if (by == null) continue;
       await askAdminChange(
         kind: AdminChangeKind.active,
         targetKey: r.read<String>('account_key'),
         targetName: r.read<String>('username'),
         detail: const {'active': true, 'restored': true},
-        by: who.accountKey,
-        byName: who.name,
+        by: by.accountKey,
+        byName: by.name,
       );
     }
     final phones = await customSelect(

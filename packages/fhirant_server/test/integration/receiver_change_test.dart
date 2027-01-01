@@ -347,11 +347,7 @@ void main() {
         s.db,
         path,
         passphrase: 'correct horse',
-        restoredBy: Restorer(
-          accountKey: by.accountKey,
-          name: by.username,
-          administrator: true,
-        ),
+        restoredBy: Restorer(accountKey: by.accountKey, name: by.username),
       );
       expect((await s.db.getUserByUsername('from-backup'))!.active, isFalse);
       final waits = await s.db.adminChanges();
