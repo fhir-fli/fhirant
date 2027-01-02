@@ -128,6 +128,17 @@ void main() {
     await tester.tap(find.byKey(const Key('gate-sign-in')));
     // The first sign-in locks the store and shows its recovery code once.
     await until(tester, find.byKey(const Key('recovery-code')));
+    // One code, kept by someone who does not run the server day to day
+    // (Microsoft Entra emergency access guidance: keep it away from any one
+    // administrator; every use raises an alert).
+    expect(
+      find.textContaining('someone who does not run this server'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('Every use is recorded in the access log'),
+      findsOneWidget,
+    );
     await tester.tap(find.byKey(const Key('recovery-code-written')));
     await tester.pumpAndSettle();
     expect(gate.recoveryCodeToShow, isNull);

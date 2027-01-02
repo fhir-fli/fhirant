@@ -366,8 +366,11 @@ Future<void> showRecoveryCode(BuildContext context, String code) =>
             const Text(
               'If every administrator forgets their password, this code '
               'and the code that unlocks this phone are the only way to '
-              'open the records. Keep it on paper, away from the phone. It '
-              'is not shown again.',
+              'open the records. Whoever holds both can take over any '
+              'administrator account, so give the paper, sealed, to '
+              'someone who does not run this server day to day, and keep '
+              'it away from the phone. Every use is recorded in the access '
+              'log. It is not shown again.',
             ),
           ],
         ),
