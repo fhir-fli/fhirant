@@ -6,6 +6,7 @@ import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/device_identity.dart';
 import 'package:fhirant_server/src/auth/person_grant.dart';
+import 'package:fhirant_server/src/utils/backup_crypto.dart';
 import 'package:fhirant_server/src/utils/jwt_service.dart';
 import 'package:fhirant_server/src/utils/password_hasher.dart';
 import 'package:fhirant_server/src/utils/smart_scopes.dart';
@@ -854,14 +855,27 @@ void main() {
     });
 
     test('from a JSON file, the log names each note too', () async {
-      final (code, _) = await send('POST', r'/$restore', asha, {
+      final bundle = jsonEncode({
         'resourceType': 'Bundle',
         'type': 'collection',
         'entry': [
           for (final id in ['n1', 'n2']) {'resource': noteFor(id).toJson()},
         ],
       });
-      expect(code, 200);
+      final r = await s.handler(
+        Request(
+          'POST',
+          Uri.parse('$base/\$restore'),
+          body: utf8.encode(BackupCrypto.encrypt(bundle, 'correct horse')),
+          headers: {
+            'x-forwarded-for': '127.0.0.1',
+            'authorization': 'Bearer $asha',
+            'x-backup-passphrase': 'correct horse',
+            'content-type': 'application/octet-stream',
+          },
+        ),
+      );
+      expect(r.statusCode, 200);
       final said = (await log()).singleWhere(
         (e) => '${e['outcomeDesc']}'.startsWith('Restore added 2 notes'),
       );
