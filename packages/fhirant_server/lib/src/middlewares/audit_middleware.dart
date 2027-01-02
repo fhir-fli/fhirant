@@ -554,19 +554,29 @@ Future<void> _queueAuditEvent(
   // nothing; its entries follow as events of their own.
   final bundleSubtype = response.context['audit_subtype'];
   final attempted = response.context['attempted_username'];
-  await _queueEvent(
-    request,
-    dbInterface,
-    queue,
-    method: request.method,
-    path: request.url.path,
-    statusCode: response.statusCode,
-    entityRef: _entityReference(request, response),
-    interaction: bundleSubtype is String ? bundleSubtype : null,
-    attemptedUsername: attempted is String ? attempted : null,
-    agent: _agentOf(response),
-    description: response.context[auditDescriptionKey] as String?,
-  );
+  final said = response.context[auditSubjectsKey];
+  final added = response.context[auditRecordsKey];
+  final records = added is List<String> ? added : const <String>[];
+  // One event, and one more for every [auditRecordsPerEvent] records.
+  for (var from = 0;
+      from == 0 || from < records.length;
+      from += auditRecordsPerEvent) {
+    await _queueEvent(
+      request,
+      dbInterface,
+      queue,
+      method: request.method,
+      path: request.url.path,
+      statusCode: response.statusCode,
+      entityRef: _entityReference(request, response),
+      interaction: bundleSubtype is String ? bundleSubtype : null,
+      attemptedUsername: attempted is String ? attempted : null,
+      agent: _agentOf(response),
+      description: response.context[auditDescriptionKey] as String?,
+      subjects: said is List<AuditSubject> ? said : null,
+      records: records.skip(from).take(auditRecordsPerEvent).toList(),
+    );
+  }
 }
 
 /// The response context key a route sets to say, in words, what the
@@ -575,6 +585,97 @@ Future<void> _queueAuditEvent(
 /// is recorded as the event's `outcomeDesc` (R4B AuditEvent.outcomeDesc,
 /// "Description of the event outcome", profiles-resources.json).
 const auditDescriptionKey = 'audit_description';
+
+/// The response context key a route sets to the accounts, phones and
+/// people its request was about, a `List<AuditSubject>`, when its path
+/// does not name them ([_subjectsOfPath]).
+const auditSubjectsKey = 'audit_subjects';
+
+/// The response context key a route sets to the records its request added
+/// that neither its path nor a Bundle names, a `List<String>` of
+/// `[type]/[id]`: the notes a restore added. Each event names up to
+/// [auditRecordsPerEvent] of them, and as many events as it takes are
+/// written.
+const auditRecordsKey = 'audit_records';
+
+/// How many records one event names ([auditRecordsKey]); a choice, to keep
+/// one entry small.
+const auditRecordsPerEvent = 100;
+
+/// An account, app, phone or person a request was about, recorded as an
+/// `AuditEvent.entity`: who was reset, approved or changed. The entry
+/// used to name only the administrator (HIPAA review 2026-12-31).
+///
+/// Its role is object-role 11 "Security User Entity", "A person or active
+/// system object involved in the event with a security role"; its type
+/// audit-entity-type 1 "Person" or 2 "System Object" (R4B 4.3.0
+/// CodeSystem JSON, read 2027-01-01).
+class AuditSubject {
+  const AuditSubject._(this.system, this.value, this.name, {this.app = false});
+
+  /// An account here, by the number its own entries carry as their agent.
+  AuditSubject.account(User user)
+      : this._(auditUserIdentifierSystem, '${user.id}', user.username);
+
+  /// An app or phone registered here, by its client_id.
+  const AuditSubject.app(String clientId, String? name)
+      : this._(_appIdentifierSystem, clientId, name, app: true);
+
+  /// A person a phone asked for who has no account here.
+  const AuditSubject.person(String personId, String? name)
+      : this._('urn:ietf:rfc:3986', personId, name);
+
+  /// The identifier's system and value, and what people call it.
+  final String system;
+  final String value;
+  final String? name;
+
+  /// Whether it is an app or phone, not a person.
+  final bool app;
+
+  /// It as an `AuditEvent.entity`.
+  Map<String, dynamic> toEntity() => {
+        'what': {
+          'identifier': {'system': system, 'value': value},
+          'display': name ?? value,
+        },
+        'type': {
+          'system': 'http://terminology.hl7.org/CodeSystem/audit-entity-type',
+          'code': app ? '2' : '1',
+          'display': app ? 'System Object' : 'Person',
+        },
+        'role': {
+          'system': 'http://terminology.hl7.org/CodeSystem/object-role',
+          'code': '11',
+          'display': 'Security User Entity',
+        },
+      };
+}
+
+/// The account or app an administrator's route names in its path
+/// (`admin/users/<id>/…`, `admin/unlock/<id>`, `admin/clients/<id>`).
+Future<List<AuditSubject>> _subjectsOfPath(String path, FhirAntDb db) async {
+  final segments = path.split('/').where((s) => s.isNotEmpty).toList();
+  if (segments.length < 3 || segments[0] != 'admin') return const [];
+  switch (segments[1]) {
+    case 'users':
+    case 'unlock':
+      final id = int.tryParse(segments[2]);
+      final user = id == null ? null : await db.getUserById(id);
+      return [if (user != null) AuditSubject.account(user)];
+    case 'clients':
+      final String id;
+      try {
+        id = Uri.decodeComponent(segments[2]);
+        // What decodeComponent throws for a `%` that encodes nothing.
+        // ignore: avoid_catching_errors
+      } on ArgumentError {
+        return const [];
+      }
+      return [AuditSubject.app(id, (await db.getOAuthClient(id))?.name)];
+  }
+  return const [];
+}
 
 /// One event per Bundle entry, as declared by the Bundle handler: each
 /// carries the entry's own method, status, record and subject of care, so
@@ -614,6 +715,21 @@ Future<void> _queueBundleEntryEvents(
   }
 }
 
+/// The subject of care [reference] as an `AuditEvent.entity`.
+Map<String, dynamic> _patientEntity(String reference) => {
+      'what': {'reference': reference},
+      'type': {
+        'system': 'http://terminology.hl7.org/CodeSystem/audit-entity-type',
+        'code': '1',
+        'display': 'Person',
+      },
+      'role': {
+        'system': 'http://terminology.hl7.org/CodeSystem/object-role',
+        'code': '1',
+        'display': 'Patient',
+      },
+    };
+
 /// Builds one AuditEvent for [request] and queues it. [method], [path] and
 /// [statusCode] are the request recorded (the request's own, or one
 /// Bundle entry's); [entityRef] the record it touched; [patientRef] the
@@ -632,6 +748,8 @@ Future<void> _queueEvent(
   String? attemptedUsername,
   Map<String, dynamic>? agent,
   String? description,
+  List<AuditSubject>? subjects,
+  List<String> records = const [],
 }) async {
   try {
     final authUser = agent;
@@ -653,6 +771,15 @@ Future<void> _queueEvent(
     final appId =
         role == appRole || role == deviceRole ? authUser!['client_id'] : null;
     final device = await queue.deviceId();
+    // A person's session on a phone, or through an app, names it
+    // (`client_id`): without it, what a phone did as somebody read like
+    // their own doing anywhere (HIPAA review 2027-01-01).
+    final client = authUser?['client_id'];
+    final through = appId == null ? client : null;
+    final throughName = through is String
+        ? (await dbInterface.getOAuthClient(through))?.name
+        : null;
+    final about = subjects ?? await _subjectsOfPath(path, dbInterface);
 
     // [interaction] is a restful-interaction code the caller knows better
     // than the path does: a Bundle's `transaction` or `batch`, or a created
@@ -679,6 +806,16 @@ Future<void> _queueEvent(
           subjectRef = 'Patient/$subject';
         }
       }
+    }
+
+    // Whose each added record is.
+    final added = <String, String?>{};
+    for (final ref in records) {
+      final parts = ref.split('/');
+      final subject = parts.length == 2
+          ? await dbInterface.subjectOfCare(parts[0], parts[1])
+          : null;
+      added[ref] = subject == null ? null : 'Patient/$subject';
     }
 
     // Set by _trustedClientIpMiddleware from the socket, not by the caller.
@@ -716,6 +853,14 @@ Future<void> _queueEvent(
               'type': '2', // IP address
             },
         },
+        if (through is String)
+          {
+            'who': {
+              'identifier': {'system': _appIdentifierSystem, 'value': through},
+              'display': throughName ?? through,
+            },
+            'requestor': false,
+          },
       ],
       // The device that recorded the event, by its client_id: the
       // receiving server this log is sent to checks it (audit_feed.dart).
@@ -725,7 +870,10 @@ Future<void> _queueEvent(
           'display': 'FHIRant Server',
         },
       },
-      if (entityRef != null || subjectRef != null)
+      if (entityRef != null ||
+          subjectRef != null ||
+          about.isNotEmpty ||
+          added.isNotEmpty)
         'entity': [
           if (entityRef != null)
             {
@@ -735,20 +883,14 @@ Future<void> _queueEvent(
           // parameter is defined over `agent.who` and `entity.what`, so the
           // subject of care is carried as an entity with the Patient role.
           if (subjectRef != null && subjectRef != entityRef)
+            _patientEntity(subjectRef),
+          for (final s in about) s.toEntity(),
+          for (final ref in added.keys)
             {
-              'what': {'reference': subjectRef},
-              'type': {
-                'system':
-                    'http://terminology.hl7.org/CodeSystem/audit-entity-type',
-                'code': '1',
-                'display': 'Person',
-              },
-              'role': {
-                'system': 'http://terminology.hl7.org/CodeSystem/object-role',
-                'code': '1',
-                'display': 'Patient',
-              },
+              'what': {'reference': ref},
             },
+          for (final patient in {...added.values.whereType<String>()})
+            if (!added.containsKey(patient)) _patientEntity(patient),
         ],
     };
 

@@ -10,7 +10,8 @@ import 'package:fhirant_server/src/handlers/authorize_handler.dart'
     show redirectFormProblem;
 import 'package:fhirant_server/src/live/live_updates.dart';
 import 'package:fhirant_server/src/middlewares/audit_middleware.dart'
-    show auditDescriptionKey;
+    show AuditSubject, auditDescriptionKey, auditSubjectsKey;
+import 'package:fhirant_server/src/sync/audit_forwarder.dart' show keepsRecords;
 import 'package:fhirant_server/src/utils/breached_passwords.dart';
 import 'package:fhirant_server/src/utils/jwt_service.dart';
 import 'package:fhirant_server/src/utils/no_store.dart';
@@ -308,7 +309,7 @@ Future<Response> approveClaimHandler(
   if (user == null) return _json(404, {'error': 'User not found'});
   final outcome = await _alone(
     dbInterface,
-    user.role == 'admin',
+    user.role == 'admin' || accountInUse(user),
     () => dbInterface.approveClaim(userId, code),
   );
   if (outcome == null) {
@@ -324,11 +325,30 @@ Future<Response> approveClaimHandler(
       dbInterface,
       kind: AdminChangeKind.claim,
       target: user,
-      detail: {'code': code},
+      detail: {'code': code, 'administrator': user.role == 'admin'},
     );
   }
   return claimAnswer(dbInterface, userId, outcome);
 }
+
+/// Whether somebody has signed in to [user], or a phone was approved for
+/// them: a new way to sign in to it is then approved by its owner or by a
+/// second administrator, as for an administrator's. One administrator
+/// reset a clinician's password, approved one of their own, and changed a
+/// note the clinician had signed; and did the same with a phone of their
+/// own approved as the clinician's (HIPAA review 2027-01-01).
+///
+/// NIST SP 800-63B-4 §4.1.2.1 (pages.nist.gov/800-63-4/sp800-63b.html,
+/// read 2027-01-01): "When any new authenticator is bound to a subscriber
+/// account, the CSP SHALL ensure that the process requires authentication
+/// at either the maximum AAL currently available in the subscriber account
+/// or the maximum AAL at which the new authenticator will be used,
+/// whichever is lower."
+///
+/// An account has a person only from a phone's approval
+/// (`FhirAntDb.approvePersonPhone`), and keeps them when the phone is
+/// removed, so removing the phone first does not make it look unused.
+bool accountInUse(User user) => user.personId != null || user.lastLogin != null;
 
 /// Approves the password the owner of [user] sent, as asked for with
 /// [code] and approved (admin_change_handler.dart). A code that no longer
@@ -493,7 +513,7 @@ Future<Response> setRoleHandler(
   final set = await _alone(
     dbInterface,
     (role == 'admin') != (user.role == 'admin'),
-    () => dbInterface.setRoleUnlessLastAdmin(userId, role),
+    () => _roleWrite(dbInterface, user, role),
   );
   if (set == null) {
     return askAdminChange(
@@ -515,6 +535,29 @@ Future<Response> setRoleHandler(
   return roleDone(dbInterface, user, role, watch: watch);
 }
 
+/// Gives [user] the role [role]; false, with nothing changed, for the
+/// last administrator.
+///
+/// The scopes stored on an account at its registration are its role's
+/// (register_handler.dart), and they stayed when the role changed: an
+/// administrator made a clinician kept `system/*.*`, and a clinician made
+/// an administrator was refused every approval (measured 2027-01-01). They
+/// go with the old role. Scopes chosen for the account stay, unless they
+/// are a former administrator's `system/` ones.
+Future<bool> _roleWrite(FhirAntDb db, User user, String role) =>
+    db.transaction(() async {
+      if (!await db.setRoleUnlessLastAdmin(user.id, role)) return false;
+      final stored = user.scopes;
+      if (role == user.role || stored == null || stored.isEmpty) return true;
+      final held = (jsonDecode(stored) as List).cast<String>();
+      final was = SmartScopeEnforcer.defaultScopesForRole(user.role);
+      if ((held.length == was.length && held.toSet().containsAll(was)) ||
+          (role != 'admin' && held.any((s) => s.startsWith('system/')))) {
+        await db.updateUserScopes(user.id, null);
+      }
+      return true;
+    });
+
 /// Gives [user] the role [role], as asked for and approved
 /// (admin_change_handler.dart).
 /// [phones] are those the approver saw ([phonesOf]); when the account
@@ -533,7 +576,7 @@ Future<Response> applyRole(
           'asked; ask again',
     });
   }
-  if (!await db.setRoleUnlessLastAdmin(user.id, role)) return _lastActiveAdmin;
+  if (!await _roleWrite(db, user, role)) return _lastActiveAdmin;
   return roleDone(db, user, role, watch: watch);
 }
 
@@ -599,15 +642,60 @@ Future<Response> setScopesHandler(
     final error = scopesError(raw);
     if (error != null) return _json(400, {'error': error});
   }
-  await dbInterface.updateUserScopes(
-    userId,
-    raw == null ? null : jsonEncode((raw as List).cast<String>()),
+  final scopes = (raw as List?)?.cast<String>();
+  // An administrator whose scopes another cut alone could list, approve
+  // and undo nothing, and still counted (HIPAA review 2027-01-01).
+  final set = await _alone(
+    dbInterface,
+    user.role == 'admin',
+    () => _scopesWrite(dbInterface, userId, scopes),
   );
-  await dbInterface.bumpTokenGeneration(userId);
+  if (set == null) {
+    return askAdminChange(
+      request,
+      dbInterface,
+      kind: AdminChangeKind.scopes,
+      target: user,
+      detail: {'scopes': scopes},
+    );
+  }
+  if (!set) return lastAdministratorAnswer;
+  return scopesDone(dbInterface, userId);
+}
+
+/// Gives the account [userId] [scopes] (null for its role's); false, with
+/// nothing changed, when no administrator would be left who counts.
+Future<bool> _scopesWrite(
+  FhirAntDb db,
+  int userId,
+  List<String>? scopes,
+) async {
+  final guard = await db.guardAdministrators(
+    () => db.updateUserScopes(
+      userId,
+      scopes == null ? null : jsonEncode(scopes),
+    ),
+    mayAsk: false,
+  );
+  return guard.outcome == AdministratorsGuard.made;
+}
+
+/// Gives [user] [scopes], as asked for and approved
+/// (admin_change_handler.dart).
+Future<Response> applyScopes(
+  FhirAntDb db,
+  User user,
+  List<String>? scopes,
+) async {
+  if (!await _scopesWrite(db, user.id, scopes)) return lastAdministratorAnswer;
+  return scopesDone(db, user.id);
+}
+
+/// What follows a change of scopes: the sessions end, and the answer.
+Future<Response> scopesDone(FhirAntDb db, int userId) async {
+  await db.bumpTokenGeneration(userId);
   FhirantLogging().logInfo('Scopes of user $userId changed by admin');
-  return Response.ok(
-    jsonEncode(_publicUser(await _fresh(dbInterface, userId))),
-  );
+  return Response.ok(jsonEncode(_publicUser(await _fresh(db, userId))));
 }
 
 /// `PUT /admin/users/<id>/can-add-people`. Body: `can_add_people`, true
@@ -689,18 +777,25 @@ Future<Response> askAdminChange(
     '${by.username}; another administrator approves it',
   );
   return _json(202, {
-    'message': 'Another administrator approves this before it is made',
+    'message': kind.isWayIn && target != null
+        ? 'The owner of the account, or another administrator, approves '
+            'this before it is made'
+        : 'Another administrator approves this before it is made',
     'change': adminChangeJson(change),
   }).change(
     context: {
       auditDescriptionKey: 'Asked change ${change.id}: '
           '${describeAdminChange(change)}',
+      auditSubjectsKey: await subjectsOfChange(db, change),
     },
   );
 }
 
 /// What [c] does, in a line, for the access log.
 String describeAdminChange(AdminChange c) {
+  // A new way in is asked for an account of any role; the other changes
+  // are all to administrators.
+  final admin = c.detail['administrator'] == false ? '' : ', an administrator';
   final who = c.targetName;
   return switch (c.kind) {
     AdminChangeKind.role => c.detail['role'] == 'admin'
@@ -710,9 +805,13 @@ String describeAdminChange(AdminChange c) {
         ? 'switch on $who, an administrator'
         : 'switch off $who, an administrator',
     AdminChangeKind.reset => 'reset the password of $who, an administrator',
-    AdminChangeKind.claim => 'approve the password $who sent, an administrator',
+    AdminChangeKind.claim => 'approve the password $who sent$admin',
     AdminChangeKind.phone =>
-      'let phone ${c.detail['client_id']} sync as $who, an administrator',
+      'let phone ${c.detail['client_id']} sync as $who$admin',
+    AdminChangeKind.scopes => 'give $who, an administrator, '
+        '${_scopesNamed(c.detail['scopes'])}',
+    AdminChangeKind.relay => 'let ${c.detail['client_id']} ($who) send '
+        "other people's records here",
     AdminChangeKind.refusePhone => 'refuse phone ${c.detail['client_id']}, '
         'the only one $who, an administrator, signs in by',
     AdminChangeKind.removePhone => 'remove app ${c.detail['client_id']}, '
@@ -722,6 +821,10 @@ String describeAdminChange(AdminChange c) {
         'no longer a phone',
   };
 }
+
+String _scopesNamed(Object? scopes) => scopes is List
+    ? 'the scopes ${scopes.isEmpty ? '(none)' : scopes.join(' ')}'
+    : "the administrator's own scopes";
 
 /// ", who signs in by the phones …" for the phones of a change, or
 /// nothing when there are none.
@@ -734,16 +837,42 @@ String _phonesNamed(Object? phones) {
   return ', who signs in by the phones ${named.join(', ')}';
 }
 
+/// The accounts and the app [c] is about, for the access log
+/// ([auditSubjectsKey]).
+Future<List<AuditSubject>> subjectsOfChange(FhirAntDb db, AdminChange c) async {
+  final client = c.detail['client_id'];
+  final person = c.detail['person_id'];
+  final accounts = [
+    for (final key in c.targets)
+      if (await db.getUserByAccountKey(key) case final user?) user,
+  ];
+  return [
+    for (final user in accounts) AuditSubject.account(user),
+    if (accounts.isEmpty && person is String)
+      AuditSubject.person(person, c.targetName),
+    if (client is String) await appSubject(db, client),
+  ];
+}
+
+/// The app or phone [clientId], for the access log: with its name while
+/// it is registered.
+Future<AuditSubject> appSubject(FhirAntDb db, String clientId) async =>
+    AuditSubject.app(clientId, (await db.getOAuthClient(clientId))?.name);
+
 /// A waiting change as the routes show it. A password approval's code is
-/// not shown: it is the owner's.
-Map<String, dynamic> adminChangeJson(AdminChange c) => {
+/// not shown: it is the owner's. Nor are account keys. With [viewer], the
+/// account it is shown to, whether they may cancel it
+/// (`FhirAntDb.mayCancelAdminChange`).
+Map<String, dynamic> adminChangeJson(AdminChange c, {User? viewer}) => {
       'id': c.id,
       'kind': c.kind.name,
       'target': c.targetName,
       'detail': {
         for (final e in c.detail.entries)
-          if (e.key != 'code') e.key: e.value,
+          if (e.key != 'code' && e.key != 'targets') e.key: e.value,
       },
+      if (viewer != null)
+        'may_cancel': FhirAntDb.mayCancelAdminChange(c, viewer.accountKey),
       'requested_by': c.requestedByName,
       'requested_at': c.requestedAt.toUtc().toIso8601String(),
       'ends_at':
@@ -943,10 +1072,49 @@ Future<Response> putClientHandler(
   // phone (FhirAntDb.putOAuthClient): taking out an administrator who
   // signs in by it alone is asked for when two or more count, refused
   // when none would be left (review 2026-12-31).
-  final guard = await db.guardAdministrators(
-    () => _putClient(db, clientId, put),
-    mayAsk: true,
+  //
+  // The phone of an administrator who has a password too is changed,
+  // removed and refused (refusePhonePersonHandler) at once: they still
+  // sign in and still count, and a lost phone cannot wait a day. NIST SP
+  // 800-63B-4 §4.3 (pages.nist.gov/800-63-4/sp800-63b.html, read
+  // 2027-01-01): "The CSP SHALL suspend, invalidate, or destroy
+  // compromised authenticators from the subscriber's account promptly
+  // following compromise detection", and "The consequences of not
+  // invalidating a compromised authenticator are usually more significant
+  // than the denial-of-service potential of invalidating one in error."
+  Future<({AdministratorsGuard outcome, List<(String, String)> lost})>
+      write() => db.guardAdministrators(
+            () => _putClient(db, clientId, put),
+            mayAsk: true,
+          );
+  // A device that sends other people's records here is not asked who
+  // wrote a note (request_authorization.dart _relaysRecords): one
+  // administrator registered one of their own and changed a clinician's
+  // signed note as it (HIPAA review 2027-01-01).
+  final relays = _relays(
+    device: device,
+    scopes: keys.systemScopes,
   );
+  final relayed = was != null &&
+      _relays(device: was.device, scopes: was.systemScopes) &&
+      was.jwks == keys.jwks &&
+      was.jwksUri == keys.jwksUri;
+  final guard = await _alone(db, relays && !relayed, write);
+  if (guard == null) {
+    return askAdminChange(
+      request,
+      db,
+      kind: AdminChangeKind.relay,
+      target: null,
+      targetName: name.trim(),
+      detail: {
+        'client_id': clientId,
+        'registered': was?.registered.millisecondsSinceEpoch,
+        'was': was == null ? null : _registration(was),
+        'put': put,
+      },
+    );
+  }
   switch (guard.outcome) {
     case AdministratorsGuard.asks:
       return askAdminChange(
@@ -960,6 +1128,7 @@ Future<Response> putClientHandler(
           'registered': was!.registered.millisecondsSinceEpoch,
           'was': _registration(was),
           'put': put,
+          'targets': _keys(guard.lost),
         },
       );
     case AdministratorsGuard.lastAdministrator:
@@ -974,6 +1143,11 @@ Future<Response> putClientHandler(
       );
   }
 }
+
+/// Whether a registration is a device that sends other people's records
+/// (audit_forwarder.dart [keepsRecords]).
+bool _relays({required bool device, required List<String> scopes}) =>
+    device && keepsRecords(scopes);
 
 /// Writes the registration [put] of [clientId].
 Future<void> _putClient(
@@ -999,6 +1173,10 @@ Map<String, dynamic> _registration(OAuthClient c) => {
       'device': c.device,
     };
 
+/// The keys of [accounts], for a change about each.
+List<String> _keys(List<(String, String)> accounts) =>
+    [for (final a in accounts) a.$1];
+
 /// The usernames of [accounts], for a change that names each.
 String _names(List<(String, String)> accounts) =>
     accounts.map((a) => a.$2).join(', ');
@@ -1011,7 +1189,7 @@ Future<bool> _sameRegistration(
   Map<String, dynamic> detail,
 ) async {
   final now = await db.getOAuthClient(clientId);
-  if (now == null) return false;
+  if (now == null) return detail['registered'] == null;
   if (now.registered.millisecondsSinceEpoch != detail['registered']) {
     return false;
   }
@@ -1021,7 +1199,8 @@ Future<bool> _sameRegistration(
   return current.keys.every((k) => current[k] == was[k]);
 }
 
-/// Makes the approved [AdminChangeKind.changeClient] of [detail]: 409
+/// Makes the approved [AdminChangeKind.changeClient] or
+/// [AdminChangeKind.relay] of [detail]: 409
 /// when the registration changed since it was asked, or none would be
 /// left who counts.
 Future<Response> applyClientChange(
@@ -1084,6 +1263,7 @@ Future<Response> deleteClientHandler(
           'registered': (await db.getOAuthClient(clientId))!
               .registered
               .millisecondsSinceEpoch,
+          'targets': _keys(guard.lost),
         },
       );
     case AdministratorsGuard.lastAdministrator:

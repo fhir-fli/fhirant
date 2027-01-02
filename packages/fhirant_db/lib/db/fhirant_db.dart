@@ -1432,6 +1432,14 @@ class FhirAntDb extends FhirDb {
     ''');
   }
 
+  /// The roles an account can have.
+  static const Set<String> accountRoles = {
+    'admin',
+    'clinician',
+    'registration',
+    'readonly',
+  };
+
   /// Tables whose rows a backup does not carry and a restore leaves alone:
   /// what they hold describes the device that wrote them, not the record
   /// or the server's accounts. The search parameter indexer's lease
@@ -1447,6 +1455,10 @@ class FhirAntDb extends FhirDb {
     // asked it.
     'admin_change',
     'audit_outbox',
+    // A code signs in as the account it names, for minutes: one
+    // administrator restored a code for the other, signed in with it and
+    // approved their own change (review 2027-01-01).
+    'authorization_codes',
     'client_assertion_jtis',
     'device_invitations',
     'definition_generation',
@@ -1912,8 +1924,8 @@ class FhirAntDb extends FhirDb {
   /// restored.
   ///
   /// With [withServerState] false only the FHIR record comes in: the
-  /// [serverStateTables] (accounts, OAuth client pins, authorization codes,
-  /// revoked tokens, export jobs, specification loads) are left as they are.
+  /// [serverStateTables] (accounts, OAuth client pins, revoked tokens,
+  /// export jobs, specification loads) are left as they are.
   /// A server running with authentication off restores that way, since its
   /// caller proved nothing (fhirant REVIEW-2026-10-17, phone run: a backup
   /// restored over the network planted the administrator Secure mode then
@@ -1947,6 +1959,8 @@ class FhirAntDb extends FhirDb {
     BackupTombstoneCheck? admitTombstone,
     BackupRecheck? recheckInMerge,
     Restorer? restoredBy,
+    bool Function(List<String> systemScopes)? relays,
+    void Function(RestoredAccess added)? onAccess,
   }) async {
     if (passphrase.isEmpty) {
       throw ArgumentError.value(passphrase, 'passphrase', 'must not be empty');
@@ -2065,6 +2079,10 @@ class FhirAntDb extends FhirDb {
         final byAdministrator = await _isCountedAdministrator(restoredBy);
         final hold = withServerState &&
             await _holdsRestoredAdministrators(byAdministrator);
+        final administered = await countedAdministrators() > 0;
+        final appsBefore = {
+          for (final a in await getOAuthClients()) a.clientId,
+        };
         final usersBefore = {
           for (final r in await customSelect('SELECT id FROM main.users').get())
             r.read<int>('id'),
@@ -2098,6 +2116,24 @@ class FhirAntDb extends FhirDb {
             phonesBefore: phonesBefore,
           );
         }
+        // A phone it approved for somebody who had an account here
+        // already asks again, whoever they are: one administrator
+        // restored an approval of their own phone for a clinician, signed
+        // in as them and changed a note they had signed (HIPAA review
+        // 2027-01-01).
+        if (administered) {
+          await _holdRestoredPhones(
+            usersBefore: usersBefore,
+            phonesBefore: phonesBefore,
+          );
+        }
+        final relaysHeld = hold && relays != null
+            ? await _holdRestoredRelays(
+                byAdministrator ? restoredBy : null,
+                appsBefore: appsBefore,
+                relays: relays,
+              )
+            : const <String>[];
         // An approval whose person has no account here (the backup's
         // account was left out: its username or key is taken) asks again,
         // so an administrator sees it and approving makes the account
@@ -2108,6 +2144,21 @@ class FhirAntDb extends FhirDb {
           '(SELECT 1 FROM main.users u WHERE u.person_id = '
           'main.person_phones.person_id)',
         );
+        if (onAccess != null) {
+          onAccess(
+            RestoredAccess(
+              accounts: [
+                for (final u in await getAllUsers())
+                  if (!usersBefore.contains(u.id)) u,
+              ],
+              phones: [
+                for (final p in await personPhones())
+                  if (!phonesBefore.contains((p.personId, p.clientId))) p,
+              ],
+              relaysHeld: relaysHeld,
+            ),
+          );
+        }
         final n = await customSelect('SELECT count(*) AS c FROM bk.resources')
             .getSingle();
         return n.read<int>('c');
@@ -2345,6 +2396,11 @@ class FhirAntDb extends FhirDb {
   /// local account of another username already holds is left out: no code
   /// changes a username or a key, so only an edited backup has one.
   Future<void> _mergeUsers() async {
+    // An account with any other role is left out. Nothing makes one, and
+    // `device` is what a server signed in as itself is: an account
+    // restored with it signed in by password and changed anyone's signed
+    // note (review 2027-01-01).
+    final roles = accountRoles.map((r) => "'$r'").join(', ');
     const columns = 'username, password_hash, salt, role, active, '
         'created_at, last_login, scopes, failed_login_count, locked_until, '
         'patient_id, awaiting_owner_until, claim_password_hash, claim_salt, '
@@ -2354,7 +2410,7 @@ class FhirAntDb extends FhirDb {
       'INSERT INTO main.users (id, $columns) '
       'SELECT b.id, ${columns.split(', ').map((c) => 'b.$c').join(', ')} '
       'FROM bk.users b '
-      'WHERE NOT EXISTS '
+      'WHERE b.role IN ($roles) AND NOT EXISTS '
       '(SELECT 1 FROM main.users m WHERE m.username = b.username) '
       'AND NOT EXISTS (SELECT 1 FROM main.users m WHERE m.id = b.id) '
       'AND NOT EXISTS '
@@ -2368,7 +2424,7 @@ class FhirAntDb extends FhirDb {
       'INSERT INTO main.users ($columns) '
       'SELECT ${columns.split(', ').map((c) => 'b.$c').join(', ')} '
       'FROM bk.users b '
-      'WHERE NOT EXISTS '
+      'WHERE b.role IN ($roles) AND NOT EXISTS '
       '(SELECT 1 FROM main.users m WHERE m.username = b.username) '
       'AND NOT EXISTS '
       '(SELECT 1 FROM main.users m WHERE m.account_key = b.account_key) '
@@ -4329,7 +4385,28 @@ class FhirAntDb extends FhirDb {
       "WHERE p.person_id = users.person_id AND p.status = 'approved' "
       // A phone signs a person in only while it is registered as a
       // device (auth/client_credentials.dart checkAssertion).
-      'AND c.device = 1))';
+      'AND c.device = 1)) '
+      'AND $_scopesApprove';
+
+  /// Whether the row's scopes let it list and approve the changes that
+  /// wait (`GET /admin/changes` needs `r` and its approval `c`, on a path
+  /// whose type is `admin`; fhirant_server SmartScopeEnforcer). None
+  /// stored are the role's, which do. An administrator whose scopes do
+  /// not was counted and could approve nothing (HIPAA review 2027-01-01).
+  /// A `patient/` scope on an account with no patient refuses every
+  /// request (authorizeRequest).
+  static const _scopesApprove = "(scopes IS NULL OR scopes = '' OR "
+      "(EXISTS (SELECT 1 FROM $_eachScope WHERE value GLOB 'user/[*].*[c*]*' "
+      "OR value GLOB 'system/[*].*[c*]*' OR value GLOB 'user/admin.*[c*]*' "
+      "OR value GLOB 'system/admin.*[c*]*') AND "
+      "EXISTS (SELECT 1 FROM $_eachScope WHERE value GLOB 'user/[*].*[r*]*' "
+      "OR value GLOB 'system/[*].*[r*]*' OR value GLOB 'user/admin.*[r*]*' "
+      "OR value GLOB 'system/admin.*[r*]*') AND "
+      'NOT (patient_id IS NULL AND EXISTS '
+      "(SELECT 1 FROM $_eachScope WHERE value GLOB 'patient/*'))))";
+
+  static const _eachScope = 'json_each(CASE WHEN json_valid(scopes) '
+      "THEN scopes ELSE '[]' END)";
 
   static const _countedAdministrators =
       '(SELECT COUNT(*) FROM users WHERE $_countedAdministratorWhere)';
@@ -4478,15 +4555,33 @@ class FhirAntDb extends FhirDb {
     return rows.map(_adminChangeOf).toList();
   }
 
-  /// Drops the change [id]; says whether it waited.
-  Future<bool> cancelAdminChange(int id) async {
-    final changed = await customUpdate(
-      'DELETE FROM admin_change WHERE id = ? AND requested_at > ?',
-      variables: [Variable.withInt(id), Variable.withInt(_changeCutoff())],
-      updateKind: UpdateKind.delete,
-    );
-    return changed > 0;
-  }
+  /// The change [id] while it waits, or null.
+  Future<AdminChange?> adminChange(int id) => _adminChange(id);
+
+  /// Whether the account [by] may drop [change]: the one who asked may,
+  /// and anybody it is not about. One it is about may not, or they would
+  /// hold off every change to themselves for good (HIPAA review
+  /// 2027-01-01), except a new way to sign in to their own account
+  /// ([AdminChangeKind.isWayIn]), which is theirs to refuse.
+  static bool mayCancelAdminChange(AdminChange change, String by) =>
+      change.requestedBy == by ||
+      !change.targets.contains(by) ||
+      change.kind.isWayIn;
+
+  /// The account [by] drops the change [id] ([mayCancelAdminChange]).
+  Future<AdminChangeCancel> cancelAdminChange(
+    int id, {
+    required String by,
+  }) =>
+      transaction(() async {
+        final change = await _adminChange(id);
+        if (change == null) return AdminChangeCancel.none;
+        if (!mayCancelAdminChange(change, by)) {
+          return AdminChangeCancel.aboutCaller;
+        }
+        await customStatement('DELETE FROM admin_change WHERE id = ?', [id]);
+        return AdminChangeCancel.cancelled;
+      });
 
   /// The administrator [by] approves the change [id]: it stops waiting,
   /// in one transaction with the check, so two approvals make it once, and
@@ -4498,16 +4593,27 @@ class FhirAntDb extends FhirDb {
   /// is its own consent, and no one acts alone. (An account being made an
   /// administrator, switched on, or given its password cannot sign in as
   /// one to approve.)
+  ///
+  /// With [asOwner], [by] approves as the owner of the account the change
+  /// gives a new way to sign in to ([AdminChangeKind.isWayIn]), whatever
+  /// their role; any other change is then [AdminChangeTake.none].
   Future<({AdminChangeTake outcome, AdminChange? change})> takeAdminChange(
     int id, {
     required String by,
+    bool asOwner = false,
   }) =>
       transaction(() async {
         final change = await _adminChange(id);
         if (change == null) {
           return (outcome: AdminChangeTake.none, change: null);
         }
-        if (!await _isAnotherAdministrator(by, change.requestedBy)) {
+        if (asOwner && (!change.kind.isWayIn || change.targetKey != by)) {
+          return (outcome: AdminChangeTake.none, change: null);
+        }
+        final another = asOwner
+            ? by != change.requestedBy
+            : await _isAnotherAdministrator(by, change.requestedBy);
+        if (!another) {
           return (outcome: AdminChangeTake.notAnother, change: change);
         }
         await customStatement('DELETE FROM admin_change WHERE id = ?', [id]);
@@ -4594,6 +4700,75 @@ class FhirAntDb extends FhirDb {
         [key.$1, key.$2],
       );
     }
+  }
+
+  /// After a restore's merge: each phone it let sync as somebody whose
+  /// account was here before ([usersBefore]) asks again, unless the phone
+  /// was approved for them here already ([phonesBefore]).
+  Future<void> _holdRestoredPhones({
+    required Set<int> usersBefore,
+    required Set<(String, String)> phonesBefore,
+  }) async {
+    for (final p in await personPhones()) {
+      if (p.status != PersonPhoneStatus.approved ||
+          phonesBefore.contains((p.personId, p.clientId))) {
+        continue;
+      }
+      final user = await getUserByPersonId(p.personId);
+      if (user == null || !usersBefore.contains(user.id)) continue;
+      await customStatement(
+        "UPDATE main.person_phones SET status = 'waiting', decided = NULL "
+        'WHERE person_id = ? AND client_id = ?',
+        [p.personId, p.clientId],
+      );
+    }
+  }
+
+  /// After a restore's merge: each registration it brought ([appsBefore]
+  /// did not hold it) of a device that sends other people's records
+  /// ([relays] of its scopes) is taken out again, and answered. When
+  /// [by], an administrator who counts, restored, registering it is asked
+  /// for as them ([AdminChangeKind.relay]); otherwise an administrator
+  /// registers it, as [_holdRestoredAdministrators] leaves accounts.
+  Future<List<String>> _holdRestoredRelays(
+    Restorer? by, {
+    required Set<String> appsBefore,
+    required bool Function(List<String> systemScopes) relays,
+  }) async {
+    final held = <String>[];
+    for (final a in await getOAuthClients()) {
+      if (appsBefore.contains(a.clientId) ||
+          !a.device ||
+          !relays(a.systemScopes)) {
+        continue;
+      }
+      await deleteOAuthClient(a.clientId);
+      held.add(a.clientId);
+      if (by == null) continue;
+      await askAdminChange(
+        kind: AdminChangeKind.relay,
+        targetKey: null,
+        targetName: a.name,
+        detail: {
+          'client_id': a.clientId,
+          'registered': null,
+          'was': null,
+          'restored': true,
+          'put': {
+            'name': a.name,
+            'redirect_uris': a.redirectUris,
+            'jwks': a.jwks,
+            'jwks_uri': a.jwksUri,
+            'system_scopes': a.systemScopes,
+            'device': a.device,
+            'audit_forwarder': a.auditForwarder,
+          },
+        },
+        by: by.accountKey,
+        byName: by.name,
+      );
+    }
+    return held;
   }
 
   /// Records an automatic upload of records to [receiver]: when it was

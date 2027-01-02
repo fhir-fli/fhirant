@@ -72,9 +72,11 @@ StorageNeed storageNeedOf(String method, String path) {
       return last == r'$export' ? StorageNeed.export : StorageNeed.none;
     case 'DELETE':
       // Cancelling an export deletes its files; removing an app deletes
-      // rows of the server's own and records nothing.
+      // rows of the server's own and records nothing; so does dropping a
+      // change that waits.
       return path.startsWith(r'$export-poll-status/') ||
-              path.startsWith('admin/')
+              path.startsWith('admin/') ||
+              path.startsWith('auth/')
           ? StorageNeed.none
           : StorageNeed.record;
   }

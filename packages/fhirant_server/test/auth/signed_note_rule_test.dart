@@ -609,10 +609,9 @@ void main() {
   group('a server relaying the records it keeps (review 2026-12-28)', () {
     late String relay;
     setUp(() async {
-      relay = await issueTestToken(
+      relay = await issueDeviceToken(
         db,
-        username: 'ground',
-        role: 'device',
+        clientId: 'ground',
         scopes: [deviceRecordsScope],
       );
     });
@@ -678,10 +677,9 @@ void main() {
         );
 
     setUp(() async {
-      relay = await issueTestToken(
+      relay = await issueDeviceToken(
         db,
-        username: 'ground',
-        role: 'device',
+        clientId: 'ground',
         scopes: [deviceRecordsScope],
       );
     });
@@ -1373,10 +1371,9 @@ void main() {
         };
 
     setUp(() async {
-      relay = await issueTestToken(
+      relay = await issueDeviceToken(
         db,
-        username: 'ground',
-        role: 'device',
+        clientId: 'ground',
         scopes: [deviceRecordsScope],
       );
       newbie = await person('newbie', newPerson);
@@ -1715,10 +1712,9 @@ void main() {
         ]..sort();
 
     setUp(() async {
-      relay = await issueTestToken(
+      relay = await issueDeviceToken(
         db,
-        username: 'ground',
-        role: 'device',
+        clientId: 'ground',
         scopes: [deviceRecordsScope],
       );
       newbie = await person('newbie', newPerson);
@@ -1947,10 +1943,9 @@ void main() {
           ];
 
     setUp(() async {
-      relay = await issueTestToken(
+      relay = await issueDeviceToken(
         db,
-        username: 'ground',
-        role: 'device',
+        clientId: 'ground',
         scopes: [deviceRecordsScope],
       );
       newbie = await person('newbie', newPerson);
@@ -2364,10 +2359,9 @@ void main() {
         (await send('GET', '/Practitioner/$id', admin)).$2;
 
     setUp(() async {
-      relay = await issueTestToken(
+      relay = await issueDeviceToken(
         db,
-        username: 'ground',
-        role: 'device',
+        clientId: 'ground',
         scopes: [deviceRecordsScope],
       );
       newbie = await person('newbie', newPerson);

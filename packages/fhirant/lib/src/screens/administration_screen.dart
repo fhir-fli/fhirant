@@ -8,7 +8,7 @@ import 'package:fhirant/src/widgets/password_input.dart';
 import 'package:fhirant/src/widgets/search_index_view.dart';
 import 'package:fhirant/src/widgets/sync_view.dart';
 import 'package:fhirant_server/fhirant_server.dart'
-    show ConsoleResult, DeviceConsole;
+    show ConsoleResult, DeviceConsole, PendingAdminChange;
 import 'package:material_ui/material_ui.dart';
 
 /// The Administration section: everything an administrator does with accounts
@@ -95,7 +95,7 @@ class _AdministrationScreenState extends State<AdministrationScreen> {
                           session: _session,
                           ownAddress: widget.ownAddress,
                         )
-                      : _NotAdmin(username: session.username),
+                      : _NotAdmin(session: _session),
             ),
           ),
         );
@@ -165,21 +165,112 @@ class _AdminTabs extends StatelessWidget {
       );
 }
 
-class _NotAdmin extends StatelessWidget {
-  const _NotAdmin({required this.username});
-  final String username;
+/// What somebody who is not an administrator sees: the new ways to sign in
+/// to their own account that wait for their yes.
+class _NotAdmin extends StatefulWidget {
+  const _NotAdmin({required this.session});
+  final AdminSession session;
 
   @override
-  Widget build(BuildContext context) => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(
-            'Signed in as $username.\n\nOnly an administrator can manage '
-            'accounts. You can change your own password with the key button '
-            'above.',
+  State<_NotAdmin> createState() => _NotAdminState();
+}
+
+class _NotAdminState extends State<_NotAdmin> {
+  List<PendingAdminChange> _changes = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    final session = widget.session.session;
+    if (session == null) return;
+    final console = await widget.session.console();
+    final result = await console.ownChanges(session);
+    if (!mounted) return;
+    if (result.ok) {
+      setState(() => _changes = result.value!);
+    } else {
+      await handleRefusal(context, widget.session, result);
+    }
+  }
+
+  Future<void> _decide(
+    PendingAdminChange c, {
+    required bool approve,
+  }) async {
+    final session = widget.session.session;
+    if (session == null) return;
+    final console = await widget.session.console();
+    final result = await console.decideOwnChange(
+      session,
+      c.id,
+      approve: approve,
+    );
+    if (!mounted) return;
+    if (result.ok) {
+      showMessage(
+        context,
+        approve ? 'Approved: done.' : 'Refused. Nothing changed.',
+      );
+    } else {
+      await handleRefusal(context, widget.session, result);
+    }
+    await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListView(
+        padding: const EdgeInsets.all(24),
+        children: [
+          Text(
+            'Signed in as ${widget.session.session?.username}.\n\nOnly an '
+            'administrator can manage accounts. You can change your own '
+            'password with the key button above.',
             textAlign: TextAlign.center,
           ),
-        ),
+          for (final c in _changes)
+            Card(
+              key: Key('own-change-${c.id}'),
+              margin: const EdgeInsets.only(top: 24),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${c.describe}?',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Whoever holds it can sign in as you and sign notes in '
+                      'your name. Say yes only if it is yours. '
+                      '${askedLine(c)}.',
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        TextButton(
+                          key: Key('own-change-no-${c.id}'),
+                          onPressed: () => _decide(c, approve: false),
+                          child: const Text('No, refuse it'),
+                        ),
+                        FilledButton(
+                          key: Key('own-change-yes-${c.id}'),
+                          onPressed: () => _decide(c, approve: true),
+                          child: const Text('Yes, it is mine'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
       );
 }
 

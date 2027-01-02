@@ -112,6 +112,27 @@ Future<String> issueTestToken(
   );
 }
 
+/// A token for a server or phone signed in as itself, registered in [db]
+/// as the device [clientId] with [scopes]: an app's own token, which has
+/// no account behind it.
+Future<String> issueDeviceToken(
+  FhirAntDb db, {
+  required String clientId,
+  required List<String> scopes,
+}) async {
+  await db.putOAuthClient(
+    clientId,
+    name: clientId,
+    redirectUris: const [],
+    jwks: '{"keys":[]}',
+    systemScopes: scopes,
+    device: true,
+  );
+  return JwtService(testJwtSecret)
+      .issueAppToken(clientId, scopes: scopes)
+      .access;
+}
+
 /// A signed access token naming the account key [subject], for a request
 /// that does NOT need the account to exist (a refusal is what is tested);
 /// see [issueTestToken] for requests through the pipeline.

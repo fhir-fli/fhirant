@@ -6,7 +6,9 @@ import 'package:fhir_r4/fhir_r4.dart' as fhir;
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/handlers/account_handler.dart'
-    show callerAccount;
+    show appSubject, callerAccount;
+import 'package:fhirant_server/src/middlewares/audit_middleware.dart'
+    show AuditSubject, auditDescriptionKey, auditRecordsKey, auditSubjectsKey;
 import 'package:fhirant_server/src/services/backup_service.dart';
 import 'package:fhirant_server/src/services/file_scanner.dart';
 import 'package:fhirant_server/src/utils/backup_crypto.dart';
@@ -299,6 +301,7 @@ Future<Response> restoreHandler(
     return Response.ok(
       jsonEncode(fhir.OperationOutcome(issue: issues).toJson()),
       headers: {'content-type': 'application/fhir+json'},
+      context: await _restoredForLog(dbInterface, result),
     );
   } catch (e, stackTrace) {
     FhirantLogging().logError('Restore failed', e, stackTrace);
@@ -319,6 +322,41 @@ Future<Response> restoreHandler(
     if (dir != null) _inUse.remove(dir.path);
     await dir?.delete(recursive: true);
   }
+}
+
+/// What [result] added, for the access log: each note, account and phone
+/// approval by name (HIPAA review 2026-12-31: a made-up signed note
+/// restored left no entry that named it).
+Future<Map<String, Object>> _restoredForLog(
+  FhirAntDb db,
+  BackupRestoreResult result,
+) async {
+  final accounts = result.access?.accounts ?? const <User>[];
+  final phones = result.access?.phones ?? const <PersonPhone>[];
+  final subjects = <String, AuditSubject>{
+    for (final a in accounts) 'account ${a.id}': AuditSubject.account(a),
+  };
+  for (final p in phones) {
+    final account = await db.getUserByPersonId(p.personId);
+    if (account == null) {
+      subjects[p.personId] = AuditSubject.person(p.personId, p.name);
+    } else {
+      subjects['account ${account.id}'] = AuditSubject.account(account);
+    }
+    subjects['app ${p.clientId}'] = await appSubject(db, p.clientId);
+  }
+  final said = [
+    '${result.notes.length} notes',
+    for (final a in accounts)
+      'account ${a.username} (${a.role}${a.active ? '' : ', switched off'})',
+    for (final p in phones)
+      'phone ${p.clientId} for ${p.username ?? p.name} (${p.status.name})',
+  ];
+  return {
+    auditDescriptionKey: 'Restore added ${said.join('; ')}',
+    auditSubjectsKey: subjects.values.toList(),
+    auditRecordsKey: result.notes,
+  };
 }
 
 /// The string parameters of the request's Parameters body (or, empty,
