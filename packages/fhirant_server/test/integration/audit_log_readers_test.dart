@@ -325,10 +325,9 @@ void main() {
   });
 
   test('a phone signed in as a device is refused the access log', () async {
-    final phone = await issueTestToken(
+    final phone = await issueDeviceToken(
       db,
-      username: 'phone',
-      role: 'device',
+      clientId: 'phone',
       scopes: ['system/*.cruds', 'system/AuditEvent.c'],
     );
     final (status, body) = await send(phone, 'GET', '/AuditEvent');
