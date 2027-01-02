@@ -322,6 +322,7 @@ Middleware authMiddleware(JwtService jwtService, FhirAntDb dbInterface) {
       final known = <String, dynamic>{
         'userId': account.id,
         'username': account.username,
+        if (payload['client_id'] is String) 'client_id': payload['client_id'],
       };
       final ended = session.ended;
       if (ended != null) {

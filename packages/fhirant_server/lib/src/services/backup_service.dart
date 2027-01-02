@@ -12,6 +12,7 @@ import 'package:fhirant_server/src/auth/request_authorization.dart'
         restoreTombstoneAllowed,
         restoreVersionAlreadyHeld;
 import 'package:fhirant_server/src/services/file_scanner.dart';
+import 'package:fhirant_server/src/sync/audit_forwarder.dart' show keepsRecords;
 import 'package:fhirant_server/src/utils/backup_crypto.dart';
 import 'package:fhirant_server/src/utils/file_refusal.dart';
 import 'package:fhirant_server/src/utils/spec_loader.dart'
@@ -120,6 +121,8 @@ class BackupService {
       );
     }
     final failures = <String>[];
+    final notes = <String>{};
+    RestoredAccess? access;
     Future<bool> tombstone(String table, String type, String id) async {
       if (await restoreTombstoneAllowed(type, id, db)) return true;
       failures.add('Left out a delete of $type/$id ($table): a note held '
@@ -149,7 +152,10 @@ class BackupService {
         'resources_history' => await restoreHistoryRefusal(resource, db),
         _ => null,
       };
-      if (why == null) return true;
+      if (why == null) {
+        notes.add(_key(resource));
+        return true;
+      }
       failures.add('Left out ${_key(resource)} ($table): $why');
       return false;
     }
@@ -160,6 +166,8 @@ class BackupService {
         passphrase,
         withServerState: withServerState,
         restoredBy: restoredBy,
+        relays: keepsRecords,
+        onAccess: (added) => access = added,
         admitTombstone: tombstone,
         recheckInMerge: (
           resourceType: 'DocumentReference',
@@ -202,7 +210,17 @@ class BackupService {
           return false;
         },
       );
-      return BackupRestoreResult(saved: restored, failures: failures);
+      for (final id in access?.relaysHeld ?? const <String>[]) {
+        failures.add('Left out the registration of $id, which may send '
+            "other people's records here: an administrator approves or "
+            'registers it');
+      }
+      return BackupRestoreResult(
+        saved: restored,
+        failures: failures,
+        notes: notes.toList(),
+        access: access,
+      );
     } on BackupUnreadable catch (e) {
       throw BackupDecryptionException(e.toString());
     }
@@ -363,6 +381,7 @@ class BackupService {
     final entries = fhir.Bundle.fromJson(json).entry ?? [];
     var saved = 0;
     final failures = <String>[];
+    final notes = <String>{};
     final refused = <fhir.BundleEntry>{};
     // Every record, scanner or none: a restore stores what a save would,
     // and the narrative and file-type rules need no scanner (review
@@ -406,6 +425,9 @@ class BackupService {
               // swallow the cause and return null (REVIEW-2026-09-17 ST7).
               await db.saveResource(resource);
               saved++;
+              if (resource is fhir.DocumentReference) {
+                notes.add(_key(resource));
+              }
             } catch (e) {
               failures.add(
                 'Failed to save ${resource.resourceTypeString}/'
@@ -420,7 +442,11 @@ class BackupService {
       await write();
     }
 
-    return BackupRestoreResult(saved: saved, failures: failures);
+    return BackupRestoreResult(
+      saved: saved,
+      failures: failures,
+      notes: notes.toList(),
+    );
   }
 }
 
@@ -478,13 +504,27 @@ class BackupPassphraseRequired implements Exception {
 
 /// What a restore took, and what it could not.
 class BackupRestoreResult {
-  const BackupRestoreResult({required this.saved, required this.failures});
+  const BackupRestoreResult({
+    required this.saved,
+    required this.failures,
+    this.notes = const [],
+    this.access,
+  });
 
   /// Resources written to the database.
   final int saved;
 
   /// One message per entry that could not be written.
   final List<String> failures;
+
+  /// Each note the restore wrote, or added a past version to, as
+  /// `DocumentReference/[id]`: a note may come in with a signature nobody
+  /// here saw made, so the access log names each.
+  final List<String> notes;
+
+  /// The accounts and phone approvals it added; null for a backup that
+  /// carries none (a Bundle).
+  final RestoredAccess? access;
 
   int get failed => failures.length;
 }

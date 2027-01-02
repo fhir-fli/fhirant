@@ -86,8 +86,9 @@ void main() {
     // `$get-ws-binding-token` and `$status` on a Subscription, each GET and
     // POST (2026-12-21); 115 with `PUT /admin/users/<userId>/can-add-people`
     // (2026-12-26); 120 with the two `/admin/audit-forwarding/change`
-    // routes and the three `/admin/changes` routes (2026-12-31).
-    expect(routes, hasLength(120));
+    // routes and the three `/admin/changes` routes (2026-12-31); 123 with the three
+    // `/auth/changes` routes (2027-01-01).
+    expect(routes, hasLength(123));
     expect(
       routes.where((r) => r.path.contains(r'$')),
       hasLength(59),

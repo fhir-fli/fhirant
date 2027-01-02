@@ -32,6 +32,10 @@ import 'dart:convert';
 
 import 'package:fhirant_db/fhirant_db.dart';
 import 'package:fhirant_server/src/auth/client_credentials.dart';
+import 'package:fhirant_server/src/middlewares/audit_middleware.dart'
+    show AuditSubject, auditSubjectsKey;
+import 'package:fhirant_server/src/middlewares/auth_middleware.dart'
+    show auditAgentKey;
 import 'package:fhirant_server/src/utils/jwt_service.dart';
 import 'package:fhirant_server/src/utils/no_store.dart';
 import 'package:fhirant_server/src/utils/smart_scopes.dart';
@@ -119,6 +123,21 @@ Future<Response> personGrant(
     );
   }
 
+  // The entry in the access log names who and which phone: it was
+  // anonymous, so the sign-in a planted approval allowed pointed at
+  // nobody (HIPAA review 2027-01-01).
+  final phone = AuditSubject.app(client.clientId, client.name);
+  final account = await db.getUserByPersonId(person);
+  final tried = <String, Object>{
+    'attempted_username': name.trim(),
+    auditSubjectsKey: [
+      if (account == null)
+        AuditSubject.person(person, name.trim())
+      else
+        AuditSubject.account(account),
+      phone,
+    ],
+  };
   final status =
       await db.askPersonOnPhone(person, client.clientId, name.trim());
   switch (status) {
@@ -128,24 +147,23 @@ Future<Response> personGrant(
         '${name.trim()} is waiting for an administrator of this server to '
             'approve them on ${client.name}',
         reason: 'waiting',
-      );
+      ).change(context: tried);
     case PersonPhoneStatus.refused:
       return _refuse(
         'invalid_grant',
         'an administrator of this server refused ${name.trim()} on '
             '${client.name}',
         reason: 'refused',
-      );
+      ).change(context: tried);
     case PersonPhoneStatus.approved:
       break;
   }
-  final account = await db.getUserByPersonId(person);
   if (account == null || !account.active) {
     return _refuse(
       'invalid_grant',
       "the person's account is deactivated",
       reason: 'deactivated',
-    );
+    ).change(context: tried);
   }
 
   // The scopes asked for (RFC 6749 §3.3: optional), narrowed to what the
@@ -191,5 +209,12 @@ Future<Response> personGrant(
       'scope': scopes.join(' '),
     }),
     headers: jsonNoStoreHeaders,
+    context: {
+      auditAgentKey: <String, dynamic>{
+        'userId': account.id,
+        'username': account.username,
+        'client_id': client.clientId,
+      },
+    },
   );
 }

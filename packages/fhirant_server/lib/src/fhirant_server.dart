@@ -446,6 +446,28 @@ class FhirAntServer {
         (Request req) =>
             claimHandler(req, dbInterface, breached: breachedPasswords),
       )
+      // The caller's own yes, or no, to a new way to sign in to their
+      // account (admin_change_handler.dart).
+      ..get(
+        '/auth/changes',
+        (Request req) => listOwnChangesHandler(req, dbInterface),
+      )
+      ..post(
+        '/auth/changes/<changeId>/approve',
+        (Request req, String changeId) => approveOwnChangeHandler(
+          req,
+          changeId,
+          dbInterface,
+          auditForwarder,
+          watch: passwordWatch,
+          live: live,
+        ),
+      )
+      ..delete(
+        '/auth/changes/<changeId>',
+        (Request req, String changeId) =>
+            refuseOwnChangeHandler(req, changeId, dbInterface),
+      )
       // A phone registers itself with a one-time code the main server showed in
       // a QR code (auth/device_join.dart). No token: the code is the
       // credential.

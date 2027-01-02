@@ -133,6 +133,14 @@ void main() {
 
   tearDown(() => db.close());
 
+  /// A second administrator who counts, `admin-two`.
+  Future<void> secondAdministrator() => db.createUser(
+        username: 'admin-two',
+        passwordHash: 'x',
+        salt: 'y',
+        role: 'admin',
+      );
+
   testWidgets('an administrator signs in and sees the accounts',
       (tester) async {
     await pumpScreen(tester);
@@ -391,6 +399,94 @@ void main() {
     );
     await until(tester, find.textContaining('Administrator'));
     expect(find.text('Waiting for another administrator'), findsNothing);
+    await finish(tester);
+  });
+
+  // HIPAA review 2027-01-01: a second phone for a clinician waits for
+  // their own yes.
+  for (final yes in [true, false]) {
+    testWidgets(
+        'a clinician sees another phone asking to sign in as them, and says '
+        '${yes ? 'yes' : 'no'}', (tester) async {
+      const person = 'urn:uuid:00000000-0000-4000-8000-00000000000a';
+      await fromStore(tester, () async {
+        final salt = PasswordHasher.generateSalt();
+        await db.putOAuthClient(
+          'phone-2',
+          name: 'Ward phone',
+          redirectUris: const [],
+          device: true,
+        );
+        await db.askPersonOnPhone(person, 'phone-1', 'Nurse Dee');
+        await db.approvePersonPhone(
+          person,
+          'phone-1',
+          passwordHash: await PasswordHasher.hashPassword(nursePassword, salt),
+          salt: salt,
+        );
+        await db.askPersonOnPhone(person, 'phone-2', 'Nurse Dee');
+        await secondAdministrator();
+      });
+      await pumpScreen(tester);
+      await signIn(tester, adminName, adminPassword);
+      final ask = find.byKey(const Key('phone-person-$person-phone-2'));
+      await until(tester, ask);
+      await tester.tap(ask);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('phone-person-approve')));
+      await until(tester, find.text('Waiting for another administrator'));
+      expect(
+        find.text('Let the phone "Ward phone" sync as Nurse Dee'),
+        findsOneWidget,
+      );
+      await finish(tester);
+
+      await pumpScreen(tester);
+      await signIn(tester, 'Nurse Dee', nursePassword);
+      await until(
+        tester,
+        find.text('Let the phone "Ward phone" sync as Nurse Dee?'),
+      );
+      expect(find.textContaining('Asked by $adminName'), findsOneWidget);
+      await tester.tap(find.text(yes ? 'Yes, it is mine' : 'No, refuse it'));
+      await until(
+        tester,
+        find.text(yes ? 'Approved: done.' : 'Refused. Nothing changed.'),
+      );
+      expect(
+        (await fromStore(tester, () => db.personPhone(person, 'phone-2')))!
+            .status,
+        yes ? PersonPhoneStatus.approved : PersonPhoneStatus.waiting,
+      );
+      expect(await fromStore(tester, db.adminChanges), isEmpty);
+      await finish(tester);
+    });
+  }
+
+  testWidgets('a change about the administrator signed in has no Cancel',
+      (tester) async {
+    await fromStore(tester, () async {
+      await secondAdministrator();
+      final me = (await db.getUserByUsername(adminName))!;
+      await db.askAdminChange(
+        kind: AdminChangeKind.active,
+        targetKey: me.accountKey,
+        targetName: adminName,
+        detail: const {'active': false},
+        by: (await db.getUserByUsername('admin-two'))!.accountKey,
+        byName: 'admin-two',
+      );
+    });
+    await pumpScreen(tester);
+    await signIn(tester, adminName, adminPassword);
+    final row = find.text('Switch off $adminName, an administrator');
+    await until(tester, row);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('admin-change-cancel')), findsNothing);
+    expect(find.textContaining('It is about you'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
     await finish(tester);
   });
 

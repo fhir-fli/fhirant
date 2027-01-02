@@ -344,12 +344,12 @@ class DeviceConsole {
       );
 
   /// Changes an account's permissions; null returns it to its role's.
-  Future<ConsoleResult<void>> setScopes(
+  Future<ConsoleResult<AdminStep>> setScopes(
     DeviceSession session,
     int userId,
     List<String>? scopes,
   ) =>
-      _done(
+      _step(
         send(
           'PUT',
           '/admin/users/$userId/scopes',
@@ -419,7 +419,7 @@ class DeviceConsole {
   /// address it may be sent back to (`PUT /admin/clients/<clientId>`).
   /// A device that signs in as itself (another phone sending its access
   /// log here) gives its public key set [jwks] and [systemScopes].
-  Future<ConsoleResult<void>> putApp(
+  Future<ConsoleResult<AdminStep>> putApp(
     DeviceSession session,
     String clientId, {
     required String name,
@@ -429,7 +429,7 @@ class DeviceConsole {
     bool device = false,
     bool auditForwarder = false,
   }) =>
-      _done(
+      _step(
         send(
           'PUT',
           '/admin/clients/${Uri.encodeComponent(clientId)}',
@@ -689,6 +689,39 @@ class DeviceConsole {
     int id,
   ) =>
       _done(send('DELETE', '/admin/changes/$id', token: session.token));
+
+  /// The new ways to sign in to the caller's own account that wait for
+  /// their yes (`GET /auth/changes`).
+  Future<ConsoleResult<List<PendingAdminChange>>> ownChanges(
+    DeviceSession session,
+  ) async {
+    final r = await send('GET', '/auth/changes', token: session.token);
+    if (r.status != 200) return ConsoleResult.failed(r);
+    return ConsoleResult.ok(
+      (r.json['changes'] as List? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(PendingAdminChange.fromJson)
+          .toList(),
+    );
+  }
+
+  /// Says yes to one of them (`POST /auth/changes/<id>/approve`), or no
+  /// (`DELETE /auth/changes/<id>`).
+  Future<ConsoleResult<void>> decideOwnChange(
+    DeviceSession session,
+    int id, {
+    required bool approve,
+  }) =>
+      _done(
+        approve
+            ? send(
+                'POST',
+                '/auth/changes/$id/approve',
+                token: session.token,
+                body: const <String, dynamic>{},
+              )
+            : send('DELETE', '/auth/changes/$id', token: session.token),
+      );
 }
 
 /// Whether an action was made, or kept for another administrator to
@@ -706,6 +739,7 @@ class PendingAdminChange {
     required this.requestedBy,
     this.requestedAt,
     this.endsAt,
+    this.mayCancel = true,
   });
 
   factory PendingAdminChange.fromJson(Map<String, dynamic> j) =>
@@ -719,11 +753,12 @@ class PendingAdminChange {
         requestedBy: j['requested_by'] as String? ?? '',
         requestedAt: DateTime.tryParse(j['requested_at'] as String? ?? ''),
         endsAt: DateTime.tryParse(j['ends_at'] as String? ?? ''),
+        mayCancel: j['may_cancel'] as bool? ?? true,
       );
 
   final int id;
 
-  /// `role`, `active`, `reset`, `claim` or `phone`.
+  /// The server's `AdminChangeKind`, by name.
   final String kind;
 
   /// The account's username, or the phone's person.
@@ -738,6 +773,21 @@ class PendingAdminChange {
   final DateTime? requestedAt;
   final DateTime? endsAt;
 
+  /// Whether the one it is shown to may cancel it: not when it is about
+  /// them and another asked.
+  final bool mayCancel;
+
+  /// Whether it gives somebody a new way to sign in to an account.
+  bool get isWayIn => kind == 'phone' || kind == 'claim';
+
+  String get _admin =>
+      detail['administrator'] == false ? '' : ', an administrator';
+
+  String get _phoneName => switch (detail['registration']) {
+        {'name': final String name} => 'the phone "$name"',
+        _ => 'a phone',
+      };
+
   /// What it does, in a line.
   String get describe => switch (kind) {
         'role' => detail['role'] == 'admin'
@@ -750,8 +800,13 @@ class PendingAdminChange {
                 : 'Switch on $target, an administrator'
             : 'Switch off $target, an administrator',
         'reset' => 'Reset the password of $target, an administrator',
-        'claim' => 'Approve the password $target sent, an administrator',
-        'phone' => 'Let a phone sync as $target, an administrator',
+        'claim' => 'Approve the new password $target sent$_admin',
+        'phone' => 'Let $_phoneName sync as $target$_admin',
+        'scopes' => detail['scopes'] is List
+            ? 'Limit $target, an administrator, to the permissions '
+                '${(detail['scopes'] as List).join(' ')}'
+            : 'Give $target, an administrator, the usual permissions',
+        'relay' => "Let the server $target send other people's records here",
         'refusePhone' => 'Refuse the only phone $target, an administrator, '
             'signs in by',
         'removePhone' => 'Remove the only phone $target, an administrator, '

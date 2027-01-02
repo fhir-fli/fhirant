@@ -412,6 +412,20 @@ enum AdminChangeKind {
   /// no longer a device (`client_id`, `registered`, `was` and `put`: the
   /// registration before and the one asked for).
   changeClient,
+
+  /// Changes an administrator's scopes (`scopes`, or null for the role's).
+  scopes,
+
+  /// Registers a server that sends other people's records here, gives a
+  /// registration that right, or puts a new key on one that has it
+  /// (`client_id`, `registered`, `was` and `put`, as [changeClient]; the
+  /// first two null for a new registration).
+  relay;
+
+  /// Whether the change gives somebody a new way to sign in to the
+  /// account it is about: that account's owner may approve it or refuse
+  /// it, administrator or not.
+  bool get isWayIn => this == claim || this == phone;
 }
 
 /// What [FhirAntDb.guardAdministrators] did with a change.
@@ -467,8 +481,49 @@ class AdminChange {
   /// When they asked.
   final DateTime requestedAt;
 
+  /// The accounts it is about, by key: [targetKey], and every other one a
+  /// phone they share signs in (`targets` in [detail]).
+  Set<String> get targets => {
+        if (targetKey != null) targetKey!,
+        ...(detail['targets'] as List? ?? const []).cast<String>(),
+      };
+
   /// How long a change waits before it ends unapproved.
   static const lifetime = Duration(hours: 24);
+}
+
+/// How `FhirAntDb.cancelAdminChange` ended.
+enum AdminChangeCancel {
+  /// Dropped.
+  cancelled,
+
+  /// None waits by that number.
+  none,
+
+  /// It is about the one cancelling and another asked for it; it still
+  /// waits.
+  aboutCaller,
+}
+
+/// What a restore added besides FHIR records (`FhirAntDb.restoreEncrypted`),
+/// for the access log and the one who restored.
+class RestoredAccess {
+  /// Creates the list.
+  const RestoredAccess({
+    required this.accounts,
+    required this.phones,
+    required this.relaysHeld,
+  });
+
+  /// The accounts it added.
+  final List<User> accounts;
+
+  /// The phones' approvals, refusals and asks it added, as they stand.
+  final List<PersonPhone> phones;
+
+  /// The registrations of servers that send other people's records which
+  /// it left out, by client_id: each waits for an administrator.
+  final List<String> relaysHeld;
 }
 
 /// How `FhirAntDb.takeAdminChange` ended.

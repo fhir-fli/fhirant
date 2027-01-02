@@ -64,6 +64,10 @@ void main() {
     ('POST', '/auth/authorize', '-', '-', '-'),
     ('POST', '/auth/password', '-', '-', '-'),
     ('POST', '/auth/claim', '-', '-', '-'),
+    // The caller's own account; the handler asks who they are.
+    ('GET', '/auth/changes', '-', '-', '-'),
+    ('POST', '/auth/changes/<changeId>/approve', '-', '-', '-'),
+    ('DELETE', '/auth/changes/<changeId>', '-', '-', '-'),
     ('POST', '/auth/register-device', '-', '-', '-'),
     ('POST', '/admin/device-invitations', 'c', 'admin', '-'),
     ('POST', '/admin/unlock/<userId>', 'c', 'admin', '-'),

@@ -5,6 +5,8 @@ import 'package:fhirant_logging/fhirant_logging.dart';
 import 'package:fhirant_server/src/auth/account_rules.dart';
 import 'package:fhirant_server/src/auth/bootstrap.dart';
 import 'package:fhirant_server/src/auth/owner_claim.dart';
+import 'package:fhirant_server/src/middlewares/audit_middleware.dart'
+    show AuditSubject, auditSubjectsKey;
 import 'package:fhirant_server/src/utils/breached_passwords.dart';
 import 'package:fhirant_server/src/utils/jwt_service.dart';
 import 'package:fhirant_server/src/utils/no_store.dart';
@@ -283,6 +285,12 @@ Future<Response> registerHandler(
           'awaiting_owner_until': awaitingOwnerUntil.toUtc().toIso8601String(),
         }),
         headers: jsonNoStoreHeaders,
+        context: {
+          auditSubjectsKey: [
+            if (await dbInterface.getUserById(userId) case final made?)
+              AuditSubject.account(made),
+          ],
+        },
       );
     }
 

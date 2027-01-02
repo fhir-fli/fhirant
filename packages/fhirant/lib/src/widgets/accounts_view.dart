@@ -128,7 +128,7 @@ class _AccountsViewState extends State<AccountsView> {
                             key: Key('admin-change-${c.id}'),
                             leading: const Icon(Icons.how_to_reg),
                             title: Text(c.describe),
-                            subtitle: Text(_asked(c)),
+                            subtitle: Text(askedLine(c)),
                             onTap: () => _decideChange(c),
                           ),
                         const Divider(),
@@ -199,7 +199,9 @@ class _AccountsViewState extends State<AccountsView> {
                           "to use this server's own screens they set a "
                           'password with a new-account code.'
                       : 'Their account here is "${ask.username}"; approving '
-                          'lets this phone sync as them too.',
+                          'lets this phone sync as them too. With another '
+                          'administrator here, it then waits for their own '
+                          "yes or that administrator's.",
                 ),
                 if (ask.username == null)
                   DropdownButtonFormField<String>(
@@ -274,17 +276,27 @@ class _AccountsViewState extends State<AccountsView> {
         content: Text(
           mine
               ? 'You asked for this. Another administrator approves it; '
-                  'until then nothing changes. ${_asked(c)}.'
+                  'until then nothing changes. ${askedLine(c)}.'
               : '${c.requestedBy} asked for this; it is made when you '
                   'approve it. Approve it only if you know it is meant. '
-                  '${_asked(c)}.',
+                  '${c.isWayIn ? 'Ask ${c.target} first: it lets whoever '
+                      'holds it sign in as them. ' : ''}'
+                  '${c.mayCancel ? '' : 'It is about you, so you cannot '
+                      'cancel it. '}'
+                  '${askedLine(c)}.',
         ),
         actions: [
-          TextButton(
-            key: const Key('admin-change-cancel'),
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel the change'),
-          ),
+          if (c.mayCancel)
+            TextButton(
+              key: const Key('admin-change-cancel'),
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel the change'),
+            )
+          else
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Close'),
+            ),
           if (!mine)
             FilledButton(
               key: const Key('admin-change-approve'),
@@ -623,7 +635,7 @@ const _waitsForAnother =
     'under "Waiting for another administrator" for 24 hours.';
 
 /// Who asked for [c], when, and when it ends unapproved.
-String _asked(PendingAdminChange c) {
+String askedLine(PendingAdminChange c) {
   final at = c.requestedAt;
   final ends = c.endsAt;
   return [
