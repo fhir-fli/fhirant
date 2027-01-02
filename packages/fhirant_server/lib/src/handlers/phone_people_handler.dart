@@ -136,47 +136,57 @@ Future<Response> _approvePhonePerson(
   if (canAddPeople is! bool) {
     return _json(400, {'error': 'can_add_people must be true or false'});
   }
-  final asked = await db.personPhone(person, client);
+  final password = await unusablePassword();
+  // Read and made in one transaction: a phone given a new key meanwhile
+  // asks again, and an approval meant for the old one let it in (review
+  // 2027-01-01).
+  final (:asked, :existing, :account, :registration) =
+      await db.transaction(() async {
+    final asked = await db.personPhone(person, client);
+    final existing = await db.getUserByPersonId(person);
+    Future<User> write() => db.approvePersonPhone(
+          person,
+          client,
+          passwordHash: password.hash,
+          salt: password.salt,
+          role: role,
+          canAddPeople: canAddPeople,
+        );
+    // A phone for somebody who has an account already is a new way to
+    // sign in to it ([accountInUse]): their own yes, or a second
+    // administrator. A phone approved already is no new one.
+    final gated = (existing?.role ?? role) == 'admin' ||
+        (existing != null && asked?.status != PersonPhoneStatus.approved);
+    return (
+      asked: asked,
+      existing: existing,
+      account: asked == null
+          ? null
+          : gated
+              ? await db.unlessTwoAdministrators(write)
+              : await write(),
+      registration: await _registrationOf(db, client),
+    );
+  });
   if (asked == null) {
     return _json(404, {'error': 'No phone asked for this person'});
   }
-  final existing = await db.getUserByPersonId(person);
-  final password = await unusablePassword();
-  Future<User> write() => db.approvePersonPhone(
-        person,
-        client,
-        passwordHash: password.hash,
-        salt: password.salt,
-        role: role,
-        canAddPeople: canAddPeople,
-      );
-  final User? account;
-  // A phone for somebody who has an account already is a new way to sign
-  // in to it ([accountInUse]): their own yes, or a second administrator.
-  // A phone approved already is no new one.
-  final administrator = (existing?.role ?? role) == 'admin';
-  final wayIn = existing != null && asked.status != PersonPhoneStatus.approved;
-  if (administrator || wayIn) {
-    account = await db.unlessTwoAdministrators(write);
-    if (account == null) {
-      return askAdminChange(
-        request,
-        db,
-        kind: AdminChangeKind.phone,
-        target: existing,
-        targetName: asked.name,
-        detail: {
-          'person_id': person,
-          'client_id': client,
-          'role': role,
-          'can_add_people': canAddPeople,
-          'administrator': administrator,
-          'registration': await _registrationOf(db, client),
-        },
-      );
-    }
-  } else {
-    account = await write();
+  if (account == null) {
+    return askAdminChange(
+      request,
+      db,
+      kind: AdminChangeKind.phone,
+      target: existing,
+      targetName: asked.name,
+      detail: {
+        'person_id': person,
+        'client_id': client,
+        'role': role,
+        'can_add_people': canAddPeople,
+        'administrator': (existing?.role ?? role) == 'admin',
+        'registration': registration,
+      },
+    );
   }
   return phoneApproved(db, person, client, account, live: live);
 }
@@ -190,28 +200,39 @@ Future<Response> applyPhoneApproval(
 }) async {
   final person = detail['person_id'] as String;
   final client = detail['client_id'] as String;
-  if (await db.personPhone(person, client) == null) {
+  final password = await unusablePassword();
+  // Checked and made in one transaction, as above.
+  final (:asks, :same, :account) = await db.transaction(() async {
+    final asks = await db.personPhone(person, client) != null;
+    // The phone the approver saw: a new key, or another phone under its
+    // id, is not what they said yes to.
+    final same = !detail.containsKey('registration') ||
+        jsonEncode(await _registrationOf(db, client)) ==
+            jsonEncode(detail['registration']);
+    return (
+      asks: asks,
+      same: same,
+      account: asks && same
+          ? await db.approvePersonPhone(
+              person,
+              client,
+              passwordHash: password.hash,
+              salt: password.salt,
+              role: detail['role'] as String,
+              canAddPeople: detail['can_add_people'] as bool,
+            )
+          : null,
+    );
+  });
+  if (!asks) {
     return _json(404, {'error': 'No phone asks for this person now'});
   }
-  // The phone the approver saw: a new key, or another phone under its id,
-  // is not what they said yes to.
-  if (detail.containsKey('registration') &&
-      jsonEncode(await _registrationOf(db, client)) !=
-          jsonEncode(detail['registration'])) {
+  if (!same || account == null) {
     return _json(409, {
       'error': 'The phone was registered again or changed since this was '
           'asked; ask again',
     });
   }
-  final password = await unusablePassword();
-  final account = await db.approvePersonPhone(
-    person,
-    client,
-    passwordHash: password.hash,
-    salt: password.salt,
-    role: detail['role'] as String,
-    canAddPeople: detail['can_add_people'] as bool,
-  );
   return phoneApproved(db, person, client, account, live: live);
 }
 

@@ -541,8 +541,9 @@ Future<Response> setRoleHandler(
 /// The scopes stored on an account at its registration are its role's
 /// (register_handler.dart), and they stayed when the role changed: an
 /// administrator made a clinician kept `system/*.*`, and a clinician made
-/// an administrator was refused every approval (measured 2027-01-01). They go with the old role. Scopes chosen for the account
-/// stay, unless they are a former administrator's `system/` ones.
+/// an administrator was refused every approval (measured 2027-01-01). They
+/// go with the old role. Scopes chosen for the account stay, unless they
+/// are a former administrator's `system/` ones.
 Future<bool> _roleWrite(FhirAntDb db, User user, String role) =>
     db.transaction(() async {
       if (!await db.setRoleUnlessLastAdmin(user.id, role)) return false;

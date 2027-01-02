@@ -285,6 +285,27 @@ void main() {
       expect(await phoneSignIn(newPhone), isNull);
     });
 
+    test('an app an administrator let in approves nothing for them', () async {
+      final id = await asked();
+      await db.putOAuthClient(
+        'an-app',
+        name: 'An app',
+        redirectUris: const ['https://app.example/cb'],
+      );
+      final account = await user('ben');
+      final token = JwtService(testJwtSecret, issuer: base).generateToken(
+        subject: account.accountKey,
+        scopes: SmartScopeEnforcer.heldScopes(account),
+        generation: account.tokenGeneration,
+        clientId: 'an-app',
+      );
+      expect(
+        (await send('POST', '/admin/changes/$id/approve', token)).$1,
+        403,
+      );
+      expect((await db.adminChanges()).single.id, id);
+    });
+
     test('removing or refusing their phone first changes nothing', () async {
       expect(
         (await send(
@@ -362,6 +383,34 @@ void main() {
         200,
       );
       expect(await login('Mine'), isNotNull);
+    });
+
+    test('a phone given a new key while it is approved again asks again',
+        () async {
+      final client = (await db.getOAuthClient(ownPhone.clientId))!;
+      for (var wait = 0; wait < 60; wait += 6) {
+        final again = approvePhone(ownPhone);
+        await Future<void>.delayed(Duration(milliseconds: wait));
+        await db.deleteOAuthClient(client.clientId);
+        await db.putOAuthClient(
+          client.clientId,
+          name: client.name,
+          redirectUris: const [],
+          jwks: jsonEncode(newPhone.publicJwks),
+          systemScopes: client.systemScopes,
+          device: true,
+        );
+        await db.askPersonOnPhone(mine, client.clientId, 'Mine');
+        final (code, _) = await again;
+        expect(
+          (await db.personPhone(mine, client.clientId))!.status,
+          PersonPhoneStatus.waiting,
+          reason: 'after $wait ms; approving again answered $code',
+        );
+        await db.customStatement(
+          "UPDATE person_phones SET status = 'approved'",
+        );
+      }
     });
 
     test('an account signed in to by password alone is in use too', () async {
@@ -618,14 +667,26 @@ void main() {
 
   group('a restore:', () {
     Future<(int, Map<String, dynamic>)> restore(
-      Future<void> Function(FhirAntDb from) fill,
-    ) async {
+      Future<void> Function(FhirAntDb from) fill, {
+      Future<void> Function(FhirAntDb file)? tamper,
+    }) async {
       final from = FhirAntDb(NativeDatabase.memory());
       await from.initialize();
       await fill(from);
       final path = '${dir.path}/b.sqlite';
       await from.copyEncrypted(path, 'correct horse');
       await from.close();
+      if (tamper != null) {
+        // What a backup does not carry, put in the file by hand.
+        final file = FhirAntDb(
+          NativeDatabase(
+            File(path),
+            setup: (raw) => applyStoreCipher(raw, 'correct horse'),
+          ),
+        );
+        await tamper(file);
+        await file.close();
+      }
       final r = await s.handler(
         Request(
           'POST',
@@ -701,6 +762,112 @@ void main() {
       expect(
         (await db.getOAuthClient(newPhone.clientId))!.systemScopes,
         ['system/*.cruds'],
+      );
+    });
+
+    test("an account with a server's own role is left out", () async {
+      final salt = PasswordHasher.generateSalt();
+      final hash = await PasswordHasher.hashPassword(secret, salt);
+      final (code, _) = await restore((from) async {
+        for (final role in ['device', 'app', 'clinician']) {
+          await from.createUser(
+            username: 'as-$role',
+            passwordHash: hash,
+            salt: salt,
+            role: role,
+            scopes: jsonEncode(['system/*.cruds']),
+          );
+        }
+      });
+      expect(code, 200);
+      expect(await login('as-device'), isNull);
+      expect(await login('as-app'), isNull);
+      expect(await login('as-clinician'), isNotNull);
+    });
+
+    test('nor is an account with that role here a server', () async {
+      await db.createUser(
+        username: 'stands-as-server',
+        passwordHash: 'x',
+        salt: 'y',
+        role: 'device',
+      );
+      final token = await issueTestToken(
+        db,
+        username: 'stands-as-server',
+        scopes: ['system/*.cruds'],
+        issuer: base,
+      );
+      final other = {
+        'resourceType': 'Practitioner',
+        'id': '00000000-0000-4000-8000-00000000000b',
+      };
+      await db.updateUserScopes(
+        (await user('stands-as-server')).id,
+        jsonEncode(['system/*.cruds']),
+      );
+      final (code, _) =
+          await send('PUT', '/Practitioner/${other['id']}', token, other);
+      expect(code, 403);
+    });
+
+    test('a sign-in code for the other administrator is left out', () async {
+      final target = await user('ben');
+      final (code, _) = await restore(
+        (from) => from.putOAuthClient(
+          'hers',
+          name: 'hers',
+          redirectUris: const ['https://hers.example/cb'],
+        ),
+        tamper: (file) async {
+          await file.customStatement('PRAGMA foreign_keys = OFF');
+          await file.createAuthorizationCode(
+            code: 'planted',
+            clientId: 'hers',
+            userId: target.id,
+            redirectUri: 'https://hers.example/cb',
+            scope: '',
+            expiresAt: DateTime.now().add(const Duration(hours: 5)),
+            tokenGeneration: target.tokenGeneration,
+          );
+        },
+      );
+      expect(code, 200);
+      expect(await db.getOAuthClient('hers'), isNotNull);
+      final r = await s.handler(
+        testRequest(
+          'POST',
+          '/auth/token',
+          headers: {'content-type': 'application/x-www-form-urlencoded'},
+          body: Uri(
+            queryParameters: {
+              'grant_type': 'authorization_code',
+              'code': 'planted',
+              'redirect_uri': 'https://hers.example/cb',
+              'client_id': 'hers',
+            },
+          ).query,
+        ),
+      );
+      expect(r.statusCode, 400);
+      expect(await r.readAsString(), contains('invalid_grant'));
+    });
+
+    test('from a JSON file, the log names each note too', () async {
+      final (code, _) = await send('POST', r'/$restore', asha, {
+        'resourceType': 'Bundle',
+        'type': 'collection',
+        'entry': [
+          for (final id in ['n1', 'n2']) {'resource': noteFor(id).toJson()},
+        ],
+      });
+      expect(code, 200);
+      final said = (await log()).singleWhere(
+        (e) => '${e['outcomeDesc']}'.startsWith('Restore added 2 notes'),
+      );
+      expect(
+        about(said),
+        containsAll(['DocumentReference/n1', 'DocumentReference/n2']),
       );
     });
 

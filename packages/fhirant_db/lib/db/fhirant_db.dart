@@ -1432,6 +1432,14 @@ class FhirAntDb extends FhirDb {
     ''');
   }
 
+  /// The roles an account can have.
+  static const Set<String> accountRoles = {
+    'admin',
+    'clinician',
+    'registration',
+    'readonly',
+  };
+
   /// Tables whose rows a backup does not carry and a restore leaves alone:
   /// what they hold describes the device that wrote them, not the record
   /// or the server's accounts. The search parameter indexer's lease
@@ -1447,6 +1455,10 @@ class FhirAntDb extends FhirDb {
     // asked it.
     'admin_change',
     'audit_outbox',
+    // A code signs in as the account it names, for minutes: one
+    // administrator restored a code for the other, signed in with it and
+    // approved their own change (review 2027-01-01).
+    'authorization_codes',
     'client_assertion_jtis',
     'device_invitations',
     'definition_generation',
@@ -1912,8 +1924,8 @@ class FhirAntDb extends FhirDb {
   /// restored.
   ///
   /// With [withServerState] false only the FHIR record comes in: the
-  /// [serverStateTables] (accounts, OAuth client pins, authorization codes,
-  /// revoked tokens, export jobs, specification loads) are left as they are.
+  /// [serverStateTables] (accounts, OAuth client pins, revoked tokens,
+  /// export jobs, specification loads) are left as they are.
   /// A server running with authentication off restores that way, since its
   /// caller proved nothing (fhirant REVIEW-2026-10-17, phone run: a backup
   /// restored over the network planted the administrator Secure mode then
@@ -2384,6 +2396,11 @@ class FhirAntDb extends FhirDb {
   /// local account of another username already holds is left out: no code
   /// changes a username or a key, so only an edited backup has one.
   Future<void> _mergeUsers() async {
+    // An account with any other role is left out. Nothing makes one, and
+    // `device` is what a server signed in as itself is: an account
+    // restored with it signed in by password and changed anyone's signed
+    // note (review 2027-01-01).
+    final roles = accountRoles.map((r) => "'$r'").join(', ');
     const columns = 'username, password_hash, salt, role, active, '
         'created_at, last_login, scopes, failed_login_count, locked_until, '
         'patient_id, awaiting_owner_until, claim_password_hash, claim_salt, '
@@ -2393,7 +2410,7 @@ class FhirAntDb extends FhirDb {
       'INSERT INTO main.users (id, $columns) '
       'SELECT b.id, ${columns.split(', ').map((c) => 'b.$c').join(', ')} '
       'FROM bk.users b '
-      'WHERE NOT EXISTS '
+      'WHERE b.role IN ($roles) AND NOT EXISTS '
       '(SELECT 1 FROM main.users m WHERE m.username = b.username) '
       'AND NOT EXISTS (SELECT 1 FROM main.users m WHERE m.id = b.id) '
       'AND NOT EXISTS '
@@ -2407,7 +2424,7 @@ class FhirAntDb extends FhirDb {
       'INSERT INTO main.users ($columns) '
       'SELECT ${columns.split(', ').map((c) => 'b.$c').join(', ')} '
       'FROM bk.users b '
-      'WHERE NOT EXISTS '
+      'WHERE b.role IN ($roles) AND NOT EXISTS '
       '(SELECT 1 FROM main.users m WHERE m.username = b.username) '
       'AND NOT EXISTS '
       '(SELECT 1 FROM main.users m WHERE m.account_key = b.account_key) '

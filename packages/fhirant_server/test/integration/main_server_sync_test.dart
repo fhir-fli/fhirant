@@ -228,6 +228,7 @@ void main() {
     PhonePerson person, {
     String role = 'clinician',
     bool canAddPeople = false,
+    bool saysYes = false,
   }) async {
     final identity = await DeviceIdentity.load(phone.db);
     final r = await toMainServer.post(
@@ -243,7 +244,27 @@ void main() {
         'can_add_people': canAddPeople,
       }),
     );
-    expect(r.statusCode, 200, reason: r.body);
+    if (!saysYes) {
+      expect(r.statusCode, 200, reason: r.body);
+      return;
+    }
+    // Two administrators count, and the person has an account: another
+    // phone for them waits for their own yes (2027-01-01).
+    expect(r.statusCode, 202, reason: r.body);
+    final account = (await mainServerDb.getUserByPersonId(person.id))!;
+    final change = (jsonDecode(r.body) as Map)['change'] as Map;
+    final yes = await toMainServer.post(
+      Uri.parse('$mainServerBase/auth/changes/${change['id']}/approve'),
+      headers: {
+        'Authorization': 'Bearer ${await issueTestToken(
+          mainServerDb,
+          username: account.username,
+        )}',
+        'Content-Type': 'application/json',
+      },
+      body: '{}',
+    );
+    expect(yes.statusCode, 200, reason: yes.body);
   }
 
   /// Registers [phone], lets it ask for its people (a sync that stops at
@@ -253,11 +274,18 @@ void main() {
     List<PhonePerson>? approved,
     String role = 'clinician',
     bool canAddPeople = false,
+    bool saysYes = false,
   }) async {
     await register(phone);
     await expectLater(startSync(phone), throwsA(isA<PersonSignInFailure>()));
     for (final p in approved ?? phone.people) {
-      await approve(phone, p, role: role, canAddPeople: canAddPeople);
+      await approve(
+        phone,
+        p,
+        role: role,
+        canAddPeople: canAddPeople,
+        saysYes: saysYes,
+      );
     }
   }
 
@@ -5160,7 +5188,7 @@ void main() {
       expect(up.error, isNull);
       expect(up.report.waiting, isEmpty);
       final own = await newPhone([rita]);
-      await enrol(own, role: 'registration');
+      await enrol(own, role: 'registration', saysYes: true);
       await staff(own, rita);
       await clean(own, 'her id put on it');
       for (var i = 0; i < 2; i++) {

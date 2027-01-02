@@ -79,6 +79,14 @@ Future<Response> approveAdminChangeHandler(
           "administrator's own account",
     });
   }
+  // An app somebody let in does not say yes for them, as at
+  // [approveOwnChangeHandler].
+  if (await _owner(request, db) == null) {
+    return _json(403, {
+      'error': 'Approve it signed in with your password here, or on a phone '
+          'already approved for you, not through an app',
+    });
+  }
   await forwarder.run();
   final taken = await db.takeAdminChange(id, by: by.accountKey);
   switch (taken.outcome) {

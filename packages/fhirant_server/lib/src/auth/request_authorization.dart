@@ -823,7 +823,9 @@ Future<String?> _whoseRecordRefusal(
 /// staff record and any Provenance (sync_chain_test, review of the
 /// copied-from change, 2026-12-27).
 bool _relaysRecords(Principal principal) =>
-    principal.role == deviceRole && keepsRecords(principal.scopes);
+    principal.userId < 0 &&
+    principal.role == deviceRole &&
+    keepsRecords(principal.scopes);
 
 /// The agent type of the one who signs a note, as a copied-from record
 /// names them: provenance-participant-type `author` ("An agent that
